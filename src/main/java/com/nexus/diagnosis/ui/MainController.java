@@ -5,13 +5,15 @@ import com.nexus.diagnosis.net.Bandwidth;
 import com.nexus.diagnosis.net.DeviceKind;
 import com.nexus.diagnosis.net.DnsCheck;
 import com.nexus.diagnosis.net.Family;
+import com.nexus.diagnosis.net.IpTool;
+import com.nexus.diagnosis.net.NetTool;
 import com.nexus.diagnosis.net.Oui;
 import com.nexus.diagnosis.net.Ping;
 import com.nexus.diagnosis.net.SystemInfo;
+import com.nexus.diagnosis.net.ThreadTool;
 import com.nexus.diagnosis.net.Topology;
 import com.nexus.diagnosis.net.Traceroute;
 import javafx.application.Platform;
-import javafx.fxml.FXML;
 import javafx.geometry.Pos;
 import javafx.scene.Node;
 import javafx.scene.control.Button;
@@ -27,13 +29,14 @@ import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Deque;
 import java.util.List;
-import java.util.Locale;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
-import java.util.concurrent.ThreadFactory;
 import java.util.concurrent.TimeUnit;
+
+import org.apache.logging.log4j.Marker;
+import org.apache.logging.log4j.MarkerManager;
 
 import static com.nexus.diagnosis.NexusDiagnosis.LOGGER;
 import static com.nexus.diagnosis.ui.Fluent.ACCENT_300;
@@ -56,7 +59,9 @@ import static com.nexus.diagnosis.ui.Fluent.styled;
  * de red en hilos de fondo segun los ajustes editables, volcando cada resultado al hilo de JavaFX.
  */
 public final class MainController {
-    @FXML private StackPane root;
+    private static final Marker IT = MarkerManager.getMarker(MainController.class.getSimpleName());
+
+    private final StackPane root = new StackPane();
 
     private final Settings settings = Settings.get();
     private final StackPane views = new StackPane();
@@ -64,29 +69,37 @@ public final class MainController {
     private Node dashNode;
     private Node configNode;
 
-    // SONDAS: POOL PARA TAREAS PUNTUALES Y UN PROGRAMADOR PARA EL MUESTREO DE PING (HILOS DAEMON)
-    private final ExecutorService pool = Executors.newFixedThreadPool(4, daemon("nexus-probe"));
-    // ENRIQUECIMIENTO DE DISPOSITIVOS (OUI + DNS INVERSO): APARTE DEL POOL PORQUE EL PTR PUEDE BLOQUEAR SEGUNDOS
-    private final ExecutorService enrich = Executors.newFixedThreadPool(6, daemon("nexus-enrich"));
-    private final ScheduledExecutorService scheduler = Executors.newSingleThreadScheduledExecutor(daemon("nexus-ping"));
+    // SONDAS: POOL PUNTUAL, POOL DE ENRIQUECIMIENTO Y UN PROGRAMADOR (HILOS DAEMON DE ThreadTool)
+    private final ExecutorService pool = Executors.newFixedThreadPool(4, ThreadTool.daemon("nexus-probe"));
+    // ENRIQUECIMIENTO DE DISPOSITIVOS (OUI + DNS INVERSO): APARTE PORQUE EL PTR PUEDE BLOQUEAR SEGUNDOS
+    private final ExecutorService enrich = Executors.newFixedThreadPool(6, ThreadTool.daemon("nexus-enrich"));
+    private final ScheduledExecutorService scheduler = Executors.newSingleThreadScheduledExecutor(ThreadTool.daemon("nexus-ping"));
     private final Deque<Double> pingWindow = new ArrayDeque<>();
     private final List<Traceroute.Hop> traceHops = new ArrayList<>();
-    private final List<DashboardView.Subnet> subnetModel = new ArrayList<>();
     private volatile boolean traceV4Mapped;
     private volatile ScheduledFuture<?> pingTask;
     private volatile ScheduledFuture<?> dnsTask;
     private volatile boolean tracing;
     private volatile boolean measuring;
+    // GATE DE EXCLUSIVIDAD: MIENTRAS MIDE EL ANCHO DE BANDA, LAS DEMAS SONDAS SE SALTAN
+    private volatile boolean bandwidthRunning;
+    private volatile boolean started;
+    private volatile boolean pingInFlight;
+    private volatile boolean discovering;
+    private volatile boolean discoveryScheduled;
+    // HECHOS PARA EL RESCAN Y LA DETECCION CGNAT (c): IP LOCAL, GATEWAY, IP PUBLICA Y SALIDA WAN
+    private volatile String factsLocalV4, factsGatewayV4, publicV4, wanEgress;
+    private volatile int privateLevels;
 
-    @FXML
-    private void initialize() {
+    MainController() {
+        root.getStyleClass().add("nx-app-bg");
         dashboard = new DashboardView();
         dashNode = dashboard.node();
         views.getChildren().add(dashNode);
 
         // LA UI LLENA LA VENTANA DE BORDE A BORDE (SIN ISLA NI MARGEN)
         VBox frame = new VBox(titleBar(), views);
-        frame.getStyleClass().add("window-frame");
+        frame.getStyleClass().add("nx-window-frame");
         VBox.setVgrow(views, Priority.ALWAYS);
         root.getChildren().add(frame);
 
@@ -95,29 +108,29 @@ public final class MainController {
         dashboard.traceRefresh.setOnAction(e -> runTrace());
         dashboard.bwRefresh.setOnAction(e -> runBandwidth());
 
-        startProbes();
-        // PRUEBAS REALES AL ARRANCAR, SIN DEMOS: TRACEROUTE Y ANCHO DE BANDA
-        runTrace();
+        // ANCHO DE BANDA PRIMERO Y SOLO; SU FIN DISPARA SONDAS, TRAZA Y DESCUBRIMIENTO
         runBandwidth();
 
         // ATAJO DE VERIFICACION / SOPORTE
         if ("config".equalsIgnoreCase(System.getenv("NEXUS_VIEW"))) openConfig();
 
-        LOGGER.info("Dashboard UI built");
+        LOGGER.info(IT, "Dashboard UI built");
     }
 
+    StackPane node() { return root; }
+
     private HBox titleBar() {
-        VBox brand = new VBox(styled("Nexus Diagnosis", "card-title"),
-                styled("Diagnóstico de internet y red local", "sub"));
+        VBox brand = new VBox(styled("Nexus Diagnosis", "nx-card-title"),
+                styled("Diagnóstico de internet y red local", "nx-sub"));
 
         Button configBtn = new Button("Configuración");
         configBtn.setGraphic(icon(I_SETTING, 14, TEXT));
-        configBtn.getStyleClass().add("btn");
+        configBtn.getStyleClass().add("nx-btn");
         configBtn.setOnAction(e -> openConfig());
 
         HBox bar = new HBox(12, iconChip(I_NETWORK), brand, hgrow(), configBtn);
         bar.setAlignment(Pos.CENTER_LEFT);
-        bar.getStyleClass().add("titlebar");
+        bar.getStyleClass().add("nx-titlebar");
         return bar;
     }
 
@@ -155,22 +168,43 @@ public final class MainController {
     private void startProbes() {
         pool.submit(() -> {
             SystemInfo.Facts f = SystemInfo.facts();
+            factsLocalV4 = f.localV4();
+            factsGatewayV4 = f.gatewayV4();
             Platform.runLater(() -> {
-                dashboard.updateFacts(f.gatewayV4(), f.dnsServers(), f.localV4(), f.localV6());
+                dashboard.updateFacts(f.gatewayV4(), f.gatewayV6(), f.dnsServers(), f.localV4(), f.localV6());
                 // IP LOCAL EN 100.64/10 YA IMPLICA CGNAT; LA TOPOLOGIA LO CONFIRMA POR LA RUTA ASCENDENTE
-                if (Topology.isCgnat(f.localV4())) dashboard.setCgnat(true);
+                if (IpTool.isCgnat(f.localV4())) dashboard.setCgnat(true);
             });
-            // DESCUBRIMIENTO DE TOPOLOGIA (BARRIDO + SECUNDARIAS): NECESITA LA IP LOCAL Y EL GATEWAY RESUELTOS
-            Thread topo = new Thread(() -> Topology.discover(f.localV4(), f.gatewayV4(), this::addSubnet), "nexus-topology");
-            topo.setDaemon(true);
-            topo.start();
+            startDiscovery();
         });
         pool.submit(() -> {
             SystemInfo.Identity id = SystemInfo.identity();
+            publicV4 = id.publicV4();
             Platform.runLater(() -> dashboard.updateIdentity(id.isp(), id.asn(), id.publicV4(), id.publicV6()));
+            maybeCgnatByPublic();   // CRITERIO (c): SALIDA WAN vs IP PUBLICA, CUANDO LLEGA LA IDENTIDAD
         });
         restartDns();
         restartPing();
+    }
+
+    // DESCUBRIMIENTO DE TOPOLOGIA CADA 60s (BARRIDO DEL /24); SE SALTA MIENTRAS MIDE EL ANCHO DE BANDA
+    private void startDiscovery() {
+        if (discoveryScheduled) return;
+        discoveryScheduled = true;
+        scheduler.scheduleAtFixedRate(this::discoverTick, 0, 60_000, TimeUnit.MILLISECONDS);
+    }
+
+    private void discoverTick() {
+        String local = factsLocalV4, gw = factsGatewayV4;
+        if (bandwidthRunning || discovering || local == null || local.isBlank()) return;
+        discovering = true;
+        pool.submit(() -> {
+            try {
+                Topology.discover(local, gw, this::addSubnet);
+            } finally {
+                discovering = false;
+            }
+        });
     }
 
     // (RE)PROGRAMA LA COMPROBACION DNS: AHORA MISMO Y LUEGO CADA MINUTO
@@ -181,6 +215,7 @@ public final class MainController {
 
     // COMPRUEBA CADA RESOLVER CONTRA EL HOSTNAME CONFIGURADO: SUMA EL PING DE SUS REGISTROS Y SACA EL PROMEDIO
     private void sampleResolvers() {
+        if (bandwidthRunning) return;
         int timeout = settings.pingTimeoutMs;
         String host = settings.dnsHostname;
         List<String> types = settings.dnsRecords.isEmpty() ? List.of("A") : List.copyOf(settings.dnsRecords);
@@ -205,10 +240,23 @@ public final class MainController {
         if (pingTask != null) pingTask.cancel(false);
         pingWindow.clear();
         long interval = Math.max(200, settings.pingIntervalMs);
-        pingTask = scheduler.scheduleAtFixedRate(this::samplePing, 300, interval, TimeUnit.MILLISECONDS);
+        pingTask = scheduler.scheduleAtFixedRate(this::pingTick, 300, interval, TimeUnit.MILLISECONDS);
     }
 
-    // MUESTREO DE LATENCIA: SOLO EN EL HILO DEL PROGRAMADOR, POR ESO EL DEQUE NO NECESITA SINCRONIZACION
+    // EL TICK SOLO DESPACHA AL POOL: LA SONDA BLOQUEANTE NUNCA CORRE EN EL PROGRAMADOR. SE SALTA SI LA ANTERIOR SIGUE EN VUELO
+    private void pingTick() {
+        if (bandwidthRunning || pingInFlight) return;
+        pingInFlight = true;
+        pool.submit(() -> {
+            try {
+                samplePing();
+            } finally {
+                pingInFlight = false;
+            }
+        });
+    }
+
+    // MUESTREO DE LATENCIA: UNA SONDA A LA VEZ (pingInFlight), POR ESO EL DEQUE NO NECESITA SINCRONIZACION
     private void samplePing() {
         int window = Math.max(2, settings.pingCount);
         double rtt;
@@ -246,16 +294,17 @@ public final class MainController {
     }
 
     private void runTrace() {
-        if (tracing) return;
+        // GATE DE EXCLUSIVIDAD: NO SE TRAZA MIENTRAS MIDE EL ANCHO DE BANDA (SU FIN LA DISPARA)
+        if (tracing || bandwidthRunning) return;
         tracing = true;
         traceHops.clear();
+        dashboard.updateTrace(List.of(), "→ " + settings.traceHost + " · analizando…");
         String host = settings.traceHost;
         boolean ipv6 = "IPv6".equalsIgnoreCase(settings.traceFamily);
-        traceV4Mapped = ipv6 && Family.isV4Literal(host);
+        traceV4Mapped = ipv6 && IpTool.isV4Literal(host);
         // v4-EN-v6: tracert -6 CONTRA UNA v4-MAPEADA NO RUTEA; SE HACE -4 REAL Y SE PINTA COMO ::ffff: EN mapHops
         boolean flag6 = ipv6 && !traceV4Mapped;
         dashboard.traceRefresh.setDisable(true);
-        dashboard.updateTrace(List.of(), "→ " + host + " · analizando…");
 
         pool.submit(() -> {
             try {
@@ -265,19 +314,69 @@ public final class MainController {
                     Platform.runLater(() -> dashboard.updateTrace(rows, "→ " + host + " · " + rows.size() + " saltos"));
                 });
             } catch (IllegalStateException | IOException e) {
-                LOGGER.warn("traceroute failed", e);
+                LOGGER.warn(IT, "traceroute failed", e);
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
             } finally {
                 tracing = false;
                 Platform.runLater(() -> dashboard.traceRefresh.setDisable(false));
+                // LA MISMA TRAZA ALIMENTA LA TOPOLOGIA (UNA SOLA, NO DOS)
+                feedTopology();
             }
         });
+    }
+
+    // ALIMENTA LA CADENA ASCENDENTE CON LA TRAZA DEL USUARIO SI SIRVE (IPv4 A DESTINO PUBLICO), O UNA TRAZA v4 SILENCIOSA A 1.1.1.1
+    private void feedTopology() {
+        boolean ipv6 = "IPv6".equalsIgnoreCase(settings.traceFamily);
+        boolean privateV4 = IpTool.isV4Literal(settings.traceHost) && IpTool.isPrivate(settings.traceHost);
+        boolean suitable = !ipv6 && !IpTool.isV6Literal(settings.traceHost) && !privateV4;
+        List<String> ips = answeredIps();
+        if (suitable && !ips.isEmpty()) {
+            emitUpstream(ips);
+            return;
+        }
+        pool.submit(() -> {
+            List<String> silent = new ArrayList<>();
+            try {
+                Traceroute.trace("1.1.1.1", 12, false, false, h -> {
+                    if (h.ok() && h.ip() != null && !h.ip().isBlank()) silent.add(h.ip());
+                });
+            } catch (IllegalStateException | IOException e) {
+                LOGGER.debug(IT, "topology traceroute failed", e);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+            emitUpstream(silent);
+        });
+    }
+
+    private void emitUpstream(List<String> hopIps) {
+        Topology.Upstream up = Topology.emitUpstream(factsGatewayV4, hopIps, this::addSubnet);
+        wanEgress = up.egress();
+        privateLevels = up.privateLevels();
+        if (up.cgnat()) Platform.runLater(() -> dashboard.setCgnat(true));
+        maybeCgnatByPublic();
+    }
+
+    // CRITERIO CGNAT (c): LA SALIDA WAN (PRIMER PUBLICO) DIFIERE DE LA IP PUBLICA REAL, HABIENDO CAPA PRIVADA ASCENDENTE
+    private void maybeCgnatByPublic() {
+        String egress = wanEgress, pub = publicV4;
+        if (egress != null && pub != null && !pub.isBlank() && !egress.equals(pub) && privateLevels >= 1) {
+            Platform.runLater(() -> dashboard.setCgnat(true));
+        }
+    }
+
+    private List<String> answeredIps() {
+        List<String> ips = new ArrayList<>();
+        for (Traceroute.Hop h: traceHops) if (h.ok() && h.ip() != null && !h.ip().isBlank()) ips.add(h.ip());
+        return ips;
     }
 
     private void runBandwidth() {
         if (measuring) return;
         measuring = true;
+        bandwidthRunning = true;
         dashboard.bwRefresh.setDisable(true);
         dashboard.updateBandwidth(0, false, "DESCARGA", "", "Preparando…");
 
@@ -292,24 +391,35 @@ public final class MainController {
 
             @Override
             public void finished(double dl, double ul, double jitter) {
-                measuring = false;
                 Platform.runLater(() -> {
                     // LA AGUJA BAJA A CERO Y ABAJO SE MUESTRAN LAS VELOCIDADES RESULTANTES
                     dashboard.updateBandwidth(0, false, "COMPLETADO", "", "Completado");
-                    dashboard.setBandwidthResults(fmtLine(dl), fmtLine(ul), Math.round(jitter) + " ms");
+                    dashboard.setBandwidthResults(NetTool.rateLine(dl), NetTool.rateLine(ul), Math.round(jitter) + " ms");
                     dashboard.bwRefresh.setDisable(false);
                 });
+                onBandwidthDone();
             }
 
             @Override
             public void failed(String reason) {
-                measuring = false;
                 Platform.runLater(() -> {
                     dashboard.updateBandwidth(0, false, "ERROR", "", "Error");
                     dashboard.bwRefresh.setDisable(false);
                 });
+                onBandwidthDone();
             }
         }, target, settings.bwDurationSec, ipv6));
+    }
+
+    // FIN DEL ANCHO DE BANDA: LIBERA EL GATE Y, LA PRIMERA VEZ, DISPARA LA PRIMERA RONDA DE TODO LO DEMAS
+    private void onBandwidthDone() {
+        measuring = false;
+        bandwidthRunning = false;
+        if (!started) {
+            started = true;
+            startProbes();
+            runTrace();
+        }
     }
 
     // TRADUCE EL SERVIDOR ELEGIDO A UN OBJETIVO: iperf3 DE DATAPACKET O EL PERSONALIZADO (HTTP / iPerf)
@@ -328,59 +438,39 @@ public final class MainController {
 
     // ===================== MAPEOS A FILAS DE LA UI =====================
 
-    // CADA SUBRED DESCUBIERTA SE AÑADE Y SE PINTA; LUEGO OUI + DNS INVERSO REFRESCAN Y RECLASIFICAN CADA FILA
+    // CADA SUBRED DESCUBIERTA SE INSERTA/ACTUALIZA (upsert, DIFF EN RESCAN); LUEGO OUI + DNS INVERSO REFRESCAN CADA FILA
     private void addSubnet(Topology.Subnet s) {
-        List<String[]> rows = new ArrayList<>();
+        List<DashboardView.DeviceRow> rows = new ArrayList<>();
         for (Topology.Host h: s.hosts()) rows.add(hostRow(h));
         // LA RUTA ASCENDENTE NO TIENE CIDR REAL: SE MUESTRA LA ETIQUETA, Y EL CGNAT SE ANOTA EN LA PESTAÑA
         String label = s.cgnat() ? s.label() + " · CGNAT" : s.label();
         String cidr = s.cidr() == null || s.cidr().isBlank() ? label : s.cidr();
-        synchronized (subnetModel) {
-            subnetModel.add(new DashboardView.Subnet(cidr, label, subnetGlyph(s.kind()), rows));
-        }
-        emitSubnets();
+        String glyph = subnetGlyph(s.kind());
+        Platform.runLater(() -> dashboard.upsertSubnet(cidr, label, glyph, rows));
         // CGNAT EN LA RUTA ASCENDENTE → BADGE EN LA IPv4 DE LA FRANJA DE IDENTIDAD
         if (s.cgnat()) Platform.runLater(() -> dashboard.setCgnat(true));
 
-        // FABRICANTE (OUI) Y NOMBRE (DNS INVERSO) POR FILA, EN PARALELO
-        for (int i = 0; i < s.hosts().size(); i++) {
-            Topology.Host h = s.hosts().get(i);
-            int idx = i;
+        // FABRICANTE (OUI) Y NOMBRE (DNS INVERSO) POR FILA, ACTUALIZACION PUNTUAL SIN RECONSTRUIR LA TABLA
+        for (Topology.Host h: s.hosts()) {
             enrich.submit(() -> {
-                String rawVendor = h.mac() == null || h.mac().isBlank() ? null : Oui.vendor(h.mac());
-                String vendor = rawVendor == null || rawVendor.isBlank() ? null : rawVendor;
+                String vendor = h.mac() == null || h.mac().isBlank() ? null : Oui.vendor(h.mac());
                 String host = SystemInfo.reverseName(h.ip());
                 if (vendor == null && host == null) return;
-                if (vendor != null) rows.get(idx)[4] = vendor;
-                if (host != null) rows.get(idx)[2] = host;
-                // TIPO E ICONO SEGUN FABRICANTE Y HOSTNAME YA CONOCIDOS
                 DeviceKind kind = DeviceKind.classify(vendor, host, h.router());
-                rows.get(idx)[0] = Fluent.glyphFor(kind);
-                rows.get(idx)[3] = kind.label();
-                emitSubnets();
+                String mac = h.mac() == null || h.mac().isBlank() ? "—" : h.mac();
+                DashboardView.DeviceRow row = new DashboardView.DeviceRow(Fluent.glyphFor(kind),
+                        h.router() ? ACCENT_300 : N300, host != null ? host : h.ip(), kind.label(),
+                        vendor != null ? vendor : "—", h.ip(), "—", "—", mac, "En línea", GREEN);
+                Platform.runLater(() -> dashboard.updateDeviceRow(cidr, h.ip(), row));
             });
         }
     }
 
-    // SNAPSHOT PROFUNDO AL HILO FX: LAS TAREAS OUI MUTAN LAS FILAS EN PARALELO
-    private void emitSubnets() {
-        List<DashboardView.Subnet> snapshot = new ArrayList<>();
-        synchronized (subnetModel) {
-            for (DashboardView.Subnet vm: subnetModel) {
-                List<String[]> rows = new ArrayList<>(vm.devices().size());
-                for (String[] r: vm.devices()) rows.add(r.clone());
-                snapshot.add(new DashboardView.Subnet(vm.cidr(), vm.kind(), vm.glyph(), rows));
-            }
-        }
-        Platform.runLater(() -> dashboard.setSubnets(snapshot));
-    }
-
-    private String[] hostRow(Topology.Host h) {
+    private DashboardView.DeviceRow hostRow(Topology.Host h) {
         String mac = h.mac() == null || h.mac().isBlank() ? "—" : h.mac();
         DeviceKind kind = DeviceKind.classify(null, null, h.router());
-        return new String[]{
-                Fluent.glyphFor(kind), h.router() ? ACCENT_300 : N300,
-                h.ip(), kind.label(), "—", h.ip(), "—", "—", mac, "En línea", GREEN};
+        return new DashboardView.DeviceRow(Fluent.glyphFor(kind), h.router() ? ACCENT_300 : N300,
+                h.ip(), kind.label(), "—", h.ip(), "—", "—", mac, "En línea", GREEN);
     }
 
     private static String subnetGlyph(Topology.Kind kind) {
@@ -397,29 +487,11 @@ public final class MainController {
         for (Traceroute.Hop h: traceHops) {
             // EN MODO v4-EN-v6, LOS SALTOS v4 SE MUESTRAN COMO ::ffff:a.b.c.d PARA REFLEJAR EL MODO
             String ip = h.ip();
-            if (h.ok() && traceV4Mapped && Family.isV4Literal(ip)) ip = "::ffff:" + ip;
+            if (h.ok() && traceV4Mapped && IpTool.isV4Literal(ip)) ip = "::ffff:" + ip;
             rows.add(new String[]{
                     Integer.toString(h.n()), h.ok() ? GREEN : N600,
                     h.ok() ? ip : "· · ·", h.ok() ? "" : "sin respuesta", h.ms()});
         }
         return rows;
-    }
-
-    private static String[] fmt(double mbps) {
-        if (mbps >= 1000) return new String[]{String.format(Locale.US, "%.2f", mbps / 1000), "Gbps"};
-        return new String[]{Long.toString(Math.round(mbps)), "Mbps"};
-    }
-
-    private static String fmtLine(double mbps) {
-        String[] f = fmt(mbps);
-        return f[0] + " " + f[1];
-    }
-
-    private static ThreadFactory daemon(String name) {
-        return r -> {
-            Thread t = new Thread(r, name);
-            t.setDaemon(true);
-            return t;
-        };
     }
 }

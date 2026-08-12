@@ -23,6 +23,11 @@ import javafx.scene.text.TextAlignment;
  */
 final class Gauge extends Pane {
     private static final double CX = 190, CY = 190, R = 150, START = -212.5, SWEEP = 245;
+    // DEGRADADOS CONSTANTES DEL ARCO (DESCARGA AZUL, SUBIDA MORADO): SE CONSTRUYEN UNA VEZ, NO POR FOTOGRAMA
+    private static final LinearGradient GRAD_DL = new LinearGradient(0, 0, 1, 0, true, CycleMethod.NO_CYCLE,
+            new Stop(0, Fluent.C_ACCENT_600), new Stop(0.55, Fluent.C_ACCENT), new Stop(1, Fluent.C_ACCENT_200));
+    private static final LinearGradient GRAD_UL = new LinearGradient(0, 0, 1, 0, true, CycleMethod.NO_CYCLE,
+            new Stop(0, Fluent.C_UP_0), new Stop(0.55, Fluent.C_UP_1), new Stop(1, Fluent.C_UP_2));
 
     private final Canvas canvas = new Canvas();
     private double value;       // VALOR MOSTRADO, ANIMADO HACIA target
@@ -98,13 +103,13 @@ final class Gauge extends Pane {
         g.scale(scale, scale);
 
         ticks(g);
-        arc(g, 0, 1, Color.web("#3f424d"), 13);
+        arc(g, 0, 1, Fluent.C_N800, 13);
         double frac = vfrac(Math.min(10000, value));
-        if (frac > 0.001) arc(g, 0, frac, upload ? gradUl() : gradDl(), 13);
+        if (frac > 0.001) arc(g, 0, frac, upload ? GRAD_UL : GRAD_DL, 13);
         needle(g, frac);
 
-        Color hub = upload ? Color.web("#a78bfa") : Color.web("#7cc4f1");
-        g.setFill(Color.web("#232532"));
+        Color hub = upload ? Fluent.C_PURPLE : Fluent.C_ACCENT_300;
+        g.setFill(Fluent.C_SURFACE);
         g.fillOval(CX - 9, CY - 9, 18, 18);
         g.setStroke(hub);
         g.setLineWidth(3);
@@ -143,14 +148,14 @@ final class Gauge extends Pane {
     }
 
     private void tick(GraphicsContext g, double f, boolean major) {
-        g.setStroke(Color.web("#b2b6ca", major ? 0.85 : 0.45));
+        g.setStroke(Color.web(Fluent.N400, major ? 0.85 : 0.45));
         g.setLineWidth(major ? 2.4 : 1.3);
         g.setLineCap(StrokeLineCap.ROUND);
         g.strokeLine(ax(f, R + (major ? 17 : 13)), ay(f, R + (major ? 17 : 13)), ax(f, R + 9.5), ay(f, R + 9.5));
     }
 
     private void label(GraphicsContext g, double f, String text) {
-        g.setFill(Color.web("#9397ab"));
+        g.setFill(Fluent.C_N500);
         g.setFont(Font.font("Segoe UI", 11.5));
         g.setTextAlign(TextAlignment.CENTER);
         g.setTextBaseline(VPos.CENTER);
@@ -163,7 +168,7 @@ final class Gauge extends Pane {
         g.translate(CX, CY);
         g.rotate(-122.5 + frac * SWEEP);
         g.translate(-CX, -CY);
-        g.setFill(upload ? Color.web("#a78bfa") : Color.web("#7cc4f1"));
+        g.setFill(upload ? Fluent.C_PURPLE : Fluent.C_ACCENT_300);
         g.beginPath();
         g.moveTo(185.5, 196);
         g.lineTo(194.5, 196);
@@ -172,15 +177,5 @@ final class Gauge extends Pane {
         g.closePath();
         g.fill();
         g.restore();
-    }
-
-    private static LinearGradient gradDl() {
-        return new LinearGradient(0, 0, 1, 0, true, CycleMethod.NO_CYCLE,
-                new Stop(0, Color.web("#2a6fb0")), new Stop(0.55, Color.web("#3a96dd")), new Stop(1, Color.web("#a9daf9")));
-    }
-
-    private static LinearGradient gradUl() {
-        return new LinearGradient(0, 0, 1, 0, true, CycleMethod.NO_CYCLE,
-                new Stop(0, Color.web("#5f50b8")), new Stop(0.55, Color.web("#9184d9")), new Stop(1, Color.web("#cfc8f0")));
     }
 }

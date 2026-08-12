@@ -10,6 +10,9 @@ import java.net.Inet6Address;
 import java.net.InetAddress;
 import java.net.UnknownHostException;
 
+import org.apache.logging.log4j.Marker;
+import org.apache.logging.log4j.MarkerManager;
+
 import static com.nexus.diagnosis.NexusDiagnosis.LOGGER;
 import static java.lang.foreign.ValueLayout.ADDRESS;
 import static java.lang.foreign.ValueLayout.JAVA_BYTE;
@@ -22,6 +25,8 @@ import static java.lang.foreign.ValueLayout.JAVA_SHORT;
  */
 @SuppressWarnings("restricted")
 public final class IcmpEcho {
+    private static final Marker IT = MarkerManager.getMarker(IcmpEcho.class.getSimpleName());
+
     // IP_STATUS RELEVANTES: DESTINO ALCANZADO Y "SIN RESPUESTA" (TIMEOUT); v4 Y v6 COMPARTEN CODIGOS
     public static final int IP_SUCCESS = 0;
     public static final int IP_REQ_TIMED_OUT = 11010;
@@ -46,9 +51,9 @@ public final class IcmpEcho {
             // HANDLE, Event, ApcRoutine, ApcContext, SourceAddr, DestAddr, RequestData, RequestSize, Options, ReplyBuffer, ReplySize, Timeout
             send6 = LINKER.downcallHandle(ip.findOrThrow("Icmp6SendEcho2"),
                     FunctionDescriptor.of(JAVA_INT, ADDRESS, ADDRESS, ADDRESS, ADDRESS, ADDRESS, ADDRESS, ADDRESS, JAVA_SHORT, ADDRESS, ADDRESS, JAVA_INT, JAVA_INT));
-            LOGGER.info("Native ICMP bound to iphlpapi (IcmpSendEcho, Icmp6SendEcho2)");
+            LOGGER.info(IT, "Native ICMP bound to iphlpapi (IcmpSendEcho, Icmp6SendEcho2)");
         } catch (Throwable t) {
-            LOGGER.warn("Native ICMP unavailable, iphlpapi not bound: {}", t.toString());
+            LOGGER.warn(IT, "Native ICMP unavailable, iphlpapi not bound: {}", t.toString());
         }
         CREATE4 = create4;
         CREATE6 = create6;
@@ -153,7 +158,7 @@ public final class IcmpEcho {
         try {
             int ignored = (int) CLOSE.invokeExact(handle);
         } catch (Throwable t) {
-            LOGGER.debug("IcmpCloseHandle failed", t);
+            LOGGER.debug(IT, "IcmpCloseHandle failed", t);
         }
     }
 

@@ -4,11 +4,10 @@ import com.nexus.diagnosis.bridge.WindowChrome;
 import javafx.animation.PauseTransition;
 import javafx.application.Application;
 import javafx.application.Platform;
-import javafx.fxml.FXMLLoader;
-import javafx.scene.Parent;
 import javafx.scene.Scene;
 import javafx.scene.image.PixelReader;
 import javafx.scene.image.WritableImage;
+import javafx.scene.layout.StackPane;
 import javafx.scene.paint.Color;
 import javafx.stage.Stage;
 import javafx.util.Duration;
@@ -19,29 +18,34 @@ import java.io.File;
 import java.io.IOException;
 import java.net.URL;
 
+import org.apache.logging.log4j.Marker;
+import org.apache.logging.log4j.MarkerManager;
+
 import static com.nexus.diagnosis.NexusDiagnosis.LOGGER;
 import static com.nexus.diagnosis.NexusDiagnosis.NAME;
 
 /**
- * Aplicacion JavaFX: monta la ventana principal a partir del layout FXML y la hoja de estilos Fluent empaquetados.
+ * Aplicacion JavaFX: monta la ventana principal por codigo y aplica la hoja de estilos Fluent y la paleta -nx- empaquetadas.
  */
 public final class DiagnosisApp extends Application {
-    private static final String LAYOUT = "/ui/main.fxml";
+    private static final Marker IT = MarkerManager.getMarker(DiagnosisApp.class.getSimpleName());
     private static final String THEME = "/ui/nexus.css";
 
     @Override
-    public void start(Stage stage) throws IOException {
-        // EL LAYOUT Y EL TEMA VIAJAN DENTRO DEL ARTEFACTO: SI FALTAN, EL EMPAQUETADO ESTA ROTO
-        URL layout = DiagnosisApp.class.getResource(LAYOUT);
+    public void start(Stage stage) {
+        // EL TEMA VIAJA DENTRO DEL ARTEFACTO: SI FALTA, EL EMPAQUETADO ESTA ROTO
         URL theme = DiagnosisApp.class.getResource(THEME);
-        if (layout == null || theme == null) {
-            LOGGER.fatal("Bundled UI resource is missing (layout={}, theme={}); the artifact is incomplete", layout, theme);
+        if (theme == null) {
+            LOGGER.fatal(IT, "Bundled UI theme is missing ({}); the artifact is incomplete", THEME);
             throw new IllegalStateException("Missing bundled UI resource");
         }
 
-        Parent root = FXMLLoader.load(layout);
+        MainController controller = new MainController();
+        StackPane root = controller.node();
+        // LA PALETA -nx-* SE INYECTA UNA VEZ EN LA RAIZ: TODA REGLA CSS RESUELVE ESOS COLORES BUSCABLES
+        root.setStyle(Fluent.tokens());
         // NEXUS_W/NEXUS_H PERMITEN DIMENSIONAR LA VENTANA PARA CAPTURAS DE VERIFICACION/SOPORTE
-        Scene scene = new Scene(root, envDim("NEXUS_W", 1320), envDim("NEXUS_H", 860), Color.web("#12151f"));
+        Scene scene = new Scene(root, envDim("NEXUS_W", 1320), envDim("NEXUS_H", 860), Color.web(Fluent.BG_3));
         scene.getStylesheets().add(theme.toExternalForm());
 
         stage.setTitle(NAME);
@@ -50,7 +54,7 @@ public final class DiagnosisApp extends Application {
         stage.setMinWidth(560);
         stage.setMinHeight(520);
         stage.show();
-        LOGGER.info("UI ready");
+        LOGGER.info(IT, "UI ready");
 
         applyDarkChrome(0);
         maybeSnapshot(scene);
@@ -90,9 +94,9 @@ public final class DiagnosisApp extends Application {
                 for (int y = 0; y < h; y++)
                     for (int x = 0; x < w; x++) out.setRGB(x, y, pr.getArgb(x, y));
                 ImageIO.write(out, "png", new File(target));
-                LOGGER.info("Scene snapshot written to {}", target);
+                LOGGER.info(IT, "Scene snapshot written to {}", target);
             } catch (IOException ex) {
-                LOGGER.error("Snapshot to {} failed", target, ex);
+                LOGGER.error(IT, "Snapshot to {} failed", target, ex);
             }
             Platform.exit();
         });

@@ -111,6 +111,7 @@ Never act on the surface of a name, a comment or a sentence. Read what the thing
     * Prefer the local Gradle installation over `gradlew`; the Gradle command is v9.6.x.
     * After all the code changes are done, or before commits, run the Gradle task "removeSemicolonSpace".
     * Address and fix all Gradle deprecation warnings.
+* Gradle properties use snake_case naming
 ## CHANGELOG AND VERSIONING
 * Changelog wording must be written for technicians who only want to know which is changed quickly possible with no much verbosity.
 * Versioning is x.y.z-versiontype.w (major, minor, patch, pre-release), where the pre-release kind is the `versiontype`.

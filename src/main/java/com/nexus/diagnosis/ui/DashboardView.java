@@ -1,5 +1,6 @@
 package com.nexus.diagnosis.ui;
 
+import javafx.css.PseudoClass;
 import javafx.geometry.Insets;
 import javafx.geometry.Pos;
 import javafx.scene.Node;
@@ -22,8 +23,10 @@ import javafx.scene.shape.Line;
 import com.nexus.diagnosis.config.Settings;
 
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Set;
 
 import static com.nexus.diagnosis.ui.Fluent.ACCENT_300;
 import static com.nexus.diagnosis.ui.Fluent.AMBER;
@@ -33,9 +36,9 @@ import static com.nexus.diagnosis.ui.Fluent.N400;
 import static com.nexus.diagnosis.ui.Fluent.N500;
 import static com.nexus.diagnosis.ui.Fluent.N600;
 import static com.nexus.diagnosis.ui.Fluent.PURPLE;
-import static com.nexus.diagnosis.ui.Fluent.RED;
 import static com.nexus.diagnosis.ui.Fluent.TEXT;
 import static com.nexus.diagnosis.ui.Fluent.badge;
+import static com.nexus.diagnosis.ui.Fluent.copyCell;
 import static com.nexus.diagnosis.ui.Fluent.I_CERT;
 import static com.nexus.diagnosis.ui.Fluent.I_CHECK_C;
 import static com.nexus.diagnosis.ui.Fluent.I_CITY;
@@ -48,7 +51,6 @@ import static com.nexus.diagnosis.ui.Fluent.I_REFRESH;
 import static com.nexus.diagnosis.ui.Fluent.I_ROUTE;
 import static com.nexus.diagnosis.ui.Fluent.I_SHIELD;
 import static com.nexus.diagnosis.ui.Fluent.I_SPEED;
-import static com.nexus.diagnosis.ui.Fluent.I_STREAM;
 import static com.nexus.diagnosis.ui.Fluent.I_UNLOCK;
 import static com.nexus.diagnosis.ui.Fluent.I_UP;
 import static com.nexus.diagnosis.ui.Fluent.I_WARN;
@@ -68,6 +70,31 @@ import static com.nexus.diagnosis.ui.Fluent.tag;
  * mutables y expone metodos de actualizacion que el controlador alimenta con datos en vivo.
  */
 final class DashboardView {
+    private static final PseudoClass ACTIVE = PseudoClass.getPseudoClass("active");
+    private static final PseudoClass UPLOAD = PseudoClass.getPseudoClass("upload");
+    private static final PseudoClass WARN = PseudoClass.getPseudoClass("warn");
+
+    // ESQUEMA DE COLUMNAS POR TABLA: UN SOLO ARRAY ALIMENTA EL ENCABEZADO Y CADA FILA, SIN DERIVA DE ANCHOS
+    private static final Col[] DEVICE_COLS = {
+            new Col("", 40, Pos.CENTER, false),
+            new Col("Dispositivo", 200, Pos.CENTER_LEFT, false),
+            new Col("Fabricante", 120, Pos.CENTER_LEFT, false),
+            new Col("IPv4", 120, Pos.CENTER_LEFT, false),
+            new Col("IPv6 (pública / local)", 190, Pos.CENTER_LEFT, false),
+            new Col("MAC", 150, Pos.CENTER_LEFT, false),
+            new Col("Estado", 100, Pos.CENTER_RIGHT, true)
+    };
+    private static final Col[] DNS_COLS = {
+            new Col("Servidor", 0, Pos.CENTER_LEFT, true),
+            new Col("IP", 150, Pos.CENTER_LEFT, false),
+            new Col("Latencia", 70, Pos.CENTER_RIGHT, false),
+            new Col("DoH", 46, Pos.CENTER, false),
+            new Col("DoT", 46, Pos.CENTER, false),
+            new Col("DNSSEC", 64, Pos.CENTER, false),
+            new Col("Fugas", 52, Pos.CENTER, false),
+            new Col("Estado", 76, Pos.CENTER_RIGHT, false)
+    };
+
     private final ScrollPane scroll;
 
     // GRAFICAS Y CONTENEDORES DINAMICOS
@@ -81,9 +108,11 @@ final class DashboardView {
 
     // ETIQUETAS MUTABLES (LAS ACTUALIZA LA LOGICA REAL)
     private Label ispName, asnName, vpnLabel;
-    private TextField gatewayLabel;
-    private HBox dnsValueBox;
+    private VBox gatewayBox;
+    private VBox dnsBox;
     private VBox pubIpBox, localIpBox;
+    // SALTOS DE TRACEROUTE YA PINTADOS: PERMITE AÑADIR INCREMENTALMENTE EN VEZ DE RECONSTRUIR TODA LA LISTA
+    private int traceRendered;
     // ULTIMA IP PUBLICA CONOCIDA + BANDERA CGNAT: PARA REPINTAR EL BADGE SIN VOLVER A SONDEAR
     private String pubV4 = "", pubV6 = "";
     private boolean cgnat;
@@ -94,28 +123,36 @@ final class DashboardView {
     private final List<Label> dnsMs = new ArrayList<>();
     private final List<Label> dnsState = new ArrayList<>();
 
-    // GRIDS QUE SE REFLUYEN SEGUN EL ANCHO (RESPONSIVE)
+    // GRIDS QUE SE REFLUYEN SEGUN EL ANCHO (RESPONSIVE) Y SU ULTIMO BUCKET DE COLUMNAS CALCULADO
     private GridPane infoGrid, mosaicGrid;
     private final VBox[] infoCols = new VBox[3];
-    private boolean bwUpload;
+    private int infoBucket = -1, mosaicBucket = -1;
     private VBox cardPing, cardBw, cardTrace, cardDns;
 
     // SUBREDES DESCUBIERTAS: PESTAÑAS CLICABLES, CADA UNA CON SUS DISPOSITIVOS
     private HBox subnetTabsBox;
     private List<Subnet> subnets = new ArrayList<>();
     private int selectedSubnet;
+    private static final String PLACEHOLDER_CIDR = "Buscando…";
 
     /** Una subred del mapa de red: CIDR, tipo, icono y filas de dispositivos ya formateadas. */
-    record Subnet(String cidr, String kind, String glyph, List<String[]> devices) {}
+    record Subnet(String cidr, String kind, String glyph, List<DeviceRow> devices) {}
+
+    /** Una fila de dispositivo ya formateada para la tabla de la red local. */
+    record DeviceRow(String glyph, String glyphColor, String name, String kindLabel, String vendor,
+                     String ipv4, String ipv6Public, String ipv6Local, String mac, String status, String statusColor) {}
+
+    // COLUMNA DE TABLA: TITULO DE ENCABEZADO, ANCHO BASE, ALINEACION Y SI ABSORBE EL SOBRANTE
+    record Col(String title, double width, Pos align, boolean grow) {}
 
     /** Estado de un resolver DNS tras comprobar sus registros: OK, degradado (algún registro cae) o error (todos). */
     enum DnsStatus {
-        OK("OK", GREEN), DEGRADED("DEGRADADO", AMBER), ERROR("ERROR", RED);
+        OK("OK", "nx-good"), DEGRADED("DEGRADADO", "nx-warn"), ERROR("ERROR", "nx-bad");
         final String label;
-        final String color;
-        DnsStatus(String label, String color) {
+        final String styleClass;
+        DnsStatus(String label, String styleClass) {
             this.label = label;
-            this.color = color;
+            this.styleClass = styleClass;
         }
     }
 
@@ -125,7 +162,7 @@ final class DashboardView {
 
         scroll = new ScrollPane(content);
         scroll.setFitToWidth(true);
-        scroll.getStyleClass().add("edge-scroll");
+        scroll.getStyleClass().add("nx-edge-scroll");
         // REFLOW SEGUN EL ANCHO DEL VIEWPORT (NO EL DEL CONTENIDO, QUE QUEDA FIJO AL MINIMO DE LAS TARJETAS)
         scroll.widthProperty().addListener((o, ov, nv) -> {
             double w = nv.doubleValue();
@@ -142,17 +179,16 @@ final class DashboardView {
         ispName = colored("Nexus Telecomm S.A", 12.5, TEXT);
         ispName.setAlignment(Pos.CENTER_RIGHT);
         ispName.setMaxWidth(Double.MAX_VALUE);
-        asnName = styled("· ASN 34567", "sub");
+        asnName = styled("· ASN 34567", "nx-sub");
         asnName.setAlignment(Pos.CENTER_RIGHT);
         asnName.setMaxWidth(Double.MAX_VALUE);
-        gatewayLabel = sel("192.168.1.1", 12.5, TEXT);
-        gatewayLabel.setAlignment(Pos.CENTER_RIGHT);
-        gatewayLabel.setMaxWidth(Double.MAX_VALUE);
+        gatewayBox = ipStack();
+        gatewayBox.getChildren().setAll(ipStackNodes("—", "", TEXT, false));
         vpnLabel = colored("No detectada", 12, N400);
 
-        dnsValueBox = new HBox();
-        dnsValueBox.setAlignment(Pos.CENTER_RIGHT);
-        dnsValueBox.getChildren().setAll(dnsServerNodes(List.of("—")));
+        dnsBox = new VBox(2);
+        dnsBox.setAlignment(Pos.CENTER_RIGHT);
+        dnsBox.getChildren().setAll(dnsServerNodes(List.of("—")));
         pubIpBox = ipStack();
         pubIpBox.getChildren().setAll(ipStackNodes("—", "", N300, false));
         localIpBox = ipStack();
@@ -164,21 +200,21 @@ final class DashboardView {
         vpnVal.setAlignment(Pos.CENTER_RIGHT);
 
         infoCols[0] = infoCol(I_CITY, "Proveedor", infoRow("ISP", ispVal), infoRow("VPN activa", vpnVal));
-        infoCols[1] = infoCol(I_GLOBE, "IP (IPv4 / IPv6)", infoRow("Puerta de enlace", gatewayLabel),
+        infoCols[1] = infoCol(I_GLOBE, "IP (IPv4 / IPv6)", infoRow("Puerta de enlace", gatewayBox),
                 infoRow("Pública", pubIpBox), infoRow("Local", localIpBox));
-        infoCols[2] = infoCol(I_SHIELD, "Salud de DNS", infoRow("DNS", dnsValueBox), dnsSecurity());
+        infoCols[2] = infoCol(I_SHIELD, "Salud de DNS", infoRow("DNS", dnsBox), dnsSecurity());
         for (VBox c: infoCols) c.setMaxWidth(Double.MAX_VALUE);
 
         infoGrid = new GridPane();
         reflowInfo(1300);
 
         VBox strip = card(0, infoGrid);
-        strip.setStyle("-fx-padding: 0;");
+        strip.getStyleClass().add("nx-strip");
         return strip;
     }
 
     private VBox infoCol(String glyph, String kicker, Node... rows) {
-        HBox header = new HBox(7, icon(glyph, 15, ACCENT_300), styled(kicker.toUpperCase(), "kicker"));
+        HBox header = new HBox(7, icon(glyph, 15, ACCENT_300), styled(kicker.toUpperCase(), "nx-kicker"));
         header.setAlignment(Pos.CENTER_LEFT);
         VBox col = new VBox(8, header);
         col.getChildren().addAll(rows);
@@ -186,10 +222,13 @@ final class DashboardView {
         return col;
     }
 
-    // 3 COLUMNAS EN ANCHO, 2 EN MEDIO, APILADAS EN ESTRECHO; EL DIVISOR SOLO EN COLUMNAS NO FINALES
+    // 3 COLUMNAS EN ANCHO, 2 EN MEDIO, APILADAS EN ESTRECHO; EL DIVISOR SOLO EN COLUMNAS NO FINALES.
+    // CACHEA EL BUCKET Y SALE SIN RECONSTRUIR CUANDO EL ANCHO NO CRUZA UN BREAKPOINT
     private void reflowInfo(double width) {
         if (infoGrid == null) return;
         int n = width >= 760 ? 3 : (width >= 460 ? 2 : 1);
+        if (n == infoBucket) return;
+        infoBucket = n;
         infoGrid.getChildren().clear();
         infoGrid.getColumnConstraints().clear();
         for (int i = 0; i < n; i++) {
@@ -201,15 +240,15 @@ final class DashboardView {
         for (int i = 0; i < infoCols.length; i++) {
             int col = i % n;
             infoGrid.add(infoCols[i], col, i / n);
-            infoCols[i].getStyleClass().remove("col-divider");
+            infoCols[i].getStyleClass().remove("nx-col-divider");
             boolean lastInRow = col == n - 1 || i == infoCols.length - 1;
-            if (!lastInRow) infoCols[i].getStyleClass().add("col-divider");
+            if (!lastInRow) infoCols[i].getStyleClass().add("nx-col-divider");
         }
     }
 
     // FILA CLAVE-VALOR: LA CLAVE NO SE ENCOGE Y EL VALOR RELLENA Y TRUNCA CON ELIPSIS SI NO CABE
     private HBox infoRow(String key, Region value) {
-        Label k = styled(key, "sub");
+        Label k = styled(key, "nx-sub");
         k.setMinWidth(Region.USE_PREF_SIZE);
         value.setMaxWidth(Double.MAX_VALUE);
         HBox.setHgrow(value, Priority.ALWAYS);
@@ -224,12 +263,10 @@ final class DashboardView {
         return v;
     }
 
+    // SERVIDORES DNS APILADOS EN VERTICAL (v4 ANTES QUE v6), CADA UNO COPIABLE Y ALINEADO A LA DERECHA
     private List<Node> dnsServerNodes(List<String> servers) {
         List<Node> out = new ArrayList<>();
-        for (int i = 0; i < servers.size() && i < 3; i++) {
-            if (i > 0) out.add(mono(" / ", 12.5, N600));
-            out.add(sel(servers.get(i), 12.5, N300));
-        }
+        for (int i = 0; i < servers.size() && i < 4; i++) out.add(selRight(servers.get(i), 12, N300));
         return out;
     }
 
@@ -239,7 +276,7 @@ final class DashboardView {
         TextField v4node = selRight(v4 == null || v4.isBlank() ? "—" : v4, 12, color);
         if (cgnat) {
             HBox.setHgrow(v4node, Priority.ALWAYS);
-            HBox line = new HBox(6, v4node, badge("CGNAT", AMBER));
+            HBox line = new HBox(6, v4node, badge("CGNAT"));
             line.setAlignment(Pos.CENTER_RIGHT);
             out.add(line);
         } else {
@@ -265,7 +302,7 @@ final class DashboardView {
     private HBox secPill(String glyph, String text, String color) {
         HBox pill = new HBox(4, icon(glyph, 12, color), colored(text, 11, color));
         pill.setAlignment(Pos.CENTER_LEFT);
-        pill.setStyle("-fx-background-color: #233029; -fx-background-radius: 5; -fx-padding: 2 7 2 7;");
+        pill.getStyleClass().add("nx-sec-pill");
         return pill;
     }
 
@@ -287,10 +324,13 @@ final class DashboardView {
         return mosaicGrid;
     }
 
-    // ANCHO: PING|BANDA|TRACE ARRIBA + DNS A LO ANCHO. MEDIO: 2 COLUMNAS. ESTRECHO: APILADO
+    // ANCHO: PING|BANDA|TRACE ARRIBA + DNS A LO ANCHO. MEDIO: 2 COLUMNAS. ESTRECHO: APILADO.
+    // CACHEA EL BUCKET Y SALE SIN RECONSTRUIR CUANDO EL ANCHO NO CRUZA UN BREAKPOINT
     private void reflowMosaic(double width) {
         if (mosaicGrid == null) return;
         int cols = width >= 1024 ? 6 : (width >= 680 ? 2 : 1);
+        if (cols == mosaicBucket) return;
+        mosaicBucket = cols;
         mosaicGrid.getChildren().clear();
         mosaicGrid.getColumnConstraints().clear();
         for (int i = 0; i < cols; i++) {
@@ -320,7 +360,7 @@ final class DashboardView {
 
     private VBox pingCard() {
         pingLast = bigNum("14");
-        pingLoss = colored("0% pérdida", 12, GREEN);
+        pingLoss = styled("0% pérdida", "nx-loss");
         HBox stat = new HBox(8, pingLast, unit("ms latencia"), hgrow(), pingLoss);
         stat.setAlignment(Pos.BOTTOM_LEFT);
 
@@ -337,19 +377,19 @@ final class DashboardView {
                 statBit(I_UP, AMBER, "máx", pingMax), hgrow(), statBit(null, null, "jitter", pingJitter));
         footer.setAlignment(Pos.CENTER_LEFT);
 
-        pingSub = styled("→ 8.8.8.8", "sub");
+        pingSub = styled("→ 8.8.8.8", "nx-sub");
         return card(12, head(I_HEART, "Ping", pingSub, null), stat, pingChart, footer);
     }
 
     private VBox traceCard() {
-        traceSub = styled("Ejecutando al iniciar…", "sub");
+        traceSub = styled("Ejecutando al iniciar…", "nx-sub");
         traceRefresh = refreshButton();
         traceHops.getChildren().setAll(hint("Ejecutando traceroute…"));
 
         // SCROLL PROPIO PARA LOS SALTOS: LA TARJETA NO SE ESTIRA AUNQUE HAYA 30 SALTOS
         ScrollPane traceScroll = new ScrollPane(traceHops);
         traceScroll.setFitToWidth(true);
-        traceScroll.getStyleClass().add("edge-scroll");
+        traceScroll.getStyleClass().add("nx-edge-scroll");
         traceScroll.setMinHeight(120);
         traceScroll.setPrefHeight(200);
         VBox.setVgrow(traceScroll, Priority.ALWAYS);
@@ -361,18 +401,18 @@ final class DashboardView {
         Label num = colored(n, 12, ACCENT_300);
         num.setMinWidth(18);
         num.setAlignment(Pos.CENTER_RIGHT);
-        num.setStyle(num.getStyle() + "-fx-font-weight: bold;");
-        VBox names = new VBox(sel(ip, 12, TEXT), styled(host, "sub"));
+        num.getStyleClass().add("nx-bold");
+        VBox names = new VBox(copyCell(ip, 12, TEXT), styled(host, "nx-sub"));
         HBox.setHgrow(names, Priority.ALWAYS);
         HBox row = new HBox(12, num, new Circle(4.5, Color.web(color)), names, colored(ms, 12, color));
         row.setAlignment(Pos.CENTER_LEFT);
         row.setPadding(new Insets(8, 0, 8, 0));
-        row.getStyleClass().add("row-rule");
+        row.getStyleClass().add("nx-row-rule");
         return row;
     }
 
     private VBox bwCard() {
-        bwSub = styled("Listo", "sub");
+        bwSub = styled("Listo", "nx-sub");
         bwRefresh = refreshButton();
         gaugeBox.setMinHeight(230);
         VBox.setVgrow(gaugeBox, Priority.ALWAYS);
@@ -394,8 +434,7 @@ final class DashboardView {
     }
 
     private VBox bwReadout() {
-        bwCenterNum = new Label("0");
-        bwCenterNum.setStyle("-fx-font-family: 'Segoe UI Semibold'; -fx-font-size: 34px; -fx-text-fill: " + ACCENT_300 + ";");
+        bwCenterNum = styled("0", "nx-bw-value");
         bwCenterUnit = colored("Mbps", 13, N500);
         HBox val = new HBox(5, bwCenterNum, bwCenterUnit);
         val.setAlignment(Pos.BOTTOM_CENTER);
@@ -410,16 +449,11 @@ final class DashboardView {
     }
 
     private VBox dnsCard() {
-        HBox header = tableRow(false,
-                head("Servidor", -1, Pos.CENTER_LEFT), head("IP", 150, Pos.CENTER_LEFT),
-                head("Latencia", 70, Pos.CENTER_RIGHT), head("DoH", 46, Pos.CENTER),
-                head("DoT", 46, Pos.CENTER), head("DNSSEC", 64, Pos.CENTER),
-                head("Fugas", 52, Pos.CENTER), head("Estado", 76, Pos.CENTER_RIGHT));
-
+        HBox header = headerRow(DNS_COLS);
         setResolvers(Settings.get().resolvers);
 
         VBox table = new VBox(header, dnsRows);
-        return card(12, head(I_GLOBE, "DNS Checker", styled("Resolución y validación de seguridad por servidor", "sub"), null), table);
+        return card(12, head(I_GLOBE, "DNS Checker", styled("Resolución y validación de seguridad por servidor", "nx-sub"), null), table);
     }
 
     // RECONSTRUYE LA TABLA DNS DESDE LOS RESOLVERS CONFIGURADOS; LATENCIA Y ESTADO SE RELLENAN AL SONDEAR
@@ -438,21 +472,14 @@ final class DashboardView {
     private HBox dnsRow(String name, String ip, boolean doh, boolean dot, boolean sec, boolean leak) {
         HBox nameCell = new HBox(8, icon(I_GLOBE, 15, ACCENT_300), colored(name, 13, TEXT));
         nameCell.setAlignment(Pos.CENTER_LEFT);
-        HBox.setHgrow(nameCell, Priority.ALWAYS);
 
-        Label ms = mono("…", 13, N500);
-        Label state = tag("…", "tag-neutral");
+        Label ms = styled("…", "nx-dns-ms");
+        Label state = tag("…", "nx-tag-neutral");
         dnsMs.add(ms);
         dnsState.add(state);
 
-        return tableRow(true, nameCell,
-                sized(150, Pos.CENTER_LEFT, sel(ip, 13, N300)),
-                sized(70, Pos.CENTER_RIGHT, ms),
-                sized(46, Pos.CENTER, boolIcon(doh, false)),
-                sized(46, Pos.CENTER, boolIcon(dot, false)),
-                sized(64, Pos.CENTER, boolIcon(sec, false)),
-                sized(52, Pos.CENTER, boolIcon(leak, true)),
-                sized(76, Pos.CENTER_RIGHT, state));
+        return columnRow(true, DNS_COLS, nameCell, copyCell(ip, 13, N300), ms,
+                boolIcon(doh, false), boolIcon(dot, false), boolIcon(sec, false), boolIcon(leak, true), state);
     }
 
     private Label boolIcon(boolean on, boolean warnOnTrue) {
@@ -463,9 +490,9 @@ final class DashboardView {
     // ===================== DISPOSITIVOS DE LA RED LOCAL =====================
 
     private VBox devicesCard() {
-        deviceCount = tag("0 conectados", "tag-neutral");
+        deviceCount = tag("0 conectados", "nx-tag-neutral");
         HBox title = new HBox(10, icon(I_DEVICES, 19, ACCENT_300),
-                styled("Dispositivos en la red local", "card-title-lg"), deviceCount);
+                styled("Dispositivos en la red local", "nx-card-title-lg"), deviceCount);
         title.setAlignment(Pos.CENTER_LEFT);
 
         subnetTabsBox = new HBox(8);
@@ -473,18 +500,14 @@ final class DashboardView {
         // TIRA HORIZONTAL DE LA JERARQUIA: SE DESPLAZA SI NO CABE, SIN BARRA VERTICAL
         ScrollPane tabScroll = new ScrollPane(subnetTabsBox);
         tabScroll.setFitToHeight(true);
-        tabScroll.getStyleClass().add("edge-scroll");
+        tabScroll.getStyleClass().add("nx-edge-scroll");
         tabScroll.setVbarPolicy(ScrollPane.ScrollBarPolicy.NEVER);
         tabScroll.setHbarPolicy(ScrollPane.ScrollBarPolicy.AS_NEEDED);
 
-        HBox header = tableRow(false,
-                head("", 40, Pos.CENTER), head("Dispositivo", -1, Pos.CENTER_LEFT),
-                head("Fabricante", 120, Pos.CENTER_LEFT), head("IPv4", 120, Pos.CENTER_LEFT),
-                head("IPv6 (pública / local)", 190, Pos.CENTER_LEFT), head("MAC", 150, Pos.CENTER_LEFT),
-                head("Estado", 100, Pos.CENTER_RIGHT));
+        HBox header = headerRow(DEVICE_COLS);
 
         // ESTADO INICIAL VACIO: EL DESCUBRIMIENTO DE TOPOLOGIA LO REEMPLAZA AL COMPLETAR CADA SUBRED
-        setSubnets(List.of(new Subnet("Buscando…", "Explorando la red local", I_NETWORK, new ArrayList<>())));
+        setSubnets(List.of(new Subnet(PLACEHOLDER_CIDR, "Explorando la red local", I_NETWORK, new ArrayList<>())));
 
         VBox table = new VBox(header, deviceRows);
         return card(14, title, tabScroll, table);
@@ -497,6 +520,72 @@ final class DashboardView {
         if (selectedSubnet >= list.size()) selectedSubnet = 0;
         rebuildSubnetTabs();
         showSubnet(selectedSubnet);
+    }
+
+    // INSERTA O ACTUALIZA UNA SUBRED POR SU CIDR: EN RESCAN HACE DIFF DE FILAS SIN DUPLICAR (SOLO HILO FX)
+    void upsertSubnet(String cidr, String label, String glyph, List<DeviceRow> rows) {
+        // QUITA EL PLACEHOLDER INICIAL EN EL PRIMER UPSERT REAL
+        if (subnets.size() == 1 && PLACEHOLDER_CIDR.equals(subnets.get(0).cidr())) subnets = new ArrayList<>();
+        int idx = indexOfCidr(cidr);
+        if (idx < 0) {
+            subnets.add(new Subnet(cidr, label, glyph, new ArrayList<>(rows)));
+        } else {
+            Subnet old = subnets.get(idx);
+            subnets.set(idx, new Subnet(cidr, label, glyph, mergeRows(old.devices(), rows)));
+        }
+        if (selectedSubnet >= subnets.size()) selectedSubnet = 0;
+        rebuildSubnetTabs();
+        showSubnet(selectedSubnet);
+    }
+
+    // ACTUALIZA UNA SOLA FILA (POR CIDR + IP) SIN RECONSTRUIR LA TABLA; PARCHEA EL NODO SI LA SUBRED ESTA VISIBLE
+    void updateDeviceRow(String cidr, String ip, DeviceRow row) {
+        int si = indexOfCidr(cidr);
+        if (si < 0) return;
+        List<DeviceRow> rows = subnets.get(si).devices();
+        for (int i = 0; i < rows.size(); i++) {
+            if (rows.get(i).ipv4().equals(ip)) {
+                rows.set(i, row);
+                if (si == selectedSubnet && i < deviceRows.getChildren().size()) {
+                    deviceRows.getChildren().set(i, deviceRow(row));
+                }
+                return;
+            }
+        }
+    }
+
+    // MERGE POR IP: CONSERVA EL ENRIQUECIMIENTO DE LAS FILAS QUE SIGUEN VIVAS, MARCA OFFLINE LAS AUSENTES, AÑADE NUEVAS
+    private List<DeviceRow> mergeRows(List<DeviceRow> existing, List<DeviceRow> incoming) {
+        Set<String> liveIps = new HashSet<>();
+        for (DeviceRow r: incoming) liveIps.add(r.ipv4());
+        Set<String> kept = new HashSet<>();
+        List<DeviceRow> merged = new ArrayList<>();
+        for (DeviceRow r: existing) {
+            if (liveIps.contains(r.ipv4())) {
+                merged.add(online(r));
+                kept.add(r.ipv4());
+            } else {
+                merged.add(offline(r));
+            }
+        }
+        for (DeviceRow r: incoming) if (!kept.contains(r.ipv4())) merged.add(r);
+        return merged;
+    }
+
+    private DeviceRow online(DeviceRow r) {
+        return "En línea".equals(r.status()) ? r
+                : new DeviceRow(r.glyph(), r.glyphColor(), r.name(), r.kindLabel(), r.vendor(),
+                        r.ipv4(), r.ipv6Public(), r.ipv6Local(), r.mac(), "En línea", GREEN);
+    }
+
+    private DeviceRow offline(DeviceRow r) {
+        return new DeviceRow(r.glyph(), N600, r.name(), r.kindLabel(), r.vendor(),
+                r.ipv4(), r.ipv6Public(), r.ipv6Local(), r.mac(), "Desconectado", N600);
+    }
+
+    private int indexOfCidr(String cidr) {
+        for (int i = 0; i < subnets.size(); i++) if (subnets.get(i).cidr().equals(cidr)) return i;
+        return -1;
     }
 
     private void rebuildSubnetTabs() {
@@ -523,7 +612,7 @@ final class DashboardView {
         seg.setStroke(Color.web(N600));
         seg.setStrokeWidth(1.6);
         Circle node = new Circle(3);
-        node.setFill(Color.web("#20222e"));
+        node.setFill(Color.web(Fluent.TAB_IDLE));
         node.setStroke(Color.web(Fluent.ACCENT));
         node.setStrokeWidth(1.6);
         StackPane link = new StackPane(seg, node);
@@ -533,48 +622,43 @@ final class DashboardView {
 
     private void showSubnet(int i) {
         Subnet s = subnets.get(i);
-        deviceCount.setText(s.devices().size() + " conectados");
+        int online = 0;
         List<Node> rows = new ArrayList<>();
-        for (String[] d: s.devices()) rows.add(deviceRow(d));
+        for (DeviceRow d: s.devices()) {
+            if (!"Desconectado".equals(d.status())) online++;
+            rows.add(deviceRow(d));
+        }
+        deviceCount.setText(online + " conectados");
         deviceRows.getChildren().setAll(rows);
     }
 
-    private HBox deviceRow(String[] d) {
-        StackPane ico = new StackPane(icon(d[0], 16, d[1]));
-        ico.setStyle("-fx-background-color: #292b31; -fx-background-radius: 7; -fx-min-width: 30; -fx-min-height: 30; -fx-max-width: 30; -fx-max-height: 30;");
-        HBox iconCell = new HBox(ico);
-        iconCell.setAlignment(Pos.CENTER);
-        iconCell.setMinWidth(40); iconCell.setPrefWidth(40); iconCell.setMaxWidth(40);
-
-        VBox name = new VBox(colored(d[2], 13, TEXT), colored(d[3], 11, N500));
-        HBox.setHgrow(name, Priority.ALWAYS);
-        VBox ipv6 = new VBox(sel(d[6], 12, N300), sel(d[7], 11, N500));
-        HBox status = new HBox(6, new Circle(3.5, Color.web(d[10])), colored(d[9], 12, d[10]));
+    private HBox deviceRow(DeviceRow d) {
+        StackPane ico = new StackPane(icon(d.glyph(), 16, d.glyphColor()));
+        ico.getStyleClass().add("nx-dev-icon");
+        VBox name = new VBox(colored(d.name(), 13, TEXT), colored(d.kindLabel(), 11, N500));
+        VBox ipv6 = new VBox(copyCell(d.ipv6Public(), 12, N300), copyCell(d.ipv6Local(), 11, N500));
+        HBox status = new HBox(6, new Circle(3.5, Color.web(d.statusColor())), colored(d.status(), 12, d.statusColor()));
         status.setAlignment(Pos.CENTER_RIGHT);
 
-        return tableRow(true, iconCell, name,
-                sized(120, Pos.CENTER_LEFT, colored(d[4], 13, N300)),
-                sized(120, Pos.CENTER_LEFT, sel(d[5], 13, TEXT)),
-                sized(190, Pos.CENTER_LEFT, ipv6),
-                sized(150, Pos.CENTER_LEFT, sel(d[8], 12, N400)),
-                sized(100, Pos.CENTER_RIGHT, status));
+        return columnRow(true, DEVICE_COLS, ico, name,
+                colored(d.vendor(), 13, N300), copyCell(d.ipv4(), 13, TEXT), ipv6, copyCell(d.mac(), 12, N400), status);
     }
 
     private HBox subnetTab(boolean active, String glyph, String label, String sub, String count) {
         VBox texts = new VBox(colored(label, 12.5, active ? Fluent.ACCENT_200 : TEXT), mono(sub, 10, N500));
-        HBox tab = new HBox(9, icon(glyph, 15, active ? ACCENT_300 : N500), texts, tag(count, "tag-neutral"));
+        HBox tab = new HBox(9, icon(glyph, 15, active ? ACCENT_300 : N500), texts, tag(count, "nx-tag-neutral"));
         tab.setAlignment(Pos.CENTER_LEFT);
-        String bg = active ? "#1c2b3a" : "#20222e";
-        String border = active ? Fluent.ACCENT : "#3f424d";
-        tab.setStyle("-fx-background-color: " + bg + "; -fx-background-radius: 6; -fx-border-color: " + border + "; -fx-border-radius: 6; -fx-padding: 8 13 8 13; -fx-cursor: hand;");
+        tab.getStyleClass().add("nx-subnet-tab");
+        tab.pseudoClassStateChanged(ACTIVE, active);
         return tab;
     }
 
     // ===================== ACTUALIZACIONES EN VIVO =====================
 
-    void updateFacts(String gateway, List<String> dns, String localV4, String localV6) {
-        if (gateway != null && !gateway.isBlank()) gatewayLabel.setText(gateway);
-        if (dns != null && !dns.isEmpty()) dnsValueBox.getChildren().setAll(dnsServerNodes(dns));
+    // PUERTA DE ENLACE v4 CON LA v6 APILADA DEBAJO; DNS DEL ADAPTADOR ACTIVO APILADOS EN VERTICAL (v4 LUEGO v6)
+    void updateFacts(String gatewayV4, String gatewayV6, List<String> dns, String localV4, String localV6) {
+        gatewayBox.getChildren().setAll(ipStackNodes(gatewayV4, gatewayV6, TEXT, false));
+        if (dns != null && !dns.isEmpty()) dnsBox.getChildren().setAll(dnsServerNodes(dns));
         localIpBox.getChildren().setAll(ipStackNodes(localV4, localV6, N400, false));
     }
 
@@ -599,17 +683,20 @@ final class DashboardView {
         pingMax.setText(Integer.toString(max));
         pingJitter.setText(Integer.toString(jitter));
         pingLoss.setText(lossPct + "% pérdida");
-        pingLoss.setStyle("-fx-font-size: 12px; -fx-text-fill: " + (lossPct == 0 ? GREEN : AMBER) + ";");
+        pingLoss.pseudoClassStateChanged(WARN, lossPct != 0);
         pingChart.setSamples(samples);
     }
 
     void updateResolver(int i, String avgMs, DnsStatus status) {
         if (i < 0 || i >= dnsMs.size()) return;
-        dnsMs.get(i).setText(avgMs);
-        dnsMs.get(i).setStyle("-fx-font-family: 'Consolas'; -fx-font-size: 13px; -fx-text-fill: " + status.color + ";");
+        Label ms = dnsMs.get(i);
+        ms.setText(avgMs);
+        ms.getStyleClass().removeAll("nx-good", "nx-warn", "nx-bad");
+        ms.getStyleClass().add(status.styleClass);
         Label state = dnsState.get(i);
         state.setText(status.label);
-        state.setStyle("-fx-text-fill: " + status.color + ";");
+        state.getStyleClass().removeAll("nx-good", "nx-warn", "nx-bad");
+        state.getStyleClass().add(status.styleClass);
     }
 
     void setPingTarget(String host) {
@@ -620,22 +707,35 @@ final class DashboardView {
         traceSub.setText("→ " + host + " · listo");
     }
 
+    // AÑADE LOS SALTOS NUEVOS DE FORMA INCREMENTAL (O(1) POR SALTO); RECONSTRUYE SOLO SI LA LISTA SE ACORTA/REINICIA
     void updateTrace(List<String[]> hops, String sub) {
         traceSub.setText(sub);
-        List<Node> rows = new ArrayList<>();
-        for (String[] h: hops) rows.add(hop(h[0], h[1], h[2], h[3], h[4]));
-        traceHops.getChildren().setAll(rows);
+        if (hops.isEmpty()) {
+            traceHops.getChildren().setAll(hint("Ejecutando traceroute…"));
+            traceRendered = 0;
+            return;
+        }
+        if (hops.size() < traceRendered) {
+            traceHops.getChildren().clear();
+            traceRendered = 0;
+        }
+        if (traceRendered == 0) traceHops.getChildren().clear();   // QUITA EL PLACEHOLDER
+        for (int i = traceRendered; i < hops.size(); i++) {
+            String[] h = hops.get(i);
+            traceHops.getChildren().add(hop(h[0], h[1], h[2], h[3], h[4]));
+        }
+        traceRendered = hops.size();
     }
 
     void updateBandwidth(double mbps, boolean upload, String centerLabel, String pingLine, String phaseSub) {
-        bwUpload = upload;
+        bwCenterNum.pseudoClassStateChanged(UPLOAD, upload);
         gauge.setValue(mbps, upload);
         bwCenterLabel.setText(centerLabel);
         bwPingLine.setText(pingLine);
         bwSub.setText(phaseSub);
     }
 
-    // NUMERO DESTACADO CENTRAL SEGUN EL VALOR ANIMADO DE LA AGUJA (Mbps / Gbps) Y EL COLOR DE LA FASE
+    // NUMERO DESTACADO CENTRAL SEGUN EL VALOR ANIMADO DE LA AGUJA (Mbps / Gbps); EL COLOR LO FIJA :upload
     private void renderBwValue(double v) {
         String num, unit;
         if (v >= 1000) {
@@ -646,7 +746,6 @@ final class DashboardView {
             unit = "Mbps";
         }
         bwCenterNum.setText(num);
-        bwCenterNum.setStyle("-fx-font-family: 'Segoe UI Semibold'; -fx-font-size: 34px; -fx-text-fill: " + (bwUpload ? PURPLE : ACCENT_300) + ";");
         bwCenterUnit.setText(unit);
     }
 
@@ -658,29 +757,38 @@ final class DashboardView {
 
     // ===================== HELPERS =====================
 
-    private HBox tableRow(boolean rule, Node... cells) {
-        HBox row = new HBox(8, cells);
+    // FILA DE TABLA CON COLUMNAS: CADA CELDA SE DIMENSIONA POR SU Col (ANCHO FIJO O ELASTICO CON MINIMO BASE)
+    private HBox columnRow(boolean rule, Col[] cols, Node... cells) {
+        HBox row = new HBox(8);
         row.setAlignment(Pos.CENTER_LEFT);
         row.setPadding(new Insets(rule ? 7 : 4, 4, rule ? 7 : 4, 4));
-        if (rule) row.getStyleClass().add("row-rule");
+        if (rule) row.getStyleClass().add("nx-row-rule");
+        for (int i = 0; i < cols.length; i++) {
+            Col c = cols[i];
+            HBox cell = new HBox(cells[i]);
+            cell.setAlignment(c.align());
+            if (c.grow()) {
+                HBox.setHgrow(cell, Priority.ALWAYS);
+                if (c.width() > 0) cell.setMinWidth(c.width());
+            } else {
+                cell.setMinWidth(c.width());
+                cell.setPrefWidth(c.width());
+                cell.setMaxWidth(c.width());
+            }
+            row.getChildren().add(cell);
+        }
         return row;
     }
 
-    private HBox sized(double w, Pos align, Node child) {
-        HBox cell = new HBox(child);
-        cell.setAlignment(align);
-        if (w < 0) HBox.setHgrow(cell, Priority.ALWAYS);
-        else { cell.setMinWidth(w); cell.setPrefWidth(w); cell.setMaxWidth(w); }
-        return cell;
-    }
-
-    private HBox head(String text, double w, Pos align) {
-        return sized(w, align, styled(text, "table-head"));
+    private HBox headerRow(Col[] cols) {
+        Node[] cells = new Node[cols.length];
+        for (int i = 0; i < cols.length; i++) cells[i] = styled(cols[i].title(), "nx-table-head");
+        return columnRow(false, cols, cells);
     }
 
     // ENCABEZADO DE TARJETA CON SUBTITULO MUTABLE Y ACCESORIO OPCIONAL
     private HBox head(String glyph, String title, Label sub, Node trailing) {
-        VBox texts = new VBox(styled(title, "card-title"));
+        VBox texts = new VBox(styled(title, "nx-card-title"));
         if (sub != null) texts.getChildren().add(sub);
         HBox.setHgrow(texts, Priority.ALWAYS);
         HBox h = new HBox(10, iconChip(glyph), texts);
@@ -692,14 +800,12 @@ final class DashboardView {
     private Button refreshButton() {
         Button b = new Button("Reanalizar");
         b.setGraphic(icon(I_REFRESH, 13, TEXT));
-        b.getStyleClass().addAll("btn", "btn-sm");
+        b.getStyleClass().addAll("nx-btn", "nx-btn-sm");
         return b;
     }
 
     private Label bigNum(String s) {
-        Label l = new Label(s);
-        l.setStyle("-fx-font-family: 'Segoe UI Semibold'; -fx-font-size: 40px; -fx-text-fill: " + TEXT + ";");
-        return l;
+        return styled(s, "nx-big-num");
     }
 
     private Label unit(String s) { return colored(s, 13, N500); }
@@ -713,9 +819,7 @@ final class DashboardView {
     }
 
     private Label boldValue(String s) {
-        Label l = new Label(s);
-        l.setStyle("-fx-font-size: 11px; -fx-text-fill: " + TEXT + "; -fx-font-weight: bold;");
-        return l;
+        return styled(s, "nx-bold-value");
     }
 
     private Label colored(String text, double size, String color) {

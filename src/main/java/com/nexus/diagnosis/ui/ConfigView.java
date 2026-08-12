@@ -50,11 +50,11 @@ final class ConfigView {
     private final Settings settings;
     private GridPane grid;
     private VBox[] cards;
+    private int configBucket = -1;
 
     // CONTROLES CUYO VALOR SE RECOGE AL GUARDAR
     private TextField pingHostF, pingCountF, pingIntervalF, pingTimeoutF;
     private TextField traceHostF, traceMaxF;
-    private final ToggleGroup traceProto = new ToggleGroup();
     private CheckBox traceResolveF;
     private ComboBox<String> bwServerF;
     private TextField bwDurationF, bwCustomHostF;
@@ -70,8 +70,8 @@ final class ConfigView {
         this.settings = settings;
 
         Button save = new Button("Guardar cambios");
-        save.setGraphic(icon(I_CHECK, 13, "#0b1a26"));
-        save.getStyleClass().addAll("btn", "btn-accent");
+        save.setGraphic(icon(I_CHECK, 13, Fluent.INK));
+        save.getStyleClass().addAll("nx-btn", "nx-btn-accent");
         save.setOnAction(e -> {
             gather();
             onSave.run();
@@ -81,7 +81,7 @@ final class ConfigView {
                 textButton("Cancelar", onCancel), save);
         header.setAlignment(Pos.CENTER_LEFT);
         header.setPadding(new Insets(16, 20, 16, 20));
-        header.setStyle("-fx-border-color: transparent transparent #3f424d transparent; -fx-border-width: 0 0 1 0;");
+        header.getStyleClass().add("nx-config-header");
 
         grid = new GridPane();
         grid.setHgap(14);
@@ -96,16 +96,18 @@ final class ConfigView {
 
         ScrollPane sp = new ScrollPane(new VBox(header, grid));
         sp.setFitToWidth(true);
-        sp.getStyleClass().add("edge-scroll");
+        sp.getStyleClass().add("nx-edge-scroll");
         sp.widthProperty().addListener((o, ov, nv) -> reflowConfig(nv.doubleValue()));
         node = sp;
     }
 
     Node node() { return node; }
 
-    // 2 COLUMNAS EN ANCHO, 1 APILADA EN ESTRECHO
+    // 2 COLUMNAS EN ANCHO, 1 APILADA EN ESTRECHO; CACHEA EL BUCKET Y SALE SIN RECONSTRUIR SI NO CAMBIA
     private void reflowConfig(double width) {
         int cols = width >= 760 ? 2 : 1;
+        if (cols == configBucket) return;
+        configBucket = cols;
         grid.getChildren().clear();
         grid.getColumnConstraints().clear();
         for (int i = 0; i < cols; i++) {
@@ -120,7 +122,7 @@ final class ConfigView {
     // ===================== ENCABEZADO =====================
 
     private VBox headerTitle() {
-        VBox v = new VBox(styled("Configuración", "card-title-lg"), styled("Parámetros de las pruebas automáticas", "sub"));
+        VBox v = new VBox(styled("Configuración", "nx-card-title-lg"), styled("Parámetros de las pruebas automáticas", "nx-sub"));
         HBox.setHgrow(v, Priority.ALWAYS);
         return v;
     }
@@ -128,14 +130,14 @@ final class ConfigView {
     private Button backButton(Runnable onCancel) {
         Button b = new Button();
         b.setGraphic(icon(I_BACK, 16, TEXT));
-        b.getStyleClass().add("btn");
+        b.getStyleClass().add("nx-btn");
         b.setOnAction(e -> onCancel.run());
         return b;
     }
 
     private Button textButton(String text, Runnable onCancel) {
         Button b = new Button(text);
-        b.getStyleClass().add("btn");
+        b.getStyleClass().add("nx-btn");
         b.setOnAction(e -> onCancel.run());
         return b;
     }
@@ -157,16 +159,12 @@ final class ConfigView {
     private VBox traceCard() {
         traceHostF = input(settings.traceHost);
         traceMaxF = input(Integer.toString(settings.traceMaxHops));
-        HBox line = new HBox(12, field("Máx. saltos", traceMaxF),
-                field("Protocolo", segmented(traceProto, new String[]{"ICMP", "UDP", "TCP"}, settings.traceProtocol)));
-        line.setAlignment(Pos.BOTTOM_LEFT);
-        HBox.setHgrow(line.getChildren().get(0), Priority.ALWAYS);
-        HBox.setHgrow(line.getChildren().get(1), Priority.ALWAYS);
 
         traceResolveF = new CheckBox("Resolver nombres de host (DNS inverso)");
         traceResolveF.setSelected(settings.traceResolve);
         return card(11.2, head(I_ROUTE, "Traceroute"),
-                hostFamilyRow("Host / IP destino", traceHostF, traceFamily, settings.traceFamily), line, traceResolveF);
+                hostFamilyRow("Host / IP destino", traceHostF, traceFamily, settings.traceFamily),
+                field("Máx. saltos", traceMaxF), traceResolveF);
     }
 
     private VBox bwCard() {
@@ -222,7 +220,7 @@ final class ConfigView {
         if ("IPv6".equalsIgnoreCase(selected)) v6.setSelected(true);
         else v4.setSelected(true);
         HBox seg = new HBox(v4, v6);
-        seg.getStyleClass().add("seg");
+        seg.getStyleClass().add("nx-seg");
         group.selectedToggleProperty().addListener((o, old, now) -> {
             if (now == null && old != null) old.setSelected(true);
         });
@@ -256,7 +254,7 @@ final class ConfigView {
 
         Button add = new Button("Añadir servidor DNS");
         add.setGraphic(icon(I_ADD, 13, TEXT));
-        add.getStyleClass().add("btn");
+        add.getStyleClass().add("nx-btn");
         add.setOnAction(e -> dnsRowsBox.getChildren().add(dnsRow("", "")));
 
         FlowPane records = new FlowPane(6, 6);
@@ -269,12 +267,12 @@ final class ConfigView {
     private HBox dnsRow(String name, String ip) {
         TextField n = input(name);
         TextField i = input(ip);
-        i.setStyle(i.getStyle() + "-fx-font-family: 'Consolas';");
+        i.getStyleClass().add("nx-mono");
         HBox.setHgrow(n, Priority.ALWAYS);
         HBox.setHgrow(i, Priority.ALWAYS);
         Button del = new Button();
         del.setGraphic(icon(I_DELETE, 14, TEXT));
-        del.getStyleClass().add("btn");
+        del.getStyleClass().add("nx-btn");
         HBox row = new HBox(8, n, i, del);
         row.setAlignment(Pos.CENTER_LEFT);
         del.setOnAction(e -> dnsRowsBox.getChildren().remove(row));
@@ -283,13 +281,12 @@ final class ConfigView {
 
     private Label recordTag(String name, boolean selected) {
         Label t = new Label(name);
-        t.getStyleClass().addAll("tag", selected ? "tag-outline" : "tag-neutral");
-        t.setStyle("-fx-cursor: hand;");
+        t.getStyleClass().addAll("nx-tag", "nx-clickable", selected ? "nx-tag-outline" : "nx-tag-neutral");
         t.setOnMouseClicked(e -> {
-            if (t.getStyleClass().remove("tag-outline")) t.getStyleClass().add("tag-neutral");
+            if (t.getStyleClass().remove("nx-tag-outline")) t.getStyleClass().add("nx-tag-neutral");
             else {
-                t.getStyleClass().remove("tag-neutral");
-                t.getStyleClass().add("tag-outline");
+                t.getStyleClass().remove("nx-tag-neutral");
+                t.getStyleClass().add("nx-tag-outline");
             }
         });
         recordTags.add(t);
@@ -309,7 +306,6 @@ final class ConfigView {
         settings.traceHost = textOr(traceHostF, settings.traceHost);
         settings.traceMaxHops = intOr(traceMaxF, settings.traceMaxHops);
         settings.traceResolve = traceResolveF.isSelected();
-        settings.traceProtocol = selected(traceProto, settings.traceProtocol);
         settings.traceFamily = selected(traceFamily, settings.traceFamily);
 
         if (bwServerF.getValue() != null) settings.bwServer = bwServerF.getValue();
@@ -328,30 +324,30 @@ final class ConfigView {
         }
 
         settings.dnsRecords.clear();
-        for (Label t: recordTags) if (t.getStyleClass().contains("tag-outline")) settings.dnsRecords.add(t.getText());
+        for (Label t: recordTags) if (t.getStyleClass().contains("nx-tag-outline")) settings.dnsRecords.add(t.getText());
     }
 
     // ===================== HELPERS =====================
 
     private HBox head(String glyph, String title) {
-        HBox h = new HBox(10, iconChip(glyph), styled(title, "card-title-lg"));
+        HBox h = new HBox(10, iconChip(glyph), styled(title, "nx-card-title-lg"));
         h.setAlignment(Pos.CENTER_LEFT);
         return h;
     }
 
     private VBox field(String label, Node control) {
-        return new VBox(5, styled(label, "field-label"), control);
+        return new VBox(5, styled(label, "nx-field-label"), control);
     }
 
     private TextField input(String value) {
         TextField t = new TextField(value);
-        t.getStyleClass().add("input");
+        t.getStyleClass().add("nx-input");
         return t;
     }
 
     private HBox segmented(ToggleGroup group, String[] options, String selected) {
         HBox seg = new HBox();
-        seg.getStyleClass().add("seg");
+        seg.getStyleClass().add("nx-seg");
         for (String opt: options) {
             ToggleButton b = new ToggleButton(opt);
             b.setToggleGroup(group);

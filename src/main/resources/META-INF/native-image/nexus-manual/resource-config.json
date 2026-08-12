@@ -2,6 +2,7 @@
   "resources": {
     "includes": [
       {"pattern": "connection\\.properties"},
+      {"pattern": "oui\\.tsv\\.gz"},
       {"pattern": "log4j2\\.xml"},
       {"pattern": "ui/.*\\.fxml"},
       {"pattern": "com/sun/javafx/scene/control/skin/modena/.*"},

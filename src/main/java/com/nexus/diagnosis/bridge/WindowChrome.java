@@ -9,6 +9,9 @@ import java.lang.foreign.ValueLayout;
 import java.lang.invoke.MethodHandle;
 import java.nio.charset.StandardCharsets;
 
+import org.apache.logging.log4j.Marker;
+import org.apache.logging.log4j.MarkerManager;
+
 import static com.nexus.diagnosis.NexusDiagnosis.LOGGER;
 
 /**
@@ -17,6 +20,8 @@ import static com.nexus.diagnosis.NexusDiagnosis.LOGGER;
  * su decoracion por defecto: nunca tumba la UI.
  */
 public final class WindowChrome {
+    private static final Marker IT = MarkerManager.getMarker(WindowChrome.class.getSimpleName());
+
     // DWMWA_USE_IMMERSIVE_DARK_MODE: 20 EN WIN10 2004+, 19 EN 1809-1909
     private static final int DARK_MODE = 20;
     private static final int DARK_MODE_OLD = 19;
@@ -33,7 +38,7 @@ public final class WindowChrome {
             return Linker.nativeLinker().downcallHandle(addr,
                     FunctionDescriptor.of(ValueLayout.ADDRESS, ValueLayout.ADDRESS, ValueLayout.ADDRESS));
         } catch (Throwable t) {
-            LOGGER.debug("Cannot bind user32!FindWindowW", t);
+            LOGGER.debug(IT, "Cannot bind user32!FindWindowW", t);
             return null;
         }
     }
@@ -45,7 +50,7 @@ public final class WindowChrome {
             return Linker.nativeLinker().downcallHandle(addr,
                     FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.JAVA_INT));
         } catch (Throwable t) {
-            LOGGER.debug("Cannot bind dwmapi!DwmSetWindowAttribute", t);
+            LOGGER.debug(IT, "Cannot bind dwmapi!DwmSetWindowAttribute", t);
             return null;
         }
     }
@@ -60,10 +65,10 @@ public final class WindowChrome {
             on.set(ValueLayout.JAVA_INT, 0, 1);
             int hr = (int) DWM_SET.invoke(hwnd, DARK_MODE, on, 4);
             if (hr != 0) hr = (int) DWM_SET.invoke(hwnd, DARK_MODE_OLD, on, 4);
-            LOGGER.info("Dark title bar applied (hr={})", hr);
+            LOGGER.info(IT, "Dark title bar applied (hr={})", hr);
             return hr == 0;
         } catch (Throwable t) {
-            LOGGER.debug("Dark title bar unavailable", t);
+            LOGGER.debug(IT, "Dark title bar unavailable", t);
             return false;
         }
     }

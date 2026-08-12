@@ -8,22 +8,23 @@ import java.net.UnknownHostException;
 /**
  * Resuelve el destino de una prueba segun la familia elegida (IPv4/IPv6). Un literal IPv6 fuerza IPv6;
  * un literal IPv4 con IPv6 elegido usa la retrocompatibilidad v4-en-v6 ({@code ::ffff:a.b.c.d}); un
- * nombre se resuelve a la primera direccion de la familia pedida.
+ * nombre se resuelve a la primera direccion de la familia pedida. La deteccion de literales vive en {@link IpTool}.
  */
 public final class Family {
     private Family() {}
 
+    // FACHADA SOBRE IpTool: LA DETECCION DE LITERALES ES UNICA, AQUI SOLO SE REEXPONE PARA LOS LLAMADORES
     public static boolean isV6Literal(String host) {
-        return host != null && host.contains(":");
+        return IpTool.isV6Literal(host);
     }
 
     public static boolean isV4Literal(String host) {
-        return host != null && host.matches("\\d{1,3}(\\.\\d{1,3}){3}");
+        return IpTool.isV4Literal(host);
     }
 
     public static InetAddress resolve(String host, boolean ipv6) throws UnknownHostException {
-        if (isV6Literal(host)) return InetAddress.getByName(host);
-        if (isV4Literal(host)) return ipv6 ? v4mapped(host) : InetAddress.getByName(host);
+        if (IpTool.isV6Literal(host)) return InetAddress.getByName(host);
+        if (IpTool.isV4Literal(host)) return ipv6 ? v4mapped(host) : InetAddress.getByName(host);
 
         // NOMBRE: PRIMERA DIRECCION DE LA FAMILIA PEDIDA
         for (InetAddress a: InetAddress.getAllByName(host)) {

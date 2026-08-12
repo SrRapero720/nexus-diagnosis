@@ -1,62 +1,83 @@
 package com.nexus.diagnosis.net;
 
-import java.net.URI;
-import java.net.http.HttpClient;
-import java.net.http.HttpRequest;
-import java.net.http.HttpResponse;
-import java.time.Duration;
-import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.ConcurrentMap;
+import java.io.BufferedReader;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.InputStreamReader;
+import java.nio.charset.StandardCharsets;
+import java.util.HashMap;
+import java.util.Map;
+import java.util.zip.GZIPInputStream;
+
+import org.apache.logging.log4j.Marker;
+import org.apache.logging.log4j.MarkerManager;
 
 import static com.nexus.diagnosis.NexusDiagnosis.LOGGER;
 
 /**
- * Fabricante de una MAC por su OUI, consultado a la API publica de macvendors y cacheado por prefijo.
- * Es la version "facil" hasta empaquetar la base OUI del IEEE offline (mismo espiritu que la GeoLite del catalogo).
+ * Fabricante de una MAC por su OUI (prefijo MA-L de 6 hex) contra la base IEEE empaquetada offline
+ * ({@code oui.tsv.gz}, ~40k entradas). Se carga perezosamente una sola vez a un mapa en memoria.
  */
 public final class Oui {
-    private static final ConcurrentMap<String, String> CACHE = new ConcurrentHashMap<>();
-    private static final HttpClient HTTP = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(3)).build();
-    // LA API GRATUITA LIMITA A ~1 req/s: SE ESPACIAN LAS CONSULTAS PARA NO COMER 429
-    private static final Object GATE = new Object();
-    private static volatile long lastCall;
+    private static final Marker IT = MarkerManager.getMarker(Oui.class.getSimpleName());
+    private static final String RESOURCE = "/oui.tsv.gz";
+    // CARGA PEREZOSA UNICA (volatile + DOBLE COMPROBACION); EL MAPA ES DE SOLO LECTURA TRAS PUBLICARSE
+    private static volatile Map<String, String> table;
 
     private Oui() {}
 
-    // NOMBRE DEL FABRICANTE, O null SI NO SE CONOCE / NO HAY RED
+    // NOMBRE DEL FABRICANTE, O null SI EL PREFIJO NO ESTA EN LA BASE
     public static String vendor(String mac) {
         String oui = prefix(mac);
-        if (oui == null) return null;
-        String v = CACHE.computeIfAbsent(oui, Oui::fetch);
-        return v.isBlank() ? null : v;
+        return oui == null ? null : table().get(oui);
     }
 
-    // "" MARCA "CONSULTADO Y DESCONOCIDO" PARA NO REPETIR LA PETICION
-    private static String fetch(String oui) {
-        synchronized (GATE) {
-            long wait = 1100 - (System.currentTimeMillis() - lastCall);
-            if (wait > 0) {
-                try {
-                    Thread.sleep(wait);
-                } catch (InterruptedException e) {
-                    Thread.currentThread().interrupt();
-                    return "";
+    private static Map<String, String> table() {
+        Map<String, String> t = table;
+        if (t == null) {
+            synchronized (Oui.class) {
+                t = table;
+                if (t == null) {
+                    t = load();
+                    table = t;
                 }
             }
-            lastCall = System.currentTimeMillis();
         }
-        try {
-            HttpResponse<String> r = HTTP.send(HttpRequest.newBuilder(URI.create("https://api.macvendors.com/" + oui))
-                    .timeout(Duration.ofSeconds(3)).GET().build(), HttpResponse.BodyHandlers.ofString());
-            if (r.statusCode() == 200) return r.body().trim();
-        } catch (Exception e) {
-            LOGGER.debug("OUI lookup failed for {}", oui, e);
-        }
-        return "";
+        return t;
     }
 
+    // LEE oui.tsv.gz (PREFIX\tVENDOR POR LINEA) A UN HashMap; DEVUELVE VACIO SI FALTA EL RECURSO
+    private static Map<String, String> load() {
+        Map<String, String> map = new HashMap<>(1 << 16);
+        try (InputStream in = Oui.class.getResourceAsStream(RESOURCE)) {
+            if (in == null) {
+                LOGGER.warn(IT, "OUI database {} not found on classpath", RESOURCE);
+                return map;
+            }
+            try (BufferedReader r = new BufferedReader(new InputStreamReader(new GZIPInputStream(in), StandardCharsets.UTF_8))) {
+                String line;
+                while ((line = r.readLine()) != null) {
+                    int tab = line.indexOf('\t');
+                    if (tab == 6) map.put(line.substring(0, 6), line.substring(tab + 1));
+                }
+            }
+            LOGGER.info(IT, "Loaded {} OUI vendor prefixes", map.size());
+        } catch (IOException e) {
+            LOGGER.warn(IT, "OUI database load failed", e);
+        }
+        return map;
+    }
+
+    // PRIMEROS 6 HEX EN MAYUSCULAS SIN SEPARADORES (AA:BB:CC / AA-BB-CC -> AABBCC), O null SI NO LLEGAN A 6
     private static String prefix(String mac) {
-        if (mac == null || mac.length() < 8) return null;
-        return mac.substring(0, 8).toUpperCase();
+        if (mac == null) return null;
+        StringBuilder b = new StringBuilder(6);
+        for (int i = 0; i < mac.length() && b.length() < 6; i++) {
+            char c = mac.charAt(i);
+            if ((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')) {
+                b.append(Character.toUpperCase(c));
+            }
+        }
+        return b.length() == 6 ? b.toString() : null;
     }
 }

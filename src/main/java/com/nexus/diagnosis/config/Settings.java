@@ -9,14 +9,17 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Properties;
 
+import org.apache.logging.log4j.Marker;
+import org.apache.logging.log4j.MarkerManager;
+
 import static com.nexus.diagnosis.NexusDiagnosis.LOGGER;
 
 /**
  * Ajustes editables de las pruebas. Se siembran con los valores por defecto y se sobrescriben con el
- * fichero externo {@code connection.properties} del directorio de trabajo, que la pantalla de Configuracion
- * escribe. Los objetivos empaquetados de {@link ConnectionConfig} siguen siendo la red de seguridad de solo lectura.
+ * fichero externo {@code connection.properties} del directorio de trabajo, que la pantalla de Configuracion escribe.
  */
 public final class Settings {
+    private static final Marker IT = MarkerManager.getMarker(Settings.class.getSimpleName());
     private static final Path FILE = Path.of("connection.properties");
     private static Settings instance;
 
@@ -28,10 +31,9 @@ public final class Settings {
     public String pingFamily = "IPv4";
 
     // TRACEROUTE
-    public String traceHost = "8.8.8.8";
+    public String traceHost = "1.1.1.1";
     public int traceMaxHops = 30;
     public boolean traceResolve = false;
-    public String traceProtocol = "ICMP";
     public String traceFamily = "IPv4";
 
     // ANCHO DE BANDA: SERVIDORES iperf3 DE DATAPACKET + OPCION PERSONALIZADA
@@ -76,9 +78,9 @@ public final class Settings {
             try (InputStream in = Files.newInputStream(FILE)) {
                 p.load(in);
                 s.overlay(p);
-                LOGGER.info("Loaded user settings from {}", FILE.toAbsolutePath());
+                LOGGER.info(IT, "Loaded user settings from {}", FILE.toAbsolutePath());
             } catch (IOException e) {
-                LOGGER.warn("Could not read {}, using defaults", FILE, e);
+                LOGGER.warn(IT, "Could not read {}, using defaults", FILE, e);
             }
         }
         return s;
@@ -94,7 +96,6 @@ public final class Settings {
         traceHost = p.getProperty("traceroute.host", traceHost).trim();
         traceMaxHops = intProp(p, "traceroute.maxhops", traceMaxHops);
         traceResolve = Boolean.parseBoolean(p.getProperty("traceroute.resolve", Boolean.toString(traceResolve)));
-        traceProtocol = p.getProperty("traceroute.protocol", traceProtocol).trim();
         traceFamily = p.getProperty("traceroute.family", traceFamily).trim();
         bwServer = p.getProperty("bandwidth.server", bwServer).trim();
         // SOLO LOS TRES SERVIDORES REGISTRADOS SON VALIDOS; CUALQUIER VALOR VIEJO CAE AL DEFAULT (QUERETARO)
@@ -130,7 +131,6 @@ public final class Settings {
         p.setProperty("traceroute.host", traceHost);
         p.setProperty("traceroute.maxhops", Integer.toString(traceMaxHops));
         p.setProperty("traceroute.resolve", Boolean.toString(traceResolve));
-        p.setProperty("traceroute.protocol", traceProtocol);
         p.setProperty("traceroute.family", traceFamily);
         p.setProperty("bandwidth.server", bwServer);
         p.setProperty("bandwidth.duration.s", Integer.toString(bwDurationSec));
@@ -149,9 +149,9 @@ public final class Settings {
 
         try (OutputStream out = Files.newOutputStream(FILE)) {
             p.store(out, "Nexus Diagnosis user settings");
-            LOGGER.info("Saved user settings to {}", FILE.toAbsolutePath());
+            LOGGER.info(IT, "Saved user settings to {}", FILE.toAbsolutePath());
         } catch (IOException e) {
-            LOGGER.error("Could not write {}", FILE, e);
+            LOGGER.error(IT, "Could not write {}", FILE, e);
         }
     }
 

@@ -9,6 +9,9 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.time.Duration;
 
+import org.apache.logging.log4j.Marker;
+import org.apache.logging.log4j.MarkerManager;
+
 import static com.nexus.diagnosis.NexusDiagnosis.LOGGER;
 
 /**
@@ -17,6 +20,7 @@ import static com.nexus.diagnosis.NexusDiagnosis.LOGGER;
  * cliente y el jitter se estima por dispersion de RTT al destino.
  */
 public final class Bandwidth {
+    private static final Marker IT = MarkerManager.getMarker(Bandwidth.class.getSimpleName());
     private static final long TICK_NS = 250_000_000L;
 
     /** Recibe el progreso instantaneo y el resultado; el controlador lo lleva al hilo FX. */
@@ -45,18 +49,18 @@ public final class Bandwidth {
             // HTTP: 60% DEL PRESUPUESTO A DESCARGA; LA SUBIDA ARBITRARIA NO ES VIABLE -> ul=0
             long dlMs = Math.max(2000, Math.round(durationSec * 1000 * 0.6));
             String url = url(target.host());
-            // localAddress FUERZA LA FAMILIA (SOCKET v4 o v6) SIN ROMPER SNI/TLS COMO HARIA CONECTAR A UNA IP LITERAL
+            // CLIENTE PROPIO (NO EL COMPARTIDO): localAddress FUERZA LA FAMILIA v4/v6 SIN ROMPER SNI/TLS
             HttpClient c = HttpClient.newBuilder()
                     .connectTimeout(Duration.ofSeconds(6)).version(HttpClient.Version.HTTP_2)
                     .localAddress(InetAddress.getByName(ipv6 ? "::" : "0.0.0.0")).build();
             double dl = download(c, l, url, dlMs);
             l.finished(dl, 0, jitter(URI.create(url).getHost(), ipv6));
         } catch (IOException e) {
-            LOGGER.warn("bandwidth test failed", e);
+            LOGGER.warn(IT, "bandwidth test failed", e);
             l.failed(e.getMessage());
         } catch (RuntimeException e) {
             // HOST/URL PERSONALIZADO VACIO O MALFORMADO: URI/HttpClient LANZAN UNCHECKED; NO DEJAR LA UI COLGADA
-            LOGGER.warn("bandwidth test failed (invalid target)", e);
+            LOGGER.warn(IT, "bandwidth test failed (invalid target)", e);
             l.failed(e.getMessage());
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
@@ -77,7 +81,7 @@ public final class Bandwidth {
                     bytes += n;
                     long t = System.nanoTime();
                     if (t - lastTick >= TICK_NS) {
-                        l.progress(false, mbps(bytes - lastBytes, t - lastTick));
+                        l.progress(false, NetTool.mbps(bytes - lastBytes, t - lastTick));
                         lastTick = t;
                         lastBytes = bytes;
                     }
@@ -85,7 +89,7 @@ public final class Bandwidth {
                 }
             }
         }
-        return mbps(bytes, System.nanoTime() - start);
+        return NetTool.mbps(bytes, System.nanoTime() - start);
     }
 
     // ANTEPONE http:// SI EL OBJETIVO NO TRAE ESQUEMA
@@ -102,9 +106,5 @@ public final class Bandwidth {
         } catch (IOException e) {
             return 0;
         }
-    }
-
-    private static double mbps(long bytes, long nanos) {
-        return nanos > 0 ? bytes * 8.0 / (nanos / 1e9) / 1e6 : 0;
     }
 }

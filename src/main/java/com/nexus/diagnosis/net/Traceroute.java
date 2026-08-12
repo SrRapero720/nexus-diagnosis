@@ -7,9 +7,11 @@ import java.util.List;
 import java.util.Locale;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.function.Consumer;
+
+import org.apache.logging.log4j.Marker;
+import org.apache.logging.log4j.MarkerManager;
 
 import static com.nexus.diagnosis.NexusDiagnosis.LOGGER;
 
@@ -19,8 +21,8 @@ import static com.nexus.diagnosis.NexusDiagnosis.LOGGER;
  * revelado progresivo, cortando en el destino. El RTT sale de nanoTime, con precision sub-ms en la LAN.
  */
 public final class Traceroute {
+    private static final Marker IT = MarkerManager.getMarker(Traceroute.class.getSimpleName());
     private static final int TIMEOUT = 1500;    // ms POR SONDA, IGUAL QUE EL -w DEL tracert ANTERIOR
-    private static final int MAX_PARALLEL = 48; // TECHO DE HILOS: maxHops SUELE SER 30, ESTO ACOTA EL POOL
 
     private Traceroute() {}
 
@@ -31,38 +33,29 @@ public final class Traceroute {
         if (!IcmpEcho.available()) throw new IOException("native ICMP (iphlpapi) is not available");
         InetAddress dest = Family.resolve(host, ipv6);
 
-        int threads = Math.max(1, Math.min(maxHops, MAX_PARALLEL));
-        ExecutorService pool = Executors.newFixedThreadPool(threads, r -> {
-            Thread t = new Thread(r, "nexus-trace");
-            t.setDaemon(true);
-            return t;
-        });
-        try {
-            // TODAS LAS SONDAS EN VUELO A LA VEZ: EL TIEMPO TOTAL LO MARCA EL SALTO MAS LENTO, NO LA SUMA
-            List<Future<IcmpEcho.Reply>> probes = new ArrayList<>(maxHops);
-            for (int ttl = 1; ttl <= maxHops; ttl++) {
-                int t = ttl;
-                probes.add(pool.submit(() -> IcmpEcho.probe(dest, t, TIMEOUT)));
+        // POOL DE BARRIDO COMPARTIDO (NO SE APAGA): TODAS LAS SONDAS EN VUELO, EL TIEMPO LO MARCA EL SALTO MAS LENTO
+        ExecutorService pool = ThreadTool.sweep();
+        List<Future<IcmpEcho.Reply>> probes = new ArrayList<>(maxHops);
+        for (int ttl = 1; ttl <= maxHops; ttl++) {
+            int t = ttl;
+            probes.add(pool.submit(() -> IcmpEcho.probe(dest, t, TIMEOUT)));
+        }
+        // SE EMITE EN ORDEN Y SE CORTA EN EL DESTINO (IP_SUCCESS): LOS SALTOS SUPERIORES YA NO IMPORTAN
+        for (int i = 0; i < maxHops; i++) {
+            IcmpEcho.Reply r;
+            try {
+                r = probes.get(i).get();
+            } catch (ExecutionException e) {
+                LOGGER.debug(IT, "hop {} probe failed", i + 1, e.getCause());
+                r = null;
             }
-            // SE EMITE EN ORDEN Y SE CORTA EN EL DESTINO (IP_SUCCESS): LOS SALTOS SUPERIORES YA NO IMPORTAN
-            for (int i = 0; i < maxHops; i++) {
-                IcmpEcho.Reply r;
-                try {
-                    r = probes.get(i).get();
-                } catch (ExecutionException e) {
-                    LOGGER.debug("hop {} probe failed", i + 1, e.getCause());
-                    r = null;
-                }
-                int n = i + 1;
-                if (r == null || !r.answered()) {
-                    onHop.accept(new Hop(n, "", false, ""));
-                    continue;
-                }
-                onHop.accept(new Hop(n, r.from().getHostAddress(), true, fmtMs(r.ms())));
-                if (r.reached()) break;
+            int n = i + 1;
+            if (r == null || !r.answered()) {
+                onHop.accept(new Hop(n, "", false, ""));
+                continue;
             }
-        } finally {
-            pool.shutdownNow();
+            onHop.accept(new Hop(n, r.from().getHostAddress(), true, fmtMs(r.ms())));
+            if (r.reached()) break;
         }
     }
 

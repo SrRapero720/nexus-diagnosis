@@ -3,6 +3,11 @@ pluginManagement {
         gradlePluginPortal()
         mavenCentral()
     }
+    // LAS VERSIONES DE PLUGINS VIVEN EN gradle.properties, NO INLINE EN build.gradle
+    plugins {
+        id 'org.openjfx.javafxplugin' version providers.gradleProperty('javafx_plugin_version').get()
+        id 'org.graalvm.buildtools.native' version providers.gradleProperty('graalvm_plugin_version').get()
+    }
 }
 
 rootProject.name = 'nexus-diagnosis'

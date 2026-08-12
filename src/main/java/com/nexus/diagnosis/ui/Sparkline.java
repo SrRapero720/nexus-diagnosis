@@ -15,10 +15,6 @@ import javafx.scene.shape.StrokeLineJoin;
  * Redibuja al cambiar de tamano o de muestras; el eje vertical se auto-escala al rango observado.
  */
 final class Sparkline extends Pane {
-    private static final Color ACCENT = Color.web("#3a96dd");
-    private static final Color GREEN = Color.web("#7fd39a");
-    private static final Color AMBER = Color.web("#e0c47f");
-
     private final Canvas canvas = new Canvas();
     private double[] samples = new double[0];
 
@@ -58,9 +54,9 @@ final class Sparkline extends Pane {
         double yMax = y(dmax, h, pad, lo, hi), yMin = y(dmin, h, pad, lo, hi);
         g.setLineWidth(1);
         g.setLineDashes(4, 4);
-        g.setStroke(AMBER.deriveColor(0, 1, 1, 0.7));
+        g.setStroke(Fluent.C_AMBER.deriveColor(0, 1, 1, 0.7));
         g.strokeLine(0, yMax, w, yMax);
-        g.setStroke(GREEN.deriveColor(0, 1, 1, 0.7));
+        g.setStroke(Fluent.C_GREEN.deriveColor(0, 1, 1, 0.7));
         g.strokeLine(0, yMin, w, yMin);
         g.setLineDashes();
 
@@ -77,11 +73,11 @@ final class Sparkline extends Pane {
         g.lineTo(w, h);
         g.closePath();
         g.setFill(new LinearGradient(0, 0, 0, 1, true, CycleMethod.NO_CYCLE,
-                new Stop(0, Color.web("#3a96dd", 0.32)), new Stop(1, Color.web("#3a96dd", 0))));
+                new Stop(0, Color.web(Fluent.ACCENT, 0.32)), new Stop(1, Color.web(Fluent.ACCENT, 0))));
         g.fill();
 
         // TRAZO
-        g.setStroke(ACCENT);
+        g.setStroke(Fluent.C_ACCENT);
         g.setLineWidth(2.25);
         g.setLineCap(StrokeLineCap.ROUND);
         g.setLineJoin(StrokeLineJoin.ROUND);

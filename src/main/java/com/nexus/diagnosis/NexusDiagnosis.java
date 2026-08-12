@@ -4,6 +4,8 @@ import com.nexus.diagnosis.ui.DiagnosisApp;
 import javafx.application.Application;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
+import org.apache.logging.log4j.Marker;
+import org.apache.logging.log4j.MarkerManager;
 
 /**
  * Punto de entrada de Nexus Diagnosis.
@@ -11,13 +13,14 @@ import org.apache.logging.log4j.Logger;
  */
 public final class NexusDiagnosis {
     public static final String NAME = "Nexus Diagnosis";
-    public static final Logger LOGGER = LogManager.getLogger(NAME);
+    public static final Logger LOGGER = LogManager.getLogger("NexusDiagnosis");
+    private static final Marker IT = MarkerManager.getMarker(NexusDiagnosis.class.getSimpleName());
 
     private NexusDiagnosis() {}
 
     public static void main(String[] args) {
-        LOGGER.info("{} starting - {} {} on {}", NAME, System.getProperty("os.name"), System.getProperty("os.arch"), Runtime.version());
+        LOGGER.info(IT, "{} starting - {} {} on {}", NAME, System.getProperty("os.name"), System.getProperty("os.arch"), Runtime.version());
         Application.launch(DiagnosisApp.class, args);
-        LOGGER.info("{} stopped", NAME);
+        LOGGER.info(IT, "{} stopped", NAME);
     }
 }

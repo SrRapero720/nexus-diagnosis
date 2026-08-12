@@ -9,6 +9,9 @@ import java.net.Socket;
 import java.nio.charset.StandardCharsets;
 import java.util.concurrent.atomic.AtomicLong;
 
+import org.apache.logging.log4j.Marker;
+import org.apache.logging.log4j.MarkerManager;
+
 import static com.nexus.diagnosis.NexusDiagnosis.LOGGER;
 
 /**
@@ -17,6 +20,7 @@ import static com.nexus.diagnosis.NexusDiagnosis.LOGGER;
  * datos del propio cliente, sin confiar en el JSON de resultados del servidor.
  */
 public final class Iperf3 {
+    private static final Marker IT = MarkerManager.getMarker(Iperf3.class.getSimpleName());
     private static final int PARALLEL = 4;
     private static final int BLOCK = 131072;   // len DE iperf3: BLOQUE DE 128 KiB POR TRANSFERENCIA
     private static final int COOKIE = 37;      // 36 CHARS ASCII + '\0'
@@ -52,7 +56,7 @@ public final class Iperf3 {
         InetAddress server = Family.isV4Literal(host) ? InetAddress.getByName(host) : Family.resolve(host, ipv6);
         int dlSec = Math.max(2, (int) Math.round(durationSec * 0.6));
         int ulSec = Math.max(2, (int) Math.round(durationSec * 0.4));
-        LOGGER.debug("iperf3 {}:{} dl={}s ul={}s v6={}", host, port, dlSec, ulSec, ipv6);
+        LOGGER.debug(IT, "iperf3 {}:{} dl={}s ul={}s v6={}", host, port, dlSec, ulSec, ipv6);
         double dl = phase(server, port, dlSec, true, l);
         l.progress(false, 0);   // AGUJA A CERO (AZUL) EN EL HUECO ENTRE DESCARGA Y SUBIDA
         double ul = phase(server, port, ulSec, false, l);
@@ -114,7 +118,7 @@ public final class Iperf3 {
             Transfer xfer = new Transfer(data, reverse);
             mbps = xfer.run(phaseSec, l);
             long total = xfer.total();
-            LOGGER.debug("iperf3 phase reverse={} {} Mbps ({} bytes)", reverse, mbps, total);
+            LOGGER.debug(IT, "iperf3 phase reverse={} {} Mbps ({} bytes)", reverse, mbps, total);
 
             // CIERRE ORDENADO: TEST_END Y DRENAJE DE RESULTADOS (NO CONFIABLES) SIN BLOQUEAR
             cout.write(TEST_END);
@@ -211,10 +215,6 @@ public final class Iperf3 {
         }
     }
 
-    private static double mbps(long bytes, long nanos) {
-        return nanos > 0 ? bytes * 8.0 / (nanos / 1e9) / 1e6 : 0;
-    }
-
     private static void closeQuiet(Socket s) {
         if (s != null) try {
             s.close();
@@ -242,9 +242,8 @@ public final class Iperf3 {
             Thread[] w = new Thread[data.length];
             for (int i = 0; i < data.length; i++) {
                 Socket s = data[i];
-                // HILOS DE PLATAFORMA: EL SCHEDULER DE VIRTUALES CONTAMINA LAS MUESTRAS DE LATENCIA
-                w[i] = new Thread(() -> pump(s), "iperf3-stream-" + i);
-                w[i].setDaemon(true);
+                // HILOS DE PLATAFORMA (DAEMON): EL SCHEDULER DE VIRTUALES CONTAMINA LAS MUESTRAS DE LATENCIA
+                w[i] = ThreadTool.daemon("iperf3-stream-" + i).newThread(() -> pump(s));
                 w[i].start();
             }
             long start = System.nanoTime();
@@ -256,7 +255,7 @@ public final class Iperf3 {
                     long t = System.nanoTime();
                     if (t - lastTick >= TICK_NS) {
                         long b = bytes.get();
-                        l.progress(upload, mbps(b - lastBytes, t - lastTick));
+                        l.progress(upload, NetTool.mbps(b - lastBytes, t - lastTick));
                         lastTick = t;
                         lastBytes = b;
                     }
@@ -269,7 +268,7 @@ public final class Iperf3 {
             finalBytes = bytes.get();
             stop = true;
             // NO SE CIERRAN LOS SOCKETS AQUI: phase ENVIA PRIMERO TEST_END Y LUEGO CIERRA, PARA NO METER RST EN reverse
-            return mbps(finalBytes, elapsed);
+            return NetTool.mbps(finalBytes, elapsed);
         }
 
         // LEE (reverse) O ESCRIBE (forward) BLOQUES DE 128 KiB HASTA stop, EOF O CIERRE DEL SOCKET

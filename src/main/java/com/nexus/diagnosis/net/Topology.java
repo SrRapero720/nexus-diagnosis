@@ -5,20 +5,23 @@ import java.net.InetAddress;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.function.Consumer;
+
+import org.apache.logging.log4j.Marker;
+import org.apache.logging.log4j.MarkerManager;
 
 import static com.nexus.diagnosis.NexusDiagnosis.LOGGER;
 
 /**
- * Descubrimiento de topologia sin privilegios: barre por ping el /24 local, rastrea los routers por encima
- * del gateway (ONT/CGNAT) con traceroute, y explora el /16 buscando DHCP secundarios del mismo router.
- * Clasifica cada subred como primaria, secundaria o ruta ascendente, y detecta CGNAT (RFC 6598).
- * Emite cada subred conforme la completa para un pintado progresivo.
+ * Descubrimiento de topologia sin privilegios: barre por ping el /24 local (subred primaria) y construye la
+ * cadena ascendente a partir de un traceroute externo, etiquetando cada nodo por la frontera privado→publico
+ * (routers ascendentes, ONT y salida). Detecta CGNAT (RFC 6598) por la traza y por la IP publica.
  */
 public final class Topology {
+    private static final Marker IT = MarkerManager.getMarker(Topology.class.getSimpleName());
     private static final int SWEEP_TIMEOUT = 320;
 
     private Topology() {}
@@ -29,44 +32,31 @@ public final class Topology {
 
     public record Subnet(String cidr, String label, Kind kind, boolean cgnat, List<Host> hosts) {}
 
-    /**
-     * Descubre la topologia local y emite cada nodo por el callback, de la puerta de enlace hacia arriba:
-     * subred primaria, luego la cadena jerarquica (router secundario, routers intermedios, ONT y salida).
-     */
+    /** Resultado de la cadena ascendente: salida WAN (primer publico), bandera CGNAT y niveles privados. */
+    public record Upstream(String egress, boolean cgnat, int privateLevels) {}
+
+    // BARRE EL /24 LOCAL Y EMITE LA SUBRED PRIMARIA. LA CADENA ASCENDENTE LA EMITE emitUpstream CON LA TRAZA COMPARTIDA
     public static void discover(String localV4, String gateway, Consumer<Subnet> onSubnet) {
         String[] o = localV4 == null ? null : localV4.split("\\.");
         if (o == null || o.length != 4) return;
         String base24 = o[0] + "." + o[1] + "." + o[2];
-
-        // 1. SUBRED PRINCIPAL: BARRIDO PING + MAC DE LA TABLA ARP
-        onSubnet.accept(new Subnet(base24 + ".0/24", "DHCP primario · puerta de enlace", Kind.PRIMARY_DHCP, false, sweep(base24, gateway)));
-
-        // 2. CADENA ASCENDENTE DESDE EL TRACEROUTE: ROUTERS PRIVADOS + ONT + SALIDA (PRIMER PUBLICO)
-        emitUpstream(gateway, onSubnet);
+        onSubnet.accept(new Subnet(base24 + ".0/24", "DHCP primario · puerta de enlace",
+                Kind.PRIMARY_DHCP, false, sweep(base24, gateway)));
     }
 
-    // CONSTRUYE Y EMITE LA CADENA POR ENCIMA DEL GATEWAY, ETIQUETANDO CADA NODO SEGUN SU POSICION
-    private static void emitUpstream(String gateway, Consumer<Subnet> onSubnet) {
-        List<String[]> hops = new ArrayList<>();
-        try {
-            Traceroute.trace("8.8.8.8", 12, false, false, h -> hops.add(new String[]{h.ip(), Boolean.toString(h.ok())}));
-        } catch (IOException e) {
-            LOGGER.debug("upstream traceroute failed", e);
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-        }
-
-        // SALTOS UTILES POR ENCIMA DEL GATEWAY: PRIVADOS HASTA EL PRIMER PUBLICO (INCLUIDO COMO SALIDA)
+    /**
+     * Construye y emite la cadena por encima del gateway a partir de los saltos de un traceroute (IPs de los
+     * saltos que respondieron, en orden de TTL). Etiqueta por la frontera privado→publico y detecta CGNAT.
+     */
+    public static Upstream emitUpstream(String gateway, List<String> hopIps, Consumer<Subnet> onSubnet) {
+        String base24 = gwBase24(gateway);
+        // SALTOS ASCENDENTES: PRIVADOS FUERA DEL /24 DEL GATEWAY HASTA EL PRIMER PUBLICO (LA SALIDA)
         List<String> privates = new ArrayList<>();
         String egress = null;
-        boolean aboveGw = false;
-        for (String[] h: hops) {
-            String ip = h[0];
-            if (!"true".equals(h[1]) || ip == null || ip.isBlank()) continue;
-            if (ip.equals(gateway)) { aboveGw = true; continue; }
-            // SI EL GATEWAY NO SALE EN LA TRAZA, SE CONSIDERAN ASCENDENTES TODOS LOS SALTOS SIGUIENTES IGUAL
-            if (!aboveGw && gateway != null && !gateway.isBlank()) continue;
-            if (isPrivate(ip)) {
+        for (String ip: hopIps) {
+            if (ip == null || ip.isBlank() || ip.equals(gateway)) continue;
+            if (base24 != null && ip.startsWith(base24)) continue;   // MISMO /24 QUE EL GATEWAY = LAN, NO ASCENDENTE
+            if (IpTool.isPrivate(ip)) {
                 privates.add(ip);
             } else {
                 egress = ip;   // PRIMER PUBLICO = SALIDA ONT
@@ -74,30 +64,29 @@ public final class Topology {
             }
         }
 
-        // ETIQUETADO POR POSICION: PRIMERO = SECUNDARIO, ULTIMO PRIVADO = ONT, INTERMEDIOS = ROUTER N
+        // CGNAT POR TRAZA: (a) ALGUN SALTO EN 100.64/10 O (b) >=2 CAPAS PRIVADAS ASCENDENTES. (c) SE AÑADE CON LA IP PUBLICA
+        boolean cgnat = privates.size() >= 2;
+        for (String ip: privates) if (IpTool.isCgnat(ip)) cgnat = true;
+
+        // ETIQUETADO POR FRONTERA: EL ULTIMO PRIVADO ANTES DEL PUBLICO ES LA ONT, LOS DEMAS ROUTERS ASCENDENTES
         int p = privates.size();
         for (int i = 0; i < p; i++) {
             String ip = privates.get(i);
             Kind kind;
             String label;
-            if (i == 0) { kind = Kind.SECONDARY_ROUTER; label = "Router / DHCP secundario"; }
-            else if (i == p - 1) { kind = Kind.ONT; label = "ONT"; }
-            else { kind = Kind.UPSTREAM_ROUTER; label = "Router " + (i + 1); }
-            onSubnet.accept(new Subnet(ip, label, kind, isCgnat(ip), List.of(new Host(ip, "", true))));
+            if (i == p - 1) {
+                kind = Kind.ONT;
+                label = "ONT";
+            } else {
+                kind = Kind.UPSTREAM_ROUTER;
+                label = "Router ascendente " + (i + 1);
+            }
+            onSubnet.accept(new Subnet(ip, label, kind, cgnat, List.of(new Host(ip, "", true))));
         }
         if (egress != null) {
-            onSubnet.accept(new Subnet(egress, "Salida ONT", Kind.ONT_EGRESS, isCgnat(egress), List.of(new Host(egress, "", true))));
+            onSubnet.accept(new Subnet(egress, "Salida ONT", Kind.ONT_EGRESS, cgnat, List.of(new Host(egress, "", true))));
         }
-    }
-
-    /**
-     * Determina si una IPv4 cae en el rango CGNAT 100.64.0.0/10 (RFC 6598).
-     */
-    public static boolean isCgnat(String ipv4) {
-        String[] o = ipv4 == null ? null : ipv4.split("\\.");
-        if (o == null || o.length != 4) return false;
-        int a = intOr(o[0]), b = intOr(o[1]);
-        return a == 100 && b >= 64 && b <= 127;
+        return new Upstream(egress, cgnat, p);
     }
 
     // BARRIDO PING DE base.1..254 EN PARALELO, CON LA MAC DE LA TABLA ARP
@@ -120,33 +109,30 @@ public final class Topology {
 
     // ===================== BARRIDO PARALELO =====================
 
+    // POOL DE BARRIDO COMPARTIDO (NO SE APAGA): SONDA CADA IP CON IcmpEcho VIA Ping.rtt
     private static List<String> pingAll(List<String> ips) {
-        ExecutorService pool = Executors.newFixedThreadPool(64, r -> {
-            Thread t = new Thread(r, "nexus-sweep");
-            t.setDaemon(true);
-            return t;
-        });
-        try {
-            List<Future<String>> futures = new ArrayList<>();
-            for (String ip: ips) futures.add(pool.submit(() -> reachable(ip) ? ip : null));
-            List<String> live = new ArrayList<>();
-            for (Future<String> f: futures) {
-                try {
-                    String ip = f.get();
-                    if (ip != null) live.add(ip);
-                } catch (Exception e) {
-                    Thread.currentThread().interrupt();
-                }
+        ExecutorService pool = ThreadTool.sweep();
+        List<Future<String>> futures = new ArrayList<>(ips.size());
+        for (String ip: ips) futures.add(pool.submit(() -> reachable(ip) ? ip : null));
+        List<String> live = new ArrayList<>();
+        for (Future<String> f: futures) {
+            try {
+                String ip = f.get();
+                if (ip != null) live.add(ip);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                break;
+            } catch (ExecutionException e) {
+                LOGGER.debug(IT, "sweep probe failed", e.getCause());
             }
-            return live;
-        } finally {
-            pool.shutdownNow();
         }
+        return live;
     }
 
+    // ALCANCE POR ICMP NATIVO (Ping.rtt USA IcmpEcho); NO isReachable, QUE MIENTE CAYENDO A TCP
     private static boolean reachable(String ip) {
         try {
-            return InetAddress.getByName(ip).isReachable(SWEEP_TIMEOUT);
+            return Ping.rtt(InetAddress.getByName(ip), SWEEP_TIMEOUT) >= 0;
         } catch (IOException e) {
             return false;
         }
@@ -158,19 +144,9 @@ public final class Topology {
         return out;
     }
 
-    // RFC1918 + CGNAT 100.64/10
-    private static boolean isPrivate(String ip) {
-        String[] o = ip.split("\\.");
-        if (o.length != 4) return false;
-        int a = intOr(o[0]), b = intOr(o[1]);
-        return a == 10 || (a == 192 && b == 168) || (a == 172 && b >= 16 && b <= 31) || (a == 100 && b >= 64 && b <= 127);
-    }
-
-    private static int intOr(String s) {
-        try {
-            return Integer.parseInt(s.trim());
-        } catch (NumberFormatException e) {
-            return -1;
-        }
+    private static String gwBase24(String gw) {
+        if (gw == null || gw.isBlank()) return null;
+        String[] o = gw.split("\\.");
+        return o.length == 4 ? o[0] + "." + o[1] + "." + o[2] + "." : null;
     }
 }

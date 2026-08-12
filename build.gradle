@@ -5,33 +5,36 @@ import javax.inject.Inject
 plugins {
     id 'java'
     id 'application'
-    id 'org.openjfx.javafxplugin' version "$javafxPluginVersion"
-    id 'org.graalvm.buildtools.native' version "$graalvmPluginVersion"
+    id 'org.openjfx.javafxplugin'
+    id 'org.graalvm.buildtools.native'
 }
-
-group = projectGroup
-version = projectVersion
 
 repositories {
     mavenCentral()
 }
 
+// BANNER DE ENTORNO: DELATA UNA JVM O ARQUITECTURA EQUIVOCADA ANTES DE COMPILAR
+println("Gradle Java: ${JavaVersion.current()}")
+println("Building project: $appname $version ($versiontype)")
+println("Java: ${System.getProperty 'java.version'}, JVM: ${System.getProperty 'java.vm.version'} (${System.getProperty 'java.vendor'}), Arch: ${System.getProperty 'os.arch'}, Encoding: ${System.getProperty 'file.encoding'}")
+println("GRAALVM_HOME: " + (System.getenv('GRAALVM_HOME') ?: 'NOT SET'))
+
 java {
     toolchain {
-        languageVersion = JavaLanguageVersion.of(javaVersion as int)
+        languageVersion = JavaLanguageVersion.of(java_version as int)
     }
 }
 
 javafx {
-    version = javafxVersion
-    modules = ['javafx.controls', 'javafx.fxml']
+    version = javafx_version
+    modules = ['javafx.controls']
 }
 
 dependencies {
-    implementation "org.apache.logging.log4j:log4j-api:$log4jVersion"
-    implementation "org.apache.logging.log4j:log4j-core:$log4jVersion"
+    implementation "org.apache.logging.log4j:log4j-api:$log4j_version"
+    implementation "org.apache.logging.log4j:log4j-core:$log4j_version"
 
-    testImplementation platform("org.junit:junit-bom:$junitVersion")
+    testImplementation platform("org.junit:junit-bom:$junit_version")
     testImplementation 'org.junit.jupiter:junit-jupiter'
     testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
 }
@@ -46,6 +49,8 @@ tasks.withType(Javadoc).configureEach {
 
 test {
     useJUnitPlatform()
+    // LAS PRUEBAS DE Iphlp/IcmpEcho USAN java.lang.foreign; SIN ESTO JAVA 25 AVISA DE ACCESO NATIVO RESTRINGIDO
+    jvmArgs '--enable-native-access=ALL-UNNAMED'
 }
 
 // CARPETA DEL SHIM NATIVO: LA DLL PARA DESARROLLO Y EL .obj/.lib PARA EL ENLAZADO DE native-image
@@ -53,7 +58,7 @@ def nativeDir = layout.buildDirectory.dir('native')
 def nativeDirPath = nativeDir.get().asFile
 
 application {
-    mainClass = appMainClass
+    mainClass = mainclass
     applicationDefaultJvmArgs = [
             // JAVAFX CARGA SUS DLL CON System.load; SIN ESTO JAVA 25 AVISA DE ACCESO NATIVO RESTRINGIDO
             '--enable-native-access=ALL-UNNAMED,javafx.graphics',
@@ -195,14 +200,14 @@ graalvmNative {
     }
     binaries {
         named('main') {
-            imageName = appExeName
-            mainClass = appMainClass
+            imageName = appname
+            mainClass = mainclass
             // -O2 + serial GC: ARRANQUE INSTANTANEO Y HUELLA DE MEMORIA MINIMA EN UN PROCESO DE ESCRITORIO
-            buildArgs.addAll("-O$nativeOptLevel", "--gc=$nativeGc", "-march=$nativeMarch")
+            buildArgs.addAll("-O$native_opt_level", "--gc=$native_gc", "-march=$native_march")
             buildArgs.add('--enable-native-access=ALL-UNNAMED')
             buildArgs.add('-H:+ReportExceptionStackTraces')
             buildArgs.add("-H:CLibraryPath=$nativeDirPath")
-            if (!nativeConsole.toBoolean()) {
+            if (!native_console.toBoolean()) {
                 // SUBSISTEMA GUI: SIN VENTANA DE CONSOLA; /ENTRY RESTAURA EL ARRANQUE DE CRT QUE ESPERA native-image
                 buildArgs.add('-H:NativeLinkerOption=/SUBSYSTEM:WINDOWS')
                 buildArgs.add('-H:NativeLinkerOption=/ENTRY:mainCRTStartup')
@@ -233,11 +238,11 @@ tasks.named('nativeCompile') {
     dependsOn 'compileNativeShim'
     finalizedBy 'bundleJavafxNatives'
     doFirst { task ->
-        if (graalvmHome.isPresent()) {
-            task.logger.lifecycle("native-image will be taken from GRAALVM_HOME=${graalvmHome.get()}")
-        } else {
-            task.logger.warn('GRAALVM_HOME is not set, native-image will be searched inside JAVA_HOME. Install GraalVM for JDK 25 and point GRAALVM_HOME at it')
+        // native-image SE TOMA DEL GraalVM DE GRAALVM_HOME; SIN EL, LA BUILD NATIVA FALLA DE INMEDIATO
+        if (!graalvmHome.isPresent()) {
+            throw new GradleException('GRAALVM_HOME is not set. Install Oracle GraalVM for JDK 25 and point GRAALVM_HOME at it — nativeCompile cannot run without it')
         }
+        task.logger.lifecycle("native-image will be taken from GRAALVM_HOME=${graalvmHome.get()}")
     }
 }
 

@@ -3,43 +3,49 @@ package com.nexus.diagnosis.net;
 import java.util.Locale;
 
 /**
- * Clasifica un dispositivo de red por su fabricante (OUI) y su hostname para que la UI
- * elija el icono adecuado. Heuristica pura por palabras clave, sin red ni disco.
+ * Clasifica un dispositivo de red por su hostname y su fabricante (OUI) para que la UI elija el icono.
+ * El hostname manda: un fabricante multi-categoria (Samsung, Apple, Xiaomi...) nunca asigna tipo por si
+ * solo; solo los fabricantes de una sola categoria (impresoras, camaras, NAS, redes) lo hacen.
  */
 public enum DeviceKind {
-    ROUTER, LAPTOP, DESKTOP, PHONE, TV, PRINTER, CONSOLE, SPEAKER, IOT, NAS, CAMERA, GENERIC;
+    ROUTER, LAPTOP, DESKTOP, PHONE, WATCH, TV, PRINTER, CONSOLE, SPEAKER, IOT, NAS, CAMERA, GENERIC;
 
-    // PISTAS FUERTES DE HOSTNAME (EN EL ORDEN DEL ENUM, SIN GENERIC): SE MIRAN ANTES QUE EL FABRICANTE
-    // PARA RESOLVER SOLAPES COMO "huawei" (ROUTER O MOVIL) O "sony" (TV O CONSOLA)
-    private static final String[][] STRONG_HOST = {
-            {"router", "gateway", "-gw", "gw-", "ont", "access-point", "accesspoint", "modem"},
-            {"laptop", "notebook", "portatil", "-lt", "macbook", "thinkpad", "xps", "zenbook", "framework"},
-            {"desktop", "workstation", "pc-", "-pc", "optiplex", "torre", "sobremesa", "imac", "mac-mini", "macmini"},
-            {"iphone", "ipad", "phone", "movil", "android-", "galaxy", "pixel", "huawei-p"},
-            {"webos", "androidtv", "firetv", "smart-tv", "bravia", "-tv", "tv-", "appletv", "apple-tv"},
-            {"printer", "impresora", "print", "laserjet", "officejet", "deskjet"},
-            {"playstation", "ps4", "ps5", "nintendo", "switch", "xbox", "console", "consola", "steamdeck", "steam-deck"},
-            {"echo", "alexa", "sonos", "speaker", "altavoz", "homepod", "nest-audio", "google-home"},
-            {"esp32", "esp8266", "tuya", "shelly", "sonoff", "tasmota", "bulb", "smart-plug", "sensor", "raspberrypi", "raspberry", "particle", "iot"},
-            {"nas", "truenas", "mycloud", "drobo", "asustor"},
-            {"camera", "camara", "cam-", "ipcam", "doorbell", "nest-cam"},
+    // REGLA: UNA CATEGORIA Y LAS PALABRAS QUE LA DISPARAN (SUBCADENAS EN MINUSCULAS)
+    private record Rule(DeviceKind kind, String... words) {}
+
+    // PISTAS DE HOSTNAME: TIPO DE DISPOSITIVO O MODELO. UNICA VIA QUE ASCIENDE DE CATEGORIA; SE MIRA PRIMERO
+    private static final Rule[] HOST_HINTS = {
+            new Rule(ROUTER, "router", "gateway", "-gw", "gw-", "ont", "access-point", "accesspoint", "modem"),
+            new Rule(LAPTOP, "laptop", "notebook", "portatil", "-lt", "macbook", "thinkpad", "xps", "zenbook",
+                    "framework", "surface", "chromebook", "pixelbook"),
+            new Rule(DESKTOP, "desktop", "workstation", "pc-", "-pc", "optiplex", "torre", "sobremesa", "imac",
+                    "mac-mini", "macmini"),
+            // MODELOS SAMSUNG: SM-R RELOJ; SM-A/G/S/N/F/M/T TELEFONO O TABLET
+            new Rule(WATCH, "watch", "galaxy-watch", "sm-r", "applewatch", "apple-watch", "mi-band", "gizmo"),
+            new Rule(PHONE, "iphone", "ipad", "phone", "movil", "android-", "galaxy", "pixel", "redmi", "oneplus",
+                    "huawei-p", "sm-a", "sm-g", "sm-s", "sm-n", "sm-f", "sm-m", "sm-t"),
+            new Rule(TV, "webos", "androidtv", "android-tv", "firetv", "fire-tv", "smart-tv", "smarttv", "bravia",
+                    "appletv", "apple-tv", "-tv", "tv-", "shield-tv"),
+            new Rule(PRINTER, "printer", "impresora", "print", "laserjet", "officejet", "deskjet"),
+            new Rule(CONSOLE, "playstation", "ps4", "ps5", "nintendo", "switch", "xbox", "console", "consola",
+                    "steamdeck", "steam-deck"),
+            new Rule(SPEAKER, "echo", "alexa", "sonos", "speaker", "altavoz", "homepod", "nest-audio", "google-home"),
+            new Rule(IOT, "esp32", "esp8266", "tuya", "shelly", "sonoff", "tasmota", "bulb", "smart-plug", "sensor",
+                    "raspberrypi", "raspberry", "particle", "iot"),
+            new Rule(NAS, "nas", "truenas", "diskstation", "mycloud", "drobo", "asustor"),
+            new Rule(CAMERA, "camera", "camara", "cam-", "ipcam", "doorbell", "nest-cam"),
     };
 
-    // FABRICANTES REALES + RESTO DE PISTAS: SEGUNDA PASADA SOBRE FABRICANTE+HOSTNAME, MENOS ESPECIFICA
-    private static final String[][] GENERAL = {
-            {"tp-link", "tplink", "asus", "netgear", "ubiquiti", "unifi", "mikrotik", "huawei", "zte", "fritz", "avm",
-                    "cisco", "ruckus", "aruba", "d-link", "dlink", "tenda", "technicolor", "arris", "sagemcom", "nokia", "calix", "router"},
-            {"laptop", "notebook", "macbook", "thinkpad", "xps", "framework", "zenbook", "portatil", "surface", "chromebook", "pixelbook"},
-            {"desktop", "workstation", "optiplex", "torre", "sobremesa", "imac", "mac-mini", "hp", "dell", "lenovo"},
-            {"xiaomi", "redmi", "oneplus", "oppo", "vivo", "iphone", "ipad", "galaxy", "pixel", "phone", "movil", "android"},
-            {"lg", "webos", "samsung", "sony", "bravia", "roku", "chromecast", "vizio", "tcl", "hisense", "appletv", "tv"},
-            {"hp", "laserjet", "officejet", "deskjet", "canon", "epson", "brother", "lexmark", "kyocera", "printer", "impresora", "print"},
-            {"sony", "playstation", "ps4", "ps5", "nintendo", "switch", "xbox", "console", "consola", "steamdeck"},
-            {"amazon", "echo", "alexa", "sonos", "bose", "speaker", "altavoz", "homepod", "nest-audio", "google-home"},
-            {"espressif", "esp32", "esp8266", "tuya", "shelly", "sonoff", "tasmota", "bulb", "smart-plug", "sensor",
-                    "raspberrypi", "raspberry", "particle", "iot"},
-            {"synology", "qnap", "nas", "truenas", "wd", "mycloud", "drobo", "asustor"},
-            {"hikvision", "dahua", "reolink", "wyze", "axis", "ring", "arlo", "eufy", "camera", "camara", "cam-", "ipcam", "doorbell"},
+    // FABRICANTES DE CATEGORIA UNICA: SEGUROS DE CLASIFICAR SIN HOSTNAME. NADA MULTI-CATEGORIA APARECE AQUI
+    private static final Rule[] VENDOR_SINGLE = {
+            new Rule(ROUTER, "mikrotik", "ubiquiti", "netgear", "avm", "fritz", "technicolor", "arris", "sagemcom",
+                    "calix", "ruckus", "aruba", "zyxel", "tenda"),
+            new Rule(PRINTER, "brother", "lexmark", "kyocera", "epson"),
+            new Rule(CAMERA, "hikvision", "dahua", "reolink", "axis communications", "mobotix"),
+            new Rule(NAS, "synology", "qnap", "asustor", "terramaster"),
+            new Rule(SPEAKER, "sonos"),
+            new Rule(IOT, "espressif", "shelly", "sonoff", "tuya", "particle"),
+            new Rule(CONSOLE, "nintendo"),
     };
 
     public String label() {
@@ -48,6 +54,7 @@ public enum DeviceKind {
             case LAPTOP -> "Portátil";
             case DESKTOP -> "Sobremesa";
             case PHONE -> "Móvil";
+            case WATCH -> "Reloj";
             case TV -> "Smart TV";
             case PRINTER -> "Impresora";
             case CONSOLE -> "Consola";
@@ -61,17 +68,19 @@ public enum DeviceKind {
 
     public static DeviceKind classify(String vendor, String hostname, boolean router) {
         if (router) return ROUTER;
-        String v = vendor == null ? "" : vendor.toLowerCase(Locale.ROOT);
         String h = hostname == null ? "" : hostname.toLowerCase(Locale.ROOT);
-
-        // PASADA 1: PISTAS FUERTES DEL HOSTNAME, RESUELVEN SOLAPES ANTES DE MIRAR EL FABRICANTE
-        for (int i = 0; i < STRONG_HOST.length; i++) {
-            for (String word: STRONG_HOST[i]) if (h.contains(word)) return values()[i];
+        // PASADA 1: HOSTNAME (TIPO O MODELO), LO MAS ESPECIFICO
+        if (!h.isEmpty()) {
+            for (Rule r: HOST_HINTS) {
+                for (String w: r.words()) if (h.contains(w)) return r.kind();
+            }
         }
-        // PASADA 2: FABRICANTE + HOSTNAME COMPLETO, EN EL ORDEN DE PRIORIDAD DEL ENUM
-        String both = v + " " + h;
-        for (int i = 0; i < GENERAL.length; i++) {
-            for (String word: GENERAL[i]) if (both.contains(word)) return values()[i];
+        // PASADA 2: FABRICANTE DE CATEGORIA UNICA; UN VENDOR MULTI-CATEGORIA SIN HOSTNAME QUEDA GENERIC
+        String v = vendor == null ? "" : vendor.toLowerCase(Locale.ROOT);
+        if (!v.isEmpty()) {
+            for (Rule r: VENDOR_SINGLE) {
+                for (String w: r.words()) if (v.contains(w)) return r.kind();
+            }
         }
         return GENERIC;
     }
