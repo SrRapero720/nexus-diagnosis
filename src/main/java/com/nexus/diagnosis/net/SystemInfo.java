@@ -5,17 +5,11 @@ import java.net.Inet6Address;
 import java.net.InetAddress;
 import java.net.InterfaceAddress;
 import java.net.NetworkInterface;
-import java.net.URI;
-import java.net.http.HttpRequest;
-import java.net.http.HttpResponse;
-import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.regex.Matcher;
-import java.util.regex.Pattern;
 
 import org.apache.logging.log4j.Marker;
 import org.apache.logging.log4j.MarkerManager;
@@ -25,7 +19,7 @@ import static com.nexus.diagnosis.NexusDiagnosis.LOGGER;
 /**
  * Hechos de red del equipo sin privilegios: IPs locales via NetworkInterface, y puerta de enlace, servidores
  * DNS y vecinos ARP/NDP directamente de iphlpapi ({@link Iphlp}), sin lanzar procesos. La identidad publica
- * (IP/ISP/ASN) sigue via HTTP con el cliente compartido de {@link NetTool}.
+ * (IP/ISP/ASN) vive aparte en {@link IdentityProbe} (DNS + Cymru + RDAP).
  */
 public final class SystemInfo {
     private static final Marker IT = MarkerManager.getMarker(SystemInfo.class.getSimpleName());
@@ -39,8 +33,6 @@ public final class SystemInfo {
 
     /** Servidores DNS de un adaptador separados por familia, para el apilado vertical de la UI. */
     public record DnsSource(String adapter, List<String> v4, List<String> v6) {}
-
-    public record Identity(String publicV4, String publicV6, String isp, String asn) {}
 
     public record Device(String ip, String mac, String kind) {}
 
@@ -101,42 +93,6 @@ public final class SystemInfo {
         return new Facts(host, v4, v6, gwV4, gwV6, flat, sources);
     }
 
-    // IP PUBLICA + ISP/ASN VIA HTTP CON EL CLIENTE COMPARTIDO (PUENTE HASTA Team Cymru/RDAP DEL CATALOGO)
-    public static Identity identity() {
-        String v4 = "", isp = "", asn = "";
-        try {
-            HttpResponse<String> r = NetTool.http().send(HttpRequest.newBuilder(URI.create("https://ipinfo.io/json"))
-                    .timeout(Duration.ofSeconds(5)).GET().build(), HttpResponse.BodyHandlers.ofString());
-            String body = r.body();
-            v4 = firstGroup(body, "\"ip\"\\s*:\\s*\"([^\"]+)\"");
-            String org = firstGroup(body, "\"org\"\\s*:\\s*\"([^\"]+)\"");
-            if (org != null && org.startsWith("AS")) {
-                int sp = org.indexOf(' ');
-                if (sp > 0) {
-                    asn = "ASN " + org.substring(2, sp);
-                    isp = org.substring(sp + 1);
-                } else {
-                    isp = org;
-                }
-            } else if (org != null) {
-                isp = org;
-            }
-        } catch (Exception e) {
-            LOGGER.debug(IT, "public identity lookup failed", e);
-        }
-
-        String v6 = "";
-        try {
-            String s = NetTool.http().send(HttpRequest.newBuilder(URI.create("https://api6.ipify.org"))
-                    .timeout(Duration.ofSeconds(3)).GET().build(), HttpResponse.BodyHandlers.ofString()).body().trim();
-            if (s.contains(":")) v6 = s;
-        } catch (Exception e) {
-            LOGGER.debug(IT, "public IPv6 lookup failed (no IPv6 egress?)", e);
-        }
-
-        return new Identity(v4, v6, isp, asn);
-    }
-
     // DIAGNOSTICO POR ADAPTADOR (ENLACE, MTU/METRICA POR FAMILIA, RUTAS, PREFIJOS) SIN CABLEAR UI TODAVIA
     public static AdapterFacts.Snapshot adapterFacts() {
         return AdapterFacts.capture();
@@ -188,10 +144,5 @@ public final class SystemInfo {
             if (a.up() && (!a.dnsV4().isEmpty() || !a.dnsV6().isEmpty())) return a;
         }
         return null;
-    }
-
-    private static String firstGroup(String text, String regex) {
-        Matcher m = Pattern.compile(regex).matcher(text);
-        return m.find() ? m.group(1) : null;
     }
 }

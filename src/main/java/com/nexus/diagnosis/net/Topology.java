@@ -35,8 +35,11 @@ public final class Topology {
 
     public record Subnet(String cidr, String label, Kind kind, boolean cgnat, List<Host> hosts) {}
 
-    /** Resultado de la cadena ascendente: salida WAN (primer publico), bandera CGNAT y niveles privados. */
-    public record Upstream(String egress, boolean cgnat, int privateLevels) {}
+    /**
+     * Resultado de la cadena ascendente: salida WAN (primer publico), bandera CGNAT, niveles privados y el
+     * ASN del primer salto publico (nullable), material para anotar el salto y afinar el criterio (c).
+     */
+    public record Upstream(String egress, boolean cgnat, int privateLevels, Asn egressAsn) {}
 
     /** Un pool DHCP secundario detectado (router propio dentro de la LAN): prefijo, router y su MAC. */
     public record SecondaryPool(String prefix, int prefixLen, String routerIp, String routerMac) {}
@@ -123,7 +126,7 @@ public final class Topology {
             }
         }
 
-        // CGNAT POR TRAZA: (a) ALGUN SALTO EN 100.64/10 O (b) >=2 CAPAS PRIVADAS ASCENDENTES. (c) SE AÑADE CON LA IP PUBLICA
+        // CGNAT POR TRAZA: (a) ALGUN SALTO EN 100.64/10 O (b) >=2 CAPAS PRIVADAS. (c) LO AÑADE cgnatByAsn CON EL ASN
         boolean cgnat = privates.size() >= 2;
         for (String ip: privates) if (IpTool.isCgnat(ip)) cgnat = true;
 
@@ -145,7 +148,19 @@ public final class Topology {
         if (egress != null) {
             onSubnet.accept(new Subnet(egress, "Salida ONT", Kind.ONT_EGRESS, cgnat, List.of(new Host(egress, "", true))));
         }
-        return new Upstream(egress, cgnat, p);
+        // ASN DEL PRIMER SALTO PUBLICO (CACHEADO): ALIMENTA cgnatByAsn Y LA ANOTACION DE SALTO DE X+1
+        Asn egressAsn = egress == null ? null : IdentityProbe.asnOf(egress);
+        return new Upstream(egress, cgnat, p, egressAsn);
+    }
+
+    /**
+     * Criterio (c) de CGNAT afinado con ASN: hay CGNAT si existe al menos una capa privada sobre el gateway y
+     * el primer salto publico pertenece al mismo AS que la IP publica (la red del ISP arranca solo tras las
+     * capas de NAT del operador). Puro, para verificarlo con datos sinteticos.
+     */
+    public static boolean cgnatByAsn(int privateLevels, Asn firstPublic, Asn publicIp) {
+        return privateLevels >= 1 && firstPublic != null && publicIp != null
+                && firstPublic.number() > 0 && firstPublic.number() == publicIp.number();
     }
 
     // BARRIDO PING DE base.1..254 EN PARALELO, CON LA MAC DE LA TABLA ARP

@@ -2,6 +2,7 @@ package com.nexus.diagnosis.ui;
 
 import com.nexus.diagnosis.config.Settings;
 import com.nexus.diagnosis.net.AdapterFacts;
+import com.nexus.diagnosis.net.Asn;
 import com.nexus.diagnosis.net.Bandwidth;
 import com.nexus.diagnosis.net.Bufferbloat;
 import com.nexus.diagnosis.net.DeviceKind;
@@ -10,6 +11,7 @@ import com.nexus.diagnosis.net.DnsGuard;
 import com.nexus.diagnosis.net.DualStack;
 import com.nexus.diagnosis.net.Eyeballs;
 import com.nexus.diagnosis.net.Family;
+import com.nexus.diagnosis.net.IdentityProbe;
 import com.nexus.diagnosis.net.IpTool;
 import com.nexus.diagnosis.net.NetTool;
 import com.nexus.diagnosis.net.Oui;
@@ -95,8 +97,9 @@ public final class MainController {
     private volatile boolean pingInFlight;
     private volatile boolean discovering;
     private volatile boolean discoveryScheduled;
-    // HECHOS PARA EL RESCAN Y LA DETECCION CGNAT (c): IP LOCAL, GATEWAY, IP PUBLICA Y SALIDA WAN
-    private volatile String factsLocalV4, factsGatewayV4, publicV4, wanEgress;
+    // HECHOS PARA EL RESCAN Y LA DETECCION CGNAT (c): IP LOCAL, GATEWAY, ASN DE LA IP PUBLICA Y DEL PRIMER PUBLICO
+    private volatile String factsLocalV4, factsGatewayV4;
+    private volatile Asn publicAsn, egressAsn;
     private volatile int privateLevels;
     // ULTIMOS RESULTADOS DE LA ETAPA X3 (§7 EXT. / §8) PARA QUE X+1 LOS CONSUMA
     private volatile Bufferbloat.Result lastBloat;
@@ -193,10 +196,10 @@ public final class MainController {
             startDiscovery();
         });
         pool.submit(() -> {
-            SystemInfo.Identity id = SystemInfo.identity();
-            publicV4 = id.publicV4();
-            Platform.runLater(() -> dashboard.updateIdentity(id.isp(), id.asn(), id.publicV4(), id.publicV6()));
-            maybeCgnatByPublic();   // CRITERIO (c): SALIDA WAN vs IP PUBLICA, CUANDO LLEGA LA IDENTIDAD
+            IdentityProbe.Identity id = IdentityProbe.identity();
+            publicAsn = id.asnV4();
+            Platform.runLater(() -> dashboard.updateIdentity(id.isp(), id.asnLabel(), id.publicV4(), id.publicV6()));
+            maybeCgnatByPublic();   // CRITERIO (c): ASN DEL PRIMER PUBLICO vs ASN DE LA IP PUBLICA, AL LLEGAR LA IDENTIDAD
         });
         // HAPPY EYEBALLS (§8): CONEXIONES REALES v4/v6 A ANCLAS; ES LA SEÑAL DE EGRESO v6 DEL VEREDICTO DE DOBLE PILA
         pool.submit(() -> {
@@ -410,16 +413,15 @@ public final class MainController {
 
     private void emitUpstream(List<String> hopIps) {
         Topology.Upstream up = Topology.emitUpstream(factsGatewayV4, hopIps, this::addSubnet);
-        wanEgress = up.egress();
+        egressAsn = up.egressAsn();
         privateLevels = up.privateLevels();
         if (up.cgnat()) Platform.runLater(() -> dashboard.setCgnat(true));
         maybeCgnatByPublic();
     }
 
-    // CRITERIO CGNAT (c): LA SALIDA WAN (PRIMER PUBLICO) DIFIERE DE LA IP PUBLICA REAL, HABIENDO CAPA PRIVADA ASCENDENTE
+    // CRITERIO CGNAT (c): EL PRIMER SALTO PUBLICO ESTA EN EL MISMO AS QUE LA IP PUBLICA, CON CAPA PRIVADA POR ENCIMA
     private void maybeCgnatByPublic() {
-        String egress = wanEgress, pub = publicV4;
-        if (egress != null && pub != null && !pub.isBlank() && !egress.equals(pub) && privateLevels >= 1) {
+        if (Topology.cgnatByAsn(privateLevels, egressAsn, publicAsn)) {
             Platform.runLater(() -> dashboard.setCgnat(true));
         }
     }
