@@ -3,8 +3,11 @@ package com.nexus.diagnosis.net;
 import java.io.IOException;
 import java.net.InetAddress;
 import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Future;
@@ -35,13 +38,69 @@ public final class Topology {
     /** Resultado de la cadena ascendente: salida WAN (primer publico), bandera CGNAT y niveles privados. */
     public record Upstream(String egress, boolean cgnat, int privateLevels) {}
 
-    // BARRE EL /24 LOCAL Y EMITE LA SUBRED PRIMARIA. LA CADENA ASCENDENTE LA EMITE emitUpstream CON LA TRAZA COMPARTIDA
+    /** Un pool DHCP secundario detectado (router propio dentro de la LAN): prefijo, router y su MAC. */
+    public record SecondaryPool(String prefix, int prefixLen, String routerIp, String routerMac) {}
+
+    // BARRE EL /24 LOCAL Y EMITE LA SUBRED PRIMARIA, LUEGO LOS POOLS DHCP SECUNDARIOS (DOBLE NAT) SI LOS HAY
     public static void discover(String localV4, String gateway, Consumer<Subnet> onSubnet) {
         String[] o = localV4 == null ? null : localV4.split("\\.");
         if (o == null || o.length != 4) return;
         String base24 = o[0] + "." + o[1] + "." + o[2];
         onSubnet.accept(new Subnet(base24 + ".0/24", "DHCP primario · puerta de enlace",
                 Kind.PRIMARY_DHCP, false, sweep(base24, gateway)));
+        emitSecondaryPools(localV4, gateway, onSubnet);
+    }
+
+    /**
+     * Detecta routers secundarios que corren su propio DHCP dentro de la LAN (doble NAT, saturan la ONT).
+     * Dos señales: una MAC que responde en varias subredes privadas (patas LAN y WAN de un router) y pools
+     * privados ajenos a la subred primaria; cada candidato se confirma sondeando sus puertas tipicas (.1/.254).
+     */
+    public static List<SecondaryPool> secondaryPools(String localV4, String gateway) {
+        List<Iphlp.Neighbor> neigh = Iphlp.neighbors();
+        if (neigh.isEmpty()) return List.of();
+        int primaryPrefix = primaryPrefixLen(localV4);
+        long primaryNet = v4Int(localV4) & maskOf(primaryPrefix);
+
+        // AGRUPA VECINOS PRIVADOS POR MAC (PARA EL ROUTER MULTI-HOMED) Y POR /24 AJENO (PARA POOLS DESCONOCIDOS)
+        Map<String, List<String>> macToIps = new LinkedHashMap<>();
+        Map<String, List<String>> foreignBlocks = new LinkedHashMap<>();
+        for (Iphlp.Neighbor n: neigh) {
+            if (!IpTool.isPrivate(n.ip())) continue;
+            long ipv = v4Int(n.ip());
+            if (ipv < 0) continue;
+            macToIps.computeIfAbsent(n.mac(), k -> new ArrayList<>()).add(n.ip());
+            if ((ipv & maskOf(primaryPrefix)) != primaryNet) {
+                foreignBlocks.computeIfAbsent(block24(n.ip()), k -> new ArrayList<>()).add(n.ip());
+            }
+        }
+
+        Map<String, SecondaryPool> pools = new LinkedHashMap<>();
+        // (a) MAC MULTI-HOMED: MISMA MAC EN >=2 /24; SU PATA FUERA DE LA SUBRED PRIMARIA ES LA PUERTA DEL POOL
+        for (Map.Entry<String, List<String>> e: macToIps.entrySet()) {
+            Set<String> blocks = new HashSet<>();
+            for (String ip: e.getValue()) blocks.add(block24(ip));
+            if (blocks.size() < 2) continue;
+            for (String ip: e.getValue()) {
+                if ((v4Int(ip) & maskOf(primaryPrefix)) != primaryNet) {
+                    pools.putIfAbsent(block24(ip), new SecondaryPool(block24(ip) + ".0/24", 24, ip, e.getKey()));
+                }
+            }
+        }
+        // (b) POOL AJENO SIN ROUTER CONOCIDO: SONDEA .1/.254 (Y LOS VECINOS DEL BLOQUE) EN EL POOL DE BARRIDO
+        for (Map.Entry<String, List<String>> e: foreignBlocks.entrySet()) {
+            String blk = e.getKey();
+            if (pools.containsKey(blk)) continue;
+            List<String> candidates = new ArrayList<>(List.of(blk + ".1", blk + ".254"));
+            for (String ip: e.getValue()) if (!candidates.contains(ip)) candidates.add(ip);
+            List<String> live = pingAll(candidates);
+            if (live.isEmpty()) continue;
+            String router = pickRouter(live, blk);
+            String mac = macOf(neigh, router);
+            if (mac == null) mac = macOf(Iphlp.neighbors(), router);   // EL ECO PUDO POBLAR LA CACHE ARP
+            if (mac != null) pools.put(blk, new SecondaryPool(blk + ".0/24", 24, router, mac));
+        }
+        return new ArrayList<>(pools.values());
     }
 
     /**
@@ -148,5 +207,79 @@ public final class Topology {
         if (gw == null || gw.isBlank()) return null;
         String[] o = gw.split("\\.");
         return o.length == 4 ? o[0] + "." + o[1] + "." + o[2] + "." : null;
+    }
+
+    // ===================== DHCP SECUNDARIO / DOBLE NAT =====================
+
+    // EMITE CADA POOL SECUNDARIO COMO UNA SUBRED SECONDARY_ROUTER POR LA MISMA VIA QUE LAS DEMAS (LA UI YA LA PINTA)
+    private static void emitSecondaryPools(String localV4, String gateway, Consumer<Subnet> onSubnet) {
+        List<SecondaryPool> found = secondaryPools(localV4, gateway);
+        if (found.isEmpty()) return;
+        List<Iphlp.Neighbor> neigh = Iphlp.neighbors();
+        for (SecondaryPool p: found) {
+            String blk = block24(p.routerIp());
+            List<Host> hosts = new ArrayList<>();
+            hosts.add(new Host(p.routerIp(), p.routerMac(), true));
+            for (Iphlp.Neighbor n: neigh) {
+                if (v4Int(n.ip()) >= 0 && block24(n.ip()).equals(blk) && !n.ip().equals(p.routerIp())) {
+                    hosts.add(new Host(n.ip(), n.mac(), false));
+                }
+            }
+            onSubnet.accept(new Subnet(p.prefix(), "DHCP secundario · doble NAT", Kind.SECONDARY_ROUTER, false, hosts));
+        }
+    }
+
+    // LONGITUD DE PREFIJO REAL DE LA SUBRED PRIMARIA (OnLinkPrefixLength DEL ADAPTADOR ACTIVO), 24 POR DEFECTO
+    private static int primaryPrefixLen(String localV4) {
+        for (Iphlp.Adapter a: Iphlp.adapters()) {
+            for (Iphlp.Unicast u: a.unicastV4()) {
+                if (u.ip().equals(localV4)) return u.prefix() > 0 && u.prefix() <= 32 ? u.prefix() : 24;
+            }
+        }
+        return 24;
+    }
+
+    // IPv4 PUNTEADA A ENTERO SIN SIGNO DE 32 BITS, O -1 SI NO ES UN LITERAL v4 VALIDO
+    private static long v4Int(String ip) {
+        String[] o = ip == null ? null : ip.split("\\.");
+        if (o == null || o.length != 4) return -1;
+        long v = 0;
+        for (String p: o) {
+            int x = parseOctet(p);
+            if (x < 0 || x > 255) return -1;
+            v = (v << 8) | x;
+        }
+        return v;
+    }
+
+    private static long maskOf(int prefix) {
+        if (prefix <= 0) return 0;
+        if (prefix >= 32) return 0xFFFFFFFFL;
+        return (0xFFFFFFFFL << (32 - prefix)) & 0xFFFFFFFFL;
+    }
+
+    private static String block24(String ip) {
+        String[] o = ip.split("\\.");
+        return o.length == 4 ? o[0] + "." + o[1] + "." + o[2] : ip;
+    }
+
+    private static String macOf(List<Iphlp.Neighbor> neigh, String ip) {
+        for (Iphlp.Neighbor n: neigh) if (n.ip().equals(ip)) return n.mac();
+        return null;
+    }
+
+    // PUERTA MAS PROBABLE DE UN POOL: .1, SI NO .254, SI NO EL PRIMER VIVO
+    private static String pickRouter(List<String> live, String blk) {
+        if (live.contains(blk + ".1")) return blk + ".1";
+        if (live.contains(blk + ".254")) return blk + ".254";
+        return live.get(0);
+    }
+
+    private static int parseOctet(String s) {
+        try {
+            return Integer.parseInt(s.trim());
+        } catch (NumberFormatException e) {
+            return -1;
+        }
     }
 }

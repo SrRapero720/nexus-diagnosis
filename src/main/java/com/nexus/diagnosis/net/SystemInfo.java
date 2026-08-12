@@ -137,6 +137,11 @@ public final class SystemInfo {
         return new Identity(v4, v6, isp, asn);
     }
 
+    // DIAGNOSTICO POR ADAPTADOR (ENLACE, MTU/METRICA POR FAMILIA, RUTAS, PREFIJOS) SIN CABLEAR UI TODAVIA
+    public static AdapterFacts.Snapshot adapterFacts() {
+        return AdapterFacts.capture();
+    }
+
     // VECINOS DE LA LAN DESDE LA TABLA ARP/NDP (iphlpapi); PERMANENTE = ESTATICA, EL RESTO = DINAMICA
     public static List<Device> devices() {
         List<Device> out = new ArrayList<>();

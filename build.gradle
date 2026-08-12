@@ -34,6 +34,11 @@ dependencies {
     implementation "org.apache.logging.log4j:log4j-api:$log4j_version"
     implementation "org.apache.logging.log4j:log4j-core:$log4j_version"
 
+    // DNS ENGINE: dnsjava. SU jna OPCIONAL NO ENTRA (NATIVE-IMAGE) Y NUNCA SE USA ResolverConfig
+    implementation "dnsjava:dnsjava:$dnsjava_version"
+    // dnsjava REGISTRA POR slf4j; ESTE PUENTE LO ENCAUZA A log4j (slf4j-api 2.x GANA LA RESOLUCION)
+    runtimeOnly "org.apache.logging.log4j:log4j-slf4j2-impl:$log4j_version"
+
     testImplementation platform("org.junit:junit-bom:$junit_version")
     testImplementation 'org.junit.jupiter:junit-jupiter'
     testRuntimeOnly 'org.junit.platform:junit-platform-launcher'

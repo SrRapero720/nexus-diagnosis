@@ -4,11 +4,14 @@ import com.nexus.diagnosis.config.Settings;
 import com.nexus.diagnosis.net.Bandwidth;
 import com.nexus.diagnosis.net.DeviceKind;
 import com.nexus.diagnosis.net.DnsCheck;
+import com.nexus.diagnosis.net.DnsGuard;
+import com.nexus.diagnosis.net.DualStack;
 import com.nexus.diagnosis.net.Family;
 import com.nexus.diagnosis.net.IpTool;
 import com.nexus.diagnosis.net.NetTool;
 import com.nexus.diagnosis.net.Oui;
 import com.nexus.diagnosis.net.Ping;
+import com.nexus.diagnosis.net.Pmtu;
 import com.nexus.diagnosis.net.SystemInfo;
 import com.nexus.diagnosis.net.ThreadTool;
 import com.nexus.diagnosis.net.Topology;
@@ -29,6 +32,8 @@ import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Deque;
 import java.util.List;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
@@ -90,6 +95,9 @@ public final class MainController {
     // HECHOS PARA EL RESCAN Y LA DETECCION CGNAT (c): IP LOCAL, GATEWAY, IP PUBLICA Y SALIDA WAN
     private volatile String factsLocalV4, factsGatewayV4, publicV4, wanEgress;
     private volatile int privateLevels;
+    // ULTIMA SALUD DNS (§4/§4.4) POR IP DE RESOLVER, PARA QUE X+1 ALIMENTE LAS PILDORAS; CONTADOR DE CICLO DEL GUARDIA
+    private final Map<String, DnsGuard.Health> health = new ConcurrentHashMap<>();
+    private volatile int dnsCycle;
 
     MainController() {
         root.getStyleClass().add("nx-app-bg");
@@ -182,6 +190,12 @@ public final class MainController {
             publicV4 = id.publicV4();
             Platform.runLater(() -> dashboard.updateIdentity(id.isp(), id.asn(), id.publicV4(), id.publicV6()));
             maybeCgnatByPublic();   // CRITERIO (c): SALIDA WAN vs IP PUBLICA, CUANDO LLEGA LA IDENTIDAD
+            DualStack.evaluate(id.publicV4(), id.publicV6());   // DOBLE PILA CON LA MISMA SEÑAL DE IDENTIDAD
+        });
+        // UN UNICO SONDEO DE PATH MTU TRAS EL ANCHO DE BANDA, EN EL POOL DE BARRIDO (NO EN UN TEMPORIZADOR)
+        ThreadTool.sweep().submit(() -> {
+            Pmtu.PathMtu pm = Pmtu.discover(settings.traceHost);
+            LOGGER.info(IT, "Path MTU {} = {} ({})", pm.target(), pm.mtu(), pm.verdict());
         });
         restartDns();
         restartPing();
@@ -230,9 +244,38 @@ public final class MainController {
                         : a.ok() < a.total() ? DashboardView.DnsStatus.DEGRADED
                         : DashboardView.DnsStatus.OK;
                 String avg = a.ok() > 0 ? Math.round(a.sumMs() / a.ok()) + " ms" : "— ms";
-                Platform.runLater(() -> dashboard.updateResolver(idx, avg, st));
+                String dnssec = a.dnssecMs() >= 0 ? Math.round(a.dnssecMs()) + " ms" : "— ms";
+                Platform.runLater(() -> dashboard.updateResolver(idx, avg, dnssec, st));
             });
         }
+        // GUARDIA §4/§4.4 EN LA MISMA CADENCIA; LAS SONDAS CARAS (DNSSEC/DoT/DoH) SOLO CADA 5 CICLOS Y AL ARRANCAR
+        boolean expensive = dnsCycle++ % 5 == 0;
+        pool.submit(() -> guardSweep(host, timeout, resolvers, expensive));
+    }
+
+    // INSPECCIONA CADA RESOLVER, CONSERVA LAS SEÑALES CARAS ENTRE CICLOS BARATOS Y LOGUEA SOLO CUANDO ALGO CAMBIA
+    private void guardSweep(String host, int timeout, List<Settings.Resolver> resolvers, boolean expensive) {
+        if (bandwidthRunning) return;
+        for (DnsGuard.Health cur: DnsGuard.sweep(resolvers, host, expensive, timeout)) {
+            DnsGuard.Health prev = health.get(cur.ip());
+            // EN CICLO BARATO NO SE MIDEN DNSSEC/DoT/DoH: SE ARRASTRAN LOS ULTIMOS VALORES CONOCIDOS
+            DnsGuard.Health h = expensive || prev == null ? cur
+                    : new DnsGuard.Health(cur.name(), cur.ip(), cur.hijack(), cur.divergent(),
+                            prev.dnssecValidates(), prev.dnssecEnforces(), prev.dot(), prev.doh(), cur.hostsShadowed(), cur.stamp());
+            health.put(cur.ip(), h);
+            if (guardChanged(prev, h)) {
+                LOGGER.info(IT, "DNS guard {} [{}]: hijack={} divergent={} dnssec(valid={} enforce={}) dot={} doh={} hosts={}",
+                        h.name(), h.ip(), h.hijack(), h.divergent(), h.dnssecValidates(), h.dnssecEnforces(),
+                        h.dot(), h.doh(), h.hostsShadowed());
+            }
+        }
+    }
+
+    // ¿CAMBIO ALGUNA SEÑAL DE SALUD FRENTE AL CICLO ANTERIOR? (PRIMERA VEZ SIEMPRE ES CAMBIO)
+    private static boolean guardChanged(DnsGuard.Health a, DnsGuard.Health b) {
+        return a == null || a.hijack() != b.hijack() || a.divergent() != b.divergent()
+                || a.dnssecValidates() != b.dnssecValidates() || a.dnssecEnforces() != b.dnssecEnforces()
+                || a.dot() != b.dot() || a.doh() != b.doh() || a.hostsShadowed() != b.hostsShadowed();
     }
 
     // (RE)ARRANCA EL MUESTREO PERIODICO CON EL INTERVALO ACTUAL Y LA VENTANA LIMPIA

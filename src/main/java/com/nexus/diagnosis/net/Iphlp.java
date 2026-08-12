@@ -25,9 +25,11 @@ import static java.lang.foreign.ValueLayout.JAVA_SHORT;
 import static java.lang.foreign.ValueLayout.JAVA_SHORT_UNALIGNED;
 
 /**
- * Binding nativo de iphlpapi via java.lang.foreign: reemplaza a route/ipconfig/arp con dos llamadas directas.
- * {@code GetAdaptersAddresses} entrega adaptadores (nombre, MAC, MTU, IPs, DNS, puertas de enlace y DHCP) y
- * {@code GetIpNetTable2} entrega la tabla de vecinos ARP/NDP. Los offsets son los de la ABI x64 de Windows.
+ * Binding nativo de iphlpapi via java.lang.foreign: reemplaza a route/ipconfig/arp con llamadas directas.
+ * {@code GetAdaptersAddresses} entrega adaptadores (nombre, MAC, MTU, velocidades, IPs con prefijo, DNS,
+ * puertas de enlace, metricas y DHCP); {@code GetIpForwardTable2} entrega la tabla de rutas completa;
+ * {@code GetIpInterfaceTable} entrega la MTU y la metrica por familia; {@code GetIpNetTable2} entrega la
+ * tabla de vecinos ARP/NDP. Los offsets son los de la ABI x64 de Windows y se autovalidan donde se puede.
  */
 @SuppressWarnings("restricted")
 public final class Iphlp {
@@ -40,54 +42,91 @@ public final class Iphlp {
     private static final int ERROR_BUFFER_OVERFLOW = 111;
 
     // OFFSETS x64 DE IP_ADAPTER_ADDRESSES_LH (VER SDK iptypes.h); SIZEOF = 448, VALIDADO CONTRA EL CAMPO Length
-    private static final long OFF_LENGTH = 0, OFF_NEXT = 8, OFF_FIRST_UNICAST = 24, OFF_FIRST_DNS = 48,
-            OFF_DNS_SUFFIX = 56, OFF_DESCRIPTION = 64, OFF_FRIENDLY = 72, OFF_MAC = 80, OFF_MAC_LEN = 88,
-            OFF_MTU = 96, OFF_IF_TYPE = 100, OFF_OPER = 104, OFF_FIRST_GATEWAY = 208, OFF_DHCP_V4 = 232;
+    private static final long OFF_LENGTH = 0, OFF_IF_INDEX = 4, OFF_NEXT = 8, OFF_FIRST_UNICAST = 24,
+            OFF_FIRST_DNS = 48, OFF_DNS_SUFFIX = 56, OFF_DESCRIPTION = 64, OFF_FRIENDLY = 72, OFF_MAC = 80,
+            OFF_MAC_LEN = 88, OFF_MTU = 96, OFF_IF_TYPE = 100, OFF_OPER = 104, OFF_IPV6_IF_INDEX = 108,
+            OFF_TX_SPEED = 184, OFF_RX_SPEED = 192, OFF_FIRST_GATEWAY = 208, OFF_IPV4_METRIC = 216,
+            OFF_IPV6_METRIC = 220, OFF_DHCP_V4 = 232;
     public static final long ADAPTER_SIZEOF = 448;
 
-    // NODO DE LISTA DE DIRECCIONES (UNICAST/DNS/GATEWAY COMPARTEN PREFIJO): Next@8, SOCKET_ADDRESS.lpSockaddr@16
+    // NODO DE DNS/GATEWAY (Next@8, SOCKET_ADDRESS.lpSockaddr@16); LEER 24 BYTES BASTA PARA AMBOS CAMPOS
     private static final long OFF_A_NEXT = 8, OFF_A_SOCKADDR = 16;
     private static final long ADDR_NODE_SIZE = 24;
+    // IP_ADAPTER_UNICAST_ADDRESS_LH x64 (SIZEOF 64): AÑADE OnLinkPrefixLength@56 TRAS ORIGENES Y LIFETIMES
+    private static final long OFF_U_ONLINK_PREFIX = 56, UNICAST_NODE_SIZE = 64;
 
-    // MIB_IPNET_TABLE2 (NumEntries@0, filas@8) Y MIB_IPNET_ROW2 x64 (88 BYTES)
-    private static final long TABLE_ROWS_OFF = 8, ROW_SIZE = 88;
+    // TABLAS MIB (NumEntries@0, filas@8) — TODAS COMPARTEN LA CABECERA Y SE LIBERAN CON FreeMibTable
+    private static final long TABLE_ROWS_OFF = 8;
+    // MIB_IPNET_ROW2 x64 (88 BYTES): VECINOS ARP/NDP
+    private static final long ROW_SIZE = 88;
     private static final long OFF_ROW_ADDR = 0, OFF_ROW_MAC = 40, OFF_ROW_MAC_LEN = 72, OFF_ROW_STATE = 76;
     // NL_NEIGHBOR_STATE: 0 UNREACHABLE, 1 INCOMPLETE, 2 PROBE, 3 DELAY, 4 STALE, 5 REACHABLE, 6 PERMANENT
     private static final int NLNS_INCOMPLETE = 1, NLNS_PERMANENT = 6;
 
+    // MIB_IPFORWARD_ROW2 x64 (104 BYTES): Luid@0, ifIndex@8, DestinationPrefix(SOCKADDR_INET@12 + len@40),
+    // NextHop(SOCKADDR_INET@44), SitePrefixLen@72, ValidLifetime@76, PreferredLifetime@80, Metric@84,
+    // Protocol@88, Loopback@92. LA ALINEACION DE SOCKADDR_INET ES 4 (NO 8), POR ESO DestinationPrefix ES @12
+    private static final long ROUTE_ROW_SIZE = 104;
+    private static final long OFF_R_IFINDEX = 8, OFF_R_DEST = 12, OFF_R_DEST_PREFIXLEN = 40,
+            OFF_R_NEXTHOP = 44, OFF_R_METRIC = 84, OFF_R_LOOPBACK = 92;
+
+    // MIB_IPINTERFACE_ROW x64 (168 BYTES): Family@0, ifIndex@16, ZoneIndices[16]@80, SitePrefixLen@144,
+    // Metric@148, NlMtu@152. ES LA MTU AUTORITATIVA POR FAMILIA (v6 PUEDE DIFERIR DE v4 EN TUNELES/PPPoE)
+    private static final long IF_ROW_SIZE = 168;
+    private static final long OFF_IF_FAMILY = 0, OFF_IF_INDEX_ROW = 16, OFF_IF_METRIC = 148, OFF_IF_MTU = 152;
+
     private static final Linker LINKER = Linker.nativeLinker();
-    private static final MethodHandle GAA, GET_NEIGH, FREE_MIB;
+    private static final MethodHandle GAA, GET_NEIGH, GET_ROUTES, GET_IFTABLE, FREE_MIB;
 
     static {
-        MethodHandle gaa = null, getNeigh = null, freeMib = null;
+        MethodHandle gaa = null, getNeigh = null, getRoutes = null, getIfTable = null, freeMib = null;
         try {
             SymbolLookup ip = SymbolLookup.libraryLookup("iphlpapi.dll", Arena.global());
             // ULONG Family, ULONG Flags, PVOID Reserved, PIP_ADAPTER_ADDRESSES Buffer, PULONG SizePointer
             gaa = LINKER.downcallHandle(ip.findOrThrow("GetAdaptersAddresses"),
                     FunctionDescriptor.of(JAVA_INT, JAVA_INT, JAVA_INT, ADDRESS, ADDRESS, ADDRESS));
-            // ADDRESS_FAMILY Family, PMIB_IPNET_TABLE2 *Table
-            getNeigh = LINKER.downcallHandle(ip.findOrThrow("GetIpNetTable2"),
-                    FunctionDescriptor.of(JAVA_INT, JAVA_SHORT, ADDRESS));
+            // ADDRESS_FAMILY Family, PMIB_*_TABLE *Table — LAS TRES TABLAS COMPARTEN ESTA FIRMA
+            FunctionDescriptor mibTable = FunctionDescriptor.of(JAVA_INT, JAVA_SHORT, ADDRESS);
+            getNeigh = LINKER.downcallHandle(ip.findOrThrow("GetIpNetTable2"), mibTable);
+            getRoutes = LINKER.downcallHandle(ip.findOrThrow("GetIpForwardTable2"), mibTable);
+            getIfTable = LINKER.downcallHandle(ip.findOrThrow("GetIpInterfaceTable"), mibTable);
             freeMib = LINKER.downcallHandle(ip.findOrThrow("FreeMibTable"), FunctionDescriptor.ofVoid(ADDRESS));
-            LOGGER.info(IT, "Native iphlpapi bound (GetAdaptersAddresses, GetIpNetTable2, FreeMibTable)");
+            LOGGER.info(IT, "Native iphlpapi bound (GetAdaptersAddresses, GetIpForwardTable2, GetIpInterfaceTable, GetIpNetTable2)");
         } catch (Throwable t) {
             LOGGER.warn(IT, "Native iphlpapi unavailable: {}", t.toString());
         }
         GAA = gaa;
         GET_NEIGH = getNeigh;
+        GET_ROUTES = getRoutes;
+        GET_IFTABLE = getIfTable;
         FREE_MIB = freeMib;
     }
 
     private Iphlp() {}
 
+    /** Una direccion unicast con su longitud de prefijo on-link (OnLinkPrefixLength). */
+    public record Unicast(String ip, int prefix) {}
+
     /** Un adaptador de red con sus datos crudos; {@link #up()} indica IfOperStatusUp. */
-    public record Adapter(String friendly, String description, String mac, int mtu, int ifType, int operStatus,
-                          List<String> unicastV4, List<String> unicastV6, List<String> dnsV4, List<String> dnsV6,
-                          String gatewayV4, String gatewayV6, String dhcpV4, String dnsSuffix) {
+    public record Adapter(String friendly, String description, String mac, int ifIndex, int ipv6IfIndex,
+                          int mtu, int ifType, int operStatus, long txSpeed, long rxSpeed,
+                          int ipv4Metric, int ipv6Metric, List<Unicast> unicastV4, List<Unicast> unicastV6,
+                          List<String> dnsV4, List<String> dnsV6, String gatewayV4, String gatewayV6,
+                          String dhcpV4, String dnsSuffix) {
         public boolean up() {
             return operStatus == 1;
         }
     }
+
+    /** Una fila de la tabla de rutas: prefijo de destino, mascara, siguiente salto, interfaz y metrica. */
+    public record Route(String destPrefix, int prefixLen, String nextHop, int ifIndex, long metric, boolean loopback) {
+        public boolean isDefault() {
+            return prefixLen == 0 && (destPrefix.equals("0.0.0.0") || destPrefix.equals("0:0:0:0:0:0:0:0"));
+        }
+    }
+
+    /** MTU y metrica de una interfaz para una familia (AF_INET/AF_INET6), de GetIpInterfaceTable. */
+    public record IfRow(int family, int ifIndex, long mtu, long metric) {}
 
     /** Un vecino de la tabla ARP/NDP: IP, MAC y estado NL_NEIGHBOR_STATE. */
     public record Neighbor(String ip, String mac, int state) {
@@ -116,8 +155,8 @@ public final class Iphlp {
                     LOGGER.warn(IT, "IP_ADAPTER_ADDRESSES Length={} != computed sizeof {} — layout mismatch", length, ADAPTER_SIZEOF);
                 }
 
-                List<String> uniV4 = new ArrayList<>(), uniV6 = new ArrayList<>();
-                collectAddrs(node.get(JAVA_LONG_UNALIGNED, OFF_FIRST_UNICAST), uniV4, uniV6);
+                List<Unicast> uniV4 = new ArrayList<>(), uniV6 = new ArrayList<>();
+                collectUnicast(node.get(JAVA_LONG_UNALIGNED, OFF_FIRST_UNICAST), uniV4, uniV6);
                 List<String> dnsV4 = new ArrayList<>(), dnsV6 = new ArrayList<>();
                 collectAddrs(node.get(JAVA_LONG_UNALIGNED, OFF_FIRST_DNS), dnsV4, dnsV6);
                 List<String> gwV4 = new ArrayList<>(), gwV6 = new ArrayList<>();
@@ -127,8 +166,11 @@ public final class Iphlp {
                 out.add(new Adapter(wstr(node.get(JAVA_LONG_UNALIGNED, OFF_FRIENDLY)),
                         wstr(node.get(JAVA_LONG_UNALIGNED, OFF_DESCRIPTION)),
                         mac(node, OFF_MAC, node.get(JAVA_INT_UNALIGNED, OFF_MAC_LEN)),
+                        node.get(JAVA_INT_UNALIGNED, OFF_IF_INDEX), node.get(JAVA_INT_UNALIGNED, OFF_IPV6_IF_INDEX),
                         node.get(JAVA_INT_UNALIGNED, OFF_MTU), node.get(JAVA_INT_UNALIGNED, OFF_IF_TYPE),
-                        node.get(JAVA_INT_UNALIGNED, OFF_OPER), uniV4, uniV6, dnsV4, dnsV6,
+                        node.get(JAVA_INT_UNALIGNED, OFF_OPER), node.get(JAVA_LONG_UNALIGNED, OFF_TX_SPEED),
+                        node.get(JAVA_LONG_UNALIGNED, OFF_RX_SPEED), node.get(JAVA_INT_UNALIGNED, OFF_IPV4_METRIC),
+                        node.get(JAVA_INT_UNALIGNED, OFF_IPV6_METRIC), uniV4, uniV6, dnsV4, dnsV6,
                         first(gwV4), first(gwV6), dhcp, wstr(node.get(JAVA_LONG_UNALIGNED, OFF_DNS_SUFFIX))));
 
                 a = node.get(JAVA_LONG_UNALIGNED, OFF_NEXT);
@@ -139,23 +181,66 @@ public final class Iphlp {
         return out;
     }
 
+    // TABLA DE RUTAS COMPLETA (AF_UNSPEC): DELATA MULTIPLES RUTAS POR DEFECTO Y CONFLICTOS DE METRICA
+    public static List<Route> routes() {
+        List<Route> out = new ArrayList<>();
+        if (GET_ROUTES == null) return out;
+        try (Arena ar = Arena.ofConfined()) {
+            long tableAddr = mibTableAddr(GET_ROUTES, ar, "GetIpForwardTable2");
+            if (tableAddr == 0) return out;
+            int num = MemorySegment.ofAddress(tableAddr).reinterpret(TABLE_ROWS_OFF).get(JAVA_INT_UNALIGNED, 0);
+            if (num > 0) {
+                MemorySegment table = MemorySegment.ofAddress(tableAddr).reinterpret(TABLE_ROWS_OFF + (long) num * ROUTE_ROW_SIZE);
+                for (int i = 0; i < num; i++) {
+                    MemorySegment row = table.asSlice(TABLE_ROWS_OFF + (long) i * ROUTE_ROW_SIZE, ROUTE_ROW_SIZE);
+                    String dest = sockaddrAt(row, OFF_R_DEST);
+                    if (dest == null) continue;
+                    int prefixLen = row.get(JAVA_BYTE, OFF_R_DEST_PREFIXLEN) & 0xFF;
+                    String nextHop = sockaddrAt(row, OFF_R_NEXTHOP);
+                    long metric = Integer.toUnsignedLong(row.get(JAVA_INT_UNALIGNED, OFF_R_METRIC));
+                    boolean loopback = row.get(JAVA_BYTE, OFF_R_LOOPBACK) != 0;
+                    out.add(new Route(dest, prefixLen, nextHop == null ? "" : nextHop,
+                            row.get(JAVA_INT_UNALIGNED, OFF_R_IFINDEX), metric, loopback));
+                }
+            }
+            freeMib(tableAddr);
+        } catch (RuntimeException e) {
+            LOGGER.warn(IT, "routes() failed", e);
+        }
+        return out;
+    }
+
+    // MTU Y METRICA POR FAMILIA E INTERFAZ: LA MTU v6 PUEDE SER MENOR QUE LA v4 (TUNEL / PPPoE)
+    public static List<IfRow> interfaces() {
+        List<IfRow> out = new ArrayList<>();
+        if (GET_IFTABLE == null) return out;
+        try (Arena ar = Arena.ofConfined()) {
+            long tableAddr = mibTableAddr(GET_IFTABLE, ar, "GetIpInterfaceTable");
+            if (tableAddr == 0) return out;
+            int num = MemorySegment.ofAddress(tableAddr).reinterpret(TABLE_ROWS_OFF).get(JAVA_INT_UNALIGNED, 0);
+            if (num > 0) {
+                MemorySegment table = MemorySegment.ofAddress(tableAddr).reinterpret(TABLE_ROWS_OFF + (long) num * IF_ROW_SIZE);
+                for (int i = 0; i < num; i++) {
+                    MemorySegment row = table.asSlice(TABLE_ROWS_OFF + (long) i * IF_ROW_SIZE, IF_ROW_SIZE);
+                    int family = row.get(JAVA_SHORT_UNALIGNED, OFF_IF_FAMILY) & 0xFFFF;
+                    long metric = Integer.toUnsignedLong(row.get(JAVA_INT_UNALIGNED, OFF_IF_METRIC));
+                    long mtu = Integer.toUnsignedLong(row.get(JAVA_INT_UNALIGNED, OFF_IF_MTU));
+                    out.add(new IfRow(family, row.get(JAVA_INT_UNALIGNED, OFF_IF_INDEX_ROW), mtu, metric));
+                }
+            }
+            freeMib(tableAddr);
+        } catch (RuntimeException e) {
+            LOGGER.warn(IT, "interfaces() failed", e);
+        }
+        return out;
+    }
+
     // TABLA DE VECINOS ARP/NDP (AF_UNSPEC): FILTRA A VECINOS CON MAC RESUELTA, SIN MULTICAST NI BROADCAST
     public static List<Neighbor> neighbors() {
         List<Neighbor> out = new ArrayList<>();
         if (GET_NEIGH == null) return out;
         try (Arena ar = Arena.ofConfined()) {
-            MemorySegment tablePtr = ar.allocate(JAVA_LONG);
-            int rc;
-            try {
-                rc = (int) GET_NEIGH.invokeExact((short) AF_UNSPEC, tablePtr);
-            } catch (Throwable t) {
-                throw new IllegalStateException("GetIpNetTable2 failed", t);
-            }
-            if (rc != 0) {
-                LOGGER.warn(IT, "GetIpNetTable2 rc={}", rc);
-                return out;
-            }
-            long tableAddr = tablePtr.get(JAVA_LONG_UNALIGNED, 0);
+            long tableAddr = mibTableAddr(GET_NEIGH, ar, "GetIpNetTable2");
             if (tableAddr == 0) return out;
             int num = MemorySegment.ofAddress(tableAddr).reinterpret(TABLE_ROWS_OFF).get(JAVA_INT_UNALIGNED, 0);
             if (num > 0) {
@@ -172,11 +257,7 @@ public final class Iphlp {
                     out.add(new Neighbor(neighborIp, m, state));
                 }
             }
-            try {
-                FREE_MIB.invokeExact(MemorySegment.ofAddress(tableAddr));
-            } catch (Throwable t) {
-                LOGGER.debug(IT, "FreeMibTable failed", t);
-            }
+            freeMib(tableAddr);
         } catch (RuntimeException e) {
             LOGGER.warn(IT, "neighbors() failed", e);
         }
@@ -193,6 +274,31 @@ public final class Iphlp {
     }
 
     // ===================== HELPERS NATIVOS =====================
+
+    // INVOCA UN GETTER MIB (Family, *Table)->DWORD Y DEVUELVE LA DIRECCION DE LA TABLA, O 0 SI FALLA
+    private static long mibTableAddr(MethodHandle getter, Arena ar, String name) {
+        MemorySegment tablePtr = ar.allocate(JAVA_LONG);
+        int rc;
+        try {
+            rc = (int) getter.invokeExact((short) AF_UNSPEC, tablePtr);
+        } catch (Throwable t) {
+            throw new IllegalStateException(name + " failed", t);
+        }
+        if (rc != 0) {
+            LOGGER.warn(IT, "{} rc={}", name, rc);
+            return 0;
+        }
+        return tablePtr.get(JAVA_LONG_UNALIGNED, 0);
+    }
+
+    // LIBERA UNA TABLA MIB ASIGNADA POR EL SISTEMA; UN FALLO AQUI SOLO FILTRA MEMORIA, NO ROMPE EL RESULTADO
+    private static void freeMib(long tableAddr) {
+        try {
+            FREE_MIB.invokeExact(MemorySegment.ofAddress(tableAddr));
+        } catch (Throwable t) {
+            LOGGER.debug(IT, "FreeMibTable failed", t);
+        }
+    }
 
     // LLENA UN BUFFER CON GetAdaptersAddresses CRECIENDOLO SI DESBORDA; DEVUELVE EL PRIMER ADAPTADOR O NULL
     private static MemorySegment fill(Arena ar) {
@@ -220,7 +326,29 @@ public final class Iphlp {
         return null;
     }
 
-    // RECORRE UNA LISTA DE NODOS DE DIRECCION Y REPARTE CADA IP EN v4 O v6
+    // RECORRE LA LISTA DE NODOS UNICAST Y REPARTE CADA IP (CON SU PREFIJO OnLinkPrefixLength) EN v4 O v6
+    private static void collectUnicast(long head, List<Unicast> v4, List<Unicast> v6) {
+        for (long n = head; n != 0; ) {
+            MemorySegment node = MemorySegment.ofAddress(n).reinterpret(UNICAST_NODE_SIZE);
+            String ip = sockaddr(node.get(JAVA_LONG_UNALIGNED, OFF_A_SOCKADDR));
+            if (ip != null) {
+                Unicast u = new Unicast(ip, node.get(JAVA_BYTE, OFF_U_ONLINK_PREFIX) & 0xFF);
+                if (ip.indexOf(':') >= 0) {
+                    if (!hasIp(v6, ip)) v6.add(u);
+                } else if (!hasIp(v4, ip)) {
+                    v4.add(u);
+                }
+            }
+            n = node.get(JAVA_LONG_UNALIGNED, OFF_A_NEXT);
+        }
+    }
+
+    private static boolean hasIp(List<Unicast> list, String ip) {
+        for (Unicast u: list) if (u.ip().equals(ip)) return true;
+        return false;
+    }
+
+    // RECORRE UNA LISTA DE NODOS DNS/GATEWAY Y REPARTE CADA IP EN v4 O v6 (SIN PREFIJO, NO APLICA)
     private static void collectAddrs(long head, List<String> v4, List<String> v6) {
         for (long n = head; n != 0; ) {
             MemorySegment node = MemorySegment.ofAddress(n).reinterpret(ADDR_NODE_SIZE);
@@ -241,7 +369,7 @@ public final class Iphlp {
         return lpSockaddr == 0 ? null : sockaddrAt(MemorySegment.ofAddress(lpSockaddr).reinterpret(28), 0);
     }
 
-    // PARSEA UN sockaddr EMBEBIDO EN seg A PARTIR DE off: family@0, sin_addr@4 (v4) O sin6_addr@8 (v6)
+    // PARSEA UN sockaddr/SOCKADDR_INET EMBEBIDO EN seg DESDE off: family@0, sin_addr@4 (v4) O sin6_addr@8 (v6)
     private static String sockaddrAt(MemorySegment seg, long off) {
         int fam = seg.get(JAVA_SHORT_UNALIGNED, off) & 0xFFFF;
         try {

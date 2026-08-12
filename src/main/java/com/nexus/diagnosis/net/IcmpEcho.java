@@ -3,9 +3,12 @@ package com.nexus.diagnosis.net;
 import java.lang.foreign.Arena;
 import java.lang.foreign.FunctionDescriptor;
 import java.lang.foreign.Linker;
+import java.lang.foreign.MemoryLayout;
 import java.lang.foreign.MemorySegment;
+import java.lang.foreign.StructLayout;
 import java.lang.foreign.SymbolLookup;
 import java.lang.invoke.MethodHandle;
+import java.lang.invoke.VarHandle;
 import java.net.Inet6Address;
 import java.net.InetAddress;
 import java.net.UnknownHostException;
@@ -22,32 +25,41 @@ import static java.lang.foreign.ValueLayout.JAVA_SHORT;
 /**
  * Sonda ICMP nativa sobre iphlpapi (IcmpSendEcho para v4, Icmp6SendEcho2 para v6), sin privilegios de
  * administrador. Fuerza el TTL por IP_OPTION_INFORMATION y mide el RTT con nanoTime; base de Traceroute.
+ * La variante {@link #probeDf} activa el bit Don't-Fragment y un payload variable para el sondeo de PMTU.
  */
 @SuppressWarnings("restricted")
 public final class IcmpEcho {
     private static final Marker IT = MarkerManager.getMarker(IcmpEcho.class.getSimpleName());
 
-    // IP_STATUS RELEVANTES: DESTINO ALCANZADO Y "SIN RESPUESTA" (TIMEOUT); v4 Y v6 COMPARTEN CODIGOS
+    // IP_STATUS RELEVANTES: DESTINO ALCANZADO, "PAQUETE DEMASIADO GRANDE" (DF NO CABE) Y "SIN RESPUESTA"
     public static final int IP_SUCCESS = 0;
+    public static final int IP_PACKET_TOO_BIG = 11009;
     public static final int IP_REQ_TIMED_OUT = 11010;
 
     private static final int AF_INET6 = 23;
     private static final short PAYLOAD = 32;   // MISMOS 32 BYTES DE DATOS QUE tracert
-    private static final int REPLY_CAP = 256;  // HOLGADO: ICMP(V6)_ECHO_REPLY + payload + error ICMP, sirve en 32/64-bit
+    private static final int TTL_REACH = 128;  // TTL ALTO PARA QUE EL ECO DF LLEGUE AL DESTINO, NO EXPIRE EN RUTA
+    private static final int IP_FLAG_DF = 0x02;    // IP_OPTION_INFORMATION.Flags: NO FRAGMENTAR
+    private static final int REPLY_HDR = 48;       // COTA HOLGADA DE ICMP(V6)_ECHO_REPLY EN x64; + payload + ERROR ICMP
 
     private static final Linker LINKER = Linker.nativeLinker();
-    private static final MethodHandle CREATE4, CREATE6, CLOSE, SEND4, SEND6;
+    private static final MethodHandle CREATE4, CREATE6, CLOSE, SEND4, SEND4_CAP, SEND6;
+    // CAPTURA DE GetLastError EN LA SONDA DF: DISTINGUE IP_PACKET_TOO_BIG (PPPoE/TUNEL) DE UN TIMEOUT (AGUJERO NEGRO)
+    private static final StructLayout CAP_LAYOUT = Linker.Option.captureStateLayout();
+    private static final VarHandle LAST_ERROR = CAP_LAYOUT.varHandle(MemoryLayout.PathElement.groupElement("GetLastError"));
 
     static {
-        MethodHandle create4 = null, create6 = null, close = null, send4 = null, send6 = null;
+        MethodHandle create4 = null, create6 = null, close = null, send4 = null, send4cap = null, send6 = null;
         try {
             SymbolLookup ip = SymbolLookup.libraryLookup("iphlpapi.dll", Arena.global());
             create4 = LINKER.downcallHandle(ip.findOrThrow("IcmpCreateFile"), FunctionDescriptor.of(ADDRESS));
             create6 = LINKER.downcallHandle(ip.findOrThrow("Icmp6CreateFile"), FunctionDescriptor.of(ADDRESS));
             close = LINKER.downcallHandle(ip.findOrThrow("IcmpCloseHandle"), FunctionDescriptor.of(JAVA_INT, ADDRESS));
             // HANDLE, IPAddr(DWORD), RequestData, RequestSize(WORD), Options, ReplyBuffer, ReplySize, Timeout
-            send4 = LINKER.downcallHandle(ip.findOrThrow("IcmpSendEcho"),
-                    FunctionDescriptor.of(JAVA_INT, ADDRESS, JAVA_INT, ADDRESS, JAVA_SHORT, ADDRESS, ADDRESS, JAVA_INT, JAVA_INT));
+            FunctionDescriptor send4Desc = FunctionDescriptor.of(JAVA_INT, ADDRESS, JAVA_INT, ADDRESS, JAVA_SHORT, ADDRESS, ADDRESS, JAVA_INT, JAVA_INT);
+            send4 = LINKER.downcallHandle(ip.findOrThrow("IcmpSendEcho"), send4Desc);
+            // MISMA FUNCION CON CAPTURA DE GetLastError: EL PRIMER PARAMETRO PASA A SER EL SEGMENTO DE CAPTURA
+            send4cap = LINKER.downcallHandle(ip.findOrThrow("IcmpSendEcho"), send4Desc, Linker.Option.captureCallState("GetLastError"));
             // HANDLE, Event, ApcRoutine, ApcContext, SourceAddr, DestAddr, RequestData, RequestSize, Options, ReplyBuffer, ReplySize, Timeout
             send6 = LINKER.downcallHandle(ip.findOrThrow("Icmp6SendEcho2"),
                     FunctionDescriptor.of(JAVA_INT, ADDRESS, ADDRESS, ADDRESS, ADDRESS, ADDRESS, ADDRESS, ADDRESS, JAVA_SHORT, ADDRESS, ADDRESS, JAVA_INT, JAVA_INT));
@@ -59,6 +71,7 @@ public final class IcmpEcho {
         CREATE6 = create6;
         CLOSE = close;
         SEND4 = send4;
+        SEND4_CAP = send4cap;
         SEND6 = send6;
     }
 
@@ -73,6 +86,10 @@ public final class IcmpEcho {
         public boolean answered() {
             return from != null;
         }
+
+        public boolean tooBig() {
+            return status == IP_PACKET_TOO_BIG;
+        }
     }
 
     /** Indica si el binding contra iphlpapi quedo enlazado y las sondas son invocables. */
@@ -82,10 +99,18 @@ public final class IcmpEcho {
 
     // UNA SONDA ICMP CON EL TTL DADO; DELEGA POR FAMILIA. MIDE SOLO LA LLAMADA NATIVA CON nanoTime
     public static Reply probe(InetAddress dest, int ttl, int timeoutMs) {
-        return dest instanceof Inet6Address v6 ? probe6(v6, ttl, timeoutMs) : probe4(dest, ttl, timeoutMs);
+        return dest instanceof Inet6Address v6 ? send6(v6, ttl, PAYLOAD, timeoutMs)
+                : send4(dest, ttl, false, PAYLOAD & 0xFFFF, timeoutMs);
     }
 
-    private static Reply probe4(InetAddress dest, int ttl, int timeoutMs) {
+    // SONDA CON DON'T-FRAGMENT Y payload ELEGIDO POR EL LLAMADOR (SONDEO DE PMTU); TTL ALTO PARA LLEGAR AL DESTINO
+    public static Reply probeDf(InetAddress dest, int payload, int timeoutMs) {
+        // IPv6 NUNCA FRAGMENTA EN RUTA: EL PAYLOAD GRANDE PROVOCA "Packet Too Big" SIN NECESIDAD DEL BIT DF
+        return dest instanceof Inet6Address v6 ? send6(v6, TTL_REACH, payload, timeoutMs)
+                : send4(dest, TTL_REACH, true, payload, timeoutMs);
+    }
+
+    private static Reply send4(InetAddress dest, int ttl, boolean df, int payload, int timeoutMs) {
         byte[] a = dest.getAddress();
         // IPAddr VA EN ORDEN DE RED: EL DWORD LITTLE-ENDIAN DEBE TENER LOS OCTETOS a.b.c.d EN MEMORIA
         int dw = (a[0] & 0xFF) | ((a[1] & 0xFF) << 8) | ((a[2] & 0xFF) << 16) | ((a[3] & 0xFF) << 24);
@@ -96,15 +121,27 @@ public final class IcmpEcho {
             throw new IllegalStateException("IcmpCreateFile failed", t);
         }
         if (h.address() == -1L) return new Reply(IP_REQ_TIMED_OUT, null, 0);  // INVALID_HANDLE_VALUE
+        int size = Math.max(0, payload);
         try (Arena ar = Arena.ofConfined()) {
-            MemorySegment opt = ar.allocate(16);       // IP_OPTION_INFORMATION: SOLO EL Ttl, EL RESTO A CERO
+            MemorySegment opt = ar.allocate(16);       // IP_OPTION_INFORMATION: Ttl@0, Flags@2 (DF), RESTO A CERO
             opt.set(JAVA_BYTE, 0, (byte) ttl);
-            MemorySegment req = ar.allocate(PAYLOAD);
-            MemorySegment reply = ar.allocate(REPLY_CAP);
+            if (df) opt.set(JAVA_BYTE, 2, (byte) IP_FLAG_DF);
+            MemorySegment req = ar.allocate(Math.max(1, size));
+            int cap = REPLY_HDR + size + 8;
+            MemorySegment reply = ar.allocate(cap);
             long t0 = System.nanoTime();
-            int n = (int) SEND4.invokeExact(h, dw, req, PAYLOAD, opt, reply, REPLY_CAP, timeoutMs);
+            int n;
+            int lastErr = 0;
+            // LA SONDA DF NECESITA GetLastError: SI n==0, EL MOTIVO (TOO_BIG vs TIMEOUT) SOLO VIVE AHI
+            if (df && SEND4_CAP != null) {
+                MemorySegment capSeg = ar.allocate(CAP_LAYOUT);
+                n = (int) SEND4_CAP.invokeExact(capSeg, h, dw, req, (short) size, opt, reply, cap, timeoutMs);
+                if (n == 0) lastErr = (int) LAST_ERROR.get(capSeg, 0L);
+            } else {
+                n = (int) SEND4.invokeExact(h, dw, req, (short) size, opt, reply, cap, timeoutMs);
+            }
             double ms = (System.nanoTime() - t0) / 1_000_000.0;
-            if (n == 0) return new Reply(IP_REQ_TIMED_OUT, null, ms);
+            if (n == 0) return new Reply(lastErr != 0 ? lastErr : IP_REQ_TIMED_OUT, null, ms);
             // ICMP_ECHO_REPLY: Address(IPAddr)@0, Status@4 — SOLO LA CABECERA, ASI EL PUNTERO 32/64-bit NO ESTORBA
             byte[] ip = new byte[4];
             MemorySegment.copy(reply, 0, MemorySegment.ofArray(ip), 0, 4);
@@ -117,7 +154,7 @@ public final class IcmpEcho {
         }
     }
 
-    private static Reply probe6(Inet6Address dest, int ttl, int timeoutMs) {
+    private static Reply send6(Inet6Address dest, int ttl, int payload, int timeoutMs) {
         MemorySegment h;
         try {
             h = (MemorySegment) CREATE6.invokeExact();
@@ -125,6 +162,7 @@ public final class IcmpEcho {
             throw new IllegalStateException("Icmp6CreateFile failed", t);
         }
         if (h.address() == -1L) return new Reply(IP_REQ_TIMED_OUT, null, 0);
+        int size = Math.max(0, payload);
         try (Arena ar = Arena.ofConfined()) {
             // sockaddr_in6: family@0, port@2, flowinfo@4, addr@8 (16), scope_id@24. ORIGEN = in6addr_any (solo family)
             MemorySegment src = ar.allocate(28);
@@ -135,11 +173,12 @@ public final class IcmpEcho {
             dst.set(JAVA_INT, 24, dest.getScopeId());
             MemorySegment opt = ar.allocate(16);
             opt.set(JAVA_BYTE, 0, (byte) ttl);
-            MemorySegment req = ar.allocate(PAYLOAD);
-            MemorySegment reply = ar.allocate(REPLY_CAP);
+            MemorySegment req = ar.allocate(Math.max(1, size));
+            int cap = REPLY_HDR + size + 8;
+            MemorySegment reply = ar.allocate(cap);
             long t0 = System.nanoTime();
             int n = (int) SEND6.invokeExact(h, MemorySegment.NULL, MemorySegment.NULL, MemorySegment.NULL,
-                    src, dst, req, PAYLOAD, opt, reply, REPLY_CAP, timeoutMs);
+                    src, dst, req, (short) size, opt, reply, cap, timeoutMs);
             double ms = (System.nanoTime() - t0) / 1_000_000.0;
             if (n == 0) return new Reply(IP_REQ_TIMED_OUT, null, ms);
             // ICMPV6_ECHO_REPLY: IPV6_ADDRESS_EX EMPAQUETADO (sin6_addr@6, 16 bytes) Y Status@28 (RE-ALINEADO A 4)

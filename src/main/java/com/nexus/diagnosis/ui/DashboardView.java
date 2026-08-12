@@ -88,6 +88,7 @@ final class DashboardView {
             new Col("Servidor", 0, Pos.CENTER_LEFT, true),
             new Col("IP", 150, Pos.CENTER_LEFT, false),
             new Col("Latencia", 70, Pos.CENTER_RIGHT, false),
+            new Col("Latencia (DNSSEC)", 90, Pos.CENTER_RIGHT, false),
             new Col("DoH", 46, Pos.CENTER, false),
             new Col("DoT", 46, Pos.CENTER, false),
             new Col("DNSSEC", 64, Pos.CENTER, false),
@@ -121,6 +122,7 @@ final class DashboardView {
     private Label bwCenterLabel, bwCenterNum, bwCenterUnit, bwPingLine, bwDl, bwUl, bwJitter;
     private Label deviceCount;
     private final List<Label> dnsMs = new ArrayList<>();
+    private final List<Label> dnsDnssecMs = new ArrayList<>();
     private final List<Label> dnsState = new ArrayList<>();
 
     // GRIDS QUE SE REFLUYEN SEGUN EL ANCHO (RESPONSIVE) Y SU ULTIMO BUCKET DE COLUMNAS CALCULADO
@@ -459,6 +461,7 @@ final class DashboardView {
     // RECONSTRUYE LA TABLA DNS DESDE LOS RESOLVERS CONFIGURADOS; LATENCIA Y ESTADO SE RELLENAN AL SONDEAR
     void setResolvers(List<Settings.Resolver> list) {
         dnsMs.clear();
+        dnsDnssecMs.clear();
         dnsState.clear();
         List<Node> rows = new ArrayList<>();
         for (Settings.Resolver r: list) {
@@ -474,11 +477,13 @@ final class DashboardView {
         nameCell.setAlignment(Pos.CENTER_LEFT);
 
         Label ms = styled("…", "nx-dns-ms");
+        Label dnssecMs = styled("…", "nx-dns-ms");
         Label state = tag("…", "nx-tag-neutral");
         dnsMs.add(ms);
+        dnsDnssecMs.add(dnssecMs);
         dnsState.add(state);
 
-        return columnRow(true, DNS_COLS, nameCell, copyCell(ip, 13, N300), ms,
+        return columnRow(true, DNS_COLS, nameCell, copyCell(ip, 13, N300), ms, dnssecMs,
                 boolIcon(doh, false), boolIcon(dot, false), boolIcon(sec, false), boolIcon(leak, true), state);
     }
 
@@ -687,12 +692,13 @@ final class DashboardView {
         pingChart.setSamples(samples);
     }
 
-    void updateResolver(int i, String avgMs, DnsStatus status) {
+    void updateResolver(int i, String avgMs, String dnssecMs, DnsStatus status) {
         if (i < 0 || i >= dnsMs.size()) return;
         Label ms = dnsMs.get(i);
         ms.setText(avgMs);
         ms.getStyleClass().removeAll("nx-good", "nx-warn", "nx-bad");
         ms.getStyleClass().add(status.styleClass);
+        dnsDnssecMs.get(i).setText(dnssecMs);
         Label state = dnsState.get(i);
         state.setText(status.label);
         state.getStyleClass().removeAll("nx-good", "nx-warn", "nx-bad");
