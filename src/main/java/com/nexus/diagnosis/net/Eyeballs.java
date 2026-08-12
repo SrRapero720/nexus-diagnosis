@@ -1,0 +1,171 @@
+package com.nexus.diagnosis.net;
+
+import java.io.IOException;
+import java.net.Inet4Address;
+import java.net.Inet6Address;
+import java.net.InetAddress;
+import java.net.InetSocketAddress;
+import java.net.Socket;
+import java.net.SocketTimeoutException;
+import java.net.UnknownHostException;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
+
+import javax.net.ssl.SNIHostName;
+import javax.net.ssl.SSLParameters;
+import javax.net.ssl.SSLSocket;
+import javax.net.ssl.SSLSocketFactory;
+
+import org.apache.logging.log4j.Marker;
+import org.apache.logging.log4j.MarkerManager;
+
+import static com.nexus.diagnosis.NexusDiagnosis.LOGGER;
+
+/**
+ * Happy Eyeballs real (RFC 8305) contra un conjunto de anclas de doble pila: por cada ancla resuelve A y AAAA
+ * por separado, corre un connect TCP:443 por familia con temporizadores independientes y, cuando conecta,
+ * intenta el handshake TLS para cazar el agujero negro de PMTU (TCP abre pero el handshake se atasca). El
+ * veredicto distingue v6 sana, v6 lenta, v6 que conecta mal ("algunas paginas cuelgan") y v6 que atasca el TLS.
+ */
+public final class Eyeballs {
+    private static final Marker IT = MarkerManager.getMarker(Eyeballs.class.getSimpleName());
+    private static final SSLSocketFactory TLS = (SSLSocketFactory) SSLSocketFactory.getDefault();
+    // ANCLAS ESTABLES DE DOBLE PILA: LAS TRES PUBLICAN A Y AAAA Y RARA VEZ ESTAN CAIDAS A LA VEZ
+    private static final String[] ANCHORS = {"google.com", "cloudflare.com", "wikipedia.org"};
+    private static final int PORT = 443;
+    private static final int CONNECT_MS = 3000, TLS_MS = 4000;
+    private static final long BUDGET_NS = 10_000_000_000L;
+    // v6 SE MARCA LENTA SI SU CONNECT MEDIO DUPLICA AL DE v4 O LO SUPERA POR ESTE MARGEN FIJO
+    private static final int SLOW_MS = 100;
+
+    private Eyeballs() {}
+
+    /** Veredicto de doble pila observado por conexiones reales; NO_V6 = no habia ruta AAAA que intentar. */
+    public enum Verdict { V6_OK, V6_SLOW, V6_CONNECT_FAIL, V6_TLS_STALL, V4_FAIL, NO_V6 }
+
+    /** Medida de una familia hacia un ancla: si resolvio, el connect TCP:443 y si cerro el handshake TLS. */
+    public record Leg(boolean resolved, String addr, boolean connected, int connectMs, boolean tls, int tlsMs, boolean tlsStall) {}
+
+    /** Carrera de un ancla con su pierna IPv4 y su pierna IPv6. */
+    public record Race(String host, Leg v4, Leg v6) {}
+
+    /** Agregado de todas las carreras: veredicto, medias de connect por familia y el egreso v6 (>=1 connect v6 OK). */
+    public record Report(List<Race> races, Verdict verdict, int v4AvgMs, int v6AvgMs, int v4Ok, int v6Ok, int v6Resolved, boolean v6Egress) {}
+
+    // CORRE LA CARRERA COMPLETA; hasGlobalV6 EVITA INTENTAR AAAA CUANDO NO HAY IPv6 GLOBAL. BLOQUEANTE, FUERA DEL HILO FX
+    public static Report run(boolean hasGlobalV6) {
+        long deadline = System.nanoTime() + BUDGET_NS;
+        List<Future<Leg>> v4futs = new ArrayList<>(ANCHORS.length), v6futs = new ArrayList<>(ANCHORS.length);
+        for (String host: ANCHORS) {
+            InetAddress a4 = null, a6 = null;
+            try {
+                // RESOLUCION POR LA RUTA DEL SISTEMA (getAllByName): LA MISMA QUE VE EL NAVEGADOR, NO UN RESOLVER FIJO
+                for (InetAddress a: InetAddress.getAllByName(host)) {
+                    if (a4 == null && a instanceof Inet4Address) a4 = a;
+                    if (a6 == null && a instanceof Inet6Address) a6 = a;
+                }
+            } catch (UnknownHostException e) {
+                LOGGER.debug(IT, "anchor {} did not resolve", host, e);
+            }
+            InetAddress f4 = a4, f6 = hasGlobalV6 ? a6 : null;
+            v4futs.add(ThreadTool.sweep().submit(() -> leg(host, f4)));
+            v6futs.add(ThreadTool.sweep().submit(() -> leg(host, f6)));
+        }
+
+        List<Race> races = new ArrayList<>(ANCHORS.length);
+        int v4Ok = 0, v6Ok = 0, v6Resolved = 0;
+        long v4Sum = 0, v6Sum = 0;
+        boolean anyStall = false;
+        for (int i = 0; i < ANCHORS.length; i++) {
+            Leg v4 = await(v4futs.get(i), deadline), v6 = await(v6futs.get(i), deadline);
+            races.add(new Race(ANCHORS[i], v4, v6));
+            if (v4.connected()) { v4Ok++; v4Sum += v4.connectMs(); }
+            if (v6.resolved()) {
+                v6Resolved++;
+                if (v6.connected()) { v6Ok++; v6Sum += v6.connectMs(); }
+                if (v6.connected() && !v6.tls() && v6.tlsStall()) anyStall = true;
+            }
+        }
+        int v4Avg = v4Ok > 0 ? (int) (v4Sum / v4Ok) : -1;
+        int v6Avg = v6Ok > 0 ? (int) (v6Sum / v6Ok) : -1;
+        Verdict verdict = verdict(hasGlobalV6, v4Ok, v6Resolved, v6Ok, anyStall, v4Avg, v6Avg);
+        LOGGER.info(IT, "Happy Eyeballs {}: v4Ok={} v6Ok={}/{} v4Avg={}ms v6Avg={}ms v6Egress={}",
+                verdict, v4Ok, v6Ok, v6Resolved, v4Avg, v6Avg, v6Ok > 0);
+        return new Report(races, verdict, v4Avg, v6Avg, v4Ok, v6Ok, v6Resolved, v6Ok > 0);
+    }
+
+    // DECISION PURA DEL VEREDICTO A PARTIR DE LOS AGREGADOS; AISLADA PARA PROBARLA SIN RED
+    static Verdict verdict(boolean hasGlobalV6, int v4Ok, int v6Resolved, int v6Ok, boolean anyStall, int v4Avg, int v6Avg) {
+        if (!hasGlobalV6 || v6Resolved == 0) return Verdict.NO_V6;
+        if (v4Ok == 0) return Verdict.V4_FAIL;
+        if (v6Ok == 0) return Verdict.V6_CONNECT_FAIL;
+        if (anyStall) return Verdict.V6_TLS_STALL;
+        if (v6Avg >= 2 * v4Avg || v6Avg - v4Avg >= SLOW_MS) return Verdict.V6_SLOW;
+        return Verdict.V6_OK;
+    }
+
+    // UNA PIERNA: connect TCP:443 CRONOMETRADO Y, SI ABRE, HANDSHAKE TLS CON VALIDACION POR DEFECTO Y SNI
+    private static Leg leg(String host, InetAddress addr) {
+        if (addr == null) return new Leg(false, null, false, -1, false, -1, false);
+        boolean connected = false, tls = false, stall = false;
+        int connectMs = -1, tlsMs = -1;
+        Socket sock = new Socket();
+        try {
+            long t0 = System.nanoTime();
+            sock.connect(new InetSocketAddress(addr, PORT), CONNECT_MS);
+            connectMs = (int) ((System.nanoTime() - t0) / 1_000_000);
+            connected = true;
+            sock.setSoTimeout(TLS_MS);
+            SSLSocket ssl = null;
+            try {
+                ssl = (SSLSocket) TLS.createSocket(sock, host, PORT, true);
+                SSLParameters p = ssl.getSSLParameters();
+                p.setServerNames(List.of(new SNIHostName(host)));
+                p.setEndpointIdentificationAlgorithm("HTTPS");
+                ssl.setSSLParameters(p);
+                long t1 = System.nanoTime();
+                ssl.startHandshake();
+                tlsMs = (int) ((System.nanoTime() - t1) / 1_000_000);
+                tls = true;
+            } catch (SocketTimeoutException te) {
+                // TCP ABRIO PERO EL HANDSHAKE NO CIERRA: FIRMA DEL AGUJERO NEGRO PMTU (EL ServerHello NO CABE)
+                stall = true;
+            } catch (IOException tlsErr) {
+                // FALLO RAPIDO DE TLS (CERT/PROTOCOLO): NO ES UN ATASCO, EL DATO ES "CONECTA PERO TLS FALLA"
+                LOGGER.debug(IT, "{} {} TLS failed: {}", host, addr.getHostAddress(), tlsErr.toString());
+            } finally {
+                closeQuiet(ssl);
+            }
+        } catch (IOException e) {
+            // connect FALLA: LA FAMILIA NO EGRESA A ESTE ANCLA
+            LOGGER.debug(IT, "{} {} connect failed: {}", host, addr.getHostAddress(), e.toString());
+        } finally {
+            closeQuiet(sock);
+        }
+        return new Leg(true, addr.getHostAddress(), connected, connectMs, tls, tlsMs, stall);
+    }
+
+    // ESPERA UNA PIERNA HASTA EL PRESUPUESTO GLOBAL; SI SE AGOTA, LA DA POR PERDIDA (RED DEMASIADO LENTA)
+    private static Leg await(Future<Leg> f, long deadline) {
+        try {
+            long ms = Math.max(0, (deadline - System.nanoTime()) / 1_000_000);
+            return f.get(ms, TimeUnit.MILLISECONDS);
+        } catch (TimeoutException | ExecutionException e) {
+            f.cancel(true);
+            return new Leg(true, null, false, -1, false, -1, false);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return new Leg(true, null, false, -1, false, -1, false);
+        }
+    }
+
+    private static void closeQuiet(Socket s) {
+        try {
+            if (s != null) s.close();
+        } catch (IOException ignored) {}
+    }
+}

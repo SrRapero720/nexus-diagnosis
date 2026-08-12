@@ -1,9 +1,13 @@
 package com.nexus.diagnosis.net;
 
+import java.util.List;
+
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 /**
@@ -38,5 +42,35 @@ class DualStackTest {
         } else {
             assertEquals(DualStack.Verdict.V6_BROKEN, v4only.verdict(), "global v6 without v6 egress must read V6_BROKEN");
         }
+    }
+
+    // NIC SINTETICA CON IPv6 GLOBAL (2001:db8::1 CAE EN 2000::/3) PARA PROBAR EL MAPEO SIN RED
+    private static AdapterFacts.Nic globalV6Nic() {
+        return new AdapterFacts.Nic("test", "test", "00:00:00:00:00:00", AdapterFacts.Category.ETHERNET, true, 6,
+                0, 0, 1500, 1500, 0, 0, "", "",
+                List.of(new Iphlp.Unicast("192.168.1.2", 24)), List.of(new Iphlp.Unicast("2001:db8::1", 64)),
+                List.of(), List.of(), "192.168.1.1", "fe80::1");
+    }
+
+    @Test
+    void eyeballsEgressDrivesV6Signal() {
+        AdapterFacts.Nic nic = globalV6Nic();
+        // v6 EGRESA (v6Ok>0) → DUAL_OK Y v6Egress=true; LA SEÑAL SALE DE Eyeballs, NO DEL FETCH api6.ipify
+        Eyeballs.Report working = new Eyeballs.Report(List.of(), Eyeballs.Verdict.V6_OK, 20, 25, 3, 3, 3, true);
+        DualStack.Assessment ok = DualStack.assess(nic, working);
+        assertTrue(ok.v6Egress(), "v6Egress must come from Eyeballs (v6Ok>0)");
+        assertEquals(DualStack.Verdict.DUAL_OK, ok.verdict());
+        assertEquals(Eyeballs.Verdict.V6_OK, ok.eye());
+    }
+
+    @Test
+    void eyeballsNoV6EgressFlipsToBroken() {
+        AdapterFacts.Nic nic = globalV6Nic();
+        // AAAA RESUELVE PERO NINGUN connect v6 (v6Ok=0) → v6Egress=false Y V6_BROKEN, NO UN FALSO OK
+        Eyeballs.Report broken = new Eyeballs.Report(List.of(), Eyeballs.Verdict.V6_CONNECT_FAIL, 20, -1, 3, 0, 3, false);
+        DualStack.Assessment a = DualStack.assess(nic, broken);
+        assertFalse(a.v6Egress(), "no v6 connect must read v6Egress=false");
+        assertEquals(DualStack.Verdict.V6_BROKEN, a.verdict());
+        assertEquals(Eyeballs.Verdict.V6_CONNECT_FAIL, a.eye());
     }
 }

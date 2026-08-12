@@ -1,11 +1,14 @@
 package com.nexus.diagnosis.ui;
 
 import com.nexus.diagnosis.config.Settings;
+import com.nexus.diagnosis.net.AdapterFacts;
 import com.nexus.diagnosis.net.Bandwidth;
+import com.nexus.diagnosis.net.Bufferbloat;
 import com.nexus.diagnosis.net.DeviceKind;
 import com.nexus.diagnosis.net.DnsCheck;
 import com.nexus.diagnosis.net.DnsGuard;
 import com.nexus.diagnosis.net.DualStack;
+import com.nexus.diagnosis.net.Eyeballs;
 import com.nexus.diagnosis.net.Family;
 import com.nexus.diagnosis.net.IpTool;
 import com.nexus.diagnosis.net.NetTool;
@@ -95,6 +98,10 @@ public final class MainController {
     // HECHOS PARA EL RESCAN Y LA DETECCION CGNAT (c): IP LOCAL, GATEWAY, IP PUBLICA Y SALIDA WAN
     private volatile String factsLocalV4, factsGatewayV4, publicV4, wanEgress;
     private volatile int privateLevels;
+    // ULTIMOS RESULTADOS DE LA ETAPA X3 (§7 EXT. / §8) PARA QUE X+1 LOS CONSUMA
+    private volatile Bufferbloat.Result lastBloat;
+    private volatile Eyeballs.Report lastEyeballs;
+    private volatile DualStack.Assessment lastDualStack;
     // ULTIMA SALUD DNS (§4/§4.4) POR IP DE RESOLVER, PARA QUE X+1 ALIMENTE LAS PILDORAS; CONTADOR DE CICLO DEL GUARDIA
     private final Map<String, DnsGuard.Health> health = new ConcurrentHashMap<>();
     private volatile int dnsCycle;
@@ -190,7 +197,14 @@ public final class MainController {
             publicV4 = id.publicV4();
             Platform.runLater(() -> dashboard.updateIdentity(id.isp(), id.asn(), id.publicV4(), id.publicV6()));
             maybeCgnatByPublic();   // CRITERIO (c): SALIDA WAN vs IP PUBLICA, CUANDO LLEGA LA IDENTIDAD
-            DualStack.evaluate(id.publicV4(), id.publicV6());   // DOBLE PILA CON LA MISMA SEÑAL DE IDENTIDAD
+        });
+        // HAPPY EYEBALLS (§8): CONEXIONES REALES v4/v6 A ANCLAS; ES LA SEÑAL DE EGRESO v6 DEL VEREDICTO DE DOBLE PILA
+        pool.submit(() -> {
+            AdapterFacts.Nic primary = SystemInfo.adapterFacts().primary();
+            boolean hasGlobalV6 = primary != null && primary.hasGlobalV6();
+            Eyeballs.Report eye = Eyeballs.run(hasGlobalV6);
+            lastEyeballs = eye;
+            lastDualStack = DualStack.assess(primary, eye);
         });
         // UN UNICO SONDEO DE PATH MTU TRAS EL ANCHO DE BANDA, EN EL POOL DE BARRIDO (NO EN UN TEMPORIZADOR)
         ThreadTool.sweep().submit(() -> {
@@ -425,33 +439,50 @@ public final class MainController {
 
         Bandwidth.Target target = bandwidthTarget();
         boolean ipv6 = "IPv6".equalsIgnoreCase(settings.bwFamily);
-        pool.submit(() -> Bandwidth.run(new Bandwidth.Listener() {
-            @Override
-            public void progress(boolean upload, double mbps) {
-                Platform.runLater(() -> dashboard.updateBandwidth(mbps, upload, upload ? "SUBIDA" : "DESCARGA",
-                        "", upload ? "Midiendo subida…" : "Midiendo descarga…"));
+        pool.submit(() -> {
+            // BUFFERBLOAT (§7 EXT.): MUESTREA LATENCIA BAJO CARGA DENTRO DE LA VENTANA EXCLUSIVA (EXCEPCION AL GATE)
+            Bufferbloat bloat = Bufferbloat.forAnchor(factsGatewayV4);
+            bloat.start();
+            // LINEA BASE EN REPOSO ANTES DE LANZAR LA CARGA
+            try {
+                Thread.sleep(Bufferbloat.BASELINE_MS);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
             }
+            Bandwidth.run(new Bandwidth.Listener() {
+                @Override
+                public void progress(boolean upload, double mbps) {
+                    bloat.phase(upload ? Bufferbloat.Phase.UPLOAD : Bufferbloat.Phase.DOWNLOAD);
+                    Platform.runLater(() -> dashboard.updateBandwidth(mbps, upload, upload ? "SUBIDA" : "DESCARGA",
+                            "", upload ? "Midiendo subida…" : "Midiendo descarga…"));
+                }
 
-            @Override
-            public void finished(double dl, double ul, double jitter) {
-                Platform.runLater(() -> {
-                    // LA AGUJA BAJA A CERO Y ABAJO SE MUESTRAN LAS VELOCIDADES RESULTANTES
-                    dashboard.updateBandwidth(0, false, "COMPLETADO", "", "Completado");
-                    dashboard.setBandwidthResults(NetTool.rateLine(dl), NetTool.rateLine(ul), Math.round(jitter) + " ms");
-                    dashboard.bwRefresh.setDisable(false);
-                });
-                onBandwidthDone();
-            }
+                @Override
+                public void finished(double dl, double ul, double jitter) {
+                    Bufferbloat.Result r = bloat.finish();
+                    lastBloat = r;
+                    LOGGER.info(IT, "Bufferbloat {} baseline={}ms downBloat={}ms upBloat={}ms p95Down={}ms p95Up={}ms upload={}",
+                            r.grade(), r.baselineMs(), r.downBloatMs(), r.upBloatMs(), r.p95Down(), r.p95Up(), r.upPresent());
+                    Platform.runLater(() -> {
+                        // LA AGUJA BAJA A CERO Y ABAJO SE MUESTRAN LAS VELOCIDADES RESULTANTES
+                        dashboard.updateBandwidth(0, false, "COMPLETADO", "", "Completado");
+                        dashboard.setBandwidthResults(NetTool.rateLine(dl), NetTool.rateLine(ul), Math.round(jitter) + " ms");
+                        dashboard.bwRefresh.setDisable(false);
+                    });
+                    onBandwidthDone();
+                }
 
-            @Override
-            public void failed(String reason) {
-                Platform.runLater(() -> {
-                    dashboard.updateBandwidth(0, false, "ERROR", "", "Error");
-                    dashboard.bwRefresh.setDisable(false);
-                });
-                onBandwidthDone();
-            }
-        }, target, settings.bwDurationSec, ipv6));
+                @Override
+                public void failed(String reason) {
+                    bloat.finish();   // DETIENE EL MUESTREADOR LIMPIAMENTE AUNQUE LA PRUEBA ABORTE
+                    Platform.runLater(() -> {
+                        dashboard.updateBandwidth(0, false, "ERROR", "", "Error");
+                        dashboard.bwRefresh.setDisable(false);
+                    });
+                    onBandwidthDone();
+                }
+            }, target, settings.bwDurationSec, ipv6);
+        });
     }
 
     // FIN DEL ANCHO DE BANDA: LIBERA EL GATE Y, LA PRIMERA VEZ, DISPARA LA PRIMERA RONDA DE TODO LO DEMAS

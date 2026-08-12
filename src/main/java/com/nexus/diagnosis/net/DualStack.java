@@ -6,10 +6,10 @@ import org.apache.logging.log4j.MarkerManager;
 import static com.nexus.diagnosis.NexusDiagnosis.LOGGER;
 
 /**
- * Evaluacion de doble pila (IPv4/IPv6) del adaptador activo a partir de datos ya disponibles: direcciones,
- * puerta de enlace y DNS de {@link AdapterFacts}, mas la salida publica de {@link SystemInfo.Identity}.
- * El caso critico es {@code V6_BROKEN}: hay direccion IPv6 global pero no hay salida v6, el precursor de
- * "algunas paginas cuelgan". El Happy Eyeballs completo llega en una etapa posterior.
+ * Evaluacion de doble pila (IPv4/IPv6) del adaptador activo: cruza las señales de configuracion de
+ * {@link AdapterFacts} (direccion, puerta de enlace y DNS por familia) con el egreso real observado por
+ * {@link Eyeballs} (conexiones TCP/TLS a anclas publicas). El caso critico es {@code V6_BROKEN}: hay IPv6
+ * global pero no hay salida v6, el precursor de "algunas paginas cuelgan".
  */
 public final class DualStack {
     private static final Marker IT = MarkerManager.getMarker(DualStack.class.getSimpleName());
@@ -19,17 +19,28 @@ public final class DualStack {
     /** Veredicto de doble pila del adaptador activo. */
     public enum Verdict { DUAL_OK, V6_BROKEN, V4_ONLY, V6_ONLY, V4_BROKEN }
 
-    /** Resultado con el veredicto y las señales que lo sostienen. */
-    public record Assessment(Verdict verdict, boolean hasGlobalV6, boolean hasV6Gateway, boolean hasV6Dns, boolean v6Egress) {}
+    /** Resultado con el veredicto, las señales que lo sostienen y el veredicto de Happy Eyeballs que lo alimenta. */
+    public record Assessment(Verdict verdict, boolean hasGlobalV6, boolean hasV6Gateway, boolean hasV6Dns,
+                             boolean v6Egress, Eyeballs.Verdict eye) {}
 
-    // CAPTURA LOS ADAPTADORES Y EVALUA CON LA SALIDA PUBLICA (IP v4/v6 NO VACIAS = HAY EGRESO DE ESA FAMILIA)
-    public static Assessment evaluate(String publicV4, String publicV6) {
-        AdapterFacts.Snapshot snap = SystemInfo.adapterFacts();
-        return assess(snap.primary(), publicV4 != null && !publicV4.isBlank(), publicV6 != null && !publicV6.isBlank());
+    // DOBLE PILA A PARTIR DE UNA CARRERA DE Eyeballs: EL EGRESO v4/v6 SALE DE CONEXIONES REALES, NO DE UN FETCH HTTP
+    public static Assessment evaluate(Eyeballs.Report eye) {
+        return assess(SystemInfo.adapterFacts().primary(), eye);
+    }
+
+    // MAPEA EL REPORTE DE Eyeballs A LAS SEÑALES DE EGRESO: v4 = ALGUN connect v4 OK, v6 = ALGUN connect v6 OK
+    public static Assessment assess(AdapterFacts.Nic primary, Eyeballs.Report eye) {
+        boolean v4Egress = eye != null && eye.v4Ok() > 0;
+        boolean v6Egress = eye != null && eye.v6Egress();
+        return assess(primary, v4Egress, v6Egress, eye != null ? eye.verdict() : null);
     }
 
     public static Assessment assess(AdapterFacts.Nic primary, boolean v4Egress, boolean v6Egress) {
-        if (primary == null) return new Assessment(Verdict.V4_ONLY, false, false, false, v6Egress);
+        return assess(primary, v4Egress, v6Egress, null);
+    }
+
+    public static Assessment assess(AdapterFacts.Nic primary, boolean v4Egress, boolean v6Egress, Eyeballs.Verdict eye) {
+        if (primary == null) return new Assessment(Verdict.V4_ONLY, false, false, false, v6Egress, eye);
         boolean hasGlobalV6 = primary.hasGlobalV6();
         boolean hasV6Gateway = primary.hasV6Gateway();
         boolean hasV6Dns = primary.hasV6Dns();
@@ -52,9 +63,9 @@ public final class DualStack {
             verdict = Verdict.V4_ONLY;   // NADA ENCAJA (SIN EGRESO CLARO): SE TRATA COMO SOLO v4 DEGRADADO
         }
 
-        Assessment a = new Assessment(verdict, hasGlobalV6, hasV6Gateway, hasV6Dns, v6Egress);
-        LOGGER.info(IT, "Dual-stack {}: globalV6={} v6Gw={} v6Dns={} v6Egress={}",
-                verdict, hasGlobalV6, hasV6Gateway, hasV6Dns, v6Egress);
+        Assessment a = new Assessment(verdict, hasGlobalV6, hasV6Gateway, hasV6Dns, v6Egress, eye);
+        LOGGER.info(IT, "Dual-stack {}: globalV6={} v6Gw={} v6Dns={} v6Egress={} eyeballs={}",
+                verdict, hasGlobalV6, hasV6Gateway, hasV6Dns, v6Egress, eye);
         return a;
     }
 }

@@ -1,0 +1,186 @@
+package com.nexus.diagnosis.net;
+
+import java.net.InetAddress;
+import java.net.UnknownHostException;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.List;
+
+import org.apache.logging.log4j.Marker;
+import org.apache.logging.log4j.MarkerManager;
+
+import static com.nexus.diagnosis.NexusDiagnosis.LOGGER;
+
+/**
+ * Medicion de latencia bajo carga (bufferbloat) dentro de la ventana exclusiva del ancho de banda: un hilo
+ * daemon sondea ICMP a un ancla fija (1.1.1.1, o la puerta de enlace si no hay internet) cada ~200ms y
+ * clasifica cada muestra por fase (reposo, descarga, subida). La hinchazon de cada fase es la mediana bajo
+ * carga menos la mediana en reposo, y se califica sobre su media en la escala de Waveform (A+..F).
+ */
+public final class Bufferbloat {
+    private static final Marker IT = MarkerManager.getMarker(Bufferbloat.class.getSimpleName());
+    private static final String ANCHOR = "1.1.1.1";
+    private static final int TTL = 128;
+    private static final int PROBE_TIMEOUT_MS = 1000;
+    private static final int CADENCE_MS = 200;
+    /** Ventana de reposo que el orquestador deja pasar antes de lanzar la carga, para fijar la linea base. */
+    public static final int BASELINE_MS = 3000;
+
+    /** Fase de la prueba que etiqueta cada muestra de latencia. */
+    public enum Phase { IDLE, DOWNLOAD, UPLOAD, DONE }
+
+    /** Resultado: linea base, hinchazon por fase (mediana bajo carga - base), p95 de latencia por fase y la nota. */
+    public record Result(int baselineMs, int downBloatMs, int upBloatMs, String grade, int p95Down, int p95Up, boolean upPresent) {}
+
+    private final InetAddress anchor;
+    private final boolean disabled;
+    private final List<Double> idle = new ArrayList<>();
+    private final List<Double> down = new ArrayList<>();
+    private final List<Double> up = new ArrayList<>();
+    private volatile Phase phase = Phase.IDLE;
+    private volatile boolean running;
+    private Thread sampler;
+
+    private Bufferbloat(InetAddress anchor) {
+        this.anchor = anchor;
+        this.disabled = anchor == null || !IcmpEcho.available();
+    }
+
+    /** Crea el medidor eligiendo el ancla: 1.1.1.1 si responde al eco, si no la puerta de enlace v4 dada. */
+    public static Bufferbloat forAnchor(String gatewayV4) {
+        InetAddress a = null;
+        if (IcmpEcho.available()) {
+            try {
+                InetAddress cf = InetAddress.getByName(ANCHOR);
+                a = IcmpEcho.probe(cf, TTL, PROBE_TIMEOUT_MS).reached() ? cf : gateway(gatewayV4);
+            } catch (UnknownHostException e) {
+                a = gateway(gatewayV4);
+            }
+        }
+        return new Bufferbloat(a);
+    }
+
+    // ARRANCA EL HILO MUESTREADOR (DAEMON, FABRICA DE ThreadTool); NO-OP SI NO HAY ICMP NI ANCLA
+    public void start() {
+        if (disabled) return;
+        running = true;
+        sampler = ThreadTool.daemon("nexus-bloat").newThread(this::loop);
+        sampler.start();
+    }
+
+    // CAMBIA LA FASE VIGENTE; LAS MUESTRAS SIGUIENTES SE ATRIBUYEN A ELLA (LO LLAMA EL LISTENER DEL ANCHO DE BANDA)
+    public void phase(Phase p) {
+        phase = p;
+    }
+
+    /** Detiene el muestreador, espera su cierre y calcula el resultado; grade "N/A" si no hubo linea base. */
+    public Result finish() {
+        phase = Phase.DONE;
+        running = false;
+        if (sampler != null) {
+            try {
+                sampler.join(2L * PROBE_TIMEOUT_MS);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+        }
+        // SNAPSHOT BAJO CANDADO: EL MUESTREADOR YA PARO, PERO ASI EL CALCULO NUNCA CHOCA CON UN append TARDIO
+        List<Double> idleC, downC, upC;
+        synchronized (this) {
+            idleC = new ArrayList<>(idle);
+            downC = new ArrayList<>(down);
+            upC = new ArrayList<>(up);
+        }
+        // SIN LINEA BASE NO HAY NADA QUE CALIFICAR (ICMP CAIDO U OFFLINE)
+        if (idleC.isEmpty()) return new Result(-1, -1, -1, "N/A", -1, -1, false);
+
+        int baseline = (int) Math.round(median(idleC));
+        boolean upPresent = !upC.isEmpty();
+        int downBloat = downC.isEmpty() ? 0 : Math.max(0, (int) Math.round(median(downC) - baseline));
+        int upBloat = upPresent ? Math.max(0, (int) Math.round(median(upC) - baseline)) : 0;
+        int p95Down = downC.isEmpty() ? -1 : (int) Math.round(percentile(downC, 95));
+        int p95Up = upPresent ? (int) Math.round(percentile(upC, 95)) : -1;
+        // NOTA SOBRE LA MEDIA DE LA HINCHAZON DE LAS FASES QUE TUVIERON CARGA REAL
+        double sum = 0;
+        int n = 0;
+        if (!downC.isEmpty()) { sum += downBloat; n++; }
+        if (upPresent) { sum += upBloat; n++; }
+        String grade = grade(n > 0 ? sum / n : 0);
+        return new Result(baseline, downBloat, upBloat, grade, p95Down, p95Up, upPresent);
+    }
+
+    // BUCLE DEL MUESTREADOR: UNA SONDA ICMP POR VUELTA ATRIBUIDA A LA FASE VIGENTE, A ~200ms DESCONTANDO EL RTT
+    private void loop() {
+        while (running) {
+            long t0 = System.nanoTime();
+            Phase p = phase;
+            IcmpEcho.Reply r = IcmpEcho.probe(anchor, TTL, PROBE_TIMEOUT_MS);
+            if (r.reached() && p != Phase.DONE) {
+                double ms = r.ms();
+                synchronized (this) {
+                    switch (p) {
+                        case IDLE -> idle.add(ms);
+                        case DOWNLOAD -> down.add(ms);
+                        case UPLOAD -> up.add(ms);
+                        default -> { /* DONE NO DEBERIA LLEGAR AQUI */ }
+                    }
+                }
+            }
+            long spent = (System.nanoTime() - t0) / 1_000_000;
+            long nap = CADENCE_MS - spent;
+            if (nap > 0) {
+                try {
+                    Thread.sleep(nap);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    return;
+                }
+            }
+        }
+    }
+
+    // MEDIANA DE UNA MUESTRA (COPIA ORDENADA; PROMEDIO DE LOS DOS CENTRALES SI EL TAMANO ES PAR)
+    static double median(List<Double> values) {
+        double[] s = sorted(values);
+        int n = s.length;
+        if (n == 0) return 0;
+        return n % 2 == 1 ? s[n / 2] : (s[n / 2 - 1] + s[n / 2]) / 2.0;
+    }
+
+    // PERCENTIL POR RANGO MAS CERCANO (nearest-rank): rank = ceil(p/100 * n), ACOTADO A [1, n]
+    static double percentile(List<Double> values, double p) {
+        double[] s = sorted(values);
+        int n = s.length;
+        if (n == 0) return 0;
+        int rank = (int) Math.ceil(p / 100.0 * n);
+        if (rank < 1) rank = 1;
+        if (rank > n) rank = n;
+        return s[rank - 1];
+    }
+
+    // ESCALA WAVEFORM SOBRE LA HINCHAZON MEDIA EN ms: A+ <5, A <30, B <65, C <200, D <400, F >=400
+    static String grade(double bloatMs) {
+        if (bloatMs < 5) return "A+";
+        if (bloatMs < 30) return "A";
+        if (bloatMs < 65) return "B";
+        if (bloatMs < 200) return "C";
+        if (bloatMs < 400) return "D";
+        return "F";
+    }
+
+    private static double[] sorted(List<Double> values) {
+        double[] s = new double[values.size()];
+        for (int i = 0; i < s.length; i++) s[i] = values.get(i);
+        Arrays.sort(s);
+        return s;
+    }
+
+    private static InetAddress gateway(String gatewayV4) {
+        if (gatewayV4 == null || gatewayV4.isBlank()) return null;
+        try {
+            return InetAddress.getByName(gatewayV4);
+        } catch (UnknownHostException e) {
+            return null;
+        }
+    }
+}
