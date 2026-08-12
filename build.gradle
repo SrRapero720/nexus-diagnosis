@@ -1,0 +1,269 @@
+import org.gradle.process.ExecOperations
+
+import javax.inject.Inject
+
+plugins {
+    id 'java'
+    id 'application'
+    id 'org.openjfx.javafxplugin' version "$javafxPluginVersion"
+    id 'org.graalvm.buildtools.native' version "$graalvmPluginVersion"
+}
+
+group = projectGroup
+version = projectVersion
+
+repositories {
+    mavenCentral()
+}
+
+java {
+    toolchain {
+        languageVersion = JavaLanguageVersion.of(javaVersion as int)
+    }
+}
+
+javafx {
+    version = javafxVersion
+    modules = ['javafx.controls', 'javafx.fxml']
+}
+
+dependencies {
+    implementation "org.apache.logging.log4j:log4j-api:$log4jVersion"
+    implementation "org.apache.logging.log4j:log4j-core:$log4jVersion"
+
+    testImplementation platform("org.junit:junit-bom:$junitVersion")
+    testImplementation 'org.junit.jupiter:junit-jupiter'
+    testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
+}
+
+tasks.withType(JavaCompile).configureEach {
+    options.encoding = 'UTF-8'
+}
+
+tasks.withType(Javadoc).configureEach {
+    options.encoding = 'UTF-8'
+}
+
+test {
+    useJUnitPlatform()
+}
+
+// CARPETA DEL SHIM NATIVO: LA DLL PARA DESARROLLO Y EL .obj/.lib PARA EL ENLAZADO DE native-image
+def nativeDir = layout.buildDirectory.dir('native')
+def nativeDirPath = nativeDir.get().asFile
+
+application {
+    mainClass = appMainClass
+    applicationDefaultJvmArgs = [
+            // JAVAFX CARGA SUS DLL CON System.load; SIN ESTO JAVA 25 AVISA DE ACCESO NATIVO RESTRINGIDO
+            '--enable-native-access=ALL-UNNAMED,javafx.graphics',
+            "-Djava.library.path=$nativeDirPath"
+    ]
+}
+
+// GRADLE 9 ELIMINO Project.exec, ASI QUE HAY QUE INYECTAR ExecOperations PARA LANZAR EL COMPILADOR
+interface ShimExec {
+    @Inject
+    ExecOperations getOps()
+}
+
+def shimExec = objects.newInstance(ShimExec)
+def shimSource = layout.projectDirectory.file('src/main/c/nexus_shim.c')
+def shimArtifacts = ['nexus_shim.obj', 'nexus_shim.dll', 'nexus_shim.lib'].collect { new File(nativeDirPath, it) }
+def shimScript = layout.buildDirectory.file('tmp/compileNativeShim/compile-shim.bat').get().asFile
+def jdkHome = javaToolchains.launcherFor(java.toolchain).map { it.metadata.installationPath.asFile.absolutePath }
+def pathVar = providers.environmentVariable('PATH').orElse('')
+def programFilesX86 = providers.environmentVariable('ProgramFiles(x86)').orElse('C:\\Program Files (x86)')
+def graalvmHome = providers.environmentVariable('GRAALVM_HOME')
+
+tasks.register('compileNativeShim') {
+    group = 'native'
+    description = 'Compiles src/main/c/nexus_shim.c into build/native (nexus_shim.dll for dev runs, nexus_shim.obj/.lib for native-image)'
+
+    // SE DECLARAN LOS ARTEFACTOS UNO A UNO: build/native TAMBIEN LO USA EL PLUGIN DE GraalVM Y SOLAPAR SALIDAS ROMPE EL CACHE
+    inputs.files(shimSource).withPropertyName('shimSource')
+    outputs.files(shimArtifacts).withPropertyName('shimArtifacts')
+
+    doLast { task ->
+        // LA CARPETA DEBE EXISTIR SIEMPRE: java.library.path Y -H:CLibraryPath APUNTAN AQUI
+        def out = nativeDirPath
+        out.mkdirs()
+
+        def source = shimSource.asFile
+        if (!source.isFile()) {
+            task.logger.lifecycle("compileNativeShim: $source does not exist yet, nothing to compile")
+            return
+        }
+
+        // LOCALIZA UN EJECUTABLE RECORRIENDO EL PATH DEL SISTEMA
+        def onPath = { String exe ->
+            pathVar.get().split(File.pathSeparator)
+                    .findResults { it.trim() ? new File(it.trim(), exe) : null }
+                    .find { it.isFile() }
+        }
+
+        def include = new File(jdkHome.get(), 'include')
+        def includeWin32 = new File(include, 'win32')
+        def (obj, dll, lib) = shimArtifacts
+
+        // vcvars64.bat DEJA cl/link/lib OPERATIVOS CUANDO GRADLE NO CORRE EN UNA CONSOLA DE DESARROLLADOR
+        def vcvars = null
+        if (onPath('cl.exe') == null) {
+            def vswhere = new File("${programFilesX86.get()}/Microsoft Visual Studio/Installer/vswhere.exe")
+            if (vswhere.isFile()) {
+                def found = new ByteArrayOutputStream()
+                shimExec.ops.exec { spec ->
+                    spec.commandLine(vswhere.absolutePath, '-latest', '-products', '*',
+                            '-requires', 'Microsoft.VisualStudio.Component.VC.Tools.x86.x64',
+                            '-property', 'installationPath')
+                    spec.standardOutput = found
+                    spec.ignoreExitValue = true
+                }
+                def install = found.toString().readLines().find { it.trim() }
+                if (install) {
+                    def candidate = new File(install.trim(), 'VC/Auxiliary/Build/vcvars64.bat')
+                    if (candidate.isFile()) vcvars = candidate
+                }
+            }
+        }
+
+        if (onPath('cl.exe') != null || vcvars != null) {
+            // UN .bat EVITA EL INFIERNO DE COMILLAS AL ENCADENAR vcvars CON cl, link Y lib
+            shimScript.parentFile.mkdirs()
+            def lines = ['@echo off']
+            if (vcvars != null) lines << "call \"${vcvars.absolutePath}\" >nul || exit /b 1"
+            lines << "cl /nologo /O2 /c /I\"${include.absolutePath}\" /I\"${includeWin32.absolutePath}\" \"${source.absolutePath}\" /Fo\"${obj.absolutePath}\" || exit /b 1"
+            // /IMPLIB APARTA LA LIBRERIA DE IMPORTACION DEL ENLAZADOR PARA QUE nexus_shim.lib SEA EL ARCHIVO ESTATICO DE lib.exe
+            lines << "link /nologo /DLL /OUT:\"${dll.absolutePath}\" /IMPLIB:\"${new File(shimScript.parentFile, 'nexus_shim_import.lib').absolutePath}\" \"${obj.absolutePath}\" || exit /b 1"
+            lines << "lib /nologo /OUT:\"${lib.absolutePath}\" \"${obj.absolutePath}\" || exit /b 1"
+            shimScript.setText(lines.join('\r\n') + '\r\n', 'UTF-8')
+
+            def build = shimExec.ops.exec { spec ->
+                spec.commandLine('cmd', '/c', shimScript.absolutePath)
+                spec.ignoreExitValue = true
+            }
+            if (build.exitValue == 0) {
+                task.logger.lifecycle("compileNativeShim: built $dll with MSVC")
+            } else {
+                task.logger.warn("compileNativeShim: MSVC failed with exit code ${build.exitValue}, the JNI shim stays unavailable")
+            }
+            return
+        }
+
+        def gcc = onPath('gcc.exe')
+        if (gcc != null) {
+            def compiled = shimExec.ops.exec { spec ->
+                spec.commandLine(gcc.absolutePath, '-O2', '-c',
+                        "-I${include.absolutePath}", "-I${includeWin32.absolutePath}",
+                        source.absolutePath, '-o', obj.absolutePath)
+                spec.ignoreExitValue = true
+            }
+            def linked = compiled.exitValue != 0 ? null : shimExec.ops.exec { spec ->
+                spec.commandLine(gcc.absolutePath, '-shared', '-o', dll.absolutePath, obj.absolutePath)
+                spec.ignoreExitValue = true
+            }
+            if (linked != null && linked.exitValue == 0) {
+                // native-image ENLAZA CON MSVC, ASI QUE UN .obj DE MINGW NO LE SIRVE PARA EL BINARIO FINAL
+                task.logger.lifecycle("compileNativeShim: built $dll with gcc (dev only, native-image needs MSVC objects)")
+            } else {
+                task.logger.warn('compileNativeShim: gcc failed, the JNI shim stays unavailable')
+            }
+            return
+        }
+
+        task.logger.warn('compileNativeShim: no C compiler found (cl.exe or gcc.exe). Install Visual Studio Build Tools 2022 with the C++ workload. FFM code keeps working, only the JNI shim is skipped')
+    }
+}
+
+// RECURSOS Y REFLEXION VAN EN src/main/resources/META-INF/native-image/: nexus-manual/ (curado A MANO,
+// SHADERS PRISM Y MODENA INCLUIDOS) MAS reachability-metadata.json CAPTURADO CON gradle -Pagent run
+graalvmNative {
+    // EL BINARIO SE CONSTRUYE CON EL GraalVM DE GRAALVM_HOME, NO CON EL TOOLCHAIN DE GRADLE
+    toolchainDetection = false
+    metadataRepository {
+        enabled = true
+    }
+    // AGENTE DE TRAZADO: "gradle -Pagent run" CAPTURA REFLEXION/RECURSOS Y "metadataCopy" LOS VUELCA
+    // A src/main/resources/META-INF/native-image/. EL SET CURADO nexus-manual/ VIVE EN OTRO SUBDIR Y NO SE TOCA.
+    agent {
+        defaultMode = 'standard'
+        metadataCopy {
+            inputTaskNames.add('run')
+            outputDirectories.add('src/main/resources/META-INF/native-image')
+            mergeWithExisting = false
+        }
+    }
+    binaries {
+        named('main') {
+            imageName = appExeName
+            mainClass = appMainClass
+            // -O2 + serial GC: ARRANQUE INSTANTANEO Y HUELLA DE MEMORIA MINIMA EN UN PROCESO DE ESCRITORIO
+            buildArgs.addAll("-O$nativeOptLevel", "--gc=$nativeGc", "-march=$nativeMarch")
+            buildArgs.add('--enable-native-access=ALL-UNNAMED')
+            buildArgs.add('-H:+ReportExceptionStackTraces')
+            buildArgs.add("-H:CLibraryPath=$nativeDirPath")
+            if (!nativeConsole.toBoolean()) {
+                // SUBSISTEMA GUI: SIN VENTANA DE CONSOLA; /ENTRY RESTAURA EL ARRANQUE DE CRT QUE ESPERA native-image
+                buildArgs.add('-H:NativeLinkerOption=/SUBSYSTEM:WINDOWS')
+                buildArgs.add('-H:NativeLinkerOption=/ENTRY:mainCRTStartup')
+            }
+        }
+    }
+}
+
+tasks.named('run') {
+    dependsOn 'compileNativeShim'
+}
+
+// NativeLibLoader DE OPENJFX NO EXTRAE DLL DESDE RECURSOS EN native-image; DEBEN VIAJAR JUNTO AL .exe
+tasks.register('bundleJavafxNatives', Copy) {
+    group = 'native'
+    description = 'Extracts the JavaFX native DLLs beside the produced .exe (the CRT api-ms/msvcp set ships with Windows or the VC redist)'
+    def graphicsJar = configurations.runtimeClasspath.filter { it.name.startsWith('javafx-graphics') && it.name.endsWith('-win.jar') }
+    from({ zipTree(graphicsJar.singleFile) }) {
+        include '*.dll'
+        exclude 'api-ms-*.dll'
+    }
+    // EL SHIM PROPIO TAMBIEN ACOMPANA AL .exe; LoadLibrary BUSCA PRIMERO EN LA CARPETA DEL BINARIO
+    from(new File(nativeDirPath, 'nexus_shim.dll'))
+    into layout.buildDirectory.dir('native/nativeCompile')
+}
+
+tasks.named('nativeCompile') {
+    dependsOn 'compileNativeShim'
+    finalizedBy 'bundleJavafxNatives'
+    doFirst { task ->
+        if (graalvmHome.isPresent()) {
+            task.logger.lifecycle("native-image will be taken from GRAALVM_HOME=${graalvmHome.get()}")
+        } else {
+            task.logger.warn('GRAALVM_HOME is not set, native-image will be searched inside JAVA_HOME. Install GraalVM for JDK 25 and point GRAALVM_HOME at it')
+        }
+    }
+}
+
+// NORMALIZE ENHANCED-FOR: "for (T x : xs)" -> "for (T x: xs)"
+tasks.register('removeSemicolonSpace') {
+    group = 'formatting'
+    description = 'Removes the space before the enhanced-for colon across src/**/*.java'
+    doLast {
+        // (?m) ANCHORS ^ PER LINE; [ \t] AND [^:\r\n] KEEP EACH MATCH INSIDE ONE LINE SO LINE ENDINGS SURVIVE
+        def regex = ~/(?m)(^[ \t]*for[ \t]*\([^:\r\n]*\w)[ \t]+:/
+        fileTree(dir: 'src', include: '**/*.java').each { file ->
+            def text = file.getText('UTF-8')
+            def updated = text.replaceAll(regex, '$1:')
+            if (updated == text) return
+
+            def before = text.readLines()
+            def after = updated.readLines()
+            before.eachWithIndex { line, i ->
+                if (after[i] != line) {
+                    println "${file.path}:${i + 1}"
+                    println "  - ${line.stripLeading()}"
+                    println "  + ${after[i].stripLeading()}"
+                }
+            }
+            file.write(updated, 'UTF-8')
+        }
+        println 'Done.'
+    }
+}

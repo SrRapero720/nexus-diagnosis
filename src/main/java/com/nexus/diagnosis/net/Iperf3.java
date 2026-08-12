@@ -1,0 +1,297 @@
+package com.nexus.diagnosis.net;
+
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.net.InetAddress;
+import java.net.InetSocketAddress;
+import java.net.Socket;
+import java.nio.charset.StandardCharsets;
+import java.util.concurrent.atomic.AtomicLong;
+
+import static com.nexus.diagnosis.NexusDiagnosis.LOGGER;
+
+/**
+ * Cliente iperf3 en Java puro sobre el protocolo de control estandar (JSON con prefijo de longitud sobre
+ * TCP). Corre descarga (reverse) y luego subida contra host:port y mide el rendimiento en los sockets de
+ * datos del propio cliente, sin confiar en el JSON de resultados del servidor.
+ */
+public final class Iperf3 {
+    private static final int PARALLEL = 4;
+    private static final int BLOCK = 131072;   // len DE iperf3: BLOQUE DE 128 KiB POR TRANSFERENCIA
+    private static final int COOKIE = 37;      // 36 CHARS ASCII + '\0'
+    private static final int CONNECT_TIMEOUT_MS = 6000;
+    private static final int CTRL_TIMEOUT_MS = 8000;
+    private static final int DATA_TIMEOUT_MS = 5000;
+    private static final int SOCK_BUF = 4 * 1024 * 1024;   // VENTANA GRANDE PARA EL ENLACE DE 10 Gbit (BDP ALTO)
+    private static final int MAX_BLOB = 8 * 1024 * 1024;   // TOPE DEFENSIVO AL JSON DEL SERVIDOR
+    private static final long TICK_NS = 250_000_000L;
+    private static final String COOKIE_CHARS = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
+
+    // ESTADOS DEL PROTOCOLO DE CONTROL (BYTE QUE ENVIA EL SERVIDOR)
+    private static final byte TEST_START = 1, TEST_RUNNING = 2, TEST_END = 4, PARAM_EXCHANGE = 9,
+            CREATE_STREAMS = 10, SERVER_TERMINATE = 11, EXCHANGE_RESULTS = 13, DISPLAY_RESULTS = 14,
+            IPERF_DONE = 16, ACCESS_DENIED = -1, SERVER_ERROR = -2;
+
+    /** Recibe el rendimiento instantaneo de la fase en curso (upload indica descarga/subida). */
+    public interface Listener {
+        void progress(boolean upload, double mbps);
+    }
+
+    /** Resultado de la prueba: descarga, subida y jitter, todo medido en el cliente. */
+    public record Result(double dlMbps, double ulMbps, double jitterMs) {}
+
+    private Iperf3() {}
+
+    /**
+     * Corre descarga y luego subida contra host:port repartiendo la duracion 60/40 y mide el rendimiento
+     * en los sockets de datos del cliente. Lanza {@link IOException} si el handshake o la conexion fallan.
+     */
+    public static Result run(String host, int port, int durationSec, boolean ipv6, Listener l) throws IOException {
+        // LITERAL IPv4 SIEMPRE POR v4; NOMBRE O v6 RESUELVEN A LA FAMILIA PEDIDA
+        InetAddress server = Family.isV4Literal(host) ? InetAddress.getByName(host) : Family.resolve(host, ipv6);
+        int dlSec = Math.max(2, (int) Math.round(durationSec * 0.6));
+        int ulSec = Math.max(2, (int) Math.round(durationSec * 0.4));
+        LOGGER.debug("iperf3 {}:{} dl={}s ul={}s v6={}", host, port, dlSec, ulSec, ipv6);
+        double dl = phase(server, port, dlSec, true, l);
+        l.progress(false, 0);   // AGUJA A CERO (AZUL) EN EL HUECO ENTRE DESCARGA Y SUBIDA
+        double ul = phase(server, port, ulSec, false, l);
+        l.progress(true, 0);    // AGUJA A CERO (MORADO) AL TERMINAR LA SUBIDA
+        return new Result(dl, ul, jitter(server));
+    }
+
+    // JITTER = DISPERSION (max-min)/2 DE ~8 RTT AL DESTINO; COMPARTIDO CON LA RUTA HTTP DE Bandwidth
+    static double jitter(InetAddress target) {
+        if (target == null) return 0;
+        double min = Double.MAX_VALUE, max = 0;
+        int ok = 0;
+        for (int i = 0; i < 8; i++) {
+            double r = Ping.rtt(target, 1000);
+            if (r >= 0) {
+                ok++;
+                min = Math.min(min, r);
+                max = Math.max(max, r);
+            }
+        }
+        return ok >= 2 ? (max - min) / 2 : 0;
+    }
+
+    // UNA SESION iperf3 COMPLETA: HANDSHAKE, TRANSFERENCIA MEDIDA Y CIERRE ORDENADO. reverse=true DESCARGA
+    private static double phase(InetAddress server, int port, int phaseSec, boolean reverse, Listener l) throws IOException {
+        byte[] cookie = cookie();
+        Socket ctrl = connect(server, port, cookie, reverse, CTRL_TIMEOUT_MS);
+        Socket[] data = new Socket[PARALLEL];
+        double mbps;
+        try {
+            InputStream cin = ctrl.getInputStream();
+            OutputStream cout = ctrl.getOutputStream();
+            String params = "{\"tcp\":true,\"omit\":0,\"time\":" + phaseSec
+                    + ",\"num\":0,\"blockcount\":0,\"parallel\":" + PARALLEL + ",\"len\":" + BLOCK
+                    + ",\"pacing_timer\":1000,\"client_version\":\"3.16\",\"reverse\":" + reverse + "}";
+
+            // HANDSHAKE: NEGOCIA PARAMS, ABRE LOS STREAMS DE DATOS Y ESPERA A TEST_RUNNING
+            boolean running = false;
+            while (!running) {
+                int raw = cin.read();
+                if (raw < 0) throw new IOException("iperf3 control closed during handshake");
+                byte st = (byte) raw;
+                switch (st) {
+                    case PARAM_EXCHANGE -> sendBlob(cout, params);
+                    case CREATE_STREAMS -> {
+                        // CADA SOCKET DE DATOS ENVIA LA MISMA COOKIE PARA QUE EL SERVIDOR LO ASOCIE AL TEST
+                        for (int i = 0; i < PARALLEL; i++) data[i] = connect(server, port, cookie, reverse, DATA_TIMEOUT_MS);
+                    }
+                    case TEST_START -> { /* PREPARACION EN EL SERVIDOR: NADA QUE HACER EN EL CLIENTE */ }
+                    case TEST_RUNNING -> running = true;
+                    case ACCESS_DENIED -> throw new IOException("iperf3 server busy (access denied)");
+                    case SERVER_ERROR -> throw new IOException("iperf3 server error");
+                    case SERVER_TERMINATE -> throw new IOException("iperf3 server terminated during handshake");
+                    default -> throw new IOException("unexpected iperf3 state " + st + " during handshake");
+                }
+            }
+
+            // TRANSFERENCIA PARALELA MEDIDA EN LOS SOCKETS DE DATOS DEL CLIENTE
+            Transfer xfer = new Transfer(data, reverse);
+            mbps = xfer.run(phaseSec, l);
+            long total = xfer.total();
+            LOGGER.debug("iperf3 phase reverse={} {} Mbps ({} bytes)", reverse, mbps, total);
+
+            // CIERRE ORDENADO: TEST_END Y DRENAJE DE RESULTADOS (NO CONFIABLES) SIN BLOQUEAR
+            cout.write(TEST_END);
+            cout.flush();
+            boolean done = false;
+            while (!done) {
+                int raw;
+                try {
+                    raw = cin.read();
+                } catch (IOException e) {
+                    break;   // soTimeout O RESET TRAS LA MEDIDA: FIN DE FASE
+                }
+                if (raw < 0) break;
+                byte st = (byte) raw;
+                switch (st) {
+                    case EXCHANGE_RESULTS -> {
+                        // ROL CLIENTE: ENVIA PRIMERO, LUEGO DESCARTA LO DEL SERVIDOR
+                        sendBlob(cout, "{\"cpu_util_total\":0,\"cpu_util_user\":0,\"cpu_util_system\":0,"
+                                + "\"sender_has_retransmits\":-1,\"streams\":[{\"id\":1,\"bytes\":" + total
+                                + ",\"retransmits\":-1,\"jitter\":0,\"errors\":0,\"packets\":0,\"start_time\":0,\"end_time\":"
+                                + phaseSec + "}]}");
+                        drainBlob(cin);
+                    }
+                    // EL SERVIDOR ESPERA IPERF_DONE DEL CLIENTE PARA CERRAR: SIN ESTO SE CUELGA HASTA EL soTimeout
+                    case DISPLAY_RESULTS -> {
+                        cout.write(IPERF_DONE);
+                        cout.flush();
+                        done = true;
+                    }
+                    case IPERF_DONE, SERVER_TERMINATE -> done = true;
+                    default -> { /* ESTADOS RESIDUALES: IGNORAR, YA HAY MEDIDA */ }
+                }
+            }
+        } finally {
+            for (Socket s: data) closeQuiet(s);
+            closeQuiet(ctrl);
+        }
+        return mbps;
+    }
+
+    // ABRE UN SOCKET DE LA FAMILIA YA RESUELTA, DIMENSIONA LA VENTANA Y ENVIA LA COOKIE DE 37 BYTES
+    private static Socket connect(InetAddress server, int port, byte[] cookie, boolean recv, int soTimeout) throws IOException {
+        Socket s = new Socket();
+        try {
+            // EL BUFFER DEBE FIJARSE ANTES DE connect PARA QUE ESCALE LA VENTANA TCP
+            if (recv) s.setReceiveBufferSize(SOCK_BUF); else s.setSendBufferSize(SOCK_BUF);
+            s.connect(new InetSocketAddress(server, port), CONNECT_TIMEOUT_MS);
+            s.setSoTimeout(soTimeout);
+            s.getOutputStream().write(cookie);
+            s.getOutputStream().flush();
+            return s;
+        } catch (IOException e) {
+            // SERVIDOR CAIDO O RECHAZO: NO DEJAR EL SOCKET A MEDIO ABRIR
+            closeQuiet(s);
+            throw e;
+        }
+    }
+
+    // COOKIE ALEATORIA VARIANDO POR nanoTime E INDICE (LCG): SIN Math.random NI Date (ROMPEN native-image)
+    private static byte[] cookie() {
+        byte[] c = new byte[COOKIE];
+        long seed = System.nanoTime();
+        for (int i = 0; i < COOKIE - 1; i++) {
+            seed = seed * 6364136223846793005L + 1442695040888963407L + i;
+            c[i] = (byte) COOKIE_CHARS.charAt((int) ((seed >>> 40) % COOKIE_CHARS.length()));
+        }
+        c[COOKIE - 1] = 0;
+        return c;
+    }
+
+    private static void sendBlob(OutputStream out, String json) throws IOException {
+        byte[] b = json.getBytes(StandardCharsets.UTF_8);
+        // LONGITUD EN 4 BYTES BIG-ENDIAN, LUEGO EL JSON
+        out.write((b.length >>> 24) & 0xFF);
+        out.write((b.length >>> 16) & 0xFF);
+        out.write((b.length >>> 8) & 0xFF);
+        out.write(b.length & 0xFF);
+        out.write(b);
+        out.flush();
+    }
+
+    // LEE UN BLOB CON PREFIJO DE LONGITUD Y LO DESCARTA, ACOTADO PARA NO ASIGNAR TAMANOS NO CONFIABLES
+    private static void drainBlob(InputStream in) throws IOException {
+        int a = in.read(), b = in.read(), c = in.read(), d = in.read();
+        if ((a | b | c | d) < 0) return;
+        long len = ((long) a << 24) | (b << 16) | (c << 8) | d;
+        if (len <= 0 || len > MAX_BLOB) return;
+        byte[] buf = new byte[8192];
+        long left = len;
+        while (left > 0) {
+            int n = in.read(buf, 0, (int) Math.min(buf.length, left));
+            if (n < 0) break;
+            left -= n;
+        }
+    }
+
+    private static double mbps(long bytes, long nanos) {
+        return nanos > 0 ? bytes * 8.0 / (nanos / 1e9) / 1e6 : 0;
+    }
+
+    private static void closeQuiet(Socket s) {
+        if (s != null) try {
+            s.close();
+        } catch (IOException ignored) {}
+    }
+
+    // TRANSFERENCIA PARALELA: N HILOS DE PLATAFORMA LEEN O ESCRIBEN BLOQUES Y EL HILO DE FASE MUESTREA
+    private static final class Transfer {
+        private final Socket[] data;
+        private final boolean reverse;
+        private final AtomicLong bytes = new AtomicLong();
+        private volatile boolean stop;
+        private long finalBytes;
+
+        Transfer(Socket[] data, boolean reverse) {
+            this.data = data;
+            this.reverse = reverse;
+        }
+
+        long total() { return finalBytes; }
+
+        // CORRE phaseSec SEGUNDOS Y DEVUELVE EL MBPS MEDIO MEDIDO EN EL CLIENTE
+        double run(int phaseSec, Listener l) {
+            boolean upload = !reverse;
+            Thread[] w = new Thread[data.length];
+            for (int i = 0; i < data.length; i++) {
+                Socket s = data[i];
+                // HILOS DE PLATAFORMA: EL SCHEDULER DE VIRTUALES CONTAMINA LAS MUESTRAS DE LATENCIA
+                w[i] = new Thread(() -> pump(s), "iperf3-stream-" + i);
+                w[i].setDaemon(true);
+                w[i].start();
+            }
+            long start = System.nanoTime();
+            long deadline = start + phaseSec * 1_000_000_000L;
+            long lastTick = start, lastBytes = 0;
+            try {
+                while (System.nanoTime() < deadline) {
+                    Thread.sleep(50);
+                    long t = System.nanoTime();
+                    if (t - lastTick >= TICK_NS) {
+                        long b = bytes.get();
+                        l.progress(upload, mbps(b - lastBytes, t - lastTick));
+                        lastTick = t;
+                        lastBytes = b;
+                    }
+                }
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+            // MEDIDA CONSISTENTE: PAREJA (bytes, tiempo) TOMADA JUNTA; stop DETIENE LOS HILOS EN LA SIGUIENTE VUELTA
+            long elapsed = System.nanoTime() - start;
+            finalBytes = bytes.get();
+            stop = true;
+            // NO SE CIERRAN LOS SOCKETS AQUI: phase ENVIA PRIMERO TEST_END Y LUEGO CIERRA, PARA NO METER RST EN reverse
+            return mbps(finalBytes, elapsed);
+        }
+
+        // LEE (reverse) O ESCRIBE (forward) BLOQUES DE 128 KiB HASTA stop, EOF O CIERRE DEL SOCKET
+        private void pump(Socket s) {
+            byte[] buf = new byte[BLOCK];
+            try {
+                if (reverse) {
+                    InputStream in = s.getInputStream();
+                    int n;
+                    while (!stop && (n = in.read(buf)) >= 0) bytes.addAndGet(n);
+                } else {
+                    // PATRON NO NULO PARA EVITAR DEDUP EN LA RUTA
+                    for (int i = 0; i < buf.length; i++) buf[i] = (byte) i;
+                    OutputStream out = s.getOutputStream();
+                    while (!stop) {
+                        out.write(buf);
+                        bytes.addAndGet(buf.length);
+                    }
+                }
+            } catch (IOException e) {
+                // stop O SOCKET CERRADO: FIN NORMAL DE LA FASE
+            }
+        }
+    }
+}

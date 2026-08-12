@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+
+<?import javafx.scene.layout.StackPane?>
+
+<!-- RAIZ FINA: EL CONTENIDO (DASHBOARD Y CONFIG) SE CONSTRUYE EN MainController PARA CONTROLAR
+     LOS ICONOS MDL2, LAS FILAS DINAMICAS Y LAS GRAFICAS SIN INFLAR EL MARCADO -->
+<StackPane xmlns="http://javafx.com/javafx" xmlns:fx="http://javafx.com/fxml/1"
+           fx:id="root" fx:controller="com.nexus.diagnosis.ui.MainController"
+           styleClass="app-bg"/>

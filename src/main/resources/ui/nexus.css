@@ -1,0 +1,190 @@
+/*
+ * Nexus Diagnosis — Fluent/WinUI 3 dark theme.
+ * Nocturne tokens retuned with the NetPulse Fluent-blue accent ramp. JavaFX CSS has no
+ * color-mix(), so every blended token from the web mock is precomputed to a fixed hex here.
+ */
+
+.root {
+    /* BASE (NOCTURNE) */
+    -c-bg: #161826;
+    -c-surface: #232532;
+    -c-card: #222431;          /* SURFACE 92% SOBRE EL FONDO */
+    -c-text: #e9e9ed;
+
+    /* RAMPA NEUTRA */
+    -c-n100: #f3f5fe;
+    -c-n200: #e4e7f5;
+    -c-n300: #cfd3e5;
+    -c-n400: #b2b6ca;
+    -c-n500: #9397ab;
+    -c-n600: #75798c;
+    -c-n700: #595d6c;
+    -c-n800: #3f424d;
+    -c-n900: #292b31;
+
+    /* ACENTO AZUL FLUENT (OVERRIDE DE NETPULSE) */
+    -c-accent: #3a96dd;
+    -c-accent-100: #eaf5fd;
+    -c-accent-200: #a9daf9;
+    -c-accent-300: #7cc4f1;
+    -c-accent-400: #58aee8;
+    -c-accent-600: #2a6fb0;
+    -c-accent-700: #21567f;
+    -c-accent-800: #1a4160;
+    -c-accent-900: #152f45;
+
+    -fx-font-family: "Segoe UI";
+    -fx-font-size: 13px;
+    -fx-background-color: -c-bg;
+}
+
+/* TEXTO CLARO POR DEFECTO: EL NEGRO DE MODENA ES ILEGIBLE SOBRE EL TEMA OSCURO */
+.label { -fx-text-fill: -c-text; }
+.label .text { -fx-fill: -c-text; }
+
+/* FONDO DE LA APLICACION: DEGRADADO DIAGONAL DEL MOCK */
+.app-bg {
+    -fx-background-color: linear-gradient(from 0% 0% to 35% 100%, #1a2230 0%, #141824 60%, #12151f 100%);
+}
+
+/* SCROLLPANE TRANSPARENTE PARA QUE EL DEGRADADO ATRAVIESE */
+.edge-scroll, .edge-scroll > .viewport { -fx-background-color: transparent; }
+.edge-scroll { -fx-background-insets: 0; -fx-padding: 0; }
+
+/* BARRA DE TITULO INTERNA */
+.titlebar {
+    -fx-background-color: linear-gradient(to bottom, #232634, #1a1e29);
+    -fx-border-color: transparent transparent -c-n800 transparent;
+    -fx-border-width: 0 0 1 0;
+    -fx-padding: 11 16 11 16;
+}
+
+/* MARCO GENERAL: LLENA LA VENTANA DE BORDE A BORDE (SIN ISLA FLOTANTE) */
+.window-frame {
+    -fx-background-color: transparent;
+}
+
+/* ===== TARJETA ===== */
+.card {
+    -fx-background-color: -c-card;
+    -fx-background-radius: 8;
+    /* BORDE SUPERIOR MAS CLARO: BISEL FLUENT */
+    -fx-border-color: -c-n700 -c-n800 -c-n800 -c-n800;
+    -fx-border-width: 1;
+    -fx-border-radius: 8;
+    -fx-padding: 16;
+    -fx-effect: dropshadow(gaussian, rgba(0,0,0,0.25), 4, 0, 0, 1);
+}
+
+.card-title { -fx-font-family: "Segoe UI Semibold"; -fx-font-size: 15.5px; }
+.card-title-lg { -fx-font-family: "Segoe UI Semibold"; -fx-font-size: 16.5px; }
+.sub { -fx-font-size: 11.5px; -fx-text-fill: -c-n400; }
+.kicker { -fx-font-size: 11.5px; -fx-font-weight: bold; -fx-text-fill: -c-n400; }
+
+/* CHIP DE ICONO DEL ENCABEZADO */
+.icon-chip {
+    -fx-background-color: -c-accent-900;
+    -fx-background-radius: 7;
+    -fx-min-width: 32; -fx-min-height: 32;
+    -fx-max-width: 32; -fx-max-height: 32;
+    -fx-alignment: center;
+}
+
+/* ===== BOTONES ===== */
+.btn {
+    -fx-background-color: #262a38;
+    -fx-background-radius: 6;
+    -fx-border-color: -c-n700;
+    -fx-border-radius: 6;
+    -fx-text-fill: -c-text;
+    -fx-font-size: 13px;
+    -fx-padding: 6 12 6 12;
+    -fx-cursor: hand;
+    -fx-graphic-text-gap: 7;
+}
+.btn:hover { -fx-background-color: -c-n800; }
+.btn:pressed { -fx-opacity: 0.85; }
+.btn-sm { -fx-font-size: 12px; -fx-padding: 4 10 4 10; }
+.btn-accent {
+    -fx-background-color: -c-accent;
+    -fx-border-color: transparent;
+    -fx-text-fill: #0b1a26;
+    -fx-font-family: "Segoe UI Semibold";
+    -fx-effect: innershadow(gaussian, rgba(0,0,0,0.28), 2, 0, 0, -1.5);
+}
+.btn-accent:hover { -fx-background-color: -c-accent-400; }
+
+/* ===== TAGS ===== */
+.tag {
+    -fx-font-size: 11px;
+    -fx-padding: 2 8 2 8;
+    -fx-background-radius: 6;
+}
+.tag-accent { -fx-background-color: -c-accent-800; -fx-text-fill: -c-accent-100; }
+.tag-neutral { -fx-background-color: -c-n800; -fx-text-fill: -c-n100; }
+.tag-outline {
+    -fx-background-color: transparent;
+    -fx-border-color: -c-accent; -fx-border-radius: 6;
+    -fx-text-fill: -c-accent;
+}
+
+/* SEPARADOR VERTICAL ENTRE COLUMNAS DE LA FRANJA DE INFO */
+.col-divider { -fx-border-color: transparent -c-n800 transparent transparent; -fx-border-width: 0 1 0 0; }
+
+/* REGLA HORIZONTAL DE FILA DE TABLA */
+.row-rule { -fx-border-color: transparent transparent #2b2d3a transparent; -fx-border-width: 0 0 1 0; }
+.table-head { -fx-font-size: 11.5px; -fx-font-weight: bold; -fx-text-fill: -c-n400; }
+
+/* CAMPO DE VALOR SELECCIONABLE: TextField DE SOLO LECTURA CON ASPECTO DE ETIQUETA.
+   DOBLE CLASE PARA GANAR A LA REGLA .text-field DE LOS INPUTS DE CONFIG */
+.text-field.value-field, .text-field.value-field:focused {
+    -fx-background-color: transparent;
+    -fx-background-insets: 0;
+    -fx-border-color: transparent;
+    -fx-border-width: 0;
+    -fx-padding: 0;
+    -fx-min-height: 0;
+    -fx-highlight-fill: -c-accent-700;
+    -fx-highlight-text-fill: -c-text;
+    -fx-cursor: text;
+}
+
+/* ===== CAMPOS (CONFIG) ===== */
+.field-label { -fx-font-size: 12px; -fx-text-fill: -c-n400; }
+.input, .text-field, .combo-box, .spinner .text-field {
+    -fx-background-color: -c-surface;
+    -fx-background-radius: 8;
+    -fx-border-color: -c-n800;
+    -fx-border-radius: 8;
+    -fx-text-fill: -c-text;
+    -fx-prompt-text-fill: -c-n600;
+    -fx-highlight-fill: -c-accent-800;
+    -fx-padding: 6 10 6 10;
+}
+.text-field:focused, .combo-box:focused { -fx-border-color: -c-accent; }
+.combo-box .list-cell { -fx-text-fill: -c-text; -fx-background-color: transparent; }
+.combo-box-popup .list-view {
+    -fx-background-color: -c-surface;
+    -fx-border-color: -c-n800;
+}
+.combo-box-popup .list-cell:filled:hover { -fx-background-color: -c-n800; }
+
+/* SEGMENTED CONTROL (ICMP/UDP/TCP, HTTP/iperf3) */
+.seg { -fx-background-color: -c-surface; -fx-background-radius: 8; -fx-border-color: -c-n800; -fx-border-radius: 8; }
+.seg .toggle-button {
+    -fx-background-color: transparent; -fx-background-radius: 0;
+    -fx-text-fill: -c-n300; -fx-font-size: 13px; -fx-padding: 6 12 6 12; -fx-cursor: hand;
+}
+.seg .toggle-button:selected { -fx-text-fill: -c-accent; -fx-border-color: -c-accent; -fx-border-width: 1; -fx-border-radius: 6; }
+
+/* CHECKBOX / RADIO OSCUROS */
+.check-box .text, .radio-button .text { -fx-fill: -c-text; }
+.check-box > .box, .radio-button > .radio { -fx-background-color: -c-surface; -fx-border-color: -c-n700; }
+.check-box:selected > .box, .radio-button:selected > .radio { -fx-background-color: -c-accent; -fx-border-color: -c-accent; }
+
+/* SCROLLBAR SUTIL */
+.scroll-bar { -fx-background-color: transparent; }
+.scroll-bar .thumb { -fx-background-color: -c-n800; -fx-background-radius: 6; }
+.scroll-bar .thumb:hover { -fx-background-color: -c-n700; }
+.scroll-bar .track { -fx-background-color: transparent; }
+.scroll-bar .increment-button, .scroll-bar .decrement-button { -fx-opacity: 0; -fx-padding: 0; }

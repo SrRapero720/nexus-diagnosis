@@ -1,0 +1,15 @@
+{
+  "resources": {
+    "includes": [
+      {"pattern": "connection\\.properties"},
+      {"pattern": "log4j2\\.xml"},
+      {"pattern": "ui/.*\\.fxml"},
+      {"pattern": "com/sun/javafx/scene/control/skin/modena/.*"},
+      {"pattern": "com/sun/prism/d3d/hlsl/.*\\.obj"},
+      {"pattern": "com/sun/scenario/effect/impl/hw/d3d/hlsl/.*\\.obj"},
+      {"pattern": ".*\\.css"},
+      {"pattern": ".*\\.bss"},
+      {"pattern": "com/sun/javafx/.*\\.properties"}
+    ]
+  }
+}
