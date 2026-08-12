@@ -10,6 +10,7 @@ import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
@@ -59,6 +60,38 @@ class IphlpTest {
             assertTrue(n.mac().matches("([0-9A-F]{2}:){5}[0-9A-F]{2}"), "malformed MAC: " + n.mac());
             assertFalse(n.mac().startsWith("33:33") || n.mac().startsWith("01:00:5E"), "multicast leaked: " + n.mac());
         }
+    }
+
+    @Test
+    void ifStatsCountersMatchNetAdapterStatistics() {
+        assumeTrue(Iphlp.available(), "iphlpapi binding unavailable");
+        Iphlp.Adapter act = activeAdapter();
+        assumeTrue(act != null, "no active adapter with an IPv4 gateway");
+        Iphlp.IfStats st = null;
+        for (Iphlp.IfStats s: Iphlp.ifStats()) if (s.ifIndex() == act.ifIndex()) st = s;
+        assertNotNull(st, "GetIfTable2 must report the active interface " + act.ifIndex());
+
+        // VELOCIDAD DE ENLACE: TransmitLinkSpeed DEBE IGUALAR Get-NetAdapter Speed (bps) — VALIDA EL OFFSET @1192
+        long psSpeed = Shell.firstLong(Shell.ps("(Get-NetAdapter -InterfaceIndex " + act.ifIndex() + ").Speed"));
+        assumeTrue(psSpeed > 0, "PowerShell reported no link speed");
+        assertEquals(psSpeed, st.txSpeed(), "TransmitLinkSpeed must match Get-NetAdapter Speed");
+
+        // OCTETOS: MONOTONOS Y CERCA DE Get-NetAdapterStatistics (DERIVA POR EL TRAFICO ENTRE LECTURAS)
+        long psRx = Shell.firstLong(Shell.ps("(Get-NetAdapter -InterfaceIndex " + act.ifIndex() + " | Get-NetAdapterStatistics).ReceivedBytes"));
+        long psTx = Shell.firstLong(Shell.ps("(Get-NetAdapter -InterfaceIndex " + act.ifIndex() + " | Get-NetAdapterStatistics).SentBytes"));
+        assumeTrue(psRx > 0 && psTx > 0, "PowerShell reported no traffic on the active NIC");
+        assertTrue(st.inOctets() > 0, "InOctets must be positive on an active NIC: " + st.inOctets());
+        assertTrue(Math.abs(psRx - st.inOctets()) <= Math.max(50_000_000L, psRx / 5),
+                "InOctets " + st.inOctets() + " must be within drift of ReceivedBytes " + psRx);
+        assertTrue(Math.abs(psTx - st.outOctets()) <= Math.max(50_000_000L, psTx / 5),
+                "OutOctets " + st.outOctets() + " must be within drift of SentBytes " + psTx);
+    }
+
+    private static Iphlp.Adapter activeAdapter() {
+        for (Iphlp.Adapter a: Iphlp.adapters()) {
+            if (a.up() && a.gatewayV4() != null && !a.gatewayV4().isBlank() && !a.unicastV4().isEmpty()) return a;
+        }
+        return null;
     }
 
     private static String primaryGatewayV4() {

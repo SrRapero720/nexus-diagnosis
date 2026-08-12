@@ -25,6 +25,8 @@ public final class SystemInfo {
     private static final Marker IT = MarkerManager.getMarker(SystemInfo.class.getSimpleName());
     private static final int IF_TYPE_LOOPBACK = 24;
     private static final int DNS_FLAT_CAP = 6;
+    // VENTANA DE MUESTREO DE LA TASA DE ERRORES/DESCARTES: DOS LECTURAS DE CONTADORES SEPARADAS POR ESTA PAUSA
+    private static final long ERROR_SAMPLE_MS = 1000;
 
     private SystemInfo() {}
 
@@ -35,6 +37,16 @@ public final class SystemInfo {
     public record DnsSource(String adapter, List<String> v4, List<String> v6) {}
 
     public record Device(String ip, String mac, String kind) {}
+
+    /**
+     * Salud de hardware de un NIC (§9): sus hechos de adaptador, los contadores de GetIfTable2, los metadatos
+     * de hardware/driver y las tasas de error y descarte por segundo medidas entre dos lecturas de contadores.
+     */
+    public record NicHealth(AdapterFacts.Nic nic, Iphlp.IfStats stats, NicHardware.NicDevice device,
+                            long inErrorsPerSec, long outErrorsPerSec, long inDiscardsPerSec, long outDiscardsPerSec) {}
+
+    /** Foto de hardware: salud del NIC activo (§9) y estado del radio Wi-Fi (§12). */
+    public record Hardware(NicHealth primary, Wifi.WifiState wifi) {}
 
     // IPs LOCALES (NetworkInterface) + GATEWAY/DNS (iphlpapi): RAPIDO Y OFFLINE-SAFE, SIN PROCESOS
     public static Facts facts() {
@@ -96,6 +108,46 @@ public final class SystemInfo {
     // DIAGNOSTICO POR ADAPTADOR (ENLACE, MTU/METRICA POR FAMILIA, RUTAS, PREFIJOS) SIN CABLEAR UI TODAVIA
     public static AdapterFacts.Snapshot adapterFacts() {
         return AdapterFacts.capture();
+    }
+
+    // FOTO DE HARDWARE (§9/§12): NIC ACTIVO (HECHOS + CONTADORES + DRIVER + TASA DE ERRORES) Y RADIO WIFI.
+    // MUESTREA LOS CONTADORES DOS VECES CON UNA PAUSA DE ~1s: DEBE LLAMARSE FUERA DEL HILO DE JAVAFX
+    public static Hardware hardware() {
+        AdapterFacts.Nic primary = AdapterFacts.capture().primary();
+        Wifi.WifiState wifi = Wifi.capture();
+        if (primary == null) return new Hardware(null, wifi);
+
+        // CORRELACION POR DESCRIPCION NDIS (COMUN A GetAdaptersAddresses Y GetIfTable2); DRIVER POR NOMBRE DE DISPOSITIVO
+        String desc = primary.description();
+        Iphlp.IfStats s0 = statsFor(Iphlp.ifStats(), desc);
+        try {
+            Thread.sleep(ERROR_SAMPLE_MS);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
+        Iphlp.IfStats s1 = statsFor(Iphlp.ifStats(), desc);
+        Iphlp.IfStats stats = s1 != null ? s1 : s0;
+        // DELTA POR SEGUNDO ENTRE AMBAS LECTURAS; LOS CONTADORES SON MONOTONOS, ASI QUE EL DELTA NUNCA ES NEGATIVO
+        long inErr = perSec(s0, s1, true, true), outErr = perSec(s0, s1, false, true);
+        long inDisc = perSec(s0, s1, true, false), outDisc = perSec(s0, s1, false, false);
+        NicHardware.NicDevice device = NicHardware.forName(desc);
+        return new Hardware(new NicHealth(primary, stats, device, inErr, outErr, inDisc, outDisc), wifi);
+    }
+
+    // FILA GetIfTable2 CUYA DESCRIPCION NDIS COINCIDE CON LA DEL NIC (CLAVE DE CORRELACION), O null
+    private static Iphlp.IfStats statsFor(List<Iphlp.IfStats> stats, String desc) {
+        if (desc == null || desc.isBlank()) return null;
+        for (Iphlp.IfStats s: stats) if (desc.equalsIgnoreCase(s.description())) return s;
+        return null;
+    }
+
+    // TASA POR SEGUNDO DE UN CONTADOR ENTRE DOS MUESTRAS: in/out (inbound) Y error/discard (errors), 0 SI FALTAN
+    private static long perSec(Iphlp.IfStats a, Iphlp.IfStats b, boolean inbound, boolean errors) {
+        if (a == null || b == null) return 0;
+        long v0 = errors ? (inbound ? a.inErrors() : a.outErrors()) : (inbound ? a.inDiscards() : a.outDiscards());
+        long v1 = errors ? (inbound ? b.inErrors() : b.outErrors()) : (inbound ? b.inDiscards() : b.outDiscards());
+        long delta = v1 - v0;
+        return delta <= 0 ? 0 : delta * 1000 / ERROR_SAMPLE_MS;
     }
 
     // VECINOS DE LA LAN DESDE LA TABLA ARP/NDP (iphlpapi); PERMANENTE = ESTATICA, EL RESTO = DINAMICA

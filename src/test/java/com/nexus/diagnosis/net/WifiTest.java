@@ -1,0 +1,43 @@
+package com.nexus.diagnosis.net;
+
+import org.junit.jupiter.api.Test;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assumptions.assumeTrue;
+
+/**
+ * Pruebas del binding wlanapi: la conversion canal/banda por frecuencia es determinista y se valida sola,
+ * y el SSID de la conexion actual se cruza contra netsh cuando hay una interfaz WLAN asociada. Sin wifi o
+ * sin asociacion, la prueba de campo se salta con mensaje en vez de fallar.
+ */
+class WifiTest {
+
+    @Test
+    void channelFromFrequencyIsDeterministic() {
+        assertEquals(1, Wifi.channelFromKhz(2412000));
+        assertEquals(6, Wifi.channelFromKhz(2437000));
+        assertEquals(11, Wifi.channelFromKhz(2462000));
+        assertEquals(14, Wifi.channelFromKhz(2484000));
+        assertEquals(36, Wifi.channelFromKhz(5180000));
+    }
+
+    @Test
+    void bandFromFrequency() {
+        assertEquals("2.4 GHz", Wifi.bandFromKhz(2412000));
+        assertEquals("5 GHz", Wifi.bandFromKhz(5180000));
+        assertEquals("6 GHz", Wifi.bandFromKhz(5955000));
+    }
+
+    @Test
+    void currentSsidMatchesNetsh() {
+        assumeTrue(Wifi.available(), "wlanapi binding unavailable");
+        Wifi.WifiState st = Wifi.capture();
+        assumeTrue(st.present(), "no WLAN interface present (skipped)");
+        assumeTrue(st.connected() && st.link() != null, "WLAN interface present but not associated (skipped)");
+        String out = Shell.ps("netsh wlan show interfaces");
+        // netsh IMPRIME UNA LINEA "SSID : nombre"; EL SSID DE LA CONEXION DEBE APARECER EN ESA SALIDA
+        assertTrue(out.contains(st.link().ssid()),
+                "current SSID '" + st.link().ssid() + "' must appear in netsh wlan show interfaces");
+    }
+}

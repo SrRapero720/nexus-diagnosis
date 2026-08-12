@@ -12,8 +12,10 @@ import com.nexus.diagnosis.net.DualStack;
 import com.nexus.diagnosis.net.Eyeballs;
 import com.nexus.diagnosis.net.Family;
 import com.nexus.diagnosis.net.IdentityProbe;
+import com.nexus.diagnosis.net.Iphlp;
 import com.nexus.diagnosis.net.IpTool;
 import com.nexus.diagnosis.net.NetTool;
+import com.nexus.diagnosis.net.NicHardware;
 import com.nexus.diagnosis.net.Oui;
 import com.nexus.diagnosis.net.Ping;
 import com.nexus.diagnosis.net.Pmtu;
@@ -21,6 +23,7 @@ import com.nexus.diagnosis.net.SystemInfo;
 import com.nexus.diagnosis.net.ThreadTool;
 import com.nexus.diagnosis.net.Topology;
 import com.nexus.diagnosis.net.Traceroute;
+import com.nexus.diagnosis.net.Wifi;
 import javafx.application.Platform;
 import javafx.geometry.Pos;
 import javafx.scene.Node;
@@ -105,6 +108,10 @@ public final class MainController {
     private volatile Bufferbloat.Result lastBloat;
     private volatile Eyeballs.Report lastEyeballs;
     private volatile DualStack.Assessment lastDualStack;
+    // ULTIMA FOTO DE HARDWARE X5 (§9 NIC / §12 WIFI); wifiTask REFRESCA EL ESCANEO SOLO SI EL NIC ACTIVO ES INALAMBRICO
+    private volatile SystemInfo.Hardware lastHardware;
+    private volatile ScheduledFuture<?> wifiTask;
+    private volatile boolean hardwareInFlight;
     // ULTIMA SALUD DNS (§4/§4.4) POR IP DE RESOLVER, PARA QUE X+1 ALIMENTE LAS PILDORAS; CONTADOR DE CICLO DEL GUARDIA
     private final Map<String, DnsGuard.Health> health = new ConcurrentHashMap<>();
     private volatile int dnsCycle;
@@ -214,8 +221,56 @@ public final class MainController {
             Pmtu.PathMtu pm = Pmtu.discover(settings.traceHost);
             LOGGER.info(IT, "Path MTU {} = {} ({})", pm.target(), pm.mtu(), pm.verdict());
         });
+        // LECTURA UNICA DE HARDWARE (§9/§12): NIC ACTIVO (DRIVER/CONTADORES/ERRORES) + RADIO WIFI. MUESTREA ~1s, VA AL POOL
+        pool.submit(() -> {
+            lastHardware = SystemInfo.hardware();
+            logHardware(lastHardware);
+        });
+        // ESCANEO WIFI EN LA CADENCIA DE 60s; EL TICK NO HACE NADA SI EL NIC ACTIVO NO ES INALAMBRICO
+        if (wifiTask == null) wifiTask = scheduler.scheduleAtFixedRate(this::wifiTick, 60_000, 60_000, TimeUnit.MILLISECONDS);
         restartDns();
         restartPing();
+    }
+
+    // REFRESCO WIFI: SOLO CUANDO EL NIC ACTIVO ES INALAMBRICO Y NO MIDE EL ANCHO DE BANDA; TODO EL TRABAJO VA AL POOL
+    private void wifiTick() {
+        if (bandwidthRunning || hardwareInFlight) return;
+        hardwareInFlight = true;
+        pool.submit(() -> {
+            try {
+                AdapterFacts.Nic primary = AdapterFacts.capture().primary();
+                if (primary == null || primary.category() != AdapterFacts.Category.WIFI) return;
+                lastHardware = SystemInfo.hardware();
+                logHardware(lastHardware);
+            } finally {
+                hardwareInFlight = false;
+            }
+        });
+    }
+
+    // VUELCA LA FOTO DE HARDWARE AL LOG (info): DRIVER, VELOCIDAD, ESTADO DE MEDIO Y ERRORES/DESCARTES DEL NIC, Y EL WIFI
+    private void logHardware(SystemInfo.Hardware hw) {
+        SystemInfo.NicHealth h = hw.primary();
+        if (h != null) {
+            NicHardware.NicDevice d = h.device();
+            Iphlp.IfStats s = h.stats();
+            LOGGER.info(IT, "NIC {} link={}bps mediaState={} driver={} {} ({}) problem={} err(in/out)={}/{} disc(in/out)={}/{} errRate={}/{}s discRate={}/{}s",
+                    h.nic().description(), s != null ? s.txSpeed() : -1, s != null ? s.mediaConnectState() : -1,
+                    d != null ? d.driverProvider() : "?", d != null ? d.driverVersion() : "?",
+                    d != null ? d.driverDate() : "?", d != null ? d.problemText() : "?",
+                    s != null ? s.inErrors() : -1, s != null ? s.outErrors() : -1,
+                    s != null ? s.inDiscards() : -1, s != null ? s.outDiscards() : -1,
+                    h.inErrorsPerSec(), h.outErrorsPerSec(), h.inDiscardsPerSec(), h.outDiscardsPerSec());
+        }
+        Wifi.WifiState w = hw.wifi();
+        if (w.present() && w.connected() && w.link() != null) {
+            Wifi.WifiLink l = w.link();
+            LOGGER.info(IT, "WiFi {} bssid={} {} sig={}% rx={}kbps tx={}kbps {}/{} ch={} {} coChannel={} overlap24={} visible={}",
+                    l.ssid(), l.bssid(), l.phy(), l.signalPct(), l.rxKbps(), l.txKbps(), l.auth(), l.cipher(),
+                    l.channel(), l.band(), w.coChannel(l.channel()), w.overlap24(), w.scan().size());
+        } else if (w.present()) {
+            LOGGER.info(IT, "WiFi present but not connected (visible APs={})", w.scan().size());
+        }
     }
 
     // DESCUBRIMIENTO DE TOPOLOGIA CADA 60s (BARRIDO DEL /24); SE SALTA MIENTRAS MIDE EL ANCHO DE BANDA

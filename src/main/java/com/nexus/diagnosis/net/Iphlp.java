@@ -29,7 +29,8 @@ import static java.lang.foreign.ValueLayout.JAVA_SHORT_UNALIGNED;
  * {@code GetAdaptersAddresses} entrega adaptadores (nombre, MAC, MTU, velocidades, IPs con prefijo, DNS,
  * puertas de enlace, metricas y DHCP); {@code GetIpForwardTable2} entrega la tabla de rutas completa;
  * {@code GetIpInterfaceTable} entrega la MTU y la metrica por familia; {@code GetIpNetTable2} entrega la
- * tabla de vecinos ARP/NDP. Los offsets son los de la ABI x64 de Windows y se autovalidan donde se puede.
+ * tabla de vecinos ARP/NDP; {@code GetIfTable2} entrega los contadores y el estado de medio por interfaz.
+ * Los offsets son los de la ABI x64 de Windows y se autovalidan donde se puede.
  */
 @SuppressWarnings("restricted")
 public final class Iphlp {
@@ -75,11 +76,23 @@ public final class Iphlp {
     private static final long IF_ROW_SIZE = 168;
     private static final long OFF_IF_FAMILY = 0, OFF_IF_INDEX_ROW = 16, OFF_IF_METRIC = 148, OFF_IF_MTU = 152;
 
+    // MIB_IF_ROW2 x64 (1352 BYTES, MIB_IF_TABLE2 CON NumEntries@0 Y FILAS@8): CONTADORES, ESTADO DE MEDIO Y
+    // ENLACE POR INTERFAZ. InterfaceIndex@8, Alias[257]@28, Description[257]@542, Mtu@1124, MediaType@1136,
+    // PhysicalMediumType@1140, OperStatus@1156 (TRAS EL BITFIELD DE 1 BYTE @1152), AdminStatus@1160,
+    // MediaConnectState@1164, Tx/RxLinkSpeed@1192/1200 Y LOS OCHO CONTADORES ULONG64 DESDE InOctets@1208
+    private static final long IFROW2_SIZE = 1352;
+    private static final long OFF_I2_INDEX = 8, OFF_I2_ALIAS = 28, OFF_I2_DESC = 542, OFF_I2_MTU = 1124,
+            OFF_I2_MEDIATYPE = 1136, OFF_I2_PHYSMEDIUM = 1140, OFF_I2_OPER = 1156, OFF_I2_ADMIN = 1160,
+            OFF_I2_CONNECT = 1164, OFF_I2_TXSPEED = 1192, OFF_I2_RXSPEED = 1200,
+            OFF_I2_INOCTETS = 1208, OFF_I2_INUCAST = 1216, OFF_I2_INDISCARDS = 1232, OFF_I2_INERRORS = 1240,
+            OFF_I2_OUTOCTETS = 1280, OFF_I2_OUTUCAST = 1288, OFF_I2_OUTDISCARDS = 1304, OFF_I2_OUTERRORS = 1312;
+    private static final int IF_STR_CHARS = 257;
+
     private static final Linker LINKER = Linker.nativeLinker();
-    private static final MethodHandle GAA, GET_NEIGH, GET_ROUTES, GET_IFTABLE, FREE_MIB;
+    private static final MethodHandle GAA, GET_NEIGH, GET_ROUTES, GET_IFTABLE, GET_IF2, FREE_MIB;
 
     static {
-        MethodHandle gaa = null, getNeigh = null, getRoutes = null, getIfTable = null, freeMib = null;
+        MethodHandle gaa = null, getNeigh = null, getRoutes = null, getIfTable = null, getIf2 = null, freeMib = null;
         try {
             SymbolLookup ip = SymbolLookup.libraryLookup("iphlpapi.dll", Arena.global());
             // ULONG Family, ULONG Flags, PVOID Reserved, PIP_ADAPTER_ADDRESSES Buffer, PULONG SizePointer
@@ -90,8 +103,10 @@ public final class Iphlp {
             getNeigh = LINKER.downcallHandle(ip.findOrThrow("GetIpNetTable2"), mibTable);
             getRoutes = LINKER.downcallHandle(ip.findOrThrow("GetIpForwardTable2"), mibTable);
             getIfTable = LINKER.downcallHandle(ip.findOrThrow("GetIpInterfaceTable"), mibTable);
+            // PMIB_IF_TABLE2 *Table — SIN FAMILIA, ENTREGA TODAS LAS INTERFACES CON SUS CONTADORES
+            getIf2 = LINKER.downcallHandle(ip.findOrThrow("GetIfTable2"), FunctionDescriptor.of(JAVA_INT, ADDRESS));
             freeMib = LINKER.downcallHandle(ip.findOrThrow("FreeMibTable"), FunctionDescriptor.ofVoid(ADDRESS));
-            LOGGER.info(IT, "Native iphlpapi bound (GetAdaptersAddresses, GetIpForwardTable2, GetIpInterfaceTable, GetIpNetTable2)");
+            LOGGER.info(IT, "Native iphlpapi bound (GetAdaptersAddresses, GetIpForwardTable2, GetIpInterfaceTable, GetIpNetTable2, GetIfTable2)");
         } catch (Throwable t) {
             LOGGER.warn(IT, "Native iphlpapi unavailable: {}", t.toString());
         }
@@ -99,6 +114,7 @@ public final class Iphlp {
         GET_NEIGH = getNeigh;
         GET_ROUTES = getRoutes;
         GET_IFTABLE = getIfTable;
+        GET_IF2 = getIf2;
         FREE_MIB = freeMib;
     }
 
@@ -127,6 +143,24 @@ public final class Iphlp {
 
     /** MTU y metrica de una interfaz para una familia (AF_INET/AF_INET6), de GetIpInterfaceTable. */
     public record IfRow(int family, int ifIndex, long mtu, long metric) {}
+
+    /**
+     * Estado y contadores por interfaz de GetIfTable2 (§9): velocidades de enlace, tipo y conexion del medio,
+     * y los contadores crudos de octetos, paquetes unicast, errores y descartes por sentido. Los contadores
+     * son monotonos; la diferencia entre dos lecturas da la tasa de errores/descartes por segundo.
+     */
+    public record IfStats(int ifIndex, String alias, String description, int mediaType, int physicalMediumType,
+                          int mediaConnectState, int operStatus, int adminStatus, long txSpeed, long rxSpeed,
+                          long inOctets, long inUcastPkts, long inErrors, long inDiscards,
+                          long outOctets, long outUcastPkts, long outErrors, long outDiscards) {
+        public boolean connected() {
+            return mediaConnectState == 1;
+        }
+
+        public boolean disconnected() {
+            return mediaConnectState == 2;
+        }
+    }
 
     /** Un vecino de la tabla ARP/NDP: IP, MAC y estado NL_NEIGHBOR_STATE. */
     public record Neighbor(String ip, String mac, int state) {
@@ -231,6 +265,48 @@ public final class Iphlp {
             freeMib(tableAddr);
         } catch (RuntimeException e) {
             LOGGER.warn(IT, "interfaces() failed", e);
+        }
+        return out;
+    }
+
+    // CONTADORES Y ESTADO DE MEDIO POR INTERFAZ (GetIfTable2): LA SEÑAL HONESTA DE ERRORES/DESCARTES DEL NIC (§9)
+    public static List<IfStats> ifStats() {
+        List<IfStats> out = new ArrayList<>();
+        if (GET_IF2 == null) return out;
+        try (Arena ar = Arena.ofConfined()) {
+            MemorySegment tablePtr = ar.allocate(JAVA_LONG);
+            int rc;
+            try {
+                rc = (int) GET_IF2.invokeExact(tablePtr);
+            } catch (Throwable t) {
+                throw new IllegalStateException("GetIfTable2 failed", t);
+            }
+            if (rc != 0) {
+                LOGGER.warn(IT, "GetIfTable2 rc={}", rc);
+                return out;
+            }
+            long tableAddr = tablePtr.get(JAVA_LONG_UNALIGNED, 0);
+            if (tableAddr == 0) return out;
+            int num = MemorySegment.ofAddress(tableAddr).reinterpret(TABLE_ROWS_OFF).get(JAVA_INT_UNALIGNED, 0);
+            if (num > 0) {
+                MemorySegment table = MemorySegment.ofAddress(tableAddr).reinterpret(TABLE_ROWS_OFF + (long) num * IFROW2_SIZE);
+                for (int i = 0; i < num; i++) {
+                    MemorySegment row = table.asSlice(TABLE_ROWS_OFF + (long) i * IFROW2_SIZE, IFROW2_SIZE);
+                    out.add(new IfStats(row.get(JAVA_INT_UNALIGNED, OFF_I2_INDEX),
+                            wstrAt(row, OFF_I2_ALIAS, IF_STR_CHARS), wstrAt(row, OFF_I2_DESC, IF_STR_CHARS),
+                            row.get(JAVA_INT_UNALIGNED, OFF_I2_MEDIATYPE), row.get(JAVA_INT_UNALIGNED, OFF_I2_PHYSMEDIUM),
+                            row.get(JAVA_INT_UNALIGNED, OFF_I2_CONNECT), row.get(JAVA_INT_UNALIGNED, OFF_I2_OPER),
+                            row.get(JAVA_INT_UNALIGNED, OFF_I2_ADMIN), row.get(JAVA_LONG_UNALIGNED, OFF_I2_TXSPEED),
+                            row.get(JAVA_LONG_UNALIGNED, OFF_I2_RXSPEED), row.get(JAVA_LONG_UNALIGNED, OFF_I2_INOCTETS),
+                            row.get(JAVA_LONG_UNALIGNED, OFF_I2_INUCAST), row.get(JAVA_LONG_UNALIGNED, OFF_I2_INERRORS),
+                            row.get(JAVA_LONG_UNALIGNED, OFF_I2_INDISCARDS), row.get(JAVA_LONG_UNALIGNED, OFF_I2_OUTOCTETS),
+                            row.get(JAVA_LONG_UNALIGNED, OFF_I2_OUTUCAST), row.get(JAVA_LONG_UNALIGNED, OFF_I2_OUTERRORS),
+                            row.get(JAVA_LONG_UNALIGNED, OFF_I2_OUTDISCARDS)));
+                }
+            }
+            freeMib(tableAddr);
+        } catch (RuntimeException e) {
+            LOGGER.warn(IT, "ifStats() failed", e);
         }
         return out;
     }
@@ -400,6 +476,17 @@ public final class Iphlp {
             b.append(Character.forDigit(v >>> 4, 16)).append(Character.forDigit(v & 0xF, 16));
         }
         return b.toString().toUpperCase();
+    }
+
+    // CADENA UTF-16 EMBEBIDA EN seg DESDE off (WCHAR[maxChars]), TERMINADA EN NULO; NO ES UN PUNTERO
+    private static String wstrAt(MemorySegment seg, long off, int maxChars) {
+        StringBuilder b = new StringBuilder(64);
+        for (int i = 0; i < maxChars; i++) {
+            char c = (char) (seg.get(JAVA_SHORT_UNALIGNED, off + (long) i * 2) & 0xFFFF);
+            if (c == 0) break;
+            b.append(c);
+        }
+        return b.toString();
     }
 
     // CADENA UTF-16 TERMINADA EN NULO APUNTADA POR ptr (PWCHAR), ACOTADA DEFENSIVAMENTE
