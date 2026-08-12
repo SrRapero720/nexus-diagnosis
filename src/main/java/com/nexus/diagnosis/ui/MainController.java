@@ -10,17 +10,23 @@ import com.nexus.diagnosis.net.DnsCheck;
 import com.nexus.diagnosis.net.DnsGuard;
 import com.nexus.diagnosis.net.DualStack;
 import com.nexus.diagnosis.net.Eyeballs;
+import com.nexus.diagnosis.net.Etw;
 import com.nexus.diagnosis.net.Family;
 import com.nexus.diagnosis.net.IdentityProbe;
+import com.nexus.diagnosis.net.Interference;
 import com.nexus.diagnosis.net.Iphlp;
 import com.nexus.diagnosis.net.IpTool;
+import com.nexus.diagnosis.net.NetServices;
 import com.nexus.diagnosis.net.NetTool;
 import com.nexus.diagnosis.net.NicHardware;
 import com.nexus.diagnosis.net.Oui;
 import com.nexus.diagnosis.net.Ping;
 import com.nexus.diagnosis.net.Pmtu;
+import com.nexus.diagnosis.net.ProxyConfig;
+import com.nexus.diagnosis.net.RootStore;
 import com.nexus.diagnosis.net.SystemInfo;
 import com.nexus.diagnosis.net.ThreadTool;
+import com.nexus.diagnosis.net.TlsInspect;
 import com.nexus.diagnosis.net.Topology;
 import com.nexus.diagnosis.net.Traceroute;
 import com.nexus.diagnosis.net.Wifi;
@@ -112,6 +118,8 @@ public final class MainController {
     private volatile SystemInfo.Hardware lastHardware;
     private volatile ScheduledFuture<?> wifiTask;
     private volatile boolean hardwareInFlight;
+    // ULTIMA FOTO DE INTERFERENCIA X6 (§5 TLS/PROXY / §10 SERVICIOS / §11 ETW) PARA QUE X+1 LA LEA DE UNA VEZ
+    private volatile Interference lastInterference;
     // ULTIMA SALUD DNS (§4/§4.4) POR IP DE RESOLVER, PARA QUE X+1 ALIMENTE LAS PILDORAS; CONTADOR DE CICLO DEL GUARDIA
     private final Map<String, DnsGuard.Health> health = new ConcurrentHashMap<>();
     private volatile int dnsCycle;
@@ -226,6 +234,17 @@ public final class MainController {
             lastHardware = SystemInfo.hardware();
             logHardware(lastHardware);
         });
+        // INTERFERENCIA (§5/§10/§11): LECTURA UNICA FUERA DEL HILO FX. RootStore PRIMERO Y SU Audit ALIMENTA TlsInspect
+        pool.submit(() -> {
+            if (bandwidthRunning) return;
+            RootStore.Audit roots = RootStore.audit();
+            TlsInspect.Verdict tls = TlsInspect.inspect(roots);
+            ProxyConfig.ProxyState proxy = ProxyConfig.capture();
+            List<NetServices.Service> services = NetServices.services();
+            Etw.EtwCapability etw = Etw.probe();
+            lastInterference = new Interference(tls, roots, proxy, services, etw);
+            logInterference(lastInterference);
+        });
         // ESCANEO WIFI EN LA CADENCIA DE 60s; EL TICK NO HACE NADA SI EL NIC ACTIVO NO ES INALAMBRICO
         if (wifiTask == null) wifiTask = scheduler.scheduleAtFixedRate(this::wifiTick, 60_000, 60_000, TimeUnit.MILLISECONDS);
         restartDns();
@@ -271,6 +290,18 @@ public final class MainController {
         } else if (w.present()) {
             LOGGER.info(IT, "WiFi present but not connected (visible APs={})", w.scan().size());
         }
+    }
+
+    // VUELCA LA FOTO DE INTERFERENCIA AL LOG (info): VEREDICTO TLS, AUDITORIA DE RAICES, PROXY, SERVICIOS Y ETW
+    private void logInterference(Interference i) {
+        TlsInspect.Verdict tls = i.tls();
+        RootStore.Audit r = i.roots();
+        ProxyConfig.ProxyState p = i.proxy();
+        List<NetServices.Service> down = NetServices.stoppedButShouldRun(i.services(), Wifi.capture().present());
+        LOGGER.info(IT, "Interference: TLS={} flagged={} | roots LM={} CU={} userInstalled={} suspicious={} expired={} | wpad={} pac={} | servicesDown={} | etw={} ({})",
+                tls.overall(), tls.flaggedHosts(), r.lmTotal(), r.cuTotal(), r.userInstalled().size(),
+                r.suspicious().size(), r.expired(), p.wpadResolves(), p.pacProbe().isBlank() ? "none" : p.pacProbe(),
+                down.stream().map(NetServices.Service::name).toList(), i.etw().available(), i.etw().reason());
     }
 
     // DESCUBRIMIENTO DE TOPOLOGIA CADA 60s (BARRIDO DEL /24); SE SALTA MIENTRAS MIDE EL ANCHO DE BANDA

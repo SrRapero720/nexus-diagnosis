@@ -35,7 +35,7 @@ public final class Eyeballs {
     private static final Marker IT = MarkerManager.getMarker(Eyeballs.class.getSimpleName());
     private static final SSLSocketFactory TLS = (SSLSocketFactory) SSLSocketFactory.getDefault();
     // ANCLAS ESTABLES DE DOBLE PILA: LAS TRES PUBLICAN A Y AAAA Y RARA VEZ ESTAN CAIDAS A LA VEZ
-    private static final String[] ANCHORS = {"google.com", "cloudflare.com", "wikipedia.org"};
+    static final String[] ANCHORS = {"google.com", "cloudflare.com", "wikipedia.org"};
     private static final int PORT = 443;
     private static final int CONNECT_MS = 3000, TLS_MS = 4000;
     private static final long BUDGET_NS = 10_000_000_000L;
