@@ -52,8 +52,8 @@ class HelperProtocolTest {
     void requestRoundTripEveryOp() throws IOException {
         byte[] token = new byte[32];
         for (int i = 0; i < token.length; i++) token[i] = (byte) i;
-        byte[][] payloads = {token, new byte[0], new byte[0]};
-        Op[] ops = {Op.AUTH, Op.PING, Op.WFP_ENGINE_PROBE};
+        byte[][] payloads = {token, new byte[0], new byte[0], new byte[0], new byte[0]};
+        Op[] ops = {Op.AUTH, Op.PING, Op.WFP_ENGINE_PROBE, Op.WFP_FILTER_SUMMARY, Op.ETW_SAMPLE};
         for (int i = 0; i < ops.length; i++) {
             Loopback ch = new Loopback();
             HelperProtocol.writeRequest(ch, ops[i], payloads[i]);

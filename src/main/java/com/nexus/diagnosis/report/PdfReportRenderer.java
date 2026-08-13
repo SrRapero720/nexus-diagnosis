@@ -15,6 +15,7 @@ import com.nexus.diagnosis.report.DiagnosisReport.Bandwidth;
 import com.nexus.diagnosis.report.DiagnosisReport.Bufferbloat;
 import com.nexus.diagnosis.report.DiagnosisReport.CgnatReason;
 import com.nexus.diagnosis.report.DiagnosisReport.Deep;
+import com.nexus.diagnosis.report.DiagnosisReport.DeepProvider;
 import com.nexus.diagnosis.report.DiagnosisReport.Dns;
 import com.nexus.diagnosis.report.DiagnosisReport.DnsResolver;
 import com.nexus.diagnosis.report.DiagnosisReport.DualStack;
@@ -404,11 +405,17 @@ public final class PdfReportRenderer implements ReportRenderer {
                 new double[]{0.22, 0.44, 0.34}, svc, "Sin servicios · " + EMPTY);
 
         d.heading2("ETW / diagnóstico profundo");
-        d.field("ETW", dash(s.etwText()), stateColor(s.etwState()));
+        d.field("ETW (capacidad)", dash(s.etwText()), stateColor(s.etwState()));
         if (s.etwReason() != null) d.field("Detalle ETW", s.etwReason(), MUTED);
         if (s.deep() != null) {
             Deep dp = s.deep();
-            d.field("Diagnóstico profundo", dash(dp.text()), deepColor(dp.state()));
+            d.field("Motor WFP", dash(dp.text()), deepColor(dp.state()));
+            d.field("Filtros WFP (ALE)", dash(dp.filtersText()), stateColor(dp.filtersState()));
+            List<String[]> fp = new ArrayList<>();
+            for (DeepProvider p: dp.filterProviders()) fp.add(new String[]{dash(p.name()), String.valueOf(p.blocking())});
+            if (!fp.isEmpty()) d.table(new String[]{"Proveedor con filtros BLOCK en capas ALE", "BLOCK"},
+                    new double[]{0.8, 0.2}, fp, "");
+            d.field("Muestra ETW", dash(dp.etwText()), stateColor(dp.etwState()));
         }
     }
 

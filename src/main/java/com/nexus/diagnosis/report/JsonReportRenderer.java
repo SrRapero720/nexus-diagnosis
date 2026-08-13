@@ -11,6 +11,7 @@ import com.nexus.diagnosis.report.DiagnosisReport.Bandwidth;
 import com.nexus.diagnosis.report.DiagnosisReport.Bufferbloat;
 import com.nexus.diagnosis.report.DiagnosisReport.CgnatReason;
 import com.nexus.diagnosis.report.DiagnosisReport.Deep;
+import com.nexus.diagnosis.report.DiagnosisReport.DeepProvider;
 import com.nexus.diagnosis.report.DiagnosisReport.Dns;
 import com.nexus.diagnosis.report.DiagnosisReport.DnsResolver;
 import com.nexus.diagnosis.report.DiagnosisReport.DualStack;
@@ -518,6 +519,29 @@ public final class JsonReportRenderer implements ReportRenderer {
         key(b, "text"); str(b, d.text());
         key(b, "wfpEngineOpened"); b.append(d.wfpEngineOpened());
         key(b, "wfpCode"); b.append(d.wfpCode());
+        key(b, "filtersText"); str(b, d.filtersText());
+        key(b, "filtersState"); str(b, d.filtersState());
+        key(b, "filtersOpened"); b.append(d.filtersOpened());
+        key(b, "filtersTotal"); b.append(d.filtersTotal());
+        key(b, "filtersBlocking"); b.append(d.filtersBlocking());
+        key(b, "filtersCapped"); b.append(d.filtersCapped());
+        key(b, "filterProviders"); b.append('[');
+        for (DeepProvider p: d.filterProviders()) {
+            comma(b);
+            b.append('{');
+            key(b, "name"); str(b, p.name());
+            key(b, "blocking"); b.append(p.blocking());
+            b.append('}');
+        }
+        b.append(']');
+        key(b, "etwText"); str(b, d.etwText());
+        key(b, "etwState"); str(b, d.etwState());
+        key(b, "etwStarted"); b.append(d.etwStarted());
+        key(b, "etwProviderEnabled"); b.append(d.etwProviderEnabled());
+        key(b, "etwElapsedMs"); b.append(d.etwElapsedMs());
+        key(b, "etwBuffersWritten"); b.append(d.etwBuffersWritten());
+        key(b, "etwEventsLost"); b.append(d.etwEventsLost());
+        key(b, "etwCode"); b.append(d.etwCode());
         b.append('}');
     }
 

@@ -28,6 +28,7 @@ import com.nexus.diagnosis.net.DeepDiagnosis;
 import com.nexus.diagnosis.net.DnsGuard;
 import com.nexus.diagnosis.net.DualStack;
 import com.nexus.diagnosis.net.Etw;
+import com.nexus.diagnosis.net.Wfp;
 import com.nexus.diagnosis.net.Eyeballs;
 import com.nexus.diagnosis.net.Interference;
 import com.nexus.diagnosis.net.Iphlp;
@@ -198,8 +199,8 @@ final class DashboardView {
     private VLine servicesV;
     private VBox serviceChips;
     private Label servicesWhen;
-    // DIAGNOSTICO PROFUNDO: BOTON + ETW + RESULTADO
-    private VLine deepV, etwV;
+    // DIAGNOSTICO PROFUNDO: BOTON + MOTOR WFP + FILTROS ALE + MUESTRA ETW + CAPACIDAD ETW
+    private VLine deepV, filtersV, etwSampleV, etwV;
     private Label deepWhen;
     // TABLA DE CADENAS TLS
     private static final Col[] TLS_COLS = {
@@ -1215,11 +1216,14 @@ final class DashboardView {
 
     private VBox deepCard() {
         deepV = vline();
+        filtersV = vline();
+        etwSampleV = vline();
         etwV = vline();
         deepWhen = styled("", "nx-micro");
         // BOTON Y LINEA DE RESULTADO YA CREADOS EN MainController; SE INYECTAN POR setDeepControls
-        VBox body = new VBox(6, deepV.pill().node, metric("ETW", etwV.pill().node), deepWhen);
-        return card(12, head(I_UNLOCK, "Diagnóstico profundo", styled("Sonda elevada del motor WFP (§13)", "nx-sub"), null), body);
+        VBox body = new VBox(6, deepV.pill().node, metric("Filtros WFP", filtersV.pill().node),
+                metric("Muestra ETW", etwSampleV.pill().node), metric("Capacidad ETW", etwV.pill().node), deepWhen);
+        return card(12, head(I_UNLOCK, "Diagnóstico profundo", styled("Sonda elevada: motor WFP, filtros ALE y muestra ETW (§13)", "nx-sub"), null), body);
     }
 
     // INYECTA EL BOTON Y LA LINEA DE RESULTADO DEL DIAGNOSTICO PROFUNDO (CREADOS EN MainController)
@@ -1383,9 +1387,13 @@ final class DashboardView {
         setV(etwV, InterferencePills.etwState(cap), InterferencePills.etwText(cap), InterferencePills.etwText(cap));
     }
 
-    // DIAGNOSTICO PROFUNDO: RESULTADO DE LA SONDA ELEVADA O ESTADO HONESTO
+    // DIAGNOSTICO PROFUNDO: RESULTADO DE LA SONDA ELEVADA (MOTOR + FILTROS + ETW) O ESTADO HONESTO
     void updateDeepDiagnosis(DeepDiagnosis.DeepResult r) {
         setV(deepV, InterferencePills.deepState(r), InterferencePills.deepText(r), InterferencePills.deepText(r));
+        Wfp.FilterSummary f = r != null ? r.filters() : null;
+        setV(filtersV, InterferencePills.filtersState(f), InterferencePills.filtersText(f), InterferencePills.filtersText(f));
+        Etw.Sample s = r != null ? r.etw() : null;
+        setV(etwSampleV, InterferencePills.etwSampleState(s), InterferencePills.etwSampleText(s), InterferencePills.etwSampleText(s));
         deepWhen.setText(r != null ? InterferencePills.measuredAt(System.currentTimeMillis()) : "");
     }
 

@@ -73,6 +73,21 @@ class HelperPipeTest {
                 Response wfp = HelperProtocol.readResponse(peer);
                 assertNotNull(wfp, "helper must answer the WFP probe");
                 assertEquals(5, wfp.payload().length, "WFP payload is opened(1)+code(4)");
+
+                // X7b: RESUMEN DE FILTROS ALE — PAYLOAD VARIABLE, DECODE ESTRICTO DEL PADRE HACE ROUND-TRIP
+                HelperProtocol.writeRequest(peer, Op.WFP_FILTER_SUMMARY, null);
+                Response fs = HelperProtocol.readResponse(peer);
+                assertNotNull(fs, "helper must answer the WFP filter summary");
+                Wfp.FilterSummary filters = DeepDiagnosis.decodeFilters(fs.payload());
+                assertNotNull(filters, "the filter summary payload must decode");
+
+                // X7b: MUESTRA ETW ACOTADA — PAYLOAD FIJO DE 26 BYTES; SIN ELEVAR StartTraceW DENIEGA (started=false)
+                HelperProtocol.writeRequest(peer, Op.ETW_SAMPLE, null);
+                Response es = HelperProtocol.readResponse(peer);
+                assertNotNull(es, "helper must answer the ETW sample");
+                assertEquals(Status.OK, es.status(), "ETW sample always replies OK; the verdict is in the payload");
+                Etw.Sample sample = DeepDiagnosis.decodeEtw(es.payload());
+                assertNotNull(sample, "the ETW sample payload must decode");
             } finally {
                 peer.close();
             }

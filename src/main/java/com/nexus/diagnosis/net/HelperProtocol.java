@@ -20,7 +20,7 @@ public final class HelperProtocol {
 
     /** Operaciones del conjunto cerrado; el entero es el que viaja en la trama. AUTH solo aplica al respaldo AF_UNIX. */
     public enum Op {
-        AUTH(1), PING(2), WFP_ENGINE_PROBE(3);
+        AUTH(1), PING(2), WFP_ENGINE_PROBE(3), WFP_FILTER_SUMMARY(4), ETW_SAMPLE(5);
 
         private final int code;
 

@@ -1,5 +1,12 @@
 package com.nexus.diagnosis;
 
+import java.lang.foreign.Arena;
+import java.lang.foreign.FunctionDescriptor;
+import java.lang.foreign.Linker;
+import java.lang.foreign.MemorySegment;
+import java.lang.foreign.SymbolLookup;
+import java.lang.foreign.ValueLayout;
+import java.lang.invoke.MethodHandle;
 import java.nio.file.Files;
 import java.nio.file.Path;
 
@@ -16,6 +23,7 @@ import org.apache.logging.log4j.MarkerManager;
  * Vive fuera de {@link Application} para que JavaFX arranque desde el classpath sin modulos. El mismo binario
  * relanzado con {@code --helper=<id>} corre el helper elevado en vez de la GUI (privilege separation, §13).
  */
+@SuppressWarnings("restricted")
 public final class NexusDiagnosis {
     static {
         // ANTES DE INICIAR LOG4J: SI SOMOS EL HELPER ELEVADO, REDIRIGE EL LOG A UNA RUTA POR-USUARIO FIJA
@@ -24,6 +32,13 @@ public final class NexusDiagnosis {
     }
 
     public static final String NAME = "Nexus Diagnosis";
+
+    // DESCRIPTOR FFM PURO — SEPARADO PARA QUE ForeignFeature LO LEA SIN DISPARAR CARGA DE DLL
+    public static final class Desc {
+        public static final FunctionDescriptor GET_CMDLINE = FunctionDescriptor.of(ValueLayout.ADDRESS);
+        private Desc() {}
+    }
+
     public static final Logger LOGGER = LogManager.getLogger("NexusDiagnosis");
     private static final Marker IT = MarkerManager.getMarker(NexusDiagnosis.class.getSimpleName());
 
@@ -49,11 +64,11 @@ public final class NexusDiagnosis {
     // DETECTA EL MODO HELPER POR LA LINEA DE COMANDOS (NO POR args, AUN NO DISPONIBLES) Y FIJA nexus.logdir/nexus.logfile
     private static void redirectHelperLog() {
         try {
+            // sun.java.command SOLO EXISTE EN HotSpot; ProcessHandle.commandLine() VIENE VACIO EN WINDOWS.
+            // EN LA IMAGEN NATIVA AMBOS FALLAN Y EL HELPER PELEARIA POR EL LOG DE LA GUI: GetCommandLineW ES LA FUENTE FIABLE
             String cmd = System.getProperty("sun.java.command", "");
             boolean helper = cmd.contains("--helper=");
-            if (!helper) {
-                helper = ProcessHandle.current().info().commandLine().map(c -> c.contains("--helper=")).orElse(false);
-            }
+            if (!helper) helper = nativeCommandLine().contains("--helper=");
             if (!helper) return;
             String local = System.getenv("LOCALAPPDATA");
             if (local == null || local.isBlank()) local = System.getProperty("user.home") + "\\AppData\\Local";
@@ -67,6 +82,27 @@ public final class NexusDiagnosis {
             System.setProperty("nexus.logfile", "helper");
         } catch (Throwable ignored) {
             // NUNCA IMPEDIR EL ARRANQUE POR LA REDIRECCION DEL LOG
+        }
+    }
+
+    // LINEA DE COMANDOS DEL PROPIO PROCESO VIA kernel32 GetCommandLineW: AUTORITATIVA EN HotSpot Y EN IMAGEN NATIVA.
+    // SIN LOGGING NI ASIGNACION: CORRE ANTES DE QUE LOG4J ESTE LISTO; DEVUELVE "" SI EL FFM NO ESTA DISPONIBLE
+    private static String nativeCommandLine() {
+        try {
+            SymbolLookup k32 = SymbolLookup.libraryLookup("kernel32.dll", Arena.global());
+            MethodHandle h = Linker.nativeLinker().downcallHandle(k32.findOrThrow("GetCommandLineW"), Desc.GET_CMDLINE);
+            MemorySegment p = (MemorySegment) h.invokeExact();
+            if (p.address() == 0) return "";
+            p = p.reinterpret(65536);   // BUFFER ESTATICO DEL SO; SOLO SE LEE, LIMITE DE 32K WCHARS
+            StringBuilder b = new StringBuilder(256);
+            for (long i = 0; i < 32768; i++) {
+                char c = (char) (p.get(ValueLayout.JAVA_SHORT, i * 2) & 0xFFFF);
+                if (c == 0) break;
+                b.append(c);
+            }
+            return b.toString();
+        } catch (Throwable t) {
+            return "";
         }
     }
 }

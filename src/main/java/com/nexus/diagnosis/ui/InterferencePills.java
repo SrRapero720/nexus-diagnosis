@@ -12,6 +12,7 @@ import com.nexus.diagnosis.net.NetServices;
 import com.nexus.diagnosis.net.ProxyConfig;
 import com.nexus.diagnosis.net.RootStore;
 import com.nexus.diagnosis.net.TlsInspect;
+import com.nexus.diagnosis.net.Wfp;
 import com.nexus.diagnosis.ui.DnsPills.State;
 
 /**
@@ -223,6 +224,44 @@ public final class InterferencePills {
             case UNAVAILABLE_IN_DEV -> "No disponible en modo desarrollo";
             case FAILED -> "Falló el diagnóstico profundo";
         };
+    }
+
+    // FILTROS WFP: RESUMEN INFORMACIONAL DE LA CAPA DE FILTRADO (¿QUIEN BLOQUEA?); VERDE = SE LEYO LA CAPA
+    public static State filtersState(Wfp.FilterSummary f) {
+        if (f == null || !f.opened()) return State.NEUTRAL;
+        // MOTOR ABIERTO PERO ENUMERACION FALLIDA (code!=0 CON CERO LEIDOS): AMBAR, NUNCA UN "SIN FILTROS" LIMPIO
+        if (f.total() == 0 && f.code() != 0) return State.AMBER;
+        return f.total() > 0 ? State.GOOD : State.NEUTRAL;
+    }
+
+    public static String filtersText(Wfp.FilterSummary f) {
+        if (f == null) return "Sin resumen de filtros";
+        if (!f.opened()) return "Motor WFP no abierto · código " + f.code() + " (requiere elevación)";
+        if (f.total() == 0 && f.code() != 0) return "Filtros ALE no legibles · código " + f.code() + " (requiere elevación)";
+        if (f.total() == 0) return "Sin filtros en las capas ALE de autorización";
+        StringBuilder b = new StringBuilder();
+        b.append(f.blocking()).append(" BLOCK de ").append(f.total()).append(" filtros ALE");
+        if (f.capped()) b.append(" (tope alcanzado)");
+        if (!f.providers().isEmpty()) {
+            List<String> parts = new ArrayList<>();
+            for (Wfp.ProviderBlock p: f.providers()) parts.add(p.name() + " (" + p.blocking() + ")");
+            b.append(" · ").append(String.join(", ", parts));
+        }
+        return b.toString();
+    }
+
+    // MUESTRA ETW: SESION DE TRAZA ACOTADA DEL HELPER ELEVADO; VERDE = ARRANCO, NEUTRAL = REQUIERE ELEVACION
+    public static State etwSampleState(Etw.Sample s) {
+        if (s == null) return State.NEUTRAL;
+        return s.started() ? State.GOOD : State.NEUTRAL;
+    }
+
+    public static String etwSampleText(Etw.Sample s) {
+        if (s == null) return "Sin muestra ETW";
+        if (!s.started()) return "Sesión ETW no iniciada · código " + s.code() + " (requiere elevación)";
+        String prov = s.providerEnabled() ? "proveedor TCPIP activo" : "proveedor no enlazado";
+        return "Sesión ETW " + s.elapsedMs() + " ms · " + prov + " · " + s.buffersWritten()
+                + " buffers, " + s.eventsLost() + " eventos perdidos";
     }
 
     // ===================== TITULAR AGREGADO (T3) =====================

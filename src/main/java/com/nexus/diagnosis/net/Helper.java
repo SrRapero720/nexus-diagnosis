@@ -1,6 +1,10 @@
 package com.nexus.diagnosis.net;
 
+import java.io.ByteArrayOutputStream;
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.util.Arrays;
+import java.util.List;
 
 import org.apache.logging.log4j.Marker;
 import org.apache.logging.log4j.MarkerManager;
@@ -109,6 +113,13 @@ public final class Helper {
                     Wfp.EngineProbe p = Wfp.probeEngine();
                     Status st = p.opened() ? Status.OK : Status.REQUIRES_ELEVATION;
                     HelperProtocol.writeResponse(peer, st, encodeProbe(p));
+                } else if (op == Op.WFP_FILTER_SUMMARY) {
+                    Wfp.FilterSummary fs = Wfp.filterSummary();
+                    Status st = fs.opened() ? Status.OK : Status.REQUIRES_ELEVATION;
+                    HelperProtocol.writeResponse(peer, st, encodeFilters(fs));
+                } else if (op == Op.ETW_SAMPLE) {
+                    // SIEMPRE OK: EL PAYLOAD LLEVA EL VEREDICTO HONESTO (started + codigo); EL PADRE LO INTERPRETA
+                    HelperProtocol.writeResponse(peer, Status.OK, encodeEtw(Etw.sample()));
                 } else {
                     // AUTH (INESPERADO EN LA RUTA DE TUBERIA) O CUALQUIER OPCODE DESCONOCIDO: ERROR, NUNCA UNA ACCION
                     Status st = op == Op.AUTH ? Status.BAD_REQUEST : Status.UNKNOWN_OP;
@@ -129,5 +140,74 @@ public final class Helper {
         int c = p.code();
         return new byte[]{(byte) (p.opened() ? 1 : 0),
                 (byte) (c >>> 24), (byte) (c >>> 16), (byte) (c >>> 8), (byte) c};
+    }
+
+    // PAYLOAD DE WFP_FILTER_SUMMARY (BE, FIJO + LISTA ACOTADA): opened(1) code(4) total(4) blocking(4) capped(1)
+    // providerCount(2) nameCount(1), LUEGO nameCount ENTRADAS { blockCount(2) nameLen(1) name(UTF-8) }
+    static byte[] encodeFilters(Wfp.FilterSummary s) {
+        ByteArrayOutputStream out = new ByteArrayOutputStream(64);
+        out.write(s.opened() ? 1 : 0);
+        writeInt(out, s.code());
+        writeInt(out, Math.max(0, s.total()));
+        writeInt(out, Math.max(0, s.blocking()));
+        out.write(s.capped() ? 1 : 0);
+        List<Wfp.ProviderBlock> ps = s.providers();
+        int providerCount = Math.min(ps.size(), 0xFFFF);
+        writeShort(out, providerCount);
+        int nameCount = Math.min(providerCount, Wfp.MAX_PROVIDER_NAMES);
+        out.write(nameCount);
+        for (int i = 0; i < nameCount; i++) {
+            Wfp.ProviderBlock pb = ps.get(i);
+            writeShort(out, Math.min(Math.max(0, pb.blocking()), 0xFFFF));
+            byte[] nb = pb.name() == null ? new byte[0] : pb.name().getBytes(StandardCharsets.UTF_8);
+            if (nb.length > Wfp.MAX_PROVIDER_NAME_BYTES) {
+                // RECORTA SIN PARTIR UNA SECUENCIA UTF-8 MULTIBYTE
+                int end = Wfp.MAX_PROVIDER_NAME_BYTES;
+                while (end > 0 && (nb[end] & 0xC0) == 0x80) end--;
+                nb = Arrays.copyOf(nb, end);
+            }
+            out.write(nb.length);
+            out.write(nb, 0, nb.length);
+        }
+        return out.toByteArray();
+    }
+
+    // PAYLOAD DE ETW_SAMPLE (BE, FIJO 26): started(1) providerEnabled(1) code(4) elapsedMs(4)
+    // numberOfBuffers(4) buffersWritten(4) eventsLost(4) realtimeLost(4)
+    static byte[] encodeEtw(Etw.Sample s) {
+        byte[] b = new byte[26];
+        b[0] = (byte) (s.started() ? 1 : 0);
+        b[1] = (byte) (s.providerEnabled() ? 1 : 0);
+        putInt(b, 2, s.code());
+        putInt(b, 6, s.elapsedMs());
+        putInt(b, 10, clampU32(s.numberOfBuffers()));
+        putInt(b, 14, clampU32(s.buffersWritten()));
+        putInt(b, 18, clampU32(s.eventsLost()));
+        putInt(b, 22, clampU32(s.realtimeLost()));
+        return b;
+    }
+
+    private static void writeInt(ByteArrayOutputStream out, int v) {
+        out.write((v >>> 24) & 0xFF);
+        out.write((v >>> 16) & 0xFF);
+        out.write((v >>> 8) & 0xFF);
+        out.write(v & 0xFF);
+    }
+
+    private static void writeShort(ByteArrayOutputStream out, int v) {
+        out.write((v >>> 8) & 0xFF);
+        out.write(v & 0xFF);
+    }
+
+    private static void putInt(byte[] b, int off, int v) {
+        b[off] = (byte) (v >>> 24);
+        b[off + 1] = (byte) (v >>> 16);
+        b[off + 2] = (byte) (v >>> 8);
+        b[off + 3] = (byte) v;
+    }
+
+    private static int clampU32(long v) {
+        if (v <= 0) return 0;
+        return v >= 0xFFFFFFFFL ? 0xFFFFFFFF : (int) v;
     }
 }

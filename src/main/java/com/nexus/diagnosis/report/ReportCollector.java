@@ -36,11 +36,13 @@ import com.nexus.diagnosis.net.SystemInfo;
 import com.nexus.diagnosis.net.TlsInspect;
 import com.nexus.diagnosis.net.Topology;
 import com.nexus.diagnosis.net.Traceroute;
+import com.nexus.diagnosis.net.Wfp;
 import com.nexus.diagnosis.net.Wifi;
 import com.nexus.diagnosis.report.DiagnosisReport.Adapter;
 import com.nexus.diagnosis.report.DiagnosisReport.Bandwidth;
 import com.nexus.diagnosis.report.DiagnosisReport.CgnatReason;
 import com.nexus.diagnosis.report.DiagnosisReport.Deep;
+import com.nexus.diagnosis.report.DiagnosisReport.DeepProvider;
 import com.nexus.diagnosis.report.DiagnosisReport.Dns;
 import com.nexus.diagnosis.report.DiagnosisReport.DnsResolver;
 import com.nexus.diagnosis.report.DiagnosisReport.EyeLeg;
@@ -335,8 +337,7 @@ public final class ReportCollector {
             services.add(new Service(s.name(), s.display(), InterferencePills.serviceStateText(s), s.running(),
                     s.stopped(), s.automatic(), InterferencePills.serviceState(s).name()));
         }
-        Deep deep = in.deep() != null ? new Deep(in.deepAt(), in.deep().state().name(),
-                InterferencePills.deepText(in.deep()), in.deep().wfpEngineOpened(), in.deep().wfpCode()) : null;
+        Deep deep = in.deep() != null ? deep(in) : null;
 
         return new DiagnosisReport.Interference(in.interferenceAt(),
                 InterferencePills.headlineText(overall, dnsManip), InterferencePills.headlineState(overall, dnsManip).name(),
@@ -349,6 +350,23 @@ public final class ReportCollector {
                 InterferencePills.serviceOverallText(svcs, wifiPresent), services,
                 InterferencePills.etwState(etw).name(), InterferencePills.etwText(etw),
                 etw != null && etw.available(), etw != null ? etw.reason() : null, deep);
+    }
+
+    // DIAGNOSTICO PROFUNDO: MOTOR WFP + RESUMEN DE FILTROS ALE + MUESTRA ETW, TODO DESDE LOS MISMOS MAPEADORES QUE LA UI
+    private static Deep deep(ReportInput in) {
+        DeepDiagnosis.DeepResult d = in.deep();
+        Wfp.FilterSummary fs = d.filters();
+        Etw.Sample es = d.etw();
+        List<DeepProvider> providers = new ArrayList<>();
+        if (fs != null) for (Wfp.ProviderBlock p: fs.providers()) providers.add(new DeepProvider(p.name(), p.blocking()));
+        return new Deep(in.deepAt(), d.state().name(), InterferencePills.deepText(d), d.wfpEngineOpened(), d.wfpCode(),
+                InterferencePills.filtersText(fs), InterferencePills.filtersState(fs).name(),
+                fs != null && fs.opened(), fs != null ? fs.total() : 0, fs != null ? fs.blocking() : 0,
+                fs != null && fs.capped(), providers,
+                InterferencePills.etwSampleText(es), InterferencePills.etwSampleState(es).name(),
+                es != null && es.started(), es != null && es.providerEnabled(),
+                es != null ? es.elapsedMs() : 0, es != null ? es.buffersWritten() : 0,
+                es != null ? es.eventsLost() : 0, es != null ? es.code() : 0);
     }
 
     private static Roots roots(RootStore.Audit a) {

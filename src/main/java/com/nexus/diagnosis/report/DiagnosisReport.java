@@ -135,8 +135,19 @@ public record DiagnosisReport(ReportMeta meta, Identity identity, LocalConfig lo
     public record Service(String name, String display, String stateText, boolean running, boolean stopped,
                           boolean automatic, String state) {}
 
-    /** Diagnostico profundo (§13): estado con su texto, si el motor WFP abrio y el codigo Win32 observado. */
-    public record Deep(long at, String state, String text, boolean wfpEngineOpened, int wfpCode) {}
+    /**
+     * Diagnostico profundo (§13): el estado y texto del motor WFP, mas los hechos ricos del conjunto cerrado —el
+     * resumen de filtros de las capas ALE (totales, BLOCK, proveedores) y la muestra ETW acotada (sesion,
+     * contadores)— con su texto y estado de mapeador. Los campos ricos quedan neutros cuando no se midieron.
+     */
+    public record Deep(long at, String state, String text, boolean wfpEngineOpened, int wfpCode,
+                       String filtersText, String filtersState, boolean filtersOpened, int filtersTotal,
+                       int filtersBlocking, boolean filtersCapped, List<DeepProvider> filterProviders,
+                       String etwText, String etwState, boolean etwStarted, boolean etwProviderEnabled,
+                       int etwElapsedMs, long etwBuffersWritten, long etwEventsLost, int etwCode) {}
+
+    /** Un proveedor de filtros WFP (firewall/AV/VPN o Windows) y cuantos filtros BLOCK posee en las capas ALE. */
+    public record DeepProvider(String name, int blocking) {}
 
     /** Topologia: subredes descubiertas con sus dispositivos ya enriquecidos (OUI + DNS inverso + tipo). */
     public record Topology(long at, List<TopologySubnet> subnets) {}

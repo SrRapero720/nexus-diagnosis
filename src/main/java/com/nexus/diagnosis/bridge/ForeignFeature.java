@@ -3,7 +3,9 @@ package com.nexus.diagnosis.bridge;
 import org.graalvm.nativeimage.hosted.Feature;
 import org.graalvm.nativeimage.hosted.RuntimeForeignAccess;
 
+import com.nexus.diagnosis.NexusDiagnosis;
 import com.nexus.diagnosis.net.Elevate;
+import com.nexus.diagnosis.net.Etw;
 import com.nexus.diagnosis.net.HelperPipe;
 import com.nexus.diagnosis.net.IcmpEcho;
 import com.nexus.diagnosis.net.Iphlp;
@@ -25,6 +27,9 @@ public final class ForeignFeature implements Feature {
 
     @Override
     public void duringSetup(DuringSetupAccess access) {
+        // --- NexusDiagnosis (kernel32 GetCommandLineW, para detectar el modo helper en la imagen nativa) ---
+        RuntimeForeignAccess.registerForDowncall(NexusDiagnosis.Desc.GET_CMDLINE);
+
         // --- WindowChrome (user32, dwmapi) ---
         RuntimeForeignAccess.registerForDowncall(WindowChrome.Desc.FIND_WINDOW);
         RuntimeForeignAccess.registerForDowncall(WindowChrome.Desc.DWM_SET);
@@ -99,9 +104,18 @@ public final class ForeignFeature implements Feature {
         RuntimeForeignAccess.registerForDowncall(RootStore.Desc.ENUM_CERTS);
         RuntimeForeignAccess.registerForDowncall(RootStore.Desc.CLOSE_STORE);
 
-        // --- Wfp (fwpuclnt) ---
+        // --- Wfp (fwpuclnt): apertura del motor + enumeracion de filtros ALE ---
         RuntimeForeignAccess.registerForDowncall(Wfp.Desc.ENGINE_OPEN);
         RuntimeForeignAccess.registerForDowncall(Wfp.Desc.ENGINE_CLOSE);
+        RuntimeForeignAccess.registerForDowncall(Wfp.Desc.ENUM_CREATE);
+        RuntimeForeignAccess.registerForDowncall(Wfp.Desc.FILTER_ENUM);
+        RuntimeForeignAccess.registerForDowncall(Wfp.Desc.ENUM_DESTROY);
+        RuntimeForeignAccess.registerForDowncall(Wfp.Desc.FREE_MEM);
+
+        // --- Etw (advapi32): muestra de sesion de traza en tiempo real acotada ---
+        RuntimeForeignAccess.registerForDowncall(Etw.Desc.START_TRACE);
+        RuntimeForeignAccess.registerForDowncall(Etw.Desc.CONTROL_TRACE);
+        RuntimeForeignAccess.registerForDowncall(Etw.Desc.ENABLE_TRACE);
 
         // --- Wifi (wlanapi) ---
         RuntimeForeignAccess.registerForDowncall(Wifi.Desc.OPEN);

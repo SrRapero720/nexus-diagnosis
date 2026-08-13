@@ -1,20 +1,21 @@
 package com.nexus.diagnosis.net;
 
-import java.lang.foreign.Linker;
-import java.lang.foreign.SymbolLookup;
-import java.lang.invoke.MethodHandle;
-import java.lang.reflect.Field;
-
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Timeout;
 
+import static com.nexus.diagnosis.NexusDiagnosis.LOGGER;
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 /**
- * Pruebas de la sonda de capacidad ETW: la respuesta debe ser coherente con el estado de elevacion actual, y
- * la clase NO debe enlazar ninguna API nativa (ni de control de trazas). Lo segundo se comprueba por superficie
- * de API (la clase no declara ningun handle nativo), no inspeccionando sesiones vivas.
+ * Pruebas de ETW: la sonda de capacidad debe ser coherente con la elevacion, y la muestra acotada
+ * ({@link Etw#sample()}) debe dar un resultado honesto sin elevacion (StartTraceW deniega, started=false con un
+ * codigo Win32 real) y no dejar la sesion colgada (dos muestras seguidas dan el mismo veredicto). El caso
+ * elevado que si arranca la sesion no se automatiza (necesita un token de administrador o Performance Log Users).
  */
 class EtwTest {
 
@@ -32,12 +33,27 @@ class EtwTest {
     }
 
     @Test
-    void bindsNoNativeTraceControlApis() {
-        // SUPERFICIE DE API: Etw NO DECLARA NINGUN HANDLE/LINKER/LOOKUP NATIVO, LUEGO NO ENLAZA StartTrace/ControlTrace/EnableTrace
-        for (Field f: Etw.class.getDeclaredFields()) {
-            Class<?> t = f.getType();
-            assertFalse(t == MethodHandle.class || t == Linker.class || t == SymbolLookup.class,
-                    "Etw must bind no native APIs, but declares a " + t.getSimpleName() + " field: " + f.getName());
+    @Timeout(30)
+    void sampleIsHonestAndCleansUp() {
+        assumeTrue(Etw.available(), "ETW trace-control APIs not bound (non-Windows?)");
+        Etw.Sample s = Etw.sample();
+        assertNotNull(s);
+        LOGGER.info("ETW sample: started={} providerEnabled={} code={} elapsed={} buffers={} written={} lost={} rtLost={} (elevated={})",
+                s.started(), s.providerEnabled(), s.code(), s.elapsedMs(), s.numberOfBuffers(), s.buffersWritten(),
+                s.eventsLost(), s.realtimeLost(), Privilege.elevated());
+        if (s.started()) {
+            // ARRANCAR UNA SESION IMPLICA ELEVACION O Performance Log Users; LOS CONTADORES SON NO NEGATIVOS
+            assertTrue(Privilege.elevated() || Privilege.memberOf("S-1-5-32-559"),
+                    "an ETW session can only start when elevated or in Performance Log Users");
+            assertEquals(0, s.code(), "a started session reports no failure code");
+            assertTrue(s.buffersWritten() >= 0 && s.eventsLost() >= 0 && s.numberOfBuffers() >= 0);
+        } else {
+            // SIN PERMISO: StartTraceW DEVUELVE UN CODIGO WIN32 REAL (TIPICAMENTE ERROR_ACCESS_DENIED = 5)
+            assertNotEquals(0, s.code(), "a denied start must carry a real Win32 code");
+            assertFalse(s.providerEnabled(), "a session that never started cannot have enabled a provider");
         }
+        // LA SEGUNDA MUESTRA DEBE DAR EL MISMO VEREDICTO: SI LA PRIMERA DEJARA UNA SESION COLGADA, ESTA VERIA ALREADY_EXISTS
+        Etw.Sample again = Etw.sample();
+        assertEquals(s.started(), again.started(), "a leaked session would change the second sample's verdict");
     }
 }
