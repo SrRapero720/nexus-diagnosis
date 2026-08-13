@@ -24,14 +24,21 @@ import javafx.scene.shape.Line;
 import com.nexus.diagnosis.config.Settings;
 import com.nexus.diagnosis.net.AdapterFacts;
 import com.nexus.diagnosis.net.Bufferbloat;
+import com.nexus.diagnosis.net.DeepDiagnosis;
 import com.nexus.diagnosis.net.DnsGuard;
 import com.nexus.diagnosis.net.DualStack;
+import com.nexus.diagnosis.net.Etw;
 import com.nexus.diagnosis.net.Eyeballs;
+import com.nexus.diagnosis.net.Interference;
 import com.nexus.diagnosis.net.Iphlp;
+import com.nexus.diagnosis.net.NetServices;
 import com.nexus.diagnosis.net.NetTool;
 import com.nexus.diagnosis.net.NicHardware;
 import com.nexus.diagnosis.net.Pmtu;
+import com.nexus.diagnosis.net.ProxyConfig;
+import com.nexus.diagnosis.net.RootStore;
 import com.nexus.diagnosis.net.SystemInfo;
+import com.nexus.diagnosis.net.TlsInspect;
 import com.nexus.diagnosis.net.Topology;
 import com.nexus.diagnosis.net.Wifi;
 
@@ -55,6 +62,7 @@ import static com.nexus.diagnosis.ui.Fluent.PURPLE;
 import static com.nexus.diagnosis.ui.Fluent.TEXT;
 import static com.nexus.diagnosis.ui.Fluent.badge;
 import static com.nexus.diagnosis.ui.Fluent.copyCell;
+import static com.nexus.diagnosis.ui.Fluent.I_CERT;
 import static com.nexus.diagnosis.ui.Fluent.I_CHECK_C;
 import static com.nexus.diagnosis.ui.Fluent.I_CITY;
 import static com.nexus.diagnosis.ui.Fluent.I_DEVICES;
@@ -67,6 +75,7 @@ import static com.nexus.diagnosis.ui.Fluent.I_REFRESH;
 import static com.nexus.diagnosis.ui.Fluent.I_ROUTE;
 import static com.nexus.diagnosis.ui.Fluent.I_SHIELD;
 import static com.nexus.diagnosis.ui.Fluent.I_SPEED;
+import static com.nexus.diagnosis.ui.Fluent.I_UNLOCK;
 import static com.nexus.diagnosis.ui.Fluent.I_STREAM;
 import static com.nexus.diagnosis.ui.Fluent.I_WIFI;
 import static com.nexus.diagnosis.ui.Fluent.I_UP;
@@ -167,6 +176,39 @@ final class DashboardView {
     // CRITERIOS CGNAT ACUMULADOS (RFC 6598) PARA EL TOOLTIP DEL BADGE; SOLO SE TOCA EN EL HILO FX
     private final EnumSet<Topology.CgnatCriterion> cgnatReasons = EnumSet.noneOf(Topology.CgnatCriterion.class);
 
+    // ===================== INTERFERENCIA (SECCION X+1c) =====================
+    private GridPane itfGrid;
+    private int itfBucket = -1;
+    private VBox cardTls, cardRoots, cardProxy, cardServices, cardDeep;
+    // TITULAR AGREGADO: PEOR-DE(TLS, MANIPULACION DNS); SE ACTUALIZA EN LA CADENCIA DNS
+    private VLine headlineV;
+    // TLS: VEREDICTO GLOBAL + TABLA POR ANCLA
+    private VLine tlsV;
+    private VBox tlsChains;
+    private Label tlsWhen;
+    // RAICES: CONTEOS Y DESGLOSE
+    private VLine rootsV;
+    private Label rootsOutside, rootsExpired, rootsUser, rootsSuspicious;
+    private Label rootsWhen;
+    // PROXY: WinINET + WinHTTP + WPAD
+    private VLine proxyV, wpadV;
+    private VBox proxyConfigs;
+    private Label proxyPac, proxyWhen;
+    // SERVICIOS: STRIP + VEREDICTO
+    private VLine servicesV;
+    private VBox serviceChips;
+    private Label servicesWhen;
+    // DIAGNOSTICO PROFUNDO: BOTON + ETW + RESULTADO
+    private VLine deepV, etwV;
+    private Label deepWhen;
+    // TABLA DE CADENAS TLS
+    private static final Col[] TLS_COLS = {
+            new Col("Ancla", 0, Pos.CENTER_LEFT, true),
+            new Col("Estado", 130, Pos.CENTER_LEFT, false),
+            new Col("Emisor hoja", 150, Pos.CENTER_LEFT, false),
+            new Col("Protocolo", 90, Pos.CENTER_LEFT, false)
+    };
+
     // GRIDS QUE SE REFLUYEN SEGUN EL ANCHO (RESPONSIVE) Y SU ULTIMO BUCKET DE COLUMNAS CALCULADO
     private GridPane infoGrid, mosaicGrid;
     private final VBox[] infoCols = new VBox[3];
@@ -266,7 +308,7 @@ final class DashboardView {
     }
 
     DashboardView() {
-        VBox content = new VBox(16, infoStrip(), mosaic(), pathSection(), devicesCard());
+        VBox content = new VBox(16, infoStrip(), mosaic(), pathSection(), interferenceSection(), devicesCard());
         content.setPadding(new Insets(20));
 
         scroll = new ScrollPane(content);
@@ -278,6 +320,7 @@ final class DashboardView {
             reflowInfo(w);
             reflowMosaic(w);
             reflowPath(w);
+            reflowInterference(w);
         });
     }
 
@@ -1072,6 +1115,279 @@ final class DashboardView {
     private static String ms(int v) { return v < 0 ? "—" : v + " ms"; }
 
     private static String mtu(int v) { return v > 0 ? Integer.toString(v) : "—"; }
+
+    // ===================== INTERFERENCIA (SECCION X+1c) =====================
+
+    // SECCION TITULADA BAJO RUTA Y ENLACE: TLS+RAICES, PROXY+SERVICIOS, DIAGNOSTICO PROFUNDO
+    private VBox interferenceSection() {
+        cardTls = tlsCard();
+        cardRoots = rootsCard();
+        cardProxy = proxyCard();
+        cardServices = servicesCard();
+        cardDeep = deepCard();
+        for (VBox c: new VBox[]{cardTls, cardRoots, cardProxy, cardServices, cardDeep}) {
+            c.setMaxWidth(Double.MAX_VALUE);
+            c.setMaxHeight(Double.MAX_VALUE);
+        }
+        itfGrid = new GridPane();
+        itfGrid.setHgap(14);
+        itfGrid.setVgap(14);
+        reflowInterference(1300);
+
+        headlineV = vline();
+        headlineV.value().setText("Sin datos de interferencia");
+        HBox headlineRow = new HBox(9, headlineV.pill().node);
+        headlineRow.setAlignment(Pos.CENTER_LEFT);
+
+        HBox title = new HBox(9, icon(I_SHIELD, 17, ACCENT_300), styled("Interferencia", "nx-section-title"), headlineRow);
+        title.setAlignment(Pos.CENTER_LEFT);
+        return new VBox(12, title, itfGrid);
+    }
+
+    // 2 COLUMNAS EN ANCHO, 1 APILADA EN ESTRECHO; DIAGNOSTICO PROFUNDO ABARCA LAS DOS
+    private void reflowInterference(double width) {
+        if (itfGrid == null) return;
+        int cols = width >= 760 ? 2 : 1;
+        if (cols == itfBucket) return;
+        itfBucket = cols;
+        itfGrid.getChildren().clear();
+        itfGrid.getColumnConstraints().clear();
+        for (int i = 0; i < cols; i++) {
+            ColumnConstraints cc = new ColumnConstraints();
+            cc.setPercentWidth(100.0 / cols);
+            cc.setHgrow(Priority.ALWAYS);
+            itfGrid.getColumnConstraints().add(cc);
+        }
+        if (cols == 2) {
+            itfGrid.add(cardTls, 0, 0);
+            itfGrid.add(cardRoots, 1, 0);
+            itfGrid.add(cardProxy, 0, 1);
+            itfGrid.add(cardServices, 1, 1);
+            itfGrid.add(cardDeep, 0, 2, 2, 1);
+        } else {
+            VBox[] cards = {cardTls, cardRoots, cardProxy, cardServices, cardDeep};
+            for (int i = 0; i < cards.length; i++) itfGrid.add(cards[i], 0, i);
+        }
+    }
+
+    // ---- TARJETAS DE INTERFERENCIA ----
+
+    private VBox tlsCard() {
+        tlsV = vline();
+        tlsChains = new VBox();
+        tlsChains.getChildren().setAll(hint("Sin datos de inspección TLS"));
+        tlsWhen = styled("", "nx-micro");
+        VBox body = new VBox(6, tlsV.pill().node, new VBox(headerRow(TLS_COLS), tlsChains), tlsWhen);
+        return card(12, head(I_SHIELD, "Interceptación TLS", styled("Verificación de cadena contra cacerts y Windows", "nx-sub"), null), body);
+    }
+
+    private VBox rootsCard() {
+        rootsV = vline();
+        rootsOutside = styled("Fuera del baseline: —", "nx-sub");
+        rootsExpired = styled("Caducadas: —", "nx-sub");
+        rootsUser = styled("Instaladas por usuario: —", "nx-sub");
+        rootsSuspicious = styled("Sospechosas: —", "nx-sub");
+        rootsWhen = styled("", "nx-micro");
+        VBox body = new VBox(6, rootsV.pill().node, rootsOutside, rootsExpired, rootsUser, rootsSuspicious, rootsWhen);
+        return card(12, head(I_CERT, "Almacén de raíces", styled("Auditoría ROOT de LocalMachine y CurrentUser", "nx-sub"), null), body);
+    }
+
+    private VBox proxyCard() {
+        proxyV = vline();
+        wpadV = vline();
+        proxyConfigs = new VBox(3);
+        proxyConfigs.getChildren().setAll(hint("Sin datos de proxy"));
+        proxyPac = styled("", "nx-sub");
+        proxyWhen = styled("", "nx-micro");
+        VBox body = new VBox(6, proxyV.pill().node, proxyConfigs,
+                metric("WPAD", wpadV.pill().node), proxyPac, proxyWhen);
+        return card(12, head(I_GLOBE, "Proxy / PAC / WPAD", styled("WinINET, WinHTTP y autodetección WPAD", "nx-sub"), null), body);
+    }
+
+    private VBox servicesCard() {
+        servicesV = vline();
+        serviceChips = new VBox(3);
+        serviceChips.getChildren().setAll(hint("Sin datos de servicios"));
+        servicesWhen = styled("", "nx-micro");
+        VBox body = new VBox(6, servicesV.pill().node, serviceChips, servicesWhen);
+        return card(12, head(I_HEART, "Servicios de red", styled("Estado de los servicios de red de Windows", "nx-sub"), null), body);
+    }
+
+    private VBox deepCard() {
+        deepV = vline();
+        etwV = vline();
+        deepWhen = styled("", "nx-micro");
+        // BOTON Y LINEA DE RESULTADO YA CREADOS EN MainController; SE INYECTAN POR setDeepControls
+        VBox body = new VBox(6, deepV.pill().node, metric("ETW", etwV.pill().node), deepWhen);
+        return card(12, head(I_UNLOCK, "Diagnóstico profundo", styled("Sonda elevada del motor WFP (§13)", "nx-sub"), null), body);
+    }
+
+    // INYECTA EL BOTON Y LA LINEA DE RESULTADO DEL DIAGNOSTICO PROFUNDO (CREADOS EN MainController)
+    void setDeepControls(Button btn, Label result) {
+        if (cardDeep == null) return;
+        VBox body = (VBox) cardDeep.getChildren().get(1);
+        body.getChildren().add(0, new HBox(12, btn, result));
+    }
+
+    // ---- ACTUALIZACIONES DE INTERFERENCIA ----
+
+    // TITULAR AGREGADO: SE ACTUALIZA EN LA CADENCIA DNS
+    void updateInterferenceHeadline(TlsInspect.State tlsOverall, boolean dnsManipulation) {
+        DnsPills.State st = InterferencePills.headlineState(tlsOverall, dnsManipulation);
+        String text = InterferencePills.headlineText(tlsOverall, dnsManipulation);
+        setV(headlineV, st, text, text);
+    }
+
+    // FOTO COMPLETA DE INTERFERENCIA: TLS, RAICES, PROXY, SERVICIOS, ETW. UN SOLO runLater PARA TODO
+    void updateInterference(Interference it, boolean wifiPresent, long stamp) {
+        if (it == null) return;
+        updateTls(it.tls(), stamp);
+        updateRoots(it.roots(), stamp);
+        updateProxy(it.proxy(), stamp);
+        updateServices(it.services(), wifiPresent, stamp);
+        updateEtw(it.etw());
+    }
+
+    private void updateTls(TlsInspect.Verdict v, long stamp) {
+        if (v == null) {
+            setV(tlsV, DnsPills.State.NEUTRAL, "sin datos", "Inspección TLS sin datos");
+            tlsChains.getChildren().setAll(hint("Sin datos de inspección TLS"));
+            tlsWhen.setText("");
+            return;
+        }
+        setV(tlsV, InterferencePills.tlsState(v.overall()), InterferencePills.tlsText(v.overall()),
+                "Veredicto global: " + InterferencePills.tlsText(v.overall())
+                        + (!v.flaggedHosts().isEmpty() ? " — hosts: " + String.join(", ", v.flaggedHosts()) : ""));
+        List<Node> rows = new ArrayList<>();
+        for (TlsInspect.Chain c: v.chains()) rows.add(tlsChainRow(c));
+        if (rows.isEmpty()) rows.add(hint("Sin cadenas registradas"));
+        tlsChains.getChildren().setAll(rows);
+        tlsWhen.setText(InterferencePills.measuredAt(stamp));
+    }
+
+    private HBox tlsChainRow(TlsInspect.Chain c) {
+        DnsPills.State st = InterferencePills.chainState(c);
+        Label anchor = copyCell(c.host(), Fluent.SCALE_LABEL, TEXT);
+        Label stateLabel = styled(InterferencePills.chainStateText(c), "nx-cell");
+        stateLabel.getStyleClass().add(stateClass(st));
+        Tooltip.install(stateLabel, new Tooltip(c.detail()));
+        String issuer = c.leafIssuerOrg() != null && !c.leafIssuerOrg().isBlank() ? c.leafIssuerOrg() : c.leafIssuer();
+        Label issuerLabel = copyCell(issuer, Fluent.SCALE_LABEL, N400);
+        Label proto = styled(c.protocol(), "nx-cell");
+        proto.getStyleClass().add("nx-neutral");
+        return columnRow(true, TLS_COLS, anchor, stateLabel, issuerLabel, proto);
+    }
+
+    private void updateRoots(RootStore.Audit a, long stamp) {
+        if (a == null) {
+            setV(rootsV, DnsPills.State.NEUTRAL, "sin datos", "Auditoría de raíces sin datos");
+            rootsOutside.setText("Fuera del baseline: —");
+            rootsExpired.setText("Caducadas: —");
+            rootsUser.setText("Instaladas por usuario: —");
+            rootsSuspicious.setText("Sospechosas: —");
+            rootsWhen.setText("");
+            return;
+        }
+        setV(rootsV, InterferencePills.rootsOverall(a), InterferencePills.rootsText(a),
+                "LM=" + a.lmTotal() + " CU=" + a.cuTotal() + " · fuera=" + a.outsideBaseline().size()
+                        + " · sospechosas=" + a.suspicious().size() + " · usuario=" + a.userInstalled().size()
+                        + " · caducadas=" + a.expired());
+        // BUCKET NEUTRAL: LAS RAICES FUERA DEL BASELINE SON LEGACY DE WINDOWS, NO UN HALLAZGO
+        rootsOutside.setText("Fuera del baseline (JDK cacerts): " + a.outsideBaseline().size() + " — informacional, raíces legacy de Windows");
+        rootsOutside.getStyleClass().removeAll("nx-good", "nx-warn", "nx-bad", "nx-neutral");
+        rootsOutside.getStyleClass().add("nx-neutral");
+        // CADUCADAS: NEUTRAL A MENOS QUE ALGUNA SEA SOSPECHOSA
+        DnsPills.State expSt = InterferencePills.expiredState(a.expired(), a.suspicious());
+        rootsExpired.setText("Caducadas (aún en la tienda): " + a.expired());
+        rootsExpired.getStyleClass().removeAll("nx-good", "nx-warn", "nx-bad", "nx-neutral");
+        rootsExpired.getStyleClass().add(stateClass(expSt));
+        // USER-INSTALLED: SENAL FUERTE DE INTERCEPTACION LOCAL
+        DnsPills.State uiSt = InterferencePills.userInstalledState(a.userInstalled().size());
+        rootsUser.setText("Instaladas por usuario (CU exclusivas): " + a.userInstalled().size());
+        rootsUser.getStyleClass().removeAll("nx-good", "nx-warn", "nx-bad", "nx-neutral");
+        rootsUser.getStyleClass().add(stateClass(uiSt));
+        // SOSPECHOSAS: SUBCONJUNTO CON SENAL DE APOYO (FABRICANTE, USUARIO, SPAN/RECIENTE)
+        DnsPills.State susSt = InterferencePills.suspiciousState(a.suspicious().size());
+        rootsSuspicious.setText("Sospechosas: " + a.suspicious().size());
+        rootsSuspicious.getStyleClass().removeAll("nx-good", "nx-warn", "nx-bad", "nx-neutral");
+        rootsSuspicious.getStyleClass().add(stateClass(susSt));
+        rootsWhen.setText(InterferencePills.measuredAt(stamp));
+    }
+
+    private void updateProxy(ProxyConfig.ProxyState ps, long stamp) {
+        if (ps == null) {
+            setV(proxyV, DnsPills.State.NEUTRAL, "sin datos", "Proxy sin datos");
+            setV(wpadV, DnsPills.State.NEUTRAL, "sin datos", "WPAD sin datos");
+            proxyConfigs.getChildren().setAll(hint("Sin datos de proxy"));
+            proxyPac.setText("");
+            proxyWhen.setText("");
+            return;
+        }
+        setV(proxyV, InterferencePills.proxyState(ps), InterferencePills.proxyText(ps), InterferencePills.proxyText(ps));
+        setV(wpadV, InterferencePills.wpadState(ps), InterferencePills.wpadText(ps), InterferencePills.wpadText(ps));
+        List<Node> rows = new ArrayList<>();
+        for (ProxyConfig.Proxy p: ps.configs()) rows.add(proxyRow(p));
+        if (rows.isEmpty()) rows.add(hint("Sin configuraciones de proxy"));
+        proxyConfigs.getChildren().setAll(rows);
+        // PAC: SOLO SI HAY UNA URL; EL PAC NUNCA SE EJECUTA (SE DESCARGA PARA VER ALCANCE Y TAMAÑO)
+        if (ps.pacProbe() != null && !ps.pacProbe().isBlank()) {
+            proxyPac.setText("PAC: " + ps.pacProbe() + " (contenido no ejecutado)");
+        } else {
+            proxyPac.setText("");
+        }
+        proxyWhen.setText(InterferencePills.measuredAt(stamp));
+    }
+
+    private HBox proxyRow(ProxyConfig.Proxy p) {
+        String text = p.source() + ": " + (p.enabled() ? "activo → " + p.server() : "directo (sin proxy)");
+        if (p.pacUrl() != null && !p.pacUrl().isBlank()) text += " · PAC " + p.pacUrl();
+        Label l = styled(text, "nx-sub");
+        return new HBox(6, l);
+    }
+
+    private void updateServices(List<NetServices.Service> services, boolean wifiPresent, long stamp) {
+        if (services == null || services.isEmpty()) {
+            setV(servicesV, DnsPills.State.NEUTRAL, "sin datos", "Servicios de red sin datos");
+            serviceChips.getChildren().setAll(hint("Sin datos de servicios"));
+            servicesWhen.setText("");
+            return;
+        }
+        setV(servicesV, InterferencePills.serviceOverallState(services, wifiPresent),
+                InterferencePills.serviceOverallText(services, wifiPresent),
+                InterferencePills.serviceOverallText(services, wifiPresent));
+        List<Node> chips = new ArrayList<>();
+        // BFE PRIMERO Y PROMINENTE
+        for (NetServices.Service s: services) if ("BFE".equals(s.name())) chips.add(serviceChip(s));
+        for (NetServices.Service s: services) if (!"BFE".equals(s.name())) chips.add(serviceChip(s));
+        serviceChips.getChildren().setAll(chips);
+        servicesWhen.setText(InterferencePills.measuredAt(stamp));
+    }
+
+    private HBox serviceChip(NetServices.Service s) {
+        DnsPills.State st = InterferencePills.serviceState(s);
+        Label g = Fluent.mdl2(stateGlyph(st), Fluent.SCALE_TAG);
+        g.getStyleClass().add(stateClass(st));
+        String text = s.name() + " (" + s.display() + ") — " + InterferencePills.serviceStateText(s);
+        Label l = styled(text, "nx-cell");
+        l.getStyleClass().add(stateClass(st));
+        // PASO SIGUIENTE SI BFE ESTA DETENIDO
+        String tip = s.stateText() + " · " + s.startTypeText();
+        if ("BFE".equals(s.name()) && s.stopped()) tip += " — la plataforma de filtrado WFP está caída: la red se rompe de formas confusas";
+        Tooltip.install(l, new Tooltip(tip));
+        HBox row = new HBox(6, g, l);
+        row.setAlignment(Pos.CENTER_LEFT);
+        return row;
+    }
+
+    private void updateEtw(Etw.EtwCapability cap) {
+        setV(etwV, InterferencePills.etwState(cap), InterferencePills.etwText(cap), InterferencePills.etwText(cap));
+    }
+
+    // DIAGNOSTICO PROFUNDO: RESULTADO DE LA SONDA ELEVADA O ESTADO HONESTO
+    void updateDeepDiagnosis(DeepDiagnosis.DeepResult r) {
+        setV(deepV, InterferencePills.deepState(r), InterferencePills.deepText(r), InterferencePills.deepText(r));
+        deepWhen.setText(r != null ? InterferencePills.measuredAt(System.currentTimeMillis()) : "");
+    }
 
     // ===================== DISPOSITIVOS DE LA RED LOCAL =====================
 

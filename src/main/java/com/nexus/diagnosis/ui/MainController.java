@@ -133,6 +133,8 @@ public final class MainController {
     private volatile long lastBloatAt, lastEyeAt, lastPmtuAt, lastHardwareAt, lastAdaptersAt;
     // ULTIMA FOTO DE INTERFERENCIA X6 (§5 TLS/PROXY / §10 SERVICIOS / §11 ETW) PARA QUE X+1 LA LEA DE UNA VEZ
     private volatile Interference lastInterference;
+    // SELLO DE MEDICION DE LA INTERFERENCIA (epoch-ms): LA TARJETA MUESTRA "medido a las hh:mm"
+    private volatile long lastInterferenceAt;
     // ULTIMO DIAGNOSTICO PROFUNDO X7 (§13): DATOS DEL LIMITE ELEVADO O UN ESTADO HONESTO, PARA QUE X+1 LO PINTE
     private volatile DeepDiagnosis.DeepResult lastDeepDiagnosis;
     // ULTIMA SALUD DNS (§4/§4.4) POR IP DE RESOLVER, PARA QUE X+1 ALIMENTE LAS PILDORAS; CONTADOR DE CICLO DEL GUARDIA
@@ -150,6 +152,9 @@ public final class MainController {
         frame.getStyleClass().add("nx-window-frame");
         VBox.setVgrow(views, Priority.ALWAYS);
         root.getChildren().add(frame);
+
+        // DIAGNOSTICO PROFUNDO: BOTON Y RESULTADO VIVEN EN LA SECCION "INTERFERENCIA" (X+1c)
+        dashboard.setDeepControls(deepBtn, deepResult);
 
         dashboard.setPingTarget(settings.pingHost);
         dashboard.setTraceTarget(settings.traceHost);
@@ -171,7 +176,7 @@ public final class MainController {
         VBox brand = new VBox(styled("Nexus Diagnosis", "nx-card-title"),
                 styled("Diagnóstico de internet y red local", "nx-sub"));
 
-        // DIAGNOSTICO PROFUNDO (§13): ESCUDO UAC AMBAR (AVISA QUE PUEDE PEDIR CONSENTIMIENTO); SOLO POR ACCION DEL USUARIO
+        // DIAGNOSTICO PROFUNDO (§13): REUBICADO A LA SECCION "INTERFERENCIA" (X+1c); SOLO QUEDA EL BOTON CONFIG
         deepResult = styled("", "nx-sub");
         deepBtn = new Button("Diagnóstico profundo");
         deepBtn.setGraphic(icon(I_SHIELD, 14, AMBER));
@@ -183,7 +188,7 @@ public final class MainController {
         configBtn.getStyleClass().add("nx-btn");
         configBtn.setOnAction(e -> openConfig());
 
-        HBox bar = new HBox(12, iconChip(I_NETWORK), brand, hgrow(), deepResult, deepBtn, configBtn);
+        HBox bar = new HBox(12, iconChip(I_NETWORK), brand, hgrow(), configBtn);
         bar.setAlignment(Pos.CENTER_LEFT);
         bar.getStyleClass().add("nx-titlebar");
         return bar;
@@ -303,7 +308,12 @@ public final class MainController {
             List<NetServices.Service> services = NetServices.services();
             Etw.EtwCapability etw = Etw.probe();
             lastInterference = new Interference(tls, roots, proxy, services, etw);
+            lastInterferenceAt = System.currentTimeMillis();
             logInterference(lastInterference);
+            Interference snap = lastInterference;
+            long itAt = lastInterferenceAt;
+            boolean wifi = Wifi.capture().present();
+            Platform.runLater(() -> dashboard.updateInterference(snap, wifi, itAt));
         });
         // ESCANEO WIFI EN LA CADENCIA DE 60s; EL TICK NO HACE NADA SI EL NIC ACTIVO NO ES INALAMBRICO
         if (wifiTask == null) wifiTask = scheduler.scheduleAtFixedRate(this::wifiTick, 60_000, 60_000, TimeUnit.MILLISECONDS);
@@ -385,19 +395,7 @@ public final class MainController {
     // PINTA EL RESULTADO SIN INFERIR: ESTADO + CODIGO OBSERVADO. DECLINED/UNAVAILABLE NO SON ERRORES; FAILED SI LO ES
     private void showDeepResult(DeepDiagnosis.DeepResult r) {
         deepBtn.setDisable(false);
-        String text;
-        String cls;
-        switch (r.state()) {
-            case OK -> { text = "Motor WFP abierto · código " + r.wfpCode(); cls = "nx-good"; }
-            case REQUIRES_ELEVATION -> { text = "Motor WFP no abierto · código " + r.wfpCode() + " (requiere elevación)"; cls = "nx-warn"; }
-            case DECLINED -> { text = "No ejecutado (consentimiento cancelado)"; cls = null; }
-            case UNAVAILABLE_IN_DEV -> { text = "No disponible en modo desarrollo"; cls = null; }
-            case FAILED -> { text = "Falló el diagnóstico profundo"; cls = "nx-bad"; }
-            default -> { text = ""; cls = null; }
-        }
-        deepResult.getStyleClass().removeAll("nx-good", "nx-warn", "nx-bad");
-        if (cls != null) deepResult.getStyleClass().add(cls);
-        deepResult.setText(text);
+        dashboard.updateDeepDiagnosis(r);
     }
 
     // DESCUBRIMIENTO DE TOPOLOGIA CADA 60s (BARRIDO DEL /24); SE SALTA MIENTRAS MIDE EL ANCHO DE BANDA
@@ -471,7 +469,15 @@ public final class MainController {
             }
         }
         // PILDORAS EN UN SOLO runLater CON TODO EL LOTE (COALESCED); LA VISTA LO EMPAREJA POR IP DE RESOLVER
-        Platform.runLater(() -> dashboard.updateDnsHealth(batch));
+        // EL TITULAR DE INTERFERENCIA SE ACTUALIZA EN LA CADENCIA DNS, NO CONGELADO EN EL DISPARO UNICO
+        boolean dnsManipulation = false;
+        for (DnsGuard.Health h: batch) if (h.hijack() || h.divergent()) dnsManipulation = true;
+        Interference it = lastInterference;
+        boolean dnsFlag = dnsManipulation;
+        Platform.runLater(() -> {
+            dashboard.updateDnsHealth(batch);
+            dashboard.updateInterferenceHeadline(it != null ? it.tls().overall() : null, dnsFlag);
+        });
     }
 
     // ¿CAMBIO ALGUNA SEÑAL DE SALUD FRENTE AL CICLO ANTERIOR? (PRIMERA VEZ SIEMPRE ES CAMBIO)
