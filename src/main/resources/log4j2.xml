@@ -11,8 +11,8 @@
         </Console>
 
         <RollingFile name="File"
-                     fileName="logs/nexus-diagnosis.log"
-                     filePattern="logs/nexus-diagnosis-%d{yyyy-MM-dd}-%i.log.gz">
+                     fileName="${sys:nexus.logdir:-logs}/${sys:nexus.logfile:-nexus-diagnosis}.log"
+                     filePattern="${sys:nexus.logdir:-logs}/${sys:nexus.logfile:-nexus-diagnosis}-%d{yyyy-MM-dd}-%i.log.gz">
             <PatternLayout pattern="${pattern}"/>
             <Policies>
                 <TimeBasedTriggeringPolicy/>

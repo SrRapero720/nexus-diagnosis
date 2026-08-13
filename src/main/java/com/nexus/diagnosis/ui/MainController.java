@@ -5,6 +5,7 @@ import com.nexus.diagnosis.net.AdapterFacts;
 import com.nexus.diagnosis.net.Asn;
 import com.nexus.diagnosis.net.Bandwidth;
 import com.nexus.diagnosis.net.Bufferbloat;
+import com.nexus.diagnosis.net.DeepDiagnosis;
 import com.nexus.diagnosis.net.DeviceKind;
 import com.nexus.diagnosis.net.DnsCheck;
 import com.nexus.diagnosis.net.DnsGuard;
@@ -120,6 +121,8 @@ public final class MainController {
     private volatile boolean hardwareInFlight;
     // ULTIMA FOTO DE INTERFERENCIA X6 (§5 TLS/PROXY / §10 SERVICIOS / §11 ETW) PARA QUE X+1 LA LEA DE UNA VEZ
     private volatile Interference lastInterference;
+    // ULTIMO DIAGNOSTICO PROFUNDO X7 (§13): DATOS DEL LIMITE ELEVADO O UN ESTADO HONESTO, PARA QUE X+1 LO PINTE
+    private volatile DeepDiagnosis.DeepResult lastDeepDiagnosis;
     // ULTIMA SALUD DNS (§4/§4.4) POR IP DE RESOLVER, PARA QUE X+1 ALIMENTE LAS PILDORAS; CONTADOR DE CICLO DEL GUARDIA
     private final Map<String, DnsGuard.Health> health = new ConcurrentHashMap<>();
     private volatile int dnsCycle;
@@ -302,6 +305,16 @@ public final class MainController {
                 tls.overall(), tls.flaggedHosts(), r.lmTotal(), r.cuTotal(), r.userInstalled().size(),
                 r.suspicious().size(), r.expired(), p.wpadResolves(), p.pacProbe().isBlank() ? "none" : p.pacProbe(),
                 down.stream().map(NetServices.Service::name).toList(), i.etw().available(), i.etw().reason());
+    }
+
+    // DIAGNOSTICO PROFUNDO X7 (§13) INICIADO POR EL USUARIO: CORRE FUERA DEL HILO FX Y GUARDA EL RESULTADO PARA X+1.
+    // NO SE LLAMA AL ARRANCAR NI EN NINGUN TEMPORIZADOR; X+1 CONECTA EL BOTON CON SU ESCUDO UAC
+    void runDeepDiagnosis() {
+        pool.submit(() -> {
+            DeepDiagnosis.DeepResult r = DeepDiagnosis.run();
+            lastDeepDiagnosis = r;
+            LOGGER.info(IT, "Deep diagnosis: state={} wfpOpened={} code={}", r.state(), r.wfpEngineOpened(), r.wfpCode());
+        });
     }
 
     // DESCUBRIMIENTO DE TOPOLOGIA CADA 60s (BARRIDO DEL /24); SE SALTA MIENTRAS MIDE EL ANCHO DE BANDA
