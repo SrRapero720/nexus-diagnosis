@@ -50,6 +50,8 @@
 /* FRANJA DE IDENTIDAD: TARJETA A RAS SIN PADDING */
 .nx-strip { -fx-padding: 0; }
 
+/* ESCALA TIPOGRAFICA: MISMOS NUMEROS QUE Fluent.SCALE_* (VALUE 13 / LABEL 12 / TAG 11 / MICRO 10.5), MAS
+   TITULO 15.5 / TITULO-LG 16.5 / SUB 11.5 SOLO-CSS. AJUSTAR AMBOS LADOS A LA VEZ. */
 .nx-card-title { -fx-font-family: "Segoe UI Semibold"; -fx-font-size: 15.5px; }
 .nx-card-title-lg { -fx-font-family: "Segoe UI Semibold"; -fx-font-size: 16.5px; }
 .nx-sub { -fx-font-size: 11.5px; -fx-text-fill: -nx-n400; }
@@ -101,8 +103,9 @@
     -fx-text-fill: -nx-accent;
 }
 
-/* PILDORA DE SEGURIDAD DNS (DoH / DoT / DNSSEC / SIN FUGAS) */
-.nx-sec-pill { -fx-background-color: -nx-pill-green; -fx-background-radius: 5; -fx-padding: 2 7 2 7; }
+/* PILDORA RESUMEN DE SEGURIDAD DNS (DoH / DoT / DNSSEC / FUGAS): FONDO NEUTRO, EL ESTADO LO DA EL COLOR GLIFO+TEXTO */
+.nx-sec-pill { -fx-background-color: -nx-n800; -fx-background-radius: 5; -fx-padding: 2 7 2 7; }
+.nx-sec-pill .label { -fx-font-size: 11px; }
 
 /* BADGE AMBAR (CGNAT) */
 .nx-badge {
@@ -168,12 +171,15 @@
    nx-good/nx-warn/nx-bad van al final para ganar a la clase base de la celda */
 .nx-big-num { -fx-font-family: "Segoe UI Semibold"; -fx-font-size: 40px; -fx-text-fill: -nx-text; }
 .nx-bold { -fx-font-weight: bold; }
-.nx-dns-ms { -fx-font-family: "Consolas"; -fx-font-size: 13px; -fx-text-fill: -nx-n500; }
+/* LATENCIA DNS: NEGRITA PARA QUE EL GRIS TENUE SE LEA SOBRE EL FONDO OSCURO (CELDA DE ANCHO FIJO, NO DESBORDA) */
+.nx-dns-ms { -fx-font-family: "Consolas"; -fx-font-size: 13px; -fx-font-weight: bold; -fx-text-fill: -nx-n500; }
 .nx-loss { -fx-font-size: 12px; -fx-text-fill: -nx-green; }
 .nx-loss:warn { -fx-text-fill: -nx-amber; }
 .nx-good { -fx-text-fill: -nx-green; }
 .nx-warn { -fx-text-fill: -nx-amber; }
 .nx-bad { -fx-text-fill: -nx-red; }
+/* NEUTRO: PILDORA O VALOR AUN NO SONDEADO (NUNCA VERDE) */
+.nx-neutral { -fx-text-fill: -nx-n500; }
 
 /* ===== CAMPOS (CONFIG) ===== */
 .nx-field-label { -fx-font-size: 12px; -fx-text-fill: -nx-n400; }

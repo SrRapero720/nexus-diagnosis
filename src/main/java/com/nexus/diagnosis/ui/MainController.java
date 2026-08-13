@@ -35,6 +35,7 @@ import javafx.application.Platform;
 import javafx.geometry.Pos;
 import javafx.scene.Node;
 import javafx.scene.control.Button;
+import javafx.scene.control.Label;
 import javafx.scene.layout.HBox;
 import javafx.scene.layout.Priority;
 import javafx.scene.layout.StackPane;
@@ -60,11 +61,13 @@ import org.apache.logging.log4j.MarkerManager;
 
 import static com.nexus.diagnosis.NexusDiagnosis.LOGGER;
 import static com.nexus.diagnosis.ui.Fluent.ACCENT_300;
+import static com.nexus.diagnosis.ui.Fluent.AMBER;
 import static com.nexus.diagnosis.ui.Fluent.GREEN;
 import static com.nexus.diagnosis.ui.Fluent.I_GLOBE;
 import static com.nexus.diagnosis.ui.Fluent.I_NETWORK;
 import static com.nexus.diagnosis.ui.Fluent.I_ROUTE;
 import static com.nexus.diagnosis.ui.Fluent.I_SETTING;
+import static com.nexus.diagnosis.ui.Fluent.I_SHIELD;
 import static com.nexus.diagnosis.ui.Fluent.I_STREAM;
 import static com.nexus.diagnosis.ui.Fluent.N300;
 import static com.nexus.diagnosis.ui.Fluent.N600;
@@ -88,6 +91,9 @@ public final class MainController {
     private DashboardView dashboard;
     private Node dashNode;
     private Node configNode;
+    // CONTROL DEL DIAGNOSTICO PROFUNDO (§13): BOTON CON ESCUDO UAC Y LINEA DE RESULTADO HONESTA
+    private Button deepBtn;
+    private Label deepResult;
 
     // SONDAS: POOL PUNTUAL, POOL DE ENRIQUECIMIENTO Y UN PROGRAMADOR (HILOS DAEMON DE ThreadTool)
     private final ExecutorService pool = Executors.newFixedThreadPool(4, ThreadTool.daemon("nexus-probe"));
@@ -159,12 +165,19 @@ public final class MainController {
         VBox brand = new VBox(styled("Nexus Diagnosis", "nx-card-title"),
                 styled("Diagnóstico de internet y red local", "nx-sub"));
 
+        // DIAGNOSTICO PROFUNDO (§13): ESCUDO UAC AMBAR (AVISA QUE PUEDE PEDIR CONSENTIMIENTO); SOLO POR ACCION DEL USUARIO
+        deepResult = styled("", "nx-sub");
+        deepBtn = new Button("Diagnóstico profundo");
+        deepBtn.setGraphic(icon(I_SHIELD, 14, AMBER));
+        deepBtn.getStyleClass().add("nx-btn");
+        deepBtn.setOnAction(e -> runDeepDiagnosis());
+
         Button configBtn = new Button("Configuración");
         configBtn.setGraphic(icon(I_SETTING, 14, TEXT));
         configBtn.getStyleClass().add("nx-btn");
         configBtn.setOnAction(e -> openConfig());
 
-        HBox bar = new HBox(12, iconChip(I_NETWORK), brand, hgrow(), configBtn);
+        HBox bar = new HBox(12, iconChip(I_NETWORK), brand, hgrow(), deepResult, deepBtn, configBtn);
         bar.setAlignment(Pos.CENTER_LEFT);
         bar.getStyleClass().add("nx-titlebar");
         return bar;
@@ -310,11 +323,33 @@ public final class MainController {
     // DIAGNOSTICO PROFUNDO X7 (§13) INICIADO POR EL USUARIO: CORRE FUERA DEL HILO FX Y GUARDA EL RESULTADO PARA X+1.
     // NO SE LLAMA AL ARRANCAR NI EN NINGUN TEMPORIZADOR; X+1 CONECTA EL BOTON CON SU ESCUDO UAC
     void runDeepDiagnosis() {
+        deepBtn.setDisable(true);
+        deepResult.getStyleClass().removeAll("nx-good", "nx-warn", "nx-bad");
+        deepResult.setText("Ejecutando…");
         pool.submit(() -> {
             DeepDiagnosis.DeepResult r = DeepDiagnosis.run();
             lastDeepDiagnosis = r;
             LOGGER.info(IT, "Deep diagnosis: state={} wfpOpened={} code={}", r.state(), r.wfpEngineOpened(), r.wfpCode());
+            Platform.runLater(() -> showDeepResult(r));
         });
+    }
+
+    // PINTA EL RESULTADO SIN INFERIR: ESTADO + CODIGO OBSERVADO. DECLINED/UNAVAILABLE NO SON ERRORES; FAILED SI LO ES
+    private void showDeepResult(DeepDiagnosis.DeepResult r) {
+        deepBtn.setDisable(false);
+        String text;
+        String cls;
+        switch (r.state()) {
+            case OK -> { text = "Motor WFP abierto · código " + r.wfpCode(); cls = "nx-good"; }
+            case REQUIRES_ELEVATION -> { text = "Motor WFP no abierto · código " + r.wfpCode() + " (requiere elevación)"; cls = "nx-warn"; }
+            case DECLINED -> { text = "No ejecutado (consentimiento cancelado)"; cls = null; }
+            case UNAVAILABLE_IN_DEV -> { text = "No disponible en modo desarrollo"; cls = null; }
+            case FAILED -> { text = "Falló el diagnóstico profundo"; cls = "nx-bad"; }
+            default -> { text = ""; cls = null; }
+        }
+        deepResult.getStyleClass().removeAll("nx-good", "nx-warn", "nx-bad");
+        if (cls != null) deepResult.getStyleClass().add(cls);
+        deepResult.setText(text);
     }
 
     // DESCUBRIMIENTO DE TOPOLOGIA CADA 60s (BARRIDO DEL /24); SE SALTA MIENTRAS MIDE EL ANCHO DE BANDA
@@ -372,6 +407,7 @@ public final class MainController {
     // INSPECCIONA CADA RESOLVER, CONSERVA LAS SEÑALES CARAS ENTRE CICLOS BARATOS Y LOGUEA SOLO CUANDO ALGO CAMBIA
     private void guardSweep(String host, int timeout, List<Settings.Resolver> resolvers, boolean expensive) {
         if (bandwidthRunning) return;
+        List<DnsGuard.Health> batch = new ArrayList<>(resolvers.size());
         for (DnsGuard.Health cur: DnsGuard.sweep(resolvers, host, expensive, timeout)) {
             DnsGuard.Health prev = health.get(cur.ip());
             // EN CICLO BARATO NO SE MIDEN DNSSEC/DoT/DoH: SE ARRASTRAN LOS ULTIMOS VALORES CONOCIDOS
@@ -379,12 +415,15 @@ public final class MainController {
                     : new DnsGuard.Health(cur.name(), cur.ip(), cur.hijack(), cur.divergent(),
                             prev.dnssecValidates(), prev.dnssecEnforces(), prev.dot(), prev.doh(), cur.hostsShadowed(), cur.stamp());
             health.put(cur.ip(), h);
+            batch.add(h);
             if (guardChanged(prev, h)) {
                 LOGGER.info(IT, "DNS guard {} [{}]: hijack={} divergent={} dnssec(valid={} enforce={}) dot={} doh={} hosts={}",
                         h.name(), h.ip(), h.hijack(), h.divergent(), h.dnssecValidates(), h.dnssecEnforces(),
                         h.dot(), h.doh(), h.hostsShadowed());
             }
         }
+        // PILDORAS EN UN SOLO runLater CON TODO EL LOTE (COALESCED); LA VISTA LO EMPAREJA POR IP DE RESOLVER
+        Platform.runLater(() -> dashboard.updateDnsHealth(batch));
     }
 
     // ¿CAMBIO ALGUNA SEÑAL DE SALUD FRENTE AL CICLO ANTERIOR? (PRIMERA VEZ SIEMPRE ES CAMBIO)

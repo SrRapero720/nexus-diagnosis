@@ -8,6 +8,7 @@ import javafx.scene.control.Button;
 import javafx.scene.control.Label;
 import javafx.scene.control.ScrollPane;
 import javafx.scene.control.TextField;
+import javafx.scene.control.Tooltip;
 import javafx.scene.layout.ColumnConstraints;
 import javafx.scene.layout.FlowPane;
 import javafx.scene.layout.GridPane;
@@ -21,11 +22,14 @@ import javafx.scene.shape.Circle;
 import javafx.scene.shape.Line;
 
 import com.nexus.diagnosis.config.Settings;
+import com.nexus.diagnosis.net.DnsGuard;
 
 import java.util.ArrayList;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Set;
 
 import static com.nexus.diagnosis.ui.Fluent.ACCENT_300;
@@ -39,13 +43,13 @@ import static com.nexus.diagnosis.ui.Fluent.PURPLE;
 import static com.nexus.diagnosis.ui.Fluent.TEXT;
 import static com.nexus.diagnosis.ui.Fluent.badge;
 import static com.nexus.diagnosis.ui.Fluent.copyCell;
-import static com.nexus.diagnosis.ui.Fluent.I_CERT;
 import static com.nexus.diagnosis.ui.Fluent.I_CHECK_C;
 import static com.nexus.diagnosis.ui.Fluent.I_CITY;
 import static com.nexus.diagnosis.ui.Fluent.I_DEVICES;
 import static com.nexus.diagnosis.ui.Fluent.I_DOWN;
 import static com.nexus.diagnosis.ui.Fluent.I_GLOBE;
 import static com.nexus.diagnosis.ui.Fluent.I_HEART;
+import static com.nexus.diagnosis.ui.Fluent.I_MORE;
 import static com.nexus.diagnosis.ui.Fluent.I_NETWORK;
 import static com.nexus.diagnosis.ui.Fluent.I_REFRESH;
 import static com.nexus.diagnosis.ui.Fluent.I_ROUTE;
@@ -124,6 +128,9 @@ final class DashboardView {
     private final List<Label> dnsMs = new ArrayList<>();
     private final List<Label> dnsDnssecMs = new ArrayList<>();
     private final List<Label> dnsState = new ArrayList<>();
+    // PILDORAS DE SEGURIDAD DNS: RESUMEN DE LA FRANJA (PEOR CASO) Y DETALLE POR FILA, EMPAREJADO POR IP DE RESOLVER
+    private StatePill secDoh, secDot, secDnssec, secLeaks;
+    private final Map<String, RowPills> dnsRowPills = new LinkedHashMap<>();
 
     // GRIDS QUE SE REFLUYEN SEGUN EL ANCHO (RESPONSIVE) Y SU ULTIMO BUCKET DE COLUMNAS CALCULADO
     private GridPane infoGrid, mosaicGrid;
@@ -158,6 +165,52 @@ final class DashboardView {
         }
     }
 
+    // CUATRO PILDORAS DE UNA FILA DNS (DoH, DoT, DNSSEC, FUGAS), REPINTADAS POR IP AL LLEGAR CADA BARRIDO
+    private record RowPills(StatePill doh, StatePill dot, StatePill dnssec, StatePill leaks) {}
+
+    // PILDORA DE ESTADO CONMUTABLE: GLIFO + COLOR (POR CLASE CSS) SEGUN DnsPills.State, CON TOOLTIP DE SELLO DE TIEMPO
+    private static final class StatePill {
+        final Region node;
+        private final Label glyph;
+        private final Label[] tinted;
+        private final Tooltip tip = new Tooltip();
+
+        private StatePill(Region node, Label glyph, Label... tinted) {
+            this.node = node;
+            this.glyph = glyph;
+            this.tinted = tinted;
+            Tooltip.install(node, tip);
+        }
+
+        private void set(DnsPills.State st, String tipText) {
+            glyph.setText(stateGlyph(st));
+            String cls = stateClass(st);
+            for (Label l: tinted) {
+                l.getStyleClass().removeAll("nx-good", "nx-bad", "nx-warn", "nx-neutral");
+                l.getStyleClass().add(cls);
+            }
+            tip.setText(tipText);
+        }
+    }
+
+    private static String stateGlyph(DnsPills.State s) {
+        return switch (s) {
+            case GOOD -> I_CHECK_C;
+            case BAD -> I_X_C;
+            case AMBER -> I_WARN;
+            case NEUTRAL -> I_MORE;
+        };
+    }
+
+    private static String stateClass(DnsPills.State s) {
+        return switch (s) {
+            case GOOD -> "nx-good";
+            case BAD -> "nx-bad";
+            case AMBER -> "nx-warn";
+            case NEUTRAL -> "nx-neutral";
+        };
+    }
+
     DashboardView() {
         VBox content = new VBox(16, infoStrip(), mosaic(), devicesCard());
         content.setPadding(new Insets(20));
@@ -178,15 +231,17 @@ final class DashboardView {
     // ===================== FRANJA DE IDENTIDAD DE RED =====================
 
     private VBox infoStrip() {
-        ispName = colored("Nexus Telecomm S.A", 12.5, TEXT);
+        // ESTADO PENDIENTE HONESTO: LA IDENTIDAD REAL LLEGA EN updateIdentity; SIN DATO SE MUESTRA "Sin datos", NO UN SEMBRADO
+        ispName = colored("Detectando…", Fluent.SCALE_VALUE, TEXT);
         ispName.setAlignment(Pos.CENTER_RIGHT);
         ispName.setMaxWidth(Double.MAX_VALUE);
-        asnName = styled("· ASN 34567", "nx-sub");
+        asnName = styled("", "nx-sub");
         asnName.setAlignment(Pos.CENTER_RIGHT);
         asnName.setMaxWidth(Double.MAX_VALUE);
         gatewayBox = ipStack();
         gatewayBox.getChildren().setAll(ipStackNodes("—", "", TEXT, false));
-        vpnLabel = colored("No detectada", 12, N400);
+        // SIN MOTOR DE DETECCION DE VPN: NO SE AFIRMA "No detectada", SE DEJA HONESTO COMO NO COMPROBADO
+        vpnLabel = colored("Sin comprobar", Fluent.SCALE_LABEL, N400);
 
         dnsBox = new VBox(2);
         dnsBox.setAlignment(Pos.CENTER_RIGHT);
@@ -268,14 +323,14 @@ final class DashboardView {
     // SERVIDORES DNS APILADOS EN VERTICAL (v4 ANTES QUE v6), CADA UNO COPIABLE Y ALINEADO A LA DERECHA
     private List<Node> dnsServerNodes(List<String> servers) {
         List<Node> out = new ArrayList<>();
-        for (int i = 0; i < servers.size() && i < 4; i++) out.add(selRight(servers.get(i), 12, N300));
+        for (int i = 0; i < servers.size() && i < 4; i++) out.add(selRight(servers.get(i), Fluent.SCALE_LABEL, N300));
         return out;
     }
 
     // IPv4 SOBRE IPv6 EN LINEAS SEPARADAS; UN BADGE CGNAT SE PEGA A LA IPv4 CUANDO HAY NAT DE OPERADOR
     private List<Node> ipStackNodes(String v4, String v6, String color, boolean cgnat) {
         List<Node> out = new ArrayList<>();
-        TextField v4node = selRight(v4 == null || v4.isBlank() ? "—" : v4, 12, color);
+        TextField v4node = selRight(v4 == null || v4.isBlank() ? "—" : v4, Fluent.SCALE_LABEL, color);
         if (cgnat) {
             HBox.setHgrow(v4node, Priority.ALWAYS);
             HBox line = new HBox(6, v4node, badge("CGNAT"));
@@ -284,7 +339,7 @@ final class DashboardView {
         } else {
             out.add(v4node);
         }
-        if (v6 != null && !v6.isBlank()) out.add(selRight(v6, 11, color));
+        if (v6 != null && !v6.isBlank()) out.add(selRight(v6, Fluent.SCALE_TAG, color));
         return out;
     }
 
@@ -295,17 +350,24 @@ final class DashboardView {
         return t;
     }
 
+    // RESUMEN DE SEGURIDAD DNS: CUATRO PILDORAS DE PEOR CASO ENTRE RESOLVERS; INICIAN EN NEUTRAL HASTA EL PRIMER BARRIDO
     private FlowPane dnsSecurity() {
-        return new FlowPane(6, 6,
-                secPill(I_CHECK_C, "DoH", GREEN), secPill(I_CHECK_C, "DoT", GREEN),
-                secPill(I_CERT, "DNSSEC", GREEN), secPill(I_SHIELD, "Sin fugas", GREEN));
+        secDoh = stripPill("DoH");
+        secDot = stripPill("DoT");
+        secDnssec = stripPill("DNSSEC");
+        secLeaks = stripPill("Fugas");
+        return new FlowPane(6, 6, secDoh.node, secDot.node, secDnssec.node, secLeaks.node);
     }
 
-    private HBox secPill(String glyph, String text, String color) {
-        HBox pill = new HBox(4, icon(glyph, 12, color), colored(text, 11, color));
+    private StatePill stripPill(String text) {
+        Label g = Fluent.mdl2(stateGlyph(DnsPills.State.NEUTRAL), Fluent.SCALE_LABEL);
+        Label t = new Label(text);
+        HBox pill = new HBox(4, g, t);
         pill.setAlignment(Pos.CENTER_LEFT);
         pill.getStyleClass().add("nx-sec-pill");
-        return pill;
+        StatePill p = new StatePill(pill, g, g, t);
+        p.set(DnsPills.State.NEUTRAL, text + " · sin sondear");
+        return p;
     }
 
     // ===================== MOSAICO DE PRUEBAS =====================
@@ -361,19 +423,19 @@ final class DashboardView {
     }
 
     private VBox pingCard() {
-        pingLast = bigNum("14");
-        pingLoss = styled("0% pérdida", "nx-loss");
+        // ESTADO PENDIENTE HONESTO: SIN VALORES SEMBRADOS NI GRAFICA SEMBRADA HASTA QUE LLEGAN PINGS REALES
+        pingLast = bigNum("—");
+        pingLoss = styled("— pérdida", "nx-loss");
         HBox stat = new HBox(8, pingLast, unit("ms latencia"), hgrow(), pingLoss);
         stat.setAlignment(Pos.BOTTOM_LEFT);
 
         pingChart.setMinHeight(180);
         VBox.setVgrow(pingChart, Priority.ALWAYS);
-        pingChart.setSamples(new double[]{14, 13, 15, 14, 16, 13, 15, 14, 17, 13, 15, 14, 16, 15, 14, 16});
 
-        pingMin = boldValue("13");
-        pingAvg = boldValue("15");
-        pingMax = boldValue("17");
-        pingJitter = boldValue("2");
+        pingMin = boldValue("—");
+        pingAvg = boldValue("—");
+        pingMax = boldValue("—");
+        pingJitter = boldValue("—");
         HBox footer = new HBox(16,
                 statBit(I_DOWN, GREEN, "mín", pingMin), statBit(null, null, "prom", pingAvg),
                 statBit(I_UP, AMBER, "máx", pingMax), hgrow(), statBit(null, null, "jitter", pingJitter));
@@ -400,13 +462,13 @@ final class DashboardView {
     }
 
     private HBox hop(String n, String color, String ip, String host, String ms) {
-        Label num = colored(n, 12, ACCENT_300);
+        Label num = colored(n, Fluent.SCALE_LABEL, ACCENT_300);
         num.setMinWidth(18);
         num.setAlignment(Pos.CENTER_RIGHT);
         num.getStyleClass().add("nx-bold");
-        VBox names = new VBox(copyCell(ip, 12, TEXT), styled(host, "nx-sub"));
+        VBox names = new VBox(copyCell(ip, Fluent.SCALE_LABEL, TEXT), styled(host, "nx-sub"));
         HBox.setHgrow(names, Priority.ALWAYS);
-        HBox row = new HBox(12, num, new Circle(4.5, Color.web(color)), names, colored(ms, 12, color));
+        HBox row = new HBox(12, num, new Circle(4.5, Color.web(color)), names, colored(ms, Fluent.SCALE_LABEL, color));
         row.setAlignment(Pos.CENTER_LEFT);
         row.setPadding(new Insets(8, 0, 8, 0));
         row.getStyleClass().add("nx-row-rule");
@@ -437,11 +499,11 @@ final class DashboardView {
 
     private VBox bwReadout() {
         bwCenterNum = styled("0", "nx-bw-value");
-        bwCenterUnit = colored("Mbps", 13, N500);
+        bwCenterUnit = colored("Mbps", Fluent.SCALE_VALUE, N500);
         HBox val = new HBox(5, bwCenterNum, bwCenterUnit);
         val.setAlignment(Pos.BOTTOM_CENTER);
-        bwCenterLabel = colored("LISTO", 10, N500);
-        bwPingLine = colored("", 10.5, N500);
+        bwCenterLabel = colored("LISTO", Fluent.SCALE_MICRO, N500);
+        bwPingLine = colored("", Fluent.SCALE_MICRO, N500);
         VBox box = new VBox(2, bwCenterLabel, val, bwPingLine);
         box.setAlignment(Pos.CENTER);
         // EN LA CUÑA ABIERTA DE ABAJO, NO SOBRE LA AGUJA (EL EJE ESTA AL ~63% DE LA ALTURA)
@@ -458,22 +520,20 @@ final class DashboardView {
         return card(12, head(I_GLOBE, "DNS Checker", styled("Resolución y validación de seguridad por servidor", "nx-sub"), null), table);
     }
 
-    // RECONSTRUYE LA TABLA DNS DESDE LOS RESOLVERS CONFIGURADOS; LATENCIA Y ESTADO SE RELLENAN AL SONDEAR
+    // RECONSTRUYE LA TABLA DNS DESDE LOS RESOLVERS CONFIGURADOS; LATENCIA, ESTADO Y PILDORAS SE RELLENAN AL SONDEAR
     void setResolvers(List<Settings.Resolver> list) {
         dnsMs.clear();
         dnsDnssecMs.clear();
         dnsState.clear();
+        dnsRowPills.clear();
         List<Node> rows = new ArrayList<>();
-        for (Settings.Resolver r: list) {
-            // SEGURIDAD REPRESENTATIVA: LOS RESOLVERS DEL ISP SUELEN NO CIFRAR Y FILTRAR
-            boolean isp = r.name().toLowerCase().contains("isp") || r.name().toLowerCase().contains("nexus");
-            rows.add(dnsRow(r.name(), r.ip(), !isp, !isp, true, isp));
-        }
+        for (Settings.Resolver r: list) rows.add(dnsRow(r.name(), r.ip()));
         dnsRows.getChildren().setAll(rows);
+        resetDnsSummary();
     }
 
-    private HBox dnsRow(String name, String ip, boolean doh, boolean dot, boolean sec, boolean leak) {
-        HBox nameCell = new HBox(8, icon(I_GLOBE, 15, ACCENT_300), colored(name, 13, TEXT));
+    private HBox dnsRow(String name, String ip) {
+        HBox nameCell = new HBox(8, icon(I_GLOBE, 15, ACCENT_300), colored(name, Fluent.SCALE_VALUE, TEXT));
         nameCell.setAlignment(Pos.CENTER_LEFT);
 
         Label ms = styled("…", "nx-dns-ms");
@@ -483,13 +543,28 @@ final class DashboardView {
         dnsDnssecMs.add(dnssecMs);
         dnsState.add(state);
 
-        return columnRow(true, DNS_COLS, nameCell, copyCell(ip, 13, N300), ms, dnssecMs,
-                boolIcon(doh, false), boolIcon(dot, false), boolIcon(sec, false), boolIcon(leak, true), state);
+        StatePill doh = gridPill(), dot = gridPill(), sec = gridPill(), leak = gridPill();
+        dnsRowPills.put(ip, new RowPills(doh, dot, sec, leak));
+
+        return columnRow(true, DNS_COLS, nameCell, copyCell(ip, Fluent.SCALE_VALUE, N300), ms, dnssecMs,
+                doh.node, dot.node, sec.node, leak.node, state);
     }
 
-    private Label boolIcon(boolean on, boolean warnOnTrue) {
-        if (warnOnTrue) return on ? icon(I_WARN, 16, AMBER) : icon(I_CHECK_C, 16, GREEN);
-        return on ? icon(I_CHECK_C, 16, GREEN) : icon(I_X_C, 16, N600);
+    // PILDORA DE CELDA DNS: UN GLIFO MDL2 CONMUTABLE, INICIA EN NEUTRAL (SIN SONDEAR)
+    private StatePill gridPill() {
+        Label g = Fluent.mdl2(stateGlyph(DnsPills.State.NEUTRAL), 16);
+        StatePill p = new StatePill(g, g, g);
+        p.set(DnsPills.State.NEUTRAL, "Sin sondear");
+        return p;
+    }
+
+    // TRAS EDITAR RESOLVERS: EL RESUMEN VUELVE A NEUTRAL HASTA QUE EL PROXIMO BARRIDO LO REALIMENTA
+    private void resetDnsSummary() {
+        if (secDoh == null) return;
+        secDoh.set(DnsPills.State.NEUTRAL, "DoH · sin sondear");
+        secDot.set(DnsPills.State.NEUTRAL, "DoT · sin sondear");
+        secDnssec.set(DnsPills.State.NEUTRAL, "DNSSEC · sin sondear");
+        secLeaks.set(DnsPills.State.NEUTRAL, "Fugas · sin sondear");
     }
 
     // ===================== DISPOSITIVOS DE LA RED LOCAL =====================
@@ -640,17 +715,17 @@ final class DashboardView {
     private HBox deviceRow(DeviceRow d) {
         StackPane ico = new StackPane(icon(d.glyph(), 16, d.glyphColor()));
         ico.getStyleClass().add("nx-dev-icon");
-        VBox name = new VBox(colored(d.name(), 13, TEXT), colored(d.kindLabel(), 11, N500));
-        VBox ipv6 = new VBox(copyCell(d.ipv6Public(), 12, N300), copyCell(d.ipv6Local(), 11, N500));
-        HBox status = new HBox(6, new Circle(3.5, Color.web(d.statusColor())), colored(d.status(), 12, d.statusColor()));
+        VBox name = new VBox(colored(d.name(), Fluent.SCALE_VALUE, TEXT), colored(d.kindLabel(), Fluent.SCALE_TAG, N500));
+        VBox ipv6 = new VBox(copyCell(d.ipv6Public(), Fluent.SCALE_LABEL, N300), copyCell(d.ipv6Local(), Fluent.SCALE_TAG, N500));
+        HBox status = new HBox(6, new Circle(3.5, Color.web(d.statusColor())), colored(d.status(), Fluent.SCALE_LABEL, d.statusColor()));
         status.setAlignment(Pos.CENTER_RIGHT);
 
         return columnRow(true, DEVICE_COLS, ico, name,
-                colored(d.vendor(), 13, N300), copyCell(d.ipv4(), 13, TEXT), ipv6, copyCell(d.mac(), 12, N400), status);
+                colored(d.vendor(), Fluent.SCALE_VALUE, N300), copyCell(d.ipv4(), Fluent.SCALE_VALUE, TEXT), ipv6, copyCell(d.mac(), Fluent.SCALE_LABEL, N400), status);
     }
 
     private HBox subnetTab(boolean active, String glyph, String label, String sub, String count) {
-        VBox texts = new VBox(colored(label, 12.5, active ? Fluent.ACCENT_200 : TEXT), mono(sub, 10, N500));
+        VBox texts = new VBox(colored(label, Fluent.SCALE_VALUE, active ? Fluent.ACCENT_200 : TEXT), mono(sub, Fluent.SCALE_MICRO, N500));
         HBox tab = new HBox(9, icon(glyph, 15, active ? ACCENT_300 : N500), texts, tag(count, "nx-tag-neutral"));
         tab.setAlignment(Pos.CENTER_LEFT);
         tab.getStyleClass().add("nx-subnet-tab");
@@ -668,7 +743,8 @@ final class DashboardView {
     }
 
     void updateIdentity(String isp, String asn, String pubV4, String pubV6) {
-        if (isp != null && !isp.isBlank()) ispName.setText(isp);
+        // SIN DATO NO SE CONSERVA EL SEMBRADO: SE MUESTRA "Sin datos" (LA SONDA ES UNICA, YA TERMINO DE DETECTAR)
+        ispName.setText(isp != null && !isp.isBlank() ? isp : "Sin datos");
         asnName.setText(asn == null || asn.isBlank() ? "" : "· " + asn);
         this.pubV4 = pubV4;
         this.pubV6 = pubV6;
@@ -703,6 +779,51 @@ final class DashboardView {
         state.setText(status.label);
         state.getStyleClass().removeAll("nx-good", "nx-warn", "nx-bad");
         state.getStyleClass().add(status.styleClass);
+    }
+
+    // REALIMENTA LAS PILDORAS DE SEGURIDAD DNS DESDE EL LOTE DE Health DE UN BARRIDO: RESUMEN (PEOR CASO) Y DETALLE POR IP
+    void updateDnsHealth(List<DnsGuard.Health> batch) {
+        String when = batch.isEmpty() ? "" : " · Última comprobación: " + DnsPills.stampTime(DnsPills.latestStamp(batch));
+        secDoh.set(DnsPills.aggregate(batch, DnsPills::doh), "DoH (peor caso)" + when);
+        secDot.set(DnsPills.aggregate(batch, DnsPills::dot), "DoT (peor caso)" + when);
+        secDnssec.set(DnsPills.aggregate(batch, DnsPills::dnssec), "DNSSEC (peor caso)" + when);
+        secLeaks.set(DnsPills.aggregate(batch, DnsPills::leaks), "Fugas (peor caso)" + when);
+        for (DnsGuard.Health h: batch) {
+            RowPills p = dnsRowPills.get(h.ip());
+            if (p == null) continue;   // EMPAREJADO POR IP: UN RESOLVER EDITADO FUERA YA NO TIENE FILA
+            String t = " · Última comprobación: " + DnsPills.stampTime(h.stamp());
+            p.doh().set(DnsPills.doh(h), "DoH: " + probeText(h.doh()) + t);
+            p.dot().set(DnsPills.dot(h), "DoT: " + probeText(h.dot()) + t);
+            p.dnssec().set(DnsPills.dnssec(h), "DNSSEC: " + dnssecText(h) + t);
+            p.leaks().set(DnsPills.leaks(h), "Fugas: " + leaksText(h) + t);
+        }
+    }
+
+    private static String probeText(DnsGuard.Probe p) {
+        return switch (p) {
+            case SUPPORTED -> "compatible";
+            case REFUSED -> "rechazado";
+            case UNSUPPORTED -> "no compatible";
+            case TIMEOUT -> "sin respuesta";
+            case UNKNOWN -> "sin sondear";
+        };
+    }
+
+    private static String dnssecText(DnsGuard.Health h) {
+        return switch (DnsPills.dnssec(h)) {
+            case GOOD -> "valida y exige";
+            case AMBER -> h.dnssecValidates() ? "valida, no exige" : "exige, no valida";
+            case BAD -> "sin protección DNSSEC";
+            case NEUTRAL -> "sin sondear";
+        };
+    }
+
+    private static String leaksText(DnsGuard.Health h) {
+        List<String> f = new ArrayList<>();
+        if (h.hijack()) f.add("Redirección NXDOMAIN del ISP");
+        if (h.divergent()) f.add("Respuesta divergente (posible manipulación §4.4)");
+        if (h.hostsShadowed()) f.add("Sombreado por hosts");
+        return f.isEmpty() ? "sin fugas" : String.join(" · ", f);
     }
 
     void setPingTarget(String host) {
@@ -814,13 +935,13 @@ final class DashboardView {
         return styled(s, "nx-big-num");
     }
 
-    private Label unit(String s) { return colored(s, 13, N500); }
+    private Label unit(String s) { return colored(s, Fluent.SCALE_VALUE, N500); }
 
     private HBox statBit(String glyph, String glyphColor, String key, Label value) {
         HBox h = new HBox(4);
         h.setAlignment(Pos.CENTER_LEFT);
         if (glyph != null) h.getChildren().add(icon(glyph, 12, glyphColor));
-        h.getChildren().addAll(colored(key, 11, N400), value);
+        h.getChildren().addAll(colored(key, Fluent.SCALE_TAG, N400), value);
         return h;
     }
 
@@ -836,7 +957,7 @@ final class DashboardView {
 
     // LINEA TENUE DE MARCADOR MIENTRAS AUN NO HAY DATOS REALES
     private Label hint(String text) {
-        Label l = colored(text, 12, N500);
+        Label l = colored(text, Fluent.SCALE_LABEL, N500);
         l.setPadding(new Insets(10, 0, 10, 2));
         return l;
     }

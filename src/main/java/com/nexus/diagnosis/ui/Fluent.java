@@ -25,6 +25,12 @@ final class Fluent {
     static final String MONO_FONT = "Consolas";
     static final String ICON_FONT = "Segoe MDL2 Assets";
 
+    // ESCALA TIPOGRAFICA (ARGUMENTOS Java DE TAMANO): LOS MISMOS NUMEROS VIVEN EN LAS CLASES nx-* DE nexus.css
+    static final double SCALE_VALUE = 13;   // VALORES PRINCIPALES: NOMBRES, IPs, UNIDADES
+    static final double SCALE_LABEL = 12;   // VALORES SECUNDARIOS Y ETIQUETAS
+    static final double SCALE_TAG = 11;     // TAGS, PIES DE ESTADISTICA Y PILDORAS DE TEXTO
+    static final double SCALE_MICRO = 10.5; // NOTAS DIMINUTAS (LECTURA CENTRAL DEL VELOCIMETRO, SUBTEXTO MONO)
+
     // ===================== PALETA (FUENTE UNICA) =====================
     // BASE
     static final String BG = "#161826";
@@ -63,7 +69,6 @@ final class Fluent {
     static final String BTN = "#262a38";
     static final String RULE = "#2b2d3a";
     static final String INK = "#0b1a26";
-    static final String PILL_GREEN = "#233029";
     static final String TAB_ACTIVE = "#1c2b3a";
     static final String TAB_IDLE = "#20222e";
     // TRIO DEL DEGRADADO DE SUBIDA DEL VELOCIMETRO (SOLO CANVAS)
@@ -97,6 +102,9 @@ final class Fluent {
             I_VIDEO = "", I_HDD = "", I_BACK = "", I_WATCH = "",
             I_ADD = "", I_DELETE = "", I_CHECK = "", I_STREAM = "";
 
+    // GLIFO EXTRA: TRES PUNTOS "MORE" (U+E712) PARA EL ESTADO NEUTRO "SIN SONDEAR" DE LAS PILDORAS
+    static final String I_MORE = "";
+
     private Fluent() {}
 
     // BLOQUE DE ESTILO INLINE CON LA PALETA COMO COLORES BUSCABLES -nx-*; SE APLICA UNA VEZ A LA RAIZ
@@ -117,7 +125,7 @@ final class Fluent {
         tok(b, "green", GREEN); tok(b, "amber", AMBER); tok(b, "red", RED); tok(b, "purple", PURPLE);
         tok(b, "bg-1", BG_1); tok(b, "bg-2", BG_2); tok(b, "bg-3", BG_3);
         tok(b, "title-1", TITLE_1); tok(b, "title-2", TITLE_2);
-        tok(b, "btn", BTN); tok(b, "rule", RULE); tok(b, "ink", INK); tok(b, "pill-green", PILL_GREEN);
+        tok(b, "btn", BTN); tok(b, "rule", RULE); tok(b, "ink", INK);
         tok(b, "tab-active", TAB_ACTIVE); tok(b, "tab-idle", TAB_IDLE);
         return b.toString();
     }
@@ -126,10 +134,16 @@ final class Fluent {
         b.append("-nx-").append(name).append(": ").append(hex).append("; ");
     }
 
-    // ICONO MDL2 CON TAMANO Y COLOR
-    static Label icon(String glyph, double size, String color) {
+    // GLIFO MDL2 SIN COLOR INLINE: EL TONO LO FIJA UNA CLASE CSS DE ESTADO (PILDORAS CONMUTABLES)
+    static Label mdl2(String glyph, double size) {
         Label l = new Label(glyph);
         l.setFont(Font.font(ICON_FONT, size));
+        return l;
+    }
+
+    // ICONO MDL2 CON TAMANO Y COLOR INLINE
+    static Label icon(String glyph, double size, String color) {
+        Label l = mdl2(glyph, size);
         l.setStyle("-fx-text-fill: " + color + ";");
         return l;
     }
