@@ -108,6 +108,9 @@ final class Fluent {
     // GLIFO WIFI (U+E701) PARA LA TARJETA DE RADIO INALAMBRICO
     static final String I_WIFI = "";
 
+    // GLIFO SAVE (U+E74E) PARA EL BOTON DE EXPORTAR EL REPORTE EN PDF
+    static final String I_SAVE = "";
+
     private Fluent() {}
 
     // BLOQUE DE ESTILO INLINE CON LA PALETA COMO COLORES BUSCABLES -nx-*; SE APLICA UNA VEZ A LA RAIZ

@@ -38,6 +38,7 @@ Recurring building blocks:
 | Window title | `Nexus Diagnosis` (`NexusDiagnosis.NAME`) | `ui/DiagnosisApp.java:51` |
 | Window size | 1320×860 initial (overridable via `NEXUS_W`/`NEXUS_H`), min 560×520, dark title bar | `ui/DiagnosisApp.java:48-59` |
 | Brand block | `Nexus Diagnosis` + subtitle `Diagnóstico de internet y red local` | `ui/MainController.java:205` |
+| Button `Reporte en PDF` | save icon (`I_SAVE`); opens a `FileChooser` save dialog (initial name `nexus-diagnosis-report-YYYYMMdd-HHmmss.pdf` from `PdfReportRenderer.suggestedName`), then builds+renders+writes the PDF off the FX thread; disabled while generating, re-enabled on success or failure; logs path+byte size on success, warns on failure; no status label | `ui/MainController.java:210-262`, `report/PdfReportRenderer.java` |
 | Button `Configuración` | opens the config view (dashboard hidden, not destroyed) | `ui/MainController.java:215-233` |
 | Env shortcuts | `NEXUS_VIEW=config` opens config at startup; `NEXUS_SHOT=<png>` (+`NEXUS_SHOT_MS`) snapshots the scene and exits | `ui/MainController.java:185`, `ui/DiagnosisApp.java:82` |
 

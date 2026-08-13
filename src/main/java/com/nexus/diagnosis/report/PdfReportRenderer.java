@@ -1,0 +1,879 @@
+package com.nexus.diagnosis.report;
+
+import java.io.ByteArrayOutputStream;
+import java.nio.charset.StandardCharsets;
+import java.time.Instant;
+import java.time.ZoneId;
+import java.time.format.DateTimeFormatter;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.zip.Deflater;
+
+import com.nexus.diagnosis.net.NetTool;
+import com.nexus.diagnosis.report.DiagnosisReport.Adapter;
+import com.nexus.diagnosis.report.DiagnosisReport.Bandwidth;
+import com.nexus.diagnosis.report.DiagnosisReport.Bufferbloat;
+import com.nexus.diagnosis.report.DiagnosisReport.CgnatReason;
+import com.nexus.diagnosis.report.DiagnosisReport.Deep;
+import com.nexus.diagnosis.report.DiagnosisReport.Dns;
+import com.nexus.diagnosis.report.DiagnosisReport.DnsResolver;
+import com.nexus.diagnosis.report.DiagnosisReport.DualStack;
+import com.nexus.diagnosis.report.DiagnosisReport.EyeLeg;
+import com.nexus.diagnosis.report.DiagnosisReport.EyeRace;
+import com.nexus.diagnosis.report.DiagnosisReport.Hardware;
+import com.nexus.diagnosis.report.DiagnosisReport.Identity;
+import com.nexus.diagnosis.report.DiagnosisReport.Interference;
+import com.nexus.diagnosis.report.DiagnosisReport.LocalConfig;
+import com.nexus.diagnosis.report.DiagnosisReport.LogExcerpt;
+import com.nexus.diagnosis.report.DiagnosisReport.Nic;
+import com.nexus.diagnosis.report.DiagnosisReport.Ping;
+import com.nexus.diagnosis.report.DiagnosisReport.Pmtu;
+import com.nexus.diagnosis.report.DiagnosisReport.Proxy;
+import com.nexus.diagnosis.report.DiagnosisReport.ReportMeta;
+import com.nexus.diagnosis.report.DiagnosisReport.RootCert;
+import com.nexus.diagnosis.report.DiagnosisReport.Roots;
+import com.nexus.diagnosis.report.DiagnosisReport.Route;
+import com.nexus.diagnosis.report.DiagnosisReport.Service;
+import com.nexus.diagnosis.report.DiagnosisReport.TlsChain;
+import com.nexus.diagnosis.report.DiagnosisReport.Topology;
+import com.nexus.diagnosis.report.DiagnosisReport.TopologyDevice;
+import com.nexus.diagnosis.report.DiagnosisReport.TopologySubnet;
+import com.nexus.diagnosis.report.DiagnosisReport.Trace;
+import com.nexus.diagnosis.report.DiagnosisReport.TraceHop;
+import com.nexus.diagnosis.report.DiagnosisReport.Wifi;
+import com.nexus.diagnosis.report.DiagnosisReport.WifiScan;
+
+/**
+ * Segundo renderizador tras la costura {@link ReportRenderer}: un PDF 1.4 escrito a mano, sin librerias ni
+ * reflexion (native-image limpio). Usa las base-14 Helvetica/Helvetica-Bold (mas Courier para el log) con
+ * codificacion WinAnsi, maqueta A4 vertical de arriba abajo con saltos de pagina automaticos y comprime cada
+ * flujo de contenido con Deflate. El texto sale de los campos {@code *Text}/{@code *State} del modelo tal cual;
+ * nunca rederiva veredictos ni lee nodos de JavaFX. Honra ausente != vacio igual que el JSON: una seccion nula
+ * se omite entera, una medida-pero-vacia aparece con su instante y una nota explicita.
+ */
+public final class PdfReportRenderer implements ReportRenderer {
+
+    // ===================== GEOMETRIA A4 Y ESCALA =====================
+    static final double PAGE_W = 595.28, PAGE_H = 841.89, MARGIN = 46;
+    static final double CONTENT_W = PAGE_W - 2 * MARGIN;
+    static final double BOTTOM = 44, FOOTER_Y = 26, INDENT = 12;
+    static final double TITLE = 20, SUB = 10, H1 = 13.5, H2 = 11, BODY = 9.3, TBL = 8.6, FOOT = 8, LOG = 7.6;
+
+    // FLUJOS Helvetica/Helvetica-Bold/Courier: LOS TRES SON base-14, NO SE EMPAQUETA NINGUN BINARIO
+    static final String F1 = "F1", F2 = "F2", F3 = "F3";
+
+    // COLORES DE IMPRESION (SOBRE PAPEL BLANCO): EL VEREDICTO SIEMPRE VA EN EL TEXTO, EL COLOR SOLO REFUERZA
+    static final double[] INK = {0.12, 0.13, 0.17}, MUTED = {0.42, 0.44, 0.5}, ACCENT = {0.13, 0.40, 0.66};
+    static final double[] GREEN = {0.15, 0.53, 0.30}, RED = {0.77, 0.22, 0.18}, AMBER = {0.70, 0.50, 0.06};
+    static final double[] RULE = {0.80, 0.82, 0.87};
+
+    private static final DateTimeFormatter STAMP = DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss");
+    private static final DateTimeFormatter HUMAN = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
+
+    // NOTA UNICA DE SECCION MEDIDA-PERO-VACIA (LISTA PRESENTE PERO SIN FILAS)
+    static final String EMPTY = "Medido sin resultados";
+
+    // TOPE DE LINEAS DEL EXTRACTO DE LOG: EL MODELO YA ACOTA A 64 KB; AQUI SE EVITA UN PDF DE DECENAS DE PAGINAS
+    static final int LOG_MAX_LINES = 120;
+
+    // ANCHURAS Helvetica (unidades/1000) POR BYTE WinAnsi: DAN UN AJUSTE DE LINEA FIEL SIN METRICAS EXTERNAS
+    private static final int[] W = new int[256];
+    static {
+        int[] a = {278, 278, 355, 556, 556, 889, 667, 191, 333, 333, 389, 584, 278, 333, 278, 278,
+                556, 556, 556, 556, 556, 556, 556, 556, 556, 556, 278, 278, 584, 584, 584, 556,
+                1015, 667, 667, 722, 722, 667, 611, 778, 722, 278, 500, 667, 556, 833, 722, 778,
+                667, 778, 722, 667, 611, 722, 667, 944, 667, 667, 611, 278, 278, 278, 469, 556,
+                333, 556, 556, 500, 556, 556, 278, 556, 556, 222, 222, 500, 222, 833, 556, 556,
+                556, 556, 333, 500, 278, 556, 500, 722, 500, 500, 500, 334, 260, 334, 584, 278};
+        for (int i = 0; i < 32; i++) W[i] = 278;
+        System.arraycopy(a, 0, W, 32, a.length);
+        for (int i = 0x80; i < 0xC0; i++) W[i] = 556;
+        for (int i = 0xC0; i <= 0xFF; i++) W[i] = 600;
+        W[0x85] = 1000; W[0x97] = 1000; W[0x96] = 556; W[0x95] = 350;
+        W[0xA0] = 278; W[0xA1] = 333; W[0xB0] = 400; W[0xB7] = 278;
+    }
+
+    private final boolean compress;
+
+    public PdfReportRenderer() { this(true); }
+
+    // INTERRUPTOR INTERNO: LAS PRUEBAS DESACTIVAN LA COMPRESION PARA LEER LAS CADENAS ESPAÑOLAS EN CRUDO
+    PdfReportRenderer(boolean compress) { this.compress = compress; }
+
+    @Override
+    public Rendered render(DiagnosisReport r) {
+        Doc d = new Doc(compress);
+        header(d, r.meta());
+        if (r.identity() != null) identity(d, r.identity());
+        if (r.localConfig() != null) localConfig(d, r.localConfig());
+        route(d, r);
+        if (r.hardware() != null) hardware(d, r.hardware());
+        if (r.dns() != null) dns(d, r.dns());
+        if (r.interference() != null) interference(d, r.interference());
+        if (r.topology() != null) topology(d, r.topology());
+        if (r.log() != null) log(d, r.log());
+
+        byte[] bytes = d.build();
+        return new Rendered(bytes, suggestedName(r.meta().at()), "application/pdf");
+    }
+
+    /** Nombre de fichero sugerido para un reporte generado en el instante dado (epoch-ms), en la zona local. */
+    public static String suggestedName(long atMillis) {
+        return "nexus-diagnosis-report-" + STAMP.format(Instant.ofEpochMilli(atMillis).atZone(ZoneId.systemDefault())) + ".pdf";
+    }
+
+    // ===================== CABECERA DEL DOCUMENTO =====================
+
+    private static void header(Doc d, ReportMeta m) {
+        d.y -= leading(TITLE) * 0.8;
+        d.put(MARGIN, d.y, F2, TITLE, ACCENT, dash(m.app()));
+        d.y -= leading(TITLE) * 0.72;
+        d.put(MARGIN, d.y, F1, SUB, MUTED, "Reporte de diagnóstico de red");
+        d.y -= leading(SUB);
+        d.para("Equipo: " + dash(m.host()) + "  ·  " + dash(m.os()) + "  ·  " + dash(m.arch())
+                + "  ·  Java " + dash(m.java()), F1, TBL, MUTED, 0);
+        d.para("Generado: " + d.human(m.at()), F1, TBL, MUTED, 0);
+        double ry = d.y - 2;
+        d.rule(MARGIN, ry, PAGE_W - MARGIN, ry);
+        d.y = ry - 10;
+    }
+
+    // ===================== IDENTIDAD =====================
+
+    private static void identity(Doc d, Identity s) {
+        d.heading1("Identidad");
+        d.stamp(s.at());
+        String isp = dash(s.isp());
+        if (s.asn() != null) isp += " · AS" + s.asn();
+        d.field("ISP", isp, INK);
+        d.field("Prefijo ASN", join(s.asnPrefix(), s.asnCountry(), " · "), INK);
+        d.field("IP pública v4", dash(s.publicV4()), INK);
+        if (s.publicV6() != null) d.field("IP pública v6", s.publicV6(), INK);
+        String egress = dash(s.egressIsp());
+        if (s.egressAsn() != null) egress += " · AS" + s.egressAsn();
+        d.field("Egreso", egress, INK);
+        d.field("IP local v4", dash(s.localV4()), INK);
+        d.field("Puerta de enlace v4", dash(s.gatewayV4()), INK);
+        d.field("Capas NAT privadas", Integer.toString(s.privateLevels()), INK);
+        d.field("CGNAT (RFC 6598)", s.cgnat() ? "detectado" : "no detectado", s.cgnat() ? AMBER : GREEN);
+        for (CgnatReason c: s.cgnatReasons()) d.bullet(c.text());
+    }
+
+    // ===================== CONFIGURACION LOCAL =====================
+
+    private static void localConfig(Doc d, LocalConfig s) {
+        d.heading1("Configuración local");
+        d.stamp(s.at());
+        d.field("Adaptador activo", dash(s.primaryAdapter()), INK);
+        d.field("Puerta de enlace", join(s.gatewayV4(), s.gatewayV6(), " · "), INK);
+        d.field("MTU (v4 / v6)", s.mtuV4() + " / " + s.mtuV6(), INK);
+        d.field("DNS", s.dnsServers().isEmpty() ? "—" : String.join(", ", s.dnsServers()), INK);
+        if (s.defaultRouteConflictV4()) d.field("Ruta por defecto", "conflicto: varias v4 con distinto salto", AMBER);
+
+        d.heading2("Adaptadores");
+        List<String[]> rows = new ArrayList<>();
+        for (Adapter a: s.adapters()) {
+            rows.add(new String[]{dash(a.friendly()), a.category(), a.up() ? "activo" : "inactivo",
+                    a.mtuV4() + " / " + a.mtuV6(), a.txSpeed() > 0 ? NetTool.rateLine(a.txSpeed() / 1e6) : "—"});
+        }
+        d.table(new String[]{"Adaptador", "Categoría", "Estado", "MTU v4/v6", "Enlace"},
+                new double[]{0.34, 0.16, 0.14, 0.18, 0.18}, rows, "Sin adaptadores");
+
+        d.heading2("Rutas");
+        List<String[]> rt = new ArrayList<>();
+        for (Route r: s.routes()) {
+            rt.add(new String[]{r.destPrefix() + "/" + r.prefixLen(), dash(r.nextHop()),
+                    Long.toString(r.metric()), Integer.toString(r.ifIndex()), r.isDefault() ? "sí" : ""});
+        }
+        d.table(new String[]{"Destino", "Salto", "Métrica", "if", "Def"},
+                new double[]{0.34, 0.30, 0.14, 0.10, 0.12}, rt, "Sin rutas");
+    }
+
+    // ===================== RUTA Y ENLACE (SECCIONES PLANAS AGRUPADAS) =====================
+
+    private static void route(Doc d, DiagnosisReport r) {
+        if (r.ping() == null && r.trace() == null && r.bufferbloat() == null && r.bandwidth() == null
+                && r.pmtu() == null && r.dualStack() == null) return;
+        d.heading1("Ruta y enlace");
+        if (r.ping() != null) ping(d, r.ping());
+        if (r.trace() != null) trace(d, r.trace());
+        if (r.bufferbloat() != null) bufferbloat(d, r.bufferbloat());
+        if (r.bandwidth() != null) bandwidth(d, r.bandwidth());
+        if (r.pmtu() != null) pmtu(d, r.pmtu());
+        if (r.dualStack() != null) dualStack(d, r.dualStack());
+    }
+
+    private static void ping(Doc d, Ping s) {
+        d.heading2("Ping");
+        d.stamp(s.at());
+        d.field("Destino", dash(s.host()) + " (" + dash(s.family()) + ")", INK);
+        d.field("RTT últ / mín / prom / máx", s.last() + " / " + s.min() + " / " + s.avg() + " / " + s.max() + " ms", INK);
+        d.field("Jitter", s.jitter() + " ms", INK);
+        d.field("Pérdida", s.loss() + " %", s.loss() > 0 ? AMBER : GREEN);
+    }
+
+    private static void trace(Doc d, Trace s) {
+        d.heading2("Traceroute");
+        d.stamp(s.at());
+        d.field("Destino", dash(s.host()) + " (" + dash(s.family()) + ")", INK);
+        boolean anyHost = false;
+        for (TraceHop h: s.hops()) if (h.host() != null && !h.host().isBlank()) anyHost = true;
+        List<String[]> rows = new ArrayList<>();
+        for (TraceHop h: s.hops()) {
+            String ip = h.ok() ? dash(h.ip()) : "· · ·";
+            String est = h.ok() ? "respondió " + dash(h.ms()) : "sin respuesta";
+            rows.add(anyHost ? new String[]{Integer.toString(h.n()), ip, dash(h.host()), est}
+                    : new String[]{Integer.toString(h.n()), ip, est});
+        }
+        if (anyHost) {
+            d.table(new String[]{"#", "IP", "Host", "Estado"}, new double[]{0.07, 0.31, 0.34, 0.28}, rows,
+                    "Sin saltos registrados · " + EMPTY);
+        } else {
+            d.table(new String[]{"#", "IP", "Estado"}, new double[]{0.08, 0.46, 0.46}, rows,
+                    "Sin saltos registrados · " + EMPTY);
+        }
+    }
+
+    private static void bufferbloat(Doc d, Bufferbloat s) {
+        d.heading2("Bufferbloat");
+        d.stamp(s.at());
+        d.field("Nota Waveform", dash(s.grade()), stateColor(s.gradeState()));
+        d.field("Línea base", s.baselineMs() + " ms", INK);
+        d.field("Hinchazón", "bajada " + s.downBloatMs() + " ms · subida " + s.upBloatMs() + " ms", INK);
+        String p95 = "bajada " + s.p95Down() + " ms" + (s.upPresent() ? " · subida " + s.p95Up() + " ms" : "");
+        d.field("p95 bajo carga", p95, INK);
+    }
+
+    private static void bandwidth(Doc d, Bandwidth s) {
+        d.heading2("Ancho de banda");
+        d.stamp(s.at());
+        d.field("Servidor", dash(s.server()) + " (" + dash(s.family()) + ")", INK);
+        if (s.ok()) {
+            d.field("Descarga", dash(s.dlRate()), GREEN);
+            d.field("Subida", dash(s.ulRate()), GREEN);
+            d.field("Jitter", s.jitterMs() != null ? Math.round(s.jitterMs()) + " ms" : "—", INK);
+        } else {
+            d.field("Estado", "error", RED);
+            d.field("Motivo", dash(s.reason()), RED);
+        }
+    }
+
+    private static void pmtu(Doc d, Pmtu s) {
+        d.heading2("Path MTU");
+        d.stamp(s.at());
+        String v = (s.mtu() > 0 ? s.mtu() + " · " : "") + dash(s.verdictText());
+        d.field("Path MTU", v, stateColor(s.state()));
+        d.field("MTU adaptador", "v4 " + s.mtuV4() + " · v6 " + s.mtuV6(), INK);
+        if (s.pppoeHint() != null) d.field("PPPoE", s.pppoeHint(), AMBER);
+    }
+
+    private static void dualStack(Doc d, DualStack s) {
+        d.heading2("Doble pila / IPv6");
+        d.stamp(s.at());
+        d.field("Doble pila", dash(s.verdictText()), stateColor(s.state()));
+        d.field("Señales v6", "global " + sn(s.hasGlobalV6()) + " · gw " + sn(s.hasV6Gateway())
+                + " · dns " + sn(s.hasV6Dns()) + " · egreso " + sn(s.v6Egress()), INK);
+        d.field("IPv6 fino", dash(s.eyeText()), stateColor(s.eyeState()));
+        d.field("Tiempos", "v4 " + s.v4AvgMs() + " ms · v6 " + s.v6AvgMs() + " ms (v4Ok " + s.v4Ok()
+                + " · v6Ok " + s.v6Ok() + "/" + s.v6Resolved() + ")", INK);
+        List<String[]> rows = new ArrayList<>();
+        for (EyeRace r: s.races()) rows.add(new String[]{dash(r.host()), legText(r.v4()), legText(r.v6())});
+        d.table(new String[]{"Ancla", "IPv4", "IPv6"}, new double[]{0.34, 0.33, 0.33}, rows,
+                "Sin carreras registradas · " + EMPTY);
+    }
+
+    private static String legText(EyeLeg l) {
+        return l == null || l.text() == null || l.text().isBlank() ? "—" : l.text();
+    }
+
+    // ===================== HARDWARE =====================
+
+    private static void hardware(Doc d, Hardware s) {
+        d.heading1("Hardware");
+        d.stamp(s.at());
+        Nic n = s.nic();
+        d.heading2("NIC — hardware y driver");
+        if (n == null) {
+            d.para("Sin datos del NIC activo", F1, BODY, MUTED, 0);
+        } else {
+            d.field("NIC", dash(n.friendly() != null ? n.friendly() : n.description()), INK);
+            d.field("Categoría", dash(n.category()), INK);
+            d.field("Enlace", n.txSpeed() > 0 ? NetTool.rateLine(n.txSpeed() / 1e6) : "—", INK);
+            d.field("Medio", stateWord(n.mediaState()), stateColor(n.mediaState()));
+            String drv = join(join(n.driverProvider(), n.driverVersion(), " "), n.driverDate(), " · ");
+            d.field("Driver", drv, stateColor(n.driverState()));
+            if (n.problemCode() > 0) d.field("Problema", dash(n.problemText()) + " (código " + n.problemCode() + ")", RED);
+            d.field("Contadores", "errores in/out " + n.inErrors() + "/" + n.outErrors()
+                    + " · descartes in/out " + n.inDiscards() + "/" + n.outDiscards(), stateColor(n.counterState()));
+        }
+
+        Wifi w = s.wifi();
+        d.heading2("WiFi — radio y congestión");
+        if (w == null || !w.present()) {
+            d.para("Sin radio WiFi en el equipo", F1, BODY, MUTED, 0);
+            return;
+        }
+        d.field("Conexión", w.connected()
+                ? dash(w.ssid()) + " · " + dash(w.phy()) + " · " + w.signalPct() + "%" : "no asociado", INK);
+        d.field("Enlace", "rx " + w.rxKbps() + " / tx " + w.txKbps() + " kbps", INK);
+        d.field("Seguridad", join(w.auth(), w.cipher(), " "), INK);
+        d.field("Canal", w.channel() + " (" + dash(w.band()) + ")", INK);
+        d.field("Congestión 2.4 GHz", w.overlap24() + " AP fuera de 1/6/11", stateColor(w.congestionState()));
+        List<String[]> scan = new ArrayList<>();
+        for (WifiScan sc: w.scan()) {
+            scan.add(new String[]{dash(sc.ssid()), dash(sc.bssid()), sc.rssiDbm() + " dBm",
+                    Integer.toString(sc.channel()), dash(sc.band())});
+        }
+        d.table(new String[]{"SSID", "BSSID", "RSSI", "Canal", "Banda"},
+                new double[]{0.30, 0.30, 0.14, 0.12, 0.14}, scan, "Sin APs visibles");
+    }
+
+    // ===================== SALUD DE DNS =====================
+
+    private static void dns(Doc d, Dns s) {
+        d.heading1("Salud de DNS");
+        d.stamp(s.at());
+        d.field("Hostname comprobado", dash(s.hostname()), INK);
+        d.field("Manipulación", s.manipulation() ? "detectada" : "no detectada", s.manipulation() ? RED : GREEN);
+        d.field("DoH (peor caso)", dash(s.dohAggregate()), stateColor(s.dohAggregate()));
+        d.field("DoT (peor caso)", dash(s.dotAggregate()), stateColor(s.dotAggregate()));
+        d.field("DNSSEC (peor caso)", dash(s.dnssecAggregate()), stateColor(s.dnssecAggregate()));
+        d.field("Fugas (peor caso)", dash(s.leaksAggregate()), stateColor(s.leaksAggregate()));
+        List<String[]> rows = new ArrayList<>();
+        for (DnsResolver r: s.resolvers()) {
+            rows.add(new String[]{dash(r.name()), dash(r.ip()), dash(r.doh()), dash(r.dot()),
+                    dash(r.dnssecState()), dash(r.leaksState())});
+        }
+        d.table(new String[]{"Servidor", "IP", "DoH", "DoT", "DNSSEC", "Fugas"},
+                new double[]{0.22, 0.20, 0.14, 0.14, 0.15, 0.15}, rows, "Sin resolvers · " + EMPTY);
+    }
+
+    // ===================== INTERFERENCIA =====================
+
+    private static void interference(Doc d, Interference s) {
+        d.heading1("Interferencia");
+        d.stamp(s.at());
+        d.field("Titular", dash(s.headline()), stateColor(s.headlineState()));
+
+        d.heading2("Interceptación TLS");
+        d.field("Veredicto", dash(s.tlsText()), INK);
+        if (s.tlsSeverity() != null) d.field("Severidad", s.tlsSeverity(), INK);
+        if (s.flaggedHosts() != null && !s.flaggedHosts().isEmpty())
+            d.field("Hosts marcados", String.join(", ", s.flaggedHosts()), AMBER);
+        List<String[]> chains = new ArrayList<>();
+        for (TlsChain c: s.chains()) {
+            String issuer = c.leafIssuerOrg() != null && !c.leafIssuerOrg().isBlank() ? c.leafIssuerOrg() : dash(c.leafIssuer());
+            chains.add(new String[]{dash(c.host()), dash(c.stateText()), issuer, dash(c.protocol())});
+        }
+        d.table(new String[]{"Host", "Estado", "Emisor hoja", "Protocolo"},
+                new double[]{0.26, 0.30, 0.26, 0.18}, chains, "Sin cadenas TLS · " + EMPTY);
+
+        if (s.roots() != null) {
+            Roots ro = s.roots();
+            d.heading2("Almacén de raíces");
+            d.field("Veredicto", dash(ro.text()), stateColor(ro.overall()));
+            d.field("Fuera del baseline", Integer.toString(ro.outsideBaseline()), INK);
+            d.field("Caducadas", Integer.toString(ro.expired()), INK);
+            d.field("Instaladas por usuario", Integer.toString(ro.userInstalled()), ro.userInstalled() > 0 ? RED : GREEN);
+            d.field("Sospechosas", Integer.toString(ro.suspicious()), ro.suspicious() > 0 ? RED : GREEN);
+            List<String[]> certs = new ArrayList<>();
+            for (RootCert c: ro.suspiciousCerts()) {
+                certs.add(new String[]{dash(c.store()), dash(c.subject()), dash(c.issuer()),
+                        c.expired() ? "sí" : "no"});
+            }
+            if (!certs.isEmpty()) d.table(new String[]{"Tienda", "Sujeto", "Emisor", "Caducado"},
+                    new double[]{0.14, 0.36, 0.36, 0.14}, certs, "");
+        }
+
+        d.heading2("Proxy / PAC / WPAD");
+        d.field("Proxy", dash(s.proxyText()), stateColor(s.proxyState()));
+        d.field("WPAD", dash(s.wpadText()), stateColor(s.wpadState()));
+        if (s.pacProbe() != null) d.field("PAC", s.pacProbe(), INK);
+        List<String[]> px = new ArrayList<>();
+        for (Proxy p: s.proxies()) {
+            px.add(new String[]{dash(p.source()), p.enabled() ? "sí" : "no", dash(p.server()), dash(p.pacUrl())});
+        }
+        if (!px.isEmpty()) d.table(new String[]{"Origen", "Activo", "Servidor", "PAC"},
+                new double[]{0.18, 0.12, 0.35, 0.35}, px, "");
+
+        d.heading2("Servicios de red");
+        d.field("Veredicto", dash(s.serviceText()), stateColor(s.serviceState()));
+        List<String[]> svc = new ArrayList<>();
+        for (Service v: s.services()) svc.add(new String[]{dash(v.name()), dash(v.display()), dash(v.stateText())});
+        d.table(new String[]{"Servicio", "Descripción", "Estado"},
+                new double[]{0.22, 0.44, 0.34}, svc, "Sin servicios · " + EMPTY);
+
+        d.heading2("ETW / diagnóstico profundo");
+        d.field("ETW", dash(s.etwText()), stateColor(s.etwState()));
+        if (s.etwReason() != null) d.field("Detalle ETW", s.etwReason(), MUTED);
+        if (s.deep() != null) {
+            Deep dp = s.deep();
+            d.field("Diagnóstico profundo", dash(dp.text()), deepColor(dp.state()));
+        }
+    }
+
+    // ===================== TOPOLOGIA =====================
+
+    private static void topology(Doc d, Topology s) {
+        d.heading1("Dispositivos en la red local");
+        d.stamp(s.at());
+        if (s.subnets().isEmpty()) {
+            d.para(EMPTY, F1, BODY, MUTED, 0);
+            return;
+        }
+        for (TopologySubnet sub: s.subnets()) {
+            d.heading2(dash(sub.label()) + "  ·  " + dash(sub.cidr()));
+            List<String[]> rows = new ArrayList<>();
+            for (TopologyDevice dev: sub.devices()) {
+                String v6 = dev.v6() != null ? dev.v6() : "—";
+                if (dev.v6Local() != null) v6 += " / " + dev.v6Local();
+                rows.add(new String[]{dash(dev.name()), dash(dev.kindLabel()), dash(dev.vendor()), dash(dev.ip()),
+                        v6, dash(dev.mac()), dev.online() ? "En línea" : "Desconectado"});
+            }
+            d.table(new String[]{"Dispositivo", "Tipo", "Fabricante", "IPv4", "IPv6 (pública/local)", "MAC", "Estado"},
+                    new double[]{0.17, 0.11, 0.14, 0.14, 0.20, 0.13, 0.11}, rows, "Sin dispositivos · " + EMPTY);
+        }
+    }
+
+    // ===================== REGISTRO =====================
+
+    private static void log(Doc d, LogExcerpt s) {
+        d.heading1("Registro");
+        d.stamp(s.at());
+        d.para("Cola del registro activo: " + dash(s.path()) + " · " + s.includedBytes() + " de " + s.totalBytes()
+                + " bytes" + (s.truncated() ? " (truncado)" : ""), F1, TBL, MUTED, 0);
+        String[] lines = s.text() == null ? new String[0] : s.text().split("\n", -1);
+        int from = Math.max(0, lines.length - LOG_MAX_LINES);
+        if (from > 0) d.para("(mostrando las últimas " + LOG_MAX_LINES + " líneas)", F1, TBL, MUTED, 0);
+        d.space(2);
+        for (int i = from; i < lines.length; i++) {
+            String ln = lines[i].replace("\r", "");
+            if (ln.isEmpty()) { d.space(leading(LOG)); continue; }
+            d.para(ln, F3, LOG, INK, 0);
+        }
+    }
+
+    // ===================== HELPERS DE VEREDICTO/TEXTO =====================
+
+    // COLOR DE UN ESTADO DE PILDORA; LOS NOMBRES DE ENUM DE DOMINIO QUEDAN EN TINTA (EL TEXTO LLEVA EL VEREDICTO)
+    static double[] stateColor(String st) {
+        if (st == null) return INK;
+        return switch (st) {
+            case "GOOD" -> GREEN;
+            case "BAD" -> RED;
+            case "AMBER" -> AMBER;
+            case "NEUTRAL" -> MUTED;
+            default -> INK;
+        };
+    }
+
+    private static double[] deepColor(String st) {
+        if (st == null) return INK;
+        return switch (st) {
+            case "OK" -> GREEN;
+            case "REQUIRES_ELEVATION" -> AMBER;
+            case "FAILED" -> RED;
+            default -> MUTED;
+        };
+    }
+
+    private static String stateWord(String st) {
+        if (st == null) return "—";
+        return switch (st) {
+            case "GOOD" -> "conectado";
+            case "BAD" -> "desconectado";
+            default -> "desconocido";
+        };
+    }
+
+    private static String dash(String s) { return s == null || s.isBlank() ? "—" : s; }
+
+    private static String sn(boolean b) { return b ? "sí" : "no"; }
+
+    private static String join(String a, String b, String sep) {
+        boolean ba = a == null || a.isBlank(), bb = b == null || b.isBlank();
+        if (ba && bb) return "—";
+        if (ba) return b;
+        if (bb) return a;
+        return a + sep + b;
+    }
+
+    static double leading(double size) { return size * 1.3; }
+
+    // ===================== FORMATO DE NUMERO PDF (PUNTO FIJO, SIN LOCALE) =====================
+
+    static String fmt(double v) {
+        long scaled = Math.round(v * 100.0);
+        long ip = scaled / 100;
+        long fp = Math.abs(scaled % 100);
+        if (fp == 0) return Long.toString(ip);
+        String f = fp < 10 ? "0" + fp : Long.toString(fp);
+        if (f.charAt(1) == '0') f = f.substring(0, 1);
+        return ip + "." + f;
+    }
+
+    // ===================== MOTOR DE MAQUETA Y ENSAMBLADO PDF =====================
+
+    // ACUMULADOR DE PAGINAS: CADA PAGINA ES UN FLUJO DE OPERADORES (CARACTERES 0-255) QUE SE CODIFICA ISO-8859-1
+    private static final class Doc {
+        final boolean compress;
+        final List<StringBuilder> pages = new ArrayList<>();
+        StringBuilder cur;
+        double y;
+
+        Doc(boolean compress) {
+            this.compress = compress;
+            newPage();
+        }
+
+        void newPage() {
+            cur = new StringBuilder(4096);
+            pages.add(cur);
+            y = PAGE_H - MARGIN;
+        }
+
+        String human(long at) {
+            return HUMAN.format(Instant.ofEpochMilli(at).atZone(ZoneId.systemDefault()));
+        }
+
+        // BAJA EL CURSOR SIN DIBUJAR (HUECOS PEQUEÑOS); LOS DIBUJOS REALES SE PROTEGEN CON ensure
+        void space(double h) { y -= h; }
+
+        // SALTO DE PAGINA SI LA LINEA QUE VIENE NO CABE POR ENCIMA DEL PIE
+        void ensure(double need) {
+            if (y - need < BOTTOM) newPage();
+        }
+
+        void put(double x, double yy, String font, double size, double[] col, String s) {
+            writeText(cur, x, yy, font, size, col, s);
+        }
+
+        void rule(double x1, double y1, double x2, double y2) {
+            cur.append(fmt(RULE[0])).append(' ').append(fmt(RULE[1])).append(' ').append(fmt(RULE[2]))
+                    .append(" RG 0.6 w ").append(fmt(x1)).append(' ').append(fmt(y1)).append(" m ")
+                    .append(fmt(x2)).append(' ').append(fmt(y2)).append(" l S\n");
+        }
+
+        void heading1(String t) {
+            space(12);
+            double lead = leading(H1);
+            ensure(lead + 12);
+            y -= lead * 0.8;
+            put(MARGIN, y, F2, H1, ACCENT, t);
+            double ry = y - 5;
+            rule(MARGIN, ry, PAGE_W - MARGIN, ry);
+            y = ry - 10;
+        }
+
+        void heading2(String t) {
+            space(7);
+            double lead = leading(H2);
+            ensure(lead + 4);
+            y -= lead * 0.8;
+            put(MARGIN, y, F2, H2, INK, t);
+            y -= 6;
+        }
+
+        // "medido: <fecha>" BAJO UN ENCABEZADO; NADA SI LA SECCION NO TIENE INSTANTE
+        void stamp(long at) {
+            if (at <= 0) return;
+            para("medido: " + human(at), F1, TBL, MUTED, 0);
+        }
+
+        void para(String s, String font, double size, double[] color, double indent) {
+            double lead = leading(size);
+            double avail = PAGE_W - MARGIN - (MARGIN + indent);
+            for (String ln: wrap(s, font, size, avail)) {
+                ensure(lead);
+                put(MARGIN + indent, y, font, size, color, ln);
+                y -= lead;
+            }
+        }
+
+        void bullet(String s) {
+            para("• " + s, F1, BODY, INK, INDENT);
+        }
+
+        // ETIQUETA EN NEGRITA + VALOR COLOREADO CON SANGRIA COLGANTE; SI LA ETIQUETA ES MUY LARGA, VALOR APARTE
+        void field(String label, String value, double[] valColor) {
+            String v = value == null || value.isBlank() ? "—" : value;
+            double lead = leading(BODY);
+            String lab = label + ":";
+            double lw = textWidth(lab + " ", F2, BODY);
+            double x2 = MARGIN + lw;
+            double avail = PAGE_W - MARGIN - x2;
+            if (avail < 90) {
+                ensure(lead);
+                put(MARGIN, y, F2, BODY, MUTED, lab);
+                y -= lead;
+                para(v, F1, BODY, valColor, INDENT);
+                return;
+            }
+            List<String> lines = wrap(v, F1, BODY, avail);
+            for (int i = 0; i < lines.size(); i++) {
+                ensure(lead);
+                if (i == 0) put(MARGIN, y, F2, BODY, MUTED, lab);
+                put(x2, y, F1, BODY, valColor, lines.get(i));
+                y -= lead;
+            }
+        }
+
+        // TABLA CON AJUSTE POR CELDA Y CABECERA REPETIDA EN CADA SALTO DE PAGINA; LISTA VACIA -> NOTA
+        void table(String[] headers, double[] fr, List<String[]> rows, String emptyNote) {
+            double lead = leading(TBL);
+            double pad = 3;
+            double[] colX = new double[headers.length];
+            double[] colW = new double[headers.length];
+            double cx = MARGIN;
+            for (int i = 0; i < headers.length; i++) {
+                colX[i] = cx;
+                colW[i] = fr[i] * CONTENT_W;
+                cx += colW[i];
+            }
+            tableHeader(headers, colX, colW, lead, pad);
+            if (rows.isEmpty()) {
+                if (emptyNote != null && !emptyNote.isEmpty()) para(emptyNote, F1, TBL, MUTED, 0);
+                return;
+            }
+            for (String[] row: rows) {
+                List<List<String>> cells = new ArrayList<>();
+                int maxLines = 1;
+                for (int i = 0; i < headers.length; i++) {
+                    String txt = i < row.length && row[i] != null ? row[i] : "";
+                    List<String> wl = wrap(txt, F1, TBL, colW[i] - 2 * pad);
+                    cells.add(wl);
+                    maxLines = Math.max(maxLines, wl.size());
+                }
+                double rowH = maxLines * lead + pad;
+                if (y - rowH < BOTTOM) {
+                    newPage();
+                    tableHeader(headers, colX, colW, lead, pad);
+                }
+                double top = y;
+                for (int i = 0; i < headers.length; i++) {
+                    double yy = top;
+                    for (String ln: cells.get(i)) {
+                        put(colX[i] + pad, yy, F1, TBL, INK, ln);
+                        yy -= lead;
+                    }
+                }
+                y = top - rowH;
+            }
+        }
+
+        private void tableHeader(String[] headers, double[] colX, double[] colW, double lead, double pad) {
+            ensure(lead + 6);
+            double top = y;
+            for (int i = 0; i < headers.length; i++) {
+                for (String ln: wrap(headers[i], F2, TBL, colW[i] - 2 * pad)) {
+                    put(colX[i] + pad, top, F2, TBL, MUTED, ln);
+                    top -= lead;
+                }
+                top = y;
+            }
+            y -= lead;
+            double ry = y + lead * 0.2;
+            rule(MARGIN, ry, PAGE_W - MARGIN, ry);
+            y -= 3;
+        }
+
+        // ENSAMBLA EL PDF 1.4: CABECERA, OBJETOS NUMERADOS, ARBOL DE PAGINAS, FUENTES, XREF Y TRAILER
+        byte[] build() {
+            footers();
+            StringBuilder pdf = new StringBuilder(1 << 16);
+            pdf.append("%PDF-1.4\n");
+            // COMENTARIO BINARIO: MARCA EL FICHERO COMO NO-ASCII PARA LAS HERRAMIENTAS QUE TRANSFIEREN EN MODO TEXTO
+            pdf.append('%').append((char) 0xE2).append((char) 0xE3).append((char) 0xCF).append((char) 0xD3).append('\n');
+
+            int nObjs = 5 + 2 * pages.size();
+            int[] off = new int[nObjs + 1];
+
+            off[1] = pdf.length();
+            pdf.append("1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n");
+
+            off[2] = pdf.length();
+            StringBuilder kids = new StringBuilder();
+            for (int i = 0; i < pages.size(); i++) {
+                if (i > 0) kids.append(' ');
+                kids.append(6 + 2 * i).append(" 0 R");
+            }
+            pdf.append("2 0 obj\n<< /Type /Pages /Kids [").append(kids).append("] /Count ")
+                    .append(pages.size()).append(" >>\nendobj\n");
+
+            off[3] = pdf.length();
+            pdf.append("3 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>\nendobj\n");
+            off[4] = pdf.length();
+            pdf.append("4 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>\nendobj\n");
+            off[5] = pdf.length();
+            pdf.append("5 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Courier /Encoding /WinAnsiEncoding >>\nendobj\n");
+
+            for (int i = 0; i < pages.size(); i++) {
+                int pn = 6 + 2 * i, cn = pn + 1;
+                byte[] raw = pages.get(i).toString().getBytes(StandardCharsets.ISO_8859_1);
+                byte[] stream = compress ? deflate(raw) : raw;
+                String filter = compress ? " /Filter /FlateDecode" : "";
+
+                off[pn] = pdf.length();
+                pdf.append(pn).append(" 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ")
+                        .append(fmt(PAGE_W)).append(' ').append(fmt(PAGE_H))
+                        .append("] /Resources << /Font << /F1 3 0 R /F2 4 0 R /F3 5 0 R >> >> /Contents ")
+                        .append(cn).append(" 0 R >>\nendobj\n");
+
+                off[cn] = pdf.length();
+                pdf.append(cn).append(" 0 obj\n<< /Length ").append(stream.length).append(filter)
+                        .append(" >>\nstream\n");
+                for (byte b: stream) pdf.append((char) (b & 0xFF));
+                pdf.append("\nendstream\nendobj\n");
+            }
+
+            int xref = pdf.length();
+            pdf.append("xref\n0 ").append(nObjs + 1).append('\n');
+            pdf.append("0000000000 65535 f \n");
+            for (int i = 1; i <= nObjs; i++) pdf.append(String.format("%010d 00000 n \n", off[i]));
+            pdf.append("trailer\n<< /Size ").append(nObjs + 1).append(" /Root 1 0 R >>\nstartxref\n")
+                    .append(xref).append("\n%%EOF\n");
+
+            return pdf.toString().getBytes(StandardCharsets.ISO_8859_1);
+        }
+
+        // PIE "página N de M" CENTRADO: SE AÑADE AL FINAL, CUANDO YA SE CONOCE EL TOTAL DE PAGINAS
+        private void footers() {
+            int m = pages.size();
+            for (int i = 0; i < m; i++) {
+                String f = "Nexus Diagnosis · página " + (i + 1) + " de " + m;
+                double w = textWidth(f, F1, FOOT);
+                writeText(pages.get(i), (PAGE_W - w) / 2, FOOTER_Y, F1, FOOT, MUTED, f);
+            }
+        }
+
+        private static byte[] deflate(byte[] raw) {
+            Deflater def = new Deflater(Deflater.DEFAULT_COMPRESSION);
+            def.setInput(raw);
+            def.finish();
+            ByteArrayOutputStream bo = new ByteArrayOutputStream(Math.max(64, raw.length / 2));
+            byte[] buf = new byte[4096];
+            while (!def.finished()) bo.write(buf, 0, def.deflate(buf));
+            def.end();
+            return bo.toByteArray();
+        }
+    }
+
+    // ===================== PRIMITIVAS DE TEXTO Y WinAnsi =====================
+
+    // UNA LINEA DE TEXTO POSICIONADA EN ABSOLUTO (Tm): SIMPLIFICA LOS SALTOS DE PAGINA Y EVITA LLEVAR CURSOR EN PDF
+    static void writeText(StringBuilder b, double x, double y, String font, double size, double[] col, String s) {
+        b.append("BT /").append(font).append(' ').append(fmt(size)).append(" Tf ")
+                .append(fmt(col[0])).append(' ').append(fmt(col[1])).append(' ').append(fmt(col[2])).append(" rg ")
+                .append("1 0 0 1 ").append(fmt(x)).append(' ').append(fmt(y)).append(" Tm (");
+        for (int by: toWinAnsi(s)) {
+            if (by == '(' || by == ')' || by == '\\') b.append('\\');
+            b.append((char) by);
+        }
+        b.append(") Tj ET\n");
+    }
+
+    static double textWidth(String s, String font, double size) {
+        boolean mono = F3.equals(font);
+        int sum = 0;
+        for (int b: toWinAnsi(s)) sum += mono ? 600 : W[b];
+        return sum / 1000.0 * size;
+    }
+
+    // AJUSTE DE LINEA A UN ANCHO: PARTE POR PALABRAS Y, SI UNA PALABRA NO CABE, LA PARTE POR CARACTERES
+    static List<String> wrap(String s, String font, double size, double maxW) {
+        List<String> out = new ArrayList<>();
+        if (s == null || s.isEmpty()) {
+            out.add("");
+            return out;
+        }
+        double cap = maxW < 24 ? 24 : maxW;
+        StringBuilder line = new StringBuilder();
+        for (String word: s.split(" ", -1)) {
+            if (textWidth(word, font, size) > cap) {
+                if (line.length() > 0) {
+                    out.add(line.toString());
+                    line.setLength(0);
+                }
+                StringBuilder chunk = new StringBuilder();
+                for (int i = 0; i < word.length(); i++) {
+                    chunk.append(word.charAt(i));
+                    if (chunk.length() > 1 && textWidth(chunk.toString(), font, size) > cap) {
+                        chunk.setLength(chunk.length() - 1);
+                        out.add(chunk.toString());
+                        chunk = new StringBuilder().append(word.charAt(i));
+                    }
+                }
+                line.append(chunk);
+                continue;
+            }
+            String cand = line.length() == 0 ? word : line + " " + word;
+            if (textWidth(cand, font, size) <= cap) {
+                line.setLength(0);
+                line.append(cand);
+            } else {
+                out.add(line.toString());
+                line.setLength(0);
+                line.append(word);
+            }
+        }
+        out.add(line.toString());
+        return out;
+    }
+
+    // EXPANDE LAS TRANSLITERACIONES CON SENTIDO (FLECHAS, >=, <=) Y MAPEA CADA CARACTER A UN BYTE WinAnsi
+    static int[] toWinAnsi(String s) {
+        StringBuilder t = new StringBuilder(s.length() + 8);
+        for (int i = 0; i < s.length(); i++) {
+            char c = s.charAt(i);
+            switch (c) {
+                case '→' -> t.append("->");
+                case '←' -> t.append("<-");
+                case '↑' -> t.append('^');
+                case '↓' -> t.append('v');
+                case '≥' -> t.append(">=");
+                case '≤' -> t.append("<=");
+                default -> t.append(c);
+            }
+        }
+        int[] out = new int[t.length()];
+        for (int i = 0; i < t.length(); i++) out[i] = winAnsiByte(t.charAt(i));
+        return out;
+    }
+
+    // CARACTER -> BYTE WinAnsi (CP1252). Latin-1 0xA0-0xFF COINCIDE; EL TRAMO 0x80-0x9F LLEVA TABLA; RESTO -> '?'
+    static int winAnsiByte(char c) {
+        if (c < 0x20 || c == 0x7F) return 0x20;
+        if (c <= 0x7E) return c;
+        if (c >= 0xA0 && c <= 0xFF) return c;
+        return switch (c) {
+            case '€' -> 0x80;
+            case '‚' -> 0x82;
+            case 'ƒ' -> 0x83;
+            case '„' -> 0x84;
+            case '…' -> 0x85;
+            case '†' -> 0x86;
+            case '‡' -> 0x87;
+            case 'ˆ' -> 0x88;
+            case '‰' -> 0x89;
+            case 'Š' -> 0x8A;
+            case '‹' -> 0x8B;
+            case 'Œ' -> 0x8C;
+            case 'Ž' -> 0x8E;
+            case '‘' -> 0x91;
+            case '’' -> 0x92;
+            case '“' -> 0x93;
+            case '”' -> 0x94;
+            case '•' -> 0x95;
+            case '–' -> 0x96;
+            case '—' -> 0x97;
+            case '˜' -> 0x98;
+            case '™' -> 0x99;
+            case 'š' -> 0x9A;
+            case '›' -> 0x9B;
+            case 'œ' -> 0x9C;
+            case 'ž' -> 0x9E;
+            case 'Ÿ' -> 0x9F;
+            default -> 0x3F;
+        };
+    }
+}

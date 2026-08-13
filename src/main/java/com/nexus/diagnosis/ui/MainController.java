@@ -35,6 +35,7 @@ import com.nexus.diagnosis.report.BandwidthResult;
 import com.nexus.diagnosis.report.DiagnosisReport;
 import com.nexus.diagnosis.report.LiveTopology;
 import com.nexus.diagnosis.report.LiveTopology.TopoSeed;
+import com.nexus.diagnosis.report.PdfReportRenderer;
 import com.nexus.diagnosis.report.PingStats;
 import com.nexus.diagnosis.report.ReportCollector;
 import com.nexus.diagnosis.report.ReportInput;
@@ -47,10 +48,13 @@ import javafx.scene.layout.HBox;
 import javafx.scene.layout.Priority;
 import javafx.scene.layout.StackPane;
 import javafx.scene.layout.VBox;
+import javafx.stage.FileChooser;
 
+import java.io.File;
 import java.io.IOException;
 import java.net.InetAddress;
 import java.net.UnknownHostException;
+import java.nio.file.Files;
 import java.time.Year;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
@@ -74,6 +78,7 @@ import static com.nexus.diagnosis.ui.Fluent.GREEN;
 import static com.nexus.diagnosis.ui.Fluent.I_GLOBE;
 import static com.nexus.diagnosis.ui.Fluent.I_NETWORK;
 import static com.nexus.diagnosis.ui.Fluent.I_ROUTE;
+import static com.nexus.diagnosis.ui.Fluent.I_SAVE;
 import static com.nexus.diagnosis.ui.Fluent.I_SETTING;
 import static com.nexus.diagnosis.ui.Fluent.I_SHIELD;
 import static com.nexus.diagnosis.ui.Fluent.I_STREAM;
@@ -201,6 +206,28 @@ public final class MainController {
         return ReportCollector.collect(in);
     }
 
+    // EXPORTA EL REPORTE A PDF: EL DIALOGO DE GUARDADO VA EN EL HILO FX Y LA GENERACION/ESCRITURA EN EL POOL DE SONDAS
+    private void exportReport(Button btn) {
+        FileChooser fc = new FileChooser();
+        fc.setTitle("Guardar reporte en PDF");
+        fc.getExtensionFilters().add(new FileChooser.ExtensionFilter("PDF", "*.pdf"));
+        fc.setInitialFileName(PdfReportRenderer.suggestedName(System.currentTimeMillis()));
+        File target = fc.showSaveDialog(root.getScene().getWindow());
+        if (target == null) return;
+        btn.setDisable(true);
+        pool.submit(() -> {
+            try {
+                var r = new PdfReportRenderer().render(buildReport());
+                Files.write(target.toPath(), r.bytes());
+                LOGGER.info(IT, "PDF report written to {} ({} bytes)", target, r.bytes().length);
+            } catch (IOException | RuntimeException e) {
+                LOGGER.warn(IT, "PDF report export failed", e);
+            } finally {
+                Platform.runLater(() -> btn.setDisable(false));
+            }
+        });
+    }
+
     private HBox titleBar() {
         VBox brand = new VBox(styled("Nexus Diagnosis", "nx-card-title"),
                 styled("Diagnóstico de internet y red local", "nx-sub"));
@@ -212,12 +239,17 @@ public final class MainController {
         deepBtn.getStyleClass().add("nx-btn");
         deepBtn.setOnAction(e -> runDeepDiagnosis());
 
+        Button reportBtn = new Button("Reporte en PDF");
+        reportBtn.setGraphic(icon(I_SAVE, 14, TEXT));
+        reportBtn.getStyleClass().add("nx-btn");
+        reportBtn.setOnAction(e -> exportReport(reportBtn));
+
         Button configBtn = new Button("Configuración");
         configBtn.setGraphic(icon(I_SETTING, 14, TEXT));
         configBtn.getStyleClass().add("nx-btn");
         configBtn.setOnAction(e -> openConfig());
 
-        HBox bar = new HBox(12, iconChip(I_NETWORK), brand, hgrow(), configBtn);
+        HBox bar = new HBox(12, iconChip(I_NETWORK), brand, hgrow(), reportBtn, configBtn);
         bar.setAlignment(Pos.CENTER_LEFT);
         bar.getStyleClass().add("nx-titlebar");
         return bar;
