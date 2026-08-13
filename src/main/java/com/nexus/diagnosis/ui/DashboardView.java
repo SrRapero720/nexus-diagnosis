@@ -1464,13 +1464,14 @@ final class DashboardView {
 
     // MERGE POR IP: CONSERVA EL ENRIQUECIMIENTO DE LAS FILAS QUE SIGUEN VIVAS, MARCA OFFLINE LAS AUSENTES, AÑADE NUEVAS
     private List<DeviceRow> mergeRows(List<DeviceRow> existing, List<DeviceRow> incoming) {
-        Set<String> liveIps = new HashSet<>();
-        for (DeviceRow r: incoming) liveIps.add(r.ipv4());
+        Map<String, DeviceRow> liveByIp = new LinkedHashMap<>();
+        for (DeviceRow r: incoming) liveByIp.put(r.ipv4(), r);
         Set<String> kept = new HashSet<>();
         List<DeviceRow> merged = new ArrayList<>();
         for (DeviceRow r: existing) {
-            if (liveIps.contains(r.ipv4())) {
-                merged.add(online(r));
+            DeviceRow in = liveByIp.get(r.ipv4());
+            if (in != null) {
+                merged.add(online(adoptFacts(r, in)));
                 kept.add(r.ipv4());
             } else {
                 merged.add(offline(r));
@@ -1478,6 +1479,16 @@ final class DashboardView {
         }
         for (DeviceRow r: incoming) if (!kept.contains(r.ipv4())) merged.add(r);
         return merged;
+    }
+
+    // EL RESCAN PUEDE TRAER MAC (ARP) E IPv6 (NDP) QUE EL PRIMER BARRIDO NO VIO: SE ADOPTAN SI LA FILA NO LAS TENIA
+    private DeviceRow adoptFacts(DeviceRow r, DeviceRow in) {
+        String mac = "—".equals(r.mac()) && !"—".equals(in.mac()) ? in.mac() : r.mac();
+        String pub = "—".equals(r.ipv6Public()) && !"—".equals(in.ipv6Public()) ? in.ipv6Public() : r.ipv6Public();
+        String loc = "—".equals(r.ipv6Local()) && !"—".equals(in.ipv6Local()) ? in.ipv6Local() : r.ipv6Local();
+        if (mac.equals(r.mac()) && pub.equals(r.ipv6Public()) && loc.equals(r.ipv6Local())) return r;
+        return new DeviceRow(r.glyph(), r.glyphColor(), r.name(), r.kindLabel(), r.vendor(),
+                r.ipv4(), pub, loc, mac, r.status(), r.statusColor());
     }
 
     private DeviceRow online(DeviceRow r) {

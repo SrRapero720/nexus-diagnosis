@@ -26,35 +26,43 @@ public final class Traceroute {
 
     private Traceroute() {}
 
-    public record Hop(int n, String ip, boolean ok, String ms) {}
+    public record Hop(int n, String ip, String host, boolean ok, String ms) {}
 
-    // resolveNames SE RESERVA: EL ICMP NATIVO DEVUELVE IPs Y EL DNS INVERSO POR SALTO SERA UNA CAPA POSTERIOR
+    // SONDA RESUELTA: LA RESPUESTA ICMP Y SU PTR (VACIO SI NO SE PIDIO O NO RESUELVE)
+    private record Probed(IcmpEcho.Reply reply, String host) {}
+
     public static void trace(String host, int maxHops, boolean resolveNames, boolean ipv6, Consumer<Hop> onHop) throws IOException, InterruptedException {
         if (!IcmpEcho.available()) throw new IOException("native ICMP (iphlpapi) is not available");
         InetAddress dest = Family.resolve(host, ipv6);
 
         // POOL DE BARRIDO COMPARTIDO (NO SE APAGA): TODAS LAS SONDAS EN VUELO, EL TIEMPO LO MARCA EL SALTO MAS LENTO
+        // CON resolveNames EL PTR CORRE DENTRO DE LA MISMA TAREA: EL NOMBRE LLEGA EN PARALELO, NO SERIALIZA LA EMISION
         ExecutorService pool = ThreadTool.sweep();
-        List<Future<IcmpEcho.Reply>> probes = new ArrayList<>(maxHops);
+        List<Future<Probed>> probes = new ArrayList<>(maxHops);
         for (int ttl = 1; ttl <= maxHops; ttl++) {
             int t = ttl;
-            probes.add(pool.submit(() -> IcmpEcho.probe(dest, t, TIMEOUT)));
+            probes.add(pool.submit(() -> {
+                IcmpEcho.Reply r = IcmpEcho.probe(dest, t, TIMEOUT);
+                String name = resolveNames && r.answered() ? SystemInfo.reverseName(r.from().getHostAddress()) : null;
+                return new Probed(r, name == null ? "" : name);
+            }));
         }
         // SE EMITE EN ORDEN Y SE CORTA EN EL DESTINO (IP_SUCCESS): LOS SALTOS SUPERIORES YA NO IMPORTAN
         for (int i = 0; i < maxHops; i++) {
-            IcmpEcho.Reply r;
+            Probed p;
             try {
-                r = probes.get(i).get();
+                p = probes.get(i).get();
             } catch (ExecutionException e) {
                 LOGGER.debug(IT, "hop {} probe failed", i + 1, e.getCause());
-                r = null;
+                p = null;
             }
             int n = i + 1;
-            if (r == null || !r.answered()) {
-                onHop.accept(new Hop(n, "", false, ""));
+            if (p == null || !p.reply().answered()) {
+                onHop.accept(new Hop(n, "", "", false, ""));
                 continue;
             }
-            onHop.accept(new Hop(n, r.from().getHostAddress(), true, fmtMs(r.ms())));
+            IcmpEcho.Reply r = p.reply();
+            onHop.accept(new Hop(n, r.from().getHostAddress(), p.host(), true, fmtMs(r.ms())));
             if (r.reached()) break;
         }
     }

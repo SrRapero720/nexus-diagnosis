@@ -202,6 +202,7 @@ public final class JsonReportRenderer implements ReportRenderer {
             b.append('{');
             key(b, "n"); b.append(h.n());
             key(b, "ip"); str(b, h.ip());
+            key(b, "host"); str(b, h.host());
             key(b, "ok"); b.append(h.ok());
             key(b, "ms"); str(b, h.ms());
             b.append('}');
@@ -545,6 +546,8 @@ public final class JsonReportRenderer implements ReportRenderer {
             key(b, "name"); str(b, d.name());
             key(b, "kindLabel"); str(b, d.kindLabel());
             key(b, "vendor"); str(b, d.vendor());
+            key(b, "v6"); str(b, d.v6());
+            key(b, "v6Local"); str(b, d.v6Local());
             b.append('}');
         }
         b.append(']');

@@ -195,8 +195,8 @@ class ReportTest {
                 Eyeballs.Verdict.V6_OK);
 
         PingStats ping = new PingStats(12, 10, 14, 20, 5, 0, new double[]{10, 12, 14, 20});
-        List<Traceroute.Hop> trace = List.of(new Traceroute.Hop(1, "192.168.1.1", true, "1 ms"),
-                new Traceroute.Hop(2, "", false, ""));
+        List<Traceroute.Hop> trace = List.of(new Traceroute.Hop(1, "192.168.1.1", "router.lan", true, "1 ms"),
+                new Traceroute.Hop(2, "", "", false, ""));
         BandwidthResult bw = new BandwidthResult(95.5, 40.2, 3.1, true, "");
 
         Iphlp.IfStats stats = new Iphlp.IfStats(12, "Ethernet", "Marvell AQtion 10Gbit", 0, 0, 1, 1, 1,
@@ -227,8 +227,8 @@ class ReportTest {
 
         LiveTopology topo = new LiveTopology();
         topo.upsert("192.168.1.0/24", "DHCP primario", "glyph", List.of(
-                new TopoSeed("192.168.1.1", "AA:BB:CC:DD:EE:FF", true, "Router"),
-                new TopoSeed("192.168.1.10", "CC:DD:EE:FF:00:11", false, "Dispositivo")));
+                new TopoSeed("192.168.1.1", "AA:BB:CC:DD:EE:FF", true, "Router", "", "fe80::1"),
+                new TopoSeed("192.168.1.10", "CC:DD:EE:FF:00:11", false, "Dispositivo", "2806:2f0:71c0::10", "fe80::10")));
         topo.enrich("192.168.1.0/24", "192.168.1.10", "my-laptop", "Portátil", "Dell");
 
         // IDENTIDAD PUBLICA SINTETICA: EL ISP DE RDAP DEBE GANARLE AL NOMBRE DE AS AL ARMAR LA SECCION

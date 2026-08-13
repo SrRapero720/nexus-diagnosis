@@ -39,6 +39,8 @@ public final class Bufferbloat {
     private final List<Double> up = new ArrayList<>();
     private volatile Phase phase = Phase.IDLE;
     private volatile boolean running;
+    // ULTIMA MUESTRA RTT EN ms (CUALQUIER FASE): ALIMENTA LA LINEA DE PING EN VIVO DEL VELOCIMETRO
+    private volatile int lastMs = -1;
     private Thread sampler;
 
     private Bufferbloat(InetAddress anchor) {
@@ -71,6 +73,11 @@ public final class Bufferbloat {
     // CAMBIA LA FASE VIGENTE; LAS MUESTRAS SIGUIENTES SE ATRIBUYEN A ELLA (LO LLAMA EL LISTENER DEL ANCHO DE BANDA)
     public void phase(Phase p) {
         phase = p;
+    }
+
+    /** Ultima muestra de latencia en ms, o -1 si aun no hay muestra (o no hay ICMP/ancla). */
+    public int lastMs() {
+        return lastMs;
     }
 
     /** Detiene el muestreador, espera su cierre y calcula el resultado; grade "N/A" si no hubo linea base. */
@@ -115,6 +122,7 @@ public final class Bufferbloat {
             long t0 = System.nanoTime();
             Phase p = phase;
             IcmpEcho.Reply r = IcmpEcho.probe(anchor, TTL, PROBE_TIMEOUT_MS);
+            if (r.reached()) lastMs = (int) Math.round(r.ms());
             if (r.reached() && p != Phase.DONE) {
                 double ms = r.ms();
                 synchronized (this) {

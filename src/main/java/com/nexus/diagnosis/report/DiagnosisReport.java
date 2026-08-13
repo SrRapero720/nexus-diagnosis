@@ -49,8 +49,8 @@ public record DiagnosisReport(ReportMeta meta, Identity identity, LocalConfig lo
     /** Traza hacia el destino: los saltos que respondieron o no, con su RTT ya formateado. */
     public record Trace(long at, String host, String family, List<TraceHop> hops) {}
 
-    /** Un salto de la traza: numero, IP, si respondio y el RTT como texto. */
-    public record TraceHop(int n, String ip, boolean ok, String ms) {}
+    /** Un salto de la traza: numero, IP, nombre PTR (vacio sin resolver), si respondio y el RTT como texto. */
+    public record TraceHop(int n, String ip, String host, boolean ok, String ms) {}
 
     /** Bufferbloat: linea base, hinchazon por fase, p95 y la nota Waveform con su estado. */
     public record Bufferbloat(long at, String grade, String gradeState, int baselineMs, int downBloatMs,
@@ -144,9 +144,9 @@ public record DiagnosisReport(ReportMeta meta, Identity identity, LocalConfig lo
     /** Una subred del mapa: CIDR o etiqueta, icono y sus dispositivos. */
     public record TopologySubnet(String cidr, String label, String glyph, List<TopologyDevice> devices) {}
 
-    /** Un dispositivo de la topologia con su enriquecimiento y su estado de conexion. */
+    /** Un dispositivo de la topologia con su enriquecimiento, su estado de conexion y sus IPv6 (NDP). */
     public record TopologyDevice(String ip, String mac, boolean router, boolean online, String name,
-                                 String kindLabel, String vendor) {}
+                                 String kindLabel, String vendor, String v6, String v6Local) {}
 
     /** Extracto acotado del fichero de log activo: la ruta, el tamaño total y el trozo final incluido. */
     public record LogExcerpt(long at, String path, long totalBytes, int includedBytes, boolean truncated,

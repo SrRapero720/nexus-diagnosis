@@ -35,7 +35,8 @@ public final class Topology {
     /** Criterio de deteccion de CGNAT (RFC 6598): rango compartido 100.64/10, capas de NAT, o AS del primer publico == AS publico. */
     public enum CgnatCriterion { SHARED_RANGE, PRIVATE_LAYERS, SAME_ASN }
 
-    public record Host(String ip, String mac, boolean router) {}
+    /** Un host descubierto: IPv4, MAC y sus IPv6 de la tabla NDP correlacionadas por MAC (vacias si no hay). */
+    public record Host(String ip, String mac, boolean router, String v6, String v6Local) {}
 
     public record Subnet(String cidr, String label, Kind kind, boolean cgnat, List<Host> hosts) {}
 
@@ -149,10 +150,10 @@ public final class Topology {
                 kind = Kind.UPSTREAM_ROUTER;
                 label = "Router ascendente " + (i + 1);
             }
-            onSubnet.accept(new Subnet(ip, label, kind, cgnat, List.of(new Host(ip, "", true))));
+            onSubnet.accept(new Subnet(ip, label, kind, cgnat, List.of(new Host(ip, "", true, "", ""))));
         }
         if (egress != null) {
-            onSubnet.accept(new Subnet(egress, "Salida ONT", Kind.ONT_EGRESS, cgnat, List.of(new Host(egress, "", true))));
+            onSubnet.accept(new Subnet(egress, "Salida ONT", Kind.ONT_EGRESS, cgnat, List.of(new Host(egress, "", true, "", ""))));
         }
         // ASN DEL PRIMER SALTO PUBLICO (CACHEADO): ALIMENTA cgnatByAsn Y LA ANOTACION DE SALTO DE X+1
         Asn egressAsn = egress == null ? null : IdentityProbe.asnOf(egress);
@@ -169,22 +170,41 @@ public final class Topology {
                 && firstPublic.number() > 0 && firstPublic.number() == publicIp.number();
     }
 
-    // BARRIDO PING DE base.1..254 EN PARALELO, CON LA MAC DE LA TABLA ARP
+    // BARRIDO PING DE base.1..254 EN PARALELO, CON LA MAC DE LA TABLA ARP Y SUS IPv6 DE LA TABLA NDP
     private static List<Host> sweep(String base, String gateway) {
         List<String> live = pingAll(range(base, 1, 254));
         Map<String, String> arp = SystemInfo.arpMap();
+        Map<String, String[]> v6 = v6ByMac();
         List<Host> hosts = new ArrayList<>();
         boolean hasGw = false;
         for (String ip: live) {
             boolean isGw = ip.equals(gateway);
             hasGw |= isGw;
-            hosts.add(new Host(ip, arp.getOrDefault(ip, ""), isGw));
+            hosts.add(host(ip, arp.getOrDefault(ip, ""), isGw, v6));
         }
         // EL GATEWAY SE INCLUYE AUNQUE NO CONTESTE AL PING
         if (gateway != null && !gateway.isBlank() && gateway.startsWith(base + ".") && !hasGw) {
-            hosts.add(0, new Host(gateway, arp.getOrDefault(gateway, ""), true));
+            hosts.add(0, host(gateway, arp.getOrDefault(gateway, ""), true, v6));
         }
         return hosts;
+    }
+
+    // LA MISMA MAC UNE LA FILA v4 CON SUS IPv6 DE LA TABLA NDP: [0] RUTABLE (GUA/ULA), [1] LINK-LOCAL (fe80)
+    private static Map<String, String[]> v6ByMac() {
+        Map<String, String[]> map = new LinkedHashMap<>();
+        for (Iphlp.Neighbor n: Iphlp.neighbors()) {
+            String ip = n.ip();
+            if (ip.indexOf(':') < 0) continue;
+            String[] slot = map.computeIfAbsent(n.mac(), k -> new String[]{"", ""});
+            int idx = ip.startsWith("fe80") ? 1 : 0;
+            if (slot[idx].isEmpty()) slot[idx] = ip;
+        }
+        return map;
+    }
+
+    private static Host host(String ip, String mac, boolean router, Map<String, String[]> v6ByMac) {
+        String[] v6 = mac.isEmpty() ? null : v6ByMac.get(mac);
+        return new Host(ip, mac, router, v6 == null ? "" : v6[0], v6 == null ? "" : v6[1]);
     }
 
     // ===================== BARRIDO PARALELO =====================
@@ -237,13 +257,14 @@ public final class Topology {
         List<SecondaryPool> found = secondaryPools(localV4, gateway);
         if (found.isEmpty()) return;
         List<Iphlp.Neighbor> neigh = Iphlp.neighbors();
+        Map<String, String[]> v6 = v6ByMac();
         for (SecondaryPool p: found) {
             String blk = block24(p.routerIp());
             List<Host> hosts = new ArrayList<>();
-            hosts.add(new Host(p.routerIp(), p.routerMac(), true));
+            hosts.add(host(p.routerIp(), p.routerMac(), true, v6));
             for (Iphlp.Neighbor n: neigh) {
                 if (v4Int(n.ip()) >= 0 && block24(n.ip()).equals(blk) && !n.ip().equals(p.routerIp())) {
-                    hosts.add(new Host(n.ip(), n.mac(), false));
+                    hosts.add(host(n.ip(), n.mac(), false, v6));
                 }
             }
             onSubnet.accept(new Subnet(p.prefix(), "DHCP secundario · doble NAT", Kind.SECONDARY_ROUTER, false, hosts));

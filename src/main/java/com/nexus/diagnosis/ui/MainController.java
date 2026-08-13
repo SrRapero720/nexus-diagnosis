@@ -690,8 +690,11 @@ public final class MainController {
                 @Override
                 public void progress(boolean upload, double mbps) {
                     bloat.phase(upload ? Bufferbloat.Phase.UPLOAD : Bufferbloat.Phase.DOWNLOAD);
+                    // LATENCIA BAJO CARGA EN VIVO: LA ULTIMA MUESTRA DEL MUESTREADOR DE BUFFERBLOAT (VACIO SIN ICMP)
+                    int rtt = bloat.lastMs();
+                    String ping = rtt >= 0 ? "ping " + rtt + " ms" : "";
                     Platform.runLater(() -> dashboard.updateBandwidth(mbps, upload, upload ? "SUBIDA" : "DESCARGA",
-                            "", upload ? "Midiendo subida…" : "Midiendo descarga…"));
+                            ping, upload ? "Midiendo subida…" : "Midiendo descarga…"));
                 }
 
                 @Override
@@ -777,7 +780,8 @@ public final class MainController {
         List<TopoSeed> seeds = new ArrayList<>(s.hosts().size());
         for (Topology.Host h: s.hosts()) {
             String mac = h.mac() == null || h.mac().isBlank() ? "" : h.mac();
-            seeds.add(new TopoSeed(h.ip(), mac, h.router(), DeviceKind.classify(null, null, h.router()).label()));
+            seeds.add(new TopoSeed(h.ip(), mac, h.router(), DeviceKind.classify(null, null, h.router()).label(),
+                    h.v6(), h.v6Local()));
         }
         topology.upsert(cidr, label, glyph, seeds);
         // EL BADGE CGNAT LO ENRUTA emitUpstream CON SU CRITERIO (a/b); AQUI NO SE FIJA UN BOOLEANO SIN MOTIVO
@@ -802,8 +806,10 @@ public final class MainController {
     private DashboardView.DeviceRow hostRow(Topology.Host h) {
         String mac = h.mac() == null || h.mac().isBlank() ? "—" : h.mac();
         DeviceKind kind = DeviceKind.classify(null, null, h.router());
+        String v6 = h.v6().isBlank() ? "—" : h.v6();
+        String v6Local = h.v6Local().isBlank() ? "—" : h.v6Local();
         return new DashboardView.DeviceRow(Fluent.glyphFor(kind), h.router() ? ACCENT_300 : N300,
-                h.ip(), kind.label(), "—", h.ip(), "—", "—", mac, "En línea", GREEN);
+                h.ip(), kind.label(), "—", h.ip(), v6, v6Local, mac, "En línea", GREEN);
     }
 
     private static String subnetGlyph(Topology.Kind kind) {
@@ -823,7 +829,7 @@ public final class MainController {
             if (h.ok() && traceV4Mapped && IpTool.isV4Literal(ip)) ip = "::ffff:" + ip;
             rows.add(new String[]{
                     Integer.toString(h.n()), h.ok() ? GREEN : N600,
-                    h.ok() ? ip : "· · ·", h.ok() ? "" : "sin respuesta", h.ms()});
+                    h.ok() ? ip : "· · ·", h.ok() ? h.host() : "sin respuesta", h.ms()});
         }
         return rows;
     }

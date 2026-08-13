@@ -19,8 +19,8 @@ import com.nexus.diagnosis.report.DiagnosisReport.TopologySubnet;
  */
 public final class LiveTopology {
 
-    /** Semilla de un dispositivo recien descubierto (sin enriquecer): IP, MAC, si es router y su tipo base. */
-    public record TopoSeed(String ip, String mac, boolean router, String baseKind) {}
+    /** Semilla de un dispositivo recien descubierto (sin enriquecer): IP, MAC, si es router, tipo base y sus IPv6. */
+    public record TopoSeed(String ip, String mac, boolean router, String baseKind, String v6, String v6Local) {}
 
     // ESTADO MUTABLE POR DISPOSITIVO: LOS HILOS DE POOL/ENRIQUECIMIENTO ESCRIBEN, EL HILO DEL REPORTE LEE
     private static final class Dev {
@@ -31,6 +31,8 @@ public final class LiveTopology {
         volatile String name;
         volatile String kindLabel;
         volatile String vendor;
+        volatile String v6 = "";
+        volatile String v6Local = "";
 
         Dev(String ip) { this.ip = ip; }
     }
@@ -58,6 +60,9 @@ public final class LiveTopology {
             d.online = true;
             if (d.kindLabel == null) d.kindLabel = seed.baseKind();
             if (d.name == null) d.name = seed.ip();
+            // ESPEJO DE adoptFacts: LAS IPv6 DEL NDP SE ADOPTAN CUANDO LLEGAN, SIN BORRARSE EN UN RESCAN SIN NDP
+            if (d.v6.isEmpty() && seed.v6() != null && !seed.v6().isEmpty()) d.v6 = seed.v6();
+            if (d.v6Local.isEmpty() && seed.v6Local() != null && !seed.v6Local().isEmpty()) d.v6Local = seed.v6Local();
         }
         // ESPEJO DE mergeRows: UN DISPOSITIVO YA CONOCIDO QUE NO RESPONDE EN EL RESCAN QUEDA DESCONECTADO
         for (Dev d: s.devices.values()) if (!live.contains(d.ip)) d.online = false;
@@ -87,7 +92,8 @@ public final class LiveTopology {
             Sub s = e.getValue();
             List<TopologyDevice> devs = new ArrayList<>(s.devices.size());
             for (Dev d: s.devices.values()) {
-                devs.add(new TopologyDevice(d.ip, d.mac, d.router, d.online, d.name, d.kindLabel, d.vendor));
+                devs.add(new TopologyDevice(d.ip, d.mac, d.router, d.online, d.name, d.kindLabel, d.vendor,
+                        d.v6.isEmpty() ? null : d.v6, d.v6Local.isEmpty() ? null : d.v6Local));
             }
             out.add(new TopologySubnet(e.getKey(), s.label, s.glyph, devs));
         }

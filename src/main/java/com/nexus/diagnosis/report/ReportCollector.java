@@ -185,7 +185,7 @@ public final class ReportCollector {
 
     private static Trace trace(ReportInput in) {
         List<TraceHop> hops = new ArrayList<>(in.trace().size());
-        for (Traceroute.Hop h: in.trace()) hops.add(new TraceHop(h.n(), h.ip(), h.ok(), h.ms()));
+        for (Traceroute.Hop h: in.trace()) hops.add(new TraceHop(h.n(), h.ip(), h.host(), h.ok(), h.ms()));
         Settings st = in.settings();
         return new Trace(in.traceAt(), st.traceHost, st.traceFamily, hops);
     }
