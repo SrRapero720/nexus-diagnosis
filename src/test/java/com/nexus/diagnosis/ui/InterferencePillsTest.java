@@ -213,18 +213,30 @@ class InterferencePillsTest {
     void etwUnavailableIsNeutralNotWarning() {
         // CALIBRACION CRITICA: ETW NO DISPONIBLE ES ESPERADO PARA USUARIO ESTANDAR
         Etw.EtwCapability cap = new Etw.EtwCapability(false, "not elevated");
-        assertEquals(State.NEUTRAL, InterferencePills.etwState(cap));
+        assertEquals(State.NEUTRAL, InterferencePills.etwState(cap, null));
     }
 
     @Test
     void etwAvailableIsGood() {
         Etw.EtwCapability cap = new Etw.EtwCapability(true, "elevated");
-        assertEquals(State.GOOD, InterferencePills.etwState(cap));
+        assertEquals(State.GOOD, InterferencePills.etwState(cap, null));
     }
 
     @Test
     void etwNullIsNeutral() {
-        assertEquals(State.NEUTRAL, InterferencePills.etwState(null));
+        assertEquals(State.NEUTRAL, InterferencePills.etwState(null, null));
+    }
+
+    @Test
+    void etwProvenSampleOverridesUnelevatedProcess() {
+        // UNA MUESTRA INICIADA POR EL HELPER DEMUESTRA EL SEGUIMIENTO AUNQUE LA GUI SIGA SIN ELEVAR
+        Etw.EtwCapability cap = new Etw.EtwCapability(false, "not elevated");
+        Etw.Sample proven = new Etw.Sample(true, true, 0, 2500, 4, 4, 0, 0);
+        assertEquals(State.GOOD, InterferencePills.etwState(cap, proven));
+        assertEquals("Seguimiento profundo disponible (vía helper elevado)", InterferencePills.etwText(cap, proven));
+        // UNA MUESTRA FALLIDA NO DEMUESTRA NADA: LA CAPACIDAD DEL PROCESO MANDA
+        Etw.Sample failed = new Etw.Sample(false, false, 5, 0, 0, 0, 0, 0);
+        assertEquals(State.NEUTRAL, InterferencePills.etwState(cap, failed));
     }
 
     // ===================== DIAGNOSTICO PROFUNDO =====================
@@ -295,7 +307,7 @@ class InterferencePillsTest {
         assertEquals(State.NEUTRAL, InterferencePills.rootsOverall(null));
         assertEquals(State.NEUTRAL, InterferencePills.proxyState(null));
         assertEquals(State.NEUTRAL, InterferencePills.serviceOverallState(null, false));
-        assertEquals(State.NEUTRAL, InterferencePills.etwState(null));
+        assertEquals(State.NEUTRAL, InterferencePills.etwState(null, null));
         assertEquals(State.NEUTRAL, InterferencePills.deepState(null));
     }
 

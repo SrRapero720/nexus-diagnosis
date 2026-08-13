@@ -317,6 +317,8 @@ public final class ReportCollector {
         ProxyConfig.ProxyState px = it.proxy();
         List<NetServices.Service> svcs = it.services();
         Etw.EtwCapability etw = it.etw();
+        // LA MUESTRA DEL HELPER (SI ARRANCO) DEMUESTRA LA CAPACIDAD: EL REPORTE PINTA LO MISMO QUE LA UI
+        Etw.Sample proven = in.deep() != null ? in.deep().etw() : null;
         TlsInspect.State overall = tls != null ? tls.overall() : null;
         boolean dnsManip = manipulation(in.dnsHealth());
         boolean wifiPresent = in.hardware() != null && in.hardware().wifi() != null && in.hardware().wifi().present();
@@ -348,7 +350,7 @@ public final class ReportCollector {
                 px != null && px.wpadResolves(), px != null ? blankToNull(px.pacProbe()) : null, proxies,
                 InterferencePills.serviceOverallState(svcs, wifiPresent).name(),
                 InterferencePills.serviceOverallText(svcs, wifiPresent), services,
-                InterferencePills.etwState(etw).name(), InterferencePills.etwText(etw),
+                InterferencePills.etwState(etw, proven).name(), InterferencePills.etwText(etw, proven),
                 etw != null && etw.available(), etw != null ? etw.reason() : null, deep);
     }
 

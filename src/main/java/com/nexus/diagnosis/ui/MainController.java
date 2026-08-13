@@ -448,7 +448,6 @@ public final class MainController {
     // NO SE LLAMA AL ARRANCAR NI EN NINGUN TEMPORIZADOR; X+1 CONECTA EL BOTON CON SU ESCUDO UAC
     void runDeepDiagnosis() {
         deepBtn.setDisable(true);
-        deepResult.getStyleClass().removeAll("nx-good", "nx-warn", "nx-bad");
         deepResult.setText("Ejecutando…");
         pool.submit(() -> {
             DeepDiagnosis.DeepResult run;
@@ -470,6 +469,7 @@ public final class MainController {
     // PINTA EL RESULTADO SIN INFERIR: ESTADO + CODIGO OBSERVADO. DECLINED/UNAVAILABLE NO SON ERRORES; FAILED SI LO ES
     private void showDeepResult(DeepDiagnosis.DeepResult r) {
         deepBtn.setDisable(false);
+        deepResult.setText("");   // LAS PILDORAS Y deepWhen YA CUENTAN EL RESULTADO; LA ETIQUETA SOLO VIVE DURANTE LA CORRIDA
         dashboard.updateDeepDiagnosis(r);
     }
 

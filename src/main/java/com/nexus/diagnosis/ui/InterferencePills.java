@@ -191,12 +191,15 @@ public final class InterferencePills {
     // ===================== ETW (§11) =====================
 
     // ETW NO DISPONIBLE = ESPERADO PARA UN USUARIO ESTANDAR: INFORMACIONAL, NUNCA CAUCION
-    public static State etwState(Etw.EtwCapability cap) {
+    // CAPACIDAD EFECTIVA: UNA MUESTRA DEL HELPER YA INICIADA DEMUESTRA EL SEGUIMIENTO AUNQUE LA GUI SIGA SIN ELEVAR
+    public static State etwState(Etw.EtwCapability cap, Etw.Sample proven) {
+        if (proven != null && proven.started()) return State.GOOD;
         if (cap == null) return State.NEUTRAL;
         return cap.available() ? State.GOOD : State.NEUTRAL;
     }
 
-    public static String etwText(Etw.EtwCapability cap) {
+    public static String etwText(Etw.EtwCapability cap, Etw.Sample proven) {
+        if (proven != null && proven.started()) return "Seguimiento profundo disponible (vía helper elevado)";
         if (cap == null) return "Sin datos de capacidad ETW";
         if (cap.available()) return "Seguimiento profundo disponible";
         return "Seguimiento profundo requiere elevación";

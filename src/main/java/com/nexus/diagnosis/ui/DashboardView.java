@@ -1383,8 +1383,14 @@ final class DashboardView {
         return row;
     }
 
+    // ULTIMA CAPACIDAD DEL PROCESO Y ULTIMA MUESTRA DEL HELPER: LA PILDORA DE CAPACIDAD SE PINTA CON AMBAS FUENTES
+    private Etw.EtwCapability etwCap;
+    private Etw.Sample etwProven;
+
     private void updateEtw(Etw.EtwCapability cap) {
-        setV(etwV, InterferencePills.etwState(cap), InterferencePills.etwText(cap), InterferencePills.etwText(cap));
+        etwCap = cap;
+        String t = InterferencePills.etwText(etwCap, etwProven);
+        setV(etwV, InterferencePills.etwState(etwCap, etwProven), t, t);
     }
 
     // DIAGNOSTICO PROFUNDO: RESULTADO DE LA SONDA ELEVADA (MOTOR + FILTROS + ETW) O ESTADO HONESTO
@@ -1394,6 +1400,10 @@ final class DashboardView {
         setV(filtersV, InterferencePills.filtersState(f), InterferencePills.filtersText(f), InterferencePills.filtersText(f));
         Etw.Sample s = r != null ? r.etw() : null;
         setV(etwSampleV, InterferencePills.etwSampleState(s), InterferencePills.etwSampleText(s), InterferencePills.etwSampleText(s));
+        // LA MUESTRA INICIADA DEMUESTRA LA CAPACIDAD AUNQUE ESTE PROCESO SIGA SIN ELEVAR: REPINTA LA PILDORA
+        etwProven = s;
+        String ct = InterferencePills.etwText(etwCap, etwProven);
+        setV(etwV, InterferencePills.etwState(etwCap, etwProven), ct, ct);
         deepWhen.setText(r != null ? InterferencePills.measuredAt(System.currentTimeMillis()) : "");
     }
 
