@@ -13,19 +13,19 @@ import com.nexus.diagnosis.net.DnsGuard.Probe;
  * Mapeo puro (sin JavaFX) de la salud de un resolver a los estados de pildora de seguridad DNS. Vive sin
  * dependencias de la GUI para que su logica pueda probarse sin arrancar el toolkit; DashboardView solo pinta.
  */
-final class DnsPills {
+public final class DnsPills {
     private DnsPills() {}
 
     // ESTADO VISUAL DE UNA PILDORA. NEUTRAL = AUN NO SONDEADO; NUNCA SE PINTA EN VERDE
-    enum State { GOOD, BAD, AMBER, NEUTRAL }
+    public enum State { GOOD, BAD, AMBER, NEUTRAL }
 
     private static final DateTimeFormatter HMS = DateTimeFormatter.ofPattern("HH:mm:ss");
 
     // ===================== POR RESOLVER =====================
 
-    static State doh(Health h) { return fromProbe(h.doh()); }
+    public static State doh(Health h) { return fromProbe(h.doh()); }
 
-    static State dot(Health h) { return fromProbe(h.dot()); }
+    public static State dot(Health h) { return fromProbe(h.dot()); }
 
     // SUPPORTED=OK; REFUSED/UNSUPPORTED=NEGATIVO; TIMEOUT=AMBAR (SILENCIO, EVIDENCIA DEBIL); UNKNOWN=NEUTRO
     static State fromProbe(Probe p) {
@@ -38,7 +38,7 @@ final class DnsPills {
     }
 
     // VERDE SOLO SI VALIDA Y EXIGE; AMBAR SI SOLO UNA; ROJO SI NINGUNA (LATITUD: SIN DNSSEC = DEBILIDAD REAL)
-    static State dnssec(Health h) {
+    public static State dnssec(Health h) {
         if (!probed(h)) return State.NEUTRAL;
         if (h.dnssecValidates() && h.dnssecEnforces()) return State.GOOD;
         if (h.dnssecValidates() || h.dnssecEnforces()) return State.AMBER;
@@ -46,7 +46,7 @@ final class DnsPills {
     }
 
     // FUGAS: SECUESTRO/DIVERGENCIA = MANIPULACION (ROJO); SOMBREADO POR hosts = CONFIG LOCAL (AMBAR); LIMPIO = VERDE
-    static State leaks(Health h) {
+    public static State leaks(Health h) {
         if (h.hijack() || h.divergent()) return State.BAD;
         if (h.hostsShadowed()) return State.AMBER;
         return State.GOOD;
@@ -60,7 +60,7 @@ final class DnsPills {
     // ===================== AGREGADO (PEOR CASO ENTRE RESOLVERS) =====================
 
     // LA SEGURIDAD ES TAN FUERTE COMO SU ESLABON MAS DEBIL: EL ESTADO MAS SEVERO GANA; LISTA VACIA = NEUTRAL
-    static State aggregate(List<Health> hs, Function<Health, State> pill) {
+    public static State aggregate(List<Health> hs, Function<Health, State> pill) {
         if (hs.isEmpty()) return State.NEUTRAL;
         State worst = State.GOOD;
         for (Health h: hs) {

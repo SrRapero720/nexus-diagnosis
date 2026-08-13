@@ -20,7 +20,7 @@ import com.nexus.diagnosis.ui.DnsPills.State;
  * la logica de las tarjetas de la seccion "Ruta y enlace" (bufferbloat, doble pila, PMTU, NIC, WiFi, ruta y
  * tunel) fuera de la GUI para poder probarla sin arrancar el toolkit; DashboardView solo pinta lo que devuelve.
  */
-final class PathPills {
+public final class PathPills {
     private PathPills() {}
 
     // UN DRIVER SE MARCA DESACTUALIZADO SI SU FECHA SUPERA ESTE NUMERO DE AÑOS
@@ -32,7 +32,7 @@ final class PathPills {
     // ===================== BUFFERBLOAT (§7 EXT.) =====================
 
     // NOTA WAVEFORM A ESTADO: A+/A/B PASAN (VERDE), C JUSTITO (AMBAR), D/F MAL (ROJO); N/A O SIN NOTA = NEUTRAL
-    static State gradeState(String grade) {
+    public static State gradeState(String grade) {
         if (grade == null) return State.NEUTRAL;
         return switch (grade) {
             case "A+", "A", "B" -> State.GOOD;
@@ -44,7 +44,7 @@ final class PathPills {
 
     // ===================== PMTU (§X1) =====================
 
-    static State pmtuState(String verdict) {
+    public static State pmtuState(String verdict) {
         if (verdict == null) return State.NEUTRAL;
         return switch (verdict) {
             case Pmtu.CLEAN -> State.GOOD;
@@ -54,7 +54,7 @@ final class PathPills {
         };
     }
 
-    static String pmtuText(String verdict) {
+    public static String pmtuText(String verdict) {
         if (verdict == null) return "Sin medir";
         return switch (verdict) {
             case Pmtu.CLEAN -> "Ruta limpia a 1500";
@@ -65,7 +65,7 @@ final class PathPills {
     }
 
     // FIRMA PPPoE: MTU v6 POR DEBAJO DE v4 Y UN PMTU REDUCIDO <=1492 ES EL PATRON CLASICO DEL ENLACE PPPoE
-    static String pppoeHint(int mtuV4, int mtuV6, Pmtu.PathMtu pm) {
+    public static String pppoeHint(int mtuV4, int mtuV6, Pmtu.PathMtu pm) {
         if (pm == null || !Pmtu.REDUCED.equals(pm.verdict())) return null;
         if (mtuV6 <= 0 || mtuV6 >= mtuV4 || mtuV6 > 1492 || pm.mtu() > 1492) return null;
         return "Firma de enlace PPPoE: MTU v6 " + mtuV6 + " bajo v4 " + mtuV4 + " y PMTU " + pm.mtu() + " reducida";
@@ -73,7 +73,7 @@ final class PathPills {
 
     // ===================== DOBLE PILA / HAPPY EYEBALLS (§8) =====================
 
-    static State dualStackState(DualStack.Verdict v) {
+    public static State dualStackState(DualStack.Verdict v) {
         if (v == null) return State.NEUTRAL;
         return switch (v) {
             case DUAL_OK -> State.GOOD;
@@ -83,7 +83,7 @@ final class PathPills {
         };
     }
 
-    static String dualStackText(DualStack.Verdict v) {
+    public static String dualStackText(DualStack.Verdict v) {
         if (v == null) return "Sin medir";
         return switch (v) {
             case DUAL_OK -> "Doble pila correcta";
@@ -95,7 +95,7 @@ final class PathPills {
     }
 
     // VEREDICTO FINO DE Eyeballs: ES LA SEÑAL ACCIONABLE AUNQUE LA PILL GRUESA DE DOBLE PILA SE VEA SANA
-    static State eyeState(Eyeballs.Verdict v) {
+    public static State eyeState(Eyeballs.Verdict v) {
         if (v == null) return State.NEUTRAL;
         return switch (v) {
             case V6_OK -> State.GOOD;
@@ -105,7 +105,7 @@ final class PathPills {
         };
     }
 
-    static String eyeText(Eyeballs.Verdict v) {
+    public static String eyeText(Eyeballs.Verdict v) {
         if (v == null) return "Sin medir";
         return switch (v) {
             case V6_OK -> "IPv6 sana";
@@ -118,7 +118,7 @@ final class PathPills {
     }
 
     // ESTADO DE UNA PIERNA HACIA UN ANCLA: NO RESUELVE/NO CONECTA/TLS OK/TLS ATASCADO/TLS FALLA
-    static String legText(Eyeballs.Leg l) {
+    public static String legText(Eyeballs.Leg l) {
         if (l == null || !l.resolved()) return "—";
         if (!l.connected()) return "sin conexión";
         if (l.tls()) return l.connectMs() + " ms · TLS ok";
@@ -126,7 +126,7 @@ final class PathPills {
         return l.connectMs() + " ms · TLS falla";
     }
 
-    static State legState(Eyeballs.Leg l) {
+    public static State legState(Eyeballs.Leg l) {
         if (l == null || !l.resolved()) return State.NEUTRAL;
         if (!l.connected()) return State.BAD;
         if (l.tls()) return State.GOOD;
@@ -137,7 +137,7 @@ final class PathPills {
     // ===================== NIC (§9) =====================
 
     // AÑO DEL DRIVER A PARTIR DE UNA FECHA REG_SZ (M-D-AAAA O AAAA-M-D): PRIMER GRUPO DE 4 DIGITOS EN RANGO, O -1
-    static int driverYear(String date) {
+    public static int driverYear(String date) {
         if (date == null || date.isBlank()) return -1;
         Matcher m = YEAR.matcher(date);
         while (m.find()) {
@@ -152,14 +152,14 @@ final class PathPills {
         return y > 0 && currentYear - y > maxAgeYears;
     }
 
-    static State driverState(String date, int currentYear) {
+    public static State driverState(String date, int currentYear) {
         int y = driverYear(date);
         if (y <= 0) return State.NEUTRAL;
         return currentYear - y > MAX_DRIVER_AGE ? State.AMBER : State.GOOD;
     }
 
     // SALUD POR CONTADORES: TASA ACTUAL >0 = ROJO (ERRORES EN CURSO); SOLO ACUMULADO >0 = AMBAR; TODO 0 = VERDE
-    static State counterState(long inErrRate, long outErrRate, long inDiscRate, long outDiscRate,
+    public static State counterState(long inErrRate, long outErrRate, long inDiscRate, long outDiscRate,
                               long inErr, long outErr, long inDisc, long outDisc) {
         if (inErrRate > 0 || outErrRate > 0 || inDiscRate > 0 || outDiscRate > 0) return State.BAD;
         if (inErr > 0 || outErr > 0 || inDisc > 0 || outDisc > 0) return State.AMBER;
@@ -167,7 +167,7 @@ final class PathPills {
     }
 
     // ESTADO DEL MEDIO (mediaConnectState): 1 CONECTADO, 2 DESCONECTADO, OTRO DESCONOCIDO
-    static State mediaState(int mediaConnectState) {
+    public static State mediaState(int mediaConnectState) {
         if (mediaConnectState == 1) return State.GOOD;
         if (mediaConnectState == 2) return State.BAD;
         return State.NEUTRAL;
@@ -183,14 +183,14 @@ final class PathPills {
     // ===================== WIFI (§12) =====================
 
     // CONGESTION 2.4GHz POR APs FUERA DE 1/6/11: 0 LIMPIO (VERDE), 1-2 AMBAR, >=3 ROJO
-    static State congestionState(int overlap24) {
+    public static State congestionState(int overlap24) {
         if (overlap24 <= 0) return State.GOOD;
         return overlap24 >= 3 ? State.BAD : State.AMBER;
     }
 
     // ===================== CGNAT (§X4) =====================
 
-    static String cgnatCriterionText(Topology.CgnatCriterion c) {
+    public static String cgnatCriterionText(Topology.CgnatCriterion c) {
         return switch (c) {
             case SHARED_RANGE -> "rango compartido 100.64/10 (a)";
             case PRIVATE_LAYERS -> "≥2 capas de NAT privadas (b)";

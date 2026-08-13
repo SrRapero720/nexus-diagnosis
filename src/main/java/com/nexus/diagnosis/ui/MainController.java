@@ -31,6 +31,13 @@ import com.nexus.diagnosis.net.TlsInspect;
 import com.nexus.diagnosis.net.Topology;
 import com.nexus.diagnosis.net.Traceroute;
 import com.nexus.diagnosis.net.Wifi;
+import com.nexus.diagnosis.report.BandwidthResult;
+import com.nexus.diagnosis.report.DiagnosisReport;
+import com.nexus.diagnosis.report.LiveTopology;
+import com.nexus.diagnosis.report.LiveTopology.TopoSeed;
+import com.nexus.diagnosis.report.PingStats;
+import com.nexus.diagnosis.report.ReportCollector;
+import com.nexus.diagnosis.report.ReportInput;
 import javafx.application.Platform;
 import javafx.geometry.Pos;
 import javafx.scene.Node;
@@ -117,6 +124,8 @@ public final class MainController {
     // HECHOS PARA EL RESCAN Y LA DETECCION CGNAT (c): IP LOCAL, GATEWAY, ASN DE LA IP PUBLICA Y DEL PRIMER PUBLICO
     private volatile String factsLocalV4, factsGatewayV4;
     private volatile Asn publicAsn, egressAsn;
+    // IDENTIDAD PUBLICA COMPLETA: LA IP PUBLICA Y EL ISP DE RDAP SON LO QUE PIDE UNA MESA DE SOPORTE
+    private volatile IdentityProbe.Identity lastIdentity;
     private volatile int privateLevels;
     // ULTIMOS RESULTADOS DE LA ETAPA X3 (§7 EXT. / §8) PARA QUE X+1 LOS CONSUMA
     private volatile Bufferbloat.Result lastBloat;
@@ -140,6 +149,14 @@ public final class MainController {
     // ULTIMA SALUD DNS (§4/§4.4) POR IP DE RESOLVER, PARA QUE X+1 ALIMENTE LAS PILDORAS; CONTADOR DE CICLO DEL GUARDIA
     private final Map<String, DnsGuard.Health> health = new ConcurrentHashMap<>();
     private volatile int dnsCycle;
+    // HANDOFFS DEL REPORTE (X+2a): LAS SERIES VIVAS SE PUBLICAN COMO RECORDS INMUTABLES Y LA TOPOLOGIA SE RETIENE
+    // EN EL MODELO; EL REPORTE LOS LEE SIN RASPAR LA UI NI TOCAR pingWindow/traceHops DESDE OTRO HILO
+    private volatile PingStats lastPing;
+    private volatile List<Traceroute.Hop> lastTrace;
+    private volatile BandwidthResult lastBandwidth;
+    private volatile long lastPingAt, lastTraceAt, lastBandwidthAt, lastIdentityAt, lastDeepDiagnosisAt;
+    private final LiveTopology topology = new LiveTopology();
+    private volatile String factsHost;
 
     MainController() {
         root.getStyleClass().add("nx-app-bg");
@@ -171,6 +188,18 @@ public final class MainController {
     }
 
     StackPane node() { return root; }
+
+    // COSTURA DEL REPORTE (X+2a): REUNE LOS HANDOFFS Y DELEGA EN EL COLECTOR; NO SONDEA NI TOCA NODOS FX.
+    // X+2b LA CONECTA A UN BOTON DE EXPORTACION; DEBE INVOCARSE FUERA DEL HILO FX
+    DiagnosisReport buildReport() {
+        ReportInput in = new ReportInput(System.currentTimeMillis(), factsHost, lastIdentity, publicAsn, egressAsn,
+                privateLevels, factsLocalV4, factsGatewayV4, lastIdentityAt, lastAdapters, lastAdaptersAt,
+                lastPmtu, lastPmtuAt, lastBloat, lastBloatAt, lastEyeballs, lastDualStack, lastEyeAt, lastPing,
+                lastPingAt, lastTrace, lastTraceAt, lastBandwidth, lastBandwidthAt, lastHardware, lastHardwareAt,
+                List.copyOf(health.values()), lastInterference, lastInterferenceAt, lastDeepDiagnosis,
+                lastDeepDiagnosisAt, topology, settings);
+        return ReportCollector.collect(in);
+    }
 
     private HBox titleBar() {
         VBox brand = new VBox(styled("Nexus Diagnosis", "nx-card-title"),
@@ -230,6 +259,8 @@ public final class MainController {
             SystemInfo.Facts f = SystemInfo.facts();
             factsLocalV4 = f.localV4();
             factsGatewayV4 = f.gatewayV4();
+            factsHost = f.hostName();
+            lastIdentityAt = System.currentTimeMillis();
             Platform.runLater(() -> {
                 dashboard.updateFacts(f.gatewayV4(), f.gatewayV6(), f.dnsServers(), f.localV4(), f.localV6());
                 // IP LOCAL EN 100.64/10 YA IMPLICA CGNAT (CRITERIO a); LA TOPOLOGIA LO CONFIRMA POR LA RUTA ASCENDENTE
@@ -240,6 +271,8 @@ public final class MainController {
         pool.submit(() -> {
             IdentityProbe.Identity id = IdentityProbe.identity();
             publicAsn = id.asnV4();
+            lastIdentity = id;
+            lastIdentityAt = System.currentTimeMillis();
             boolean offlineAsn = IdentityProbe.offlineAsn();
             Platform.runLater(() -> {
                 dashboard.updateIdentity(id.isp(), id.asnLabel(), id.publicV4(), id.publicV6());
@@ -387,6 +420,7 @@ public final class MainController {
         pool.submit(() -> {
             DeepDiagnosis.DeepResult r = DeepDiagnosis.run();
             lastDeepDiagnosis = r;
+            lastDeepDiagnosisAt = System.currentTimeMillis();
             LOGGER.info(IT, "Deep diagnosis: state={} wfpOpened={} code={}", r.state(), r.wfpEngineOpened(), r.wfpCode());
             Platform.runLater(() -> showDeepResult(r));
         });
@@ -542,6 +576,9 @@ public final class MainController {
         int jitter = (int) Math.round((max - min) / 2);
         int loss = (int) Math.round(100.0 * (total - good) / total);
         int lastMs = (int) Math.round(last), minMs = (int) Math.round(min), maxMs = (int) Math.round(max);
+        // PUBLICA UNA FOTO INMUTABLE PARA EL REPORTE (series ES NUEVO CADA MUESTREO, NO ALIAS DE pingWindow)
+        lastPing = new PingStats(lastMs, minMs, avg, maxMs, jitter, loss, series);
+        lastPingAt = System.currentTimeMillis();
         Platform.runLater(() -> dashboard.updatePing(lastMs, minMs, avg, maxMs, jitter, loss, series));
     }
 
@@ -562,6 +599,9 @@ public final class MainController {
             try {
                 Traceroute.trace(host, settings.traceMaxHops, settings.traceResolve, flag6, hop -> {
                     traceHops.add(hop);
+                    // PUBLICA UNA COPIA INMUTABLE PARA EL REPORTE DESDE EL MISMO HILO QUE AÑADE (SIN CARRERA CON EL FX)
+                    lastTrace = List.copyOf(traceHops);
+                    lastTraceAt = System.currentTimeMillis();
                     List<String[]> rows = mapHops();
                     Platform.runLater(() -> dashboard.updateTrace(rows, "→ " + host + " · " + rows.size() + " saltos"));
                 });
@@ -607,6 +647,7 @@ public final class MainController {
         Topology.Upstream up = Topology.emitUpstream(factsGatewayV4, hopIps, this::addSubnet);
         egressAsn = up.egressAsn();
         privateLevels = up.privateLevels();
+        lastIdentityAt = System.currentTimeMillis();
         // CADA CRITERIO CGNAT DE LA TRAZA (a/b) SE ENRUTA CON SU EVIDENCIA; NUNCA UN BOOLEANO SIN MOTIVO
         for (Topology.CgnatCriterion c: up.reasons()) Platform.runLater(() -> dashboard.setCgnat(c));
         if (up.egressAsn() != null) Platform.runLater(() -> dashboard.updateEgressAsn(up.egressAsn().label()));
@@ -658,6 +699,9 @@ public final class MainController {
                     Bufferbloat.Result r = bloat.finish();
                     lastBloat = r;
                     lastBloatAt = System.currentTimeMillis();
+                    // RETIENE EL RESULTADO DE ANCHO DE BANDA (ANTES SE PINTABA Y SE DESCARTABA)
+                    lastBandwidth = new BandwidthResult(dl, ul, jitter, true, "");
+                    lastBandwidthAt = System.currentTimeMillis();
                     LOGGER.info(IT, "Bufferbloat {} baseline={}ms downBloat={}ms upBloat={}ms p95Down={}ms p95Up={}ms upload={}",
                             r.grade(), r.baselineMs(), r.downBloatMs(), r.upBloatMs(), r.p95Down(), r.p95Up(), r.upPresent());
                     long at = lastBloatAt;
@@ -677,6 +721,9 @@ public final class MainController {
                     Bufferbloat.Result r = bloat.finish();   // DETIENE EL MUESTREADOR LIMPIAMENTE AUNQUE LA PRUEBA ABORTE
                     lastBloat = r;
                     lastBloatAt = System.currentTimeMillis();
+                    // ESTADO FALLIDO HONESTO: SIN VELOCIDADES (NaN -> null EN EL JSON), CON EL MOTIVO
+                    lastBandwidth = new BandwidthResult(Double.NaN, Double.NaN, Double.NaN, false, reason);
+                    lastBandwidthAt = System.currentTimeMillis();
                     long at = lastBloatAt;
                     Platform.runLater(() -> {
                         dashboard.updateBandwidth(0, false, "ERROR", "", "Error");
@@ -726,6 +773,13 @@ public final class MainController {
         String cidr = s.cidr() == null || s.cidr().isBlank() ? label : s.cidr();
         String glyph = subnetGlyph(s.kind());
         Platform.runLater(() -> dashboard.upsertSubnet(cidr, label, glyph, rows));
+        // RETENCION DEL MODELO: MISMAS SEMILLAS QUE ALIMENTAN LA UI, PARA QUE EL REPORTE NO RASPE EL DASHBOARD
+        List<TopoSeed> seeds = new ArrayList<>(s.hosts().size());
+        for (Topology.Host h: s.hosts()) {
+            String mac = h.mac() == null || h.mac().isBlank() ? "" : h.mac();
+            seeds.add(new TopoSeed(h.ip(), mac, h.router(), DeviceKind.classify(null, null, h.router()).label()));
+        }
+        topology.upsert(cidr, label, glyph, seeds);
         // EL BADGE CGNAT LO ENRUTA emitUpstream CON SU CRITERIO (a/b); AQUI NO SE FIJA UN BOOLEANO SIN MOTIVO
 
         // FABRICANTE (OUI) Y NOMBRE (DNS INVERSO) POR FILA: SOLO LOS CAMPOS RESUELTOS; LA FUSION VIVE EN updateDeviceRow (HILO FX)
@@ -738,6 +792,8 @@ public final class MainController {
                 String glyphFor = Fluent.glyphFor(kind);
                 String glyphColor = h.router() ? ACCENT_300 : N300;
                 String name = host != null ? host : h.ip();
+                // MISMA FUSION QUE LA UI, RETENIDA EN EL MODELO PARA EL REPORTE
+                topology.enrich(cidr, h.ip(), name, kind.label(), vendor);
                 Platform.runLater(() -> dashboard.updateDeviceRow(cidr, h.ip(), glyphFor, glyphColor, name, kind.label(), vendor != null ? vendor : "—"));
             });
         }

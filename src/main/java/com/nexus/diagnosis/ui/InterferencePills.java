@@ -19,7 +19,7 @@ import com.nexus.diagnosis.ui.DnsPills.State;
  * Reune la logica de la seccion "Interferencia" (TLS, raices, proxy, servicios, ETW, diagnostico profundo)
  * fuera de la GUI para poder probarla sin arrancar el toolkit; DashboardView solo pinta lo que devuelve.
  */
-final class InterferencePills {
+public final class InterferencePills {
     private InterferencePills() {}
 
     private static final DateTimeFormatter HM = DateTimeFormatter.ofPattern("HH:mm");
@@ -27,7 +27,7 @@ final class InterferencePills {
     // ===================== TLS (§5) =====================
 
     // SOLO INTERCEPTED Y UNTRUSTED_INTERCEPTOR SON ACUSACIONES (ALARMA); ANCHOR_GAP = INCONCLUSIVO
-    static State tlsState(TlsInspect.State s) {
+    public static State tlsState(TlsInspect.State s) {
         if (s == null) return State.NEUTRAL;
         return switch (s) {
             case CLEAN -> State.GOOD;
@@ -38,7 +38,7 @@ final class InterferencePills {
         };
     }
 
-    static String tlsText(TlsInspect.State s) {
+    public static String tlsText(TlsInspect.State s) {
         if (s == null) return "Sin medir";
         return switch (s) {
             case CLEAN -> "Sin interceptación TLS";
@@ -51,7 +51,7 @@ final class InterferencePills {
     }
 
     // SEVERIDAD DEL VEREDICTO TLS COMO ACUSACION: SOLO LAS VERDADERAS ALARMAS SON "alarm"
-    static String tlsSeverityLabel(TlsInspect.State s) {
+    public static String tlsSeverityLabel(TlsInspect.State s) {
         if (s == null) return "neutral";
         return switch (s) {
             case CLEAN -> "neutral";
@@ -67,7 +67,7 @@ final class InterferencePills {
         return tlsState(c.state());
     }
 
-    static String chainStateText(TlsInspect.Chain c) {
+    public static String chainStateText(TlsInspect.Chain c) {
         return tlsText(c.state());
     }
 
@@ -96,13 +96,13 @@ final class InterferencePills {
     }
 
     // RESUMEN DEL ALMACEN DE RAICES: PEOR DE SOSPECHOSO Y USER-INSTALLED
-    static State rootsOverall(RootStore.Audit a) {
+    public static State rootsOverall(RootStore.Audit a) {
         if (a == null) return State.NEUTRAL;
         if (!a.suspicious().isEmpty() || !a.userInstalled().isEmpty()) return State.BAD;
         return State.GOOD;
     }
 
-    static String rootsText(RootStore.Audit a) {
+    public static String rootsText(RootStore.Audit a) {
         if (a == null) return "Sin auditoría";
         if (!a.userInstalled().isEmpty()) return a.userInstalled().size() + " raíz(ces) instalada(s) por el usuario";
         if (!a.suspicious().isEmpty()) return a.suspicious().size() + " raíz(ces) sospechosa(s)";
@@ -114,14 +114,14 @@ final class InterferencePills {
     // autoDetect=true CON wpadResolves=false = POR DEFECTO DE WINDOWS (NEUTRAL)
     // autoDetect=true CON wpadResolves=true = ALGO CONTESTA WPAD (CAUCION)
     // PROXY ACTIVO = INFORMACIONAL (NEUTRAL), NO UNA ALARMA POR SI SOLO
-    static State proxyState(ProxyConfig.ProxyState ps) {
+    public static State proxyState(ProxyConfig.ProxyState ps) {
         if (ps == null) return State.NEUTRAL;
         if (ps.wpadResolves()) return State.AMBER;
         for (ProxyConfig.Proxy p: ps.configs()) if (p.enabled()) return State.NEUTRAL;
         return State.GOOD;
     }
 
-    static String proxyText(ProxyConfig.ProxyState ps) {
+    public static String proxyText(ProxyConfig.ProxyState ps) {
         if (ps == null) return "Sin datos de proxy";
         List<String> parts = new ArrayList<>();
         boolean anyProxy = false;
@@ -140,13 +140,13 @@ final class InterferencePills {
     }
 
     // WPAD AUTO-DETECT: ESTADO PARA LA LINEA INFORMACIONAL
-    static State wpadState(ProxyConfig.ProxyState ps) {
+    public static State wpadState(ProxyConfig.ProxyState ps) {
         if (ps == null) return State.NEUTRAL;
         if (ps.wpadResolves()) return State.AMBER;
         return State.NEUTRAL;
     }
 
-    static String wpadText(ProxyConfig.ProxyState ps) {
+    public static String wpadText(ProxyConfig.ProxyState ps) {
         if (ps == null) return "Sin datos";
         boolean autoDetect = false;
         for (ProxyConfig.Proxy p: ps.configs()) if (p.autoDetect()) autoDetect = true;
@@ -158,7 +158,7 @@ final class InterferencePills {
     // ===================== SERVICIOS DE RED (§10) =====================
 
     // BFE DETENIDO = CRITICO (RED ROTA); OTRO AUTO DETENIDO = CAUCION; TODO BIEN = VERDE
-    static State serviceOverallState(List<NetServices.Service> services, boolean wifiPresent) {
+    public static State serviceOverallState(List<NetServices.Service> services, boolean wifiPresent) {
         if (services == null || services.isEmpty()) return State.NEUTRAL;
         List<NetServices.Service> down = NetServices.stoppedButShouldRun(services, wifiPresent);
         if (down.isEmpty()) return State.GOOD;
@@ -166,7 +166,7 @@ final class InterferencePills {
         return State.AMBER;
     }
 
-    static String serviceOverallText(List<NetServices.Service> services, boolean wifiPresent) {
+    public static String serviceOverallText(List<NetServices.Service> services, boolean wifiPresent) {
         if (services == null || services.isEmpty()) return "Sin datos de servicios";
         List<NetServices.Service> down = NetServices.stoppedButShouldRun(services, wifiPresent);
         if (down.isEmpty()) return "Todos los servicios vigilados están en ejecución";
@@ -176,26 +176,26 @@ final class InterferencePills {
     }
 
     // ESTADO DE UN SERVICIO INDIVIDUAL: CORRIENDO = VERDE; DETENIDO+AUTO = ROJO; DETENIDO+MANUAL = NEUTRO
-    static State serviceState(NetServices.Service s) {
+    public static State serviceState(NetServices.Service s) {
         if (s.running()) return State.GOOD;
         if (s.stopped() && s.automatic()) return State.BAD;
         if (s.stopped()) return State.NEUTRAL;
         return State.AMBER;
     }
 
-    static String serviceStateText(NetServices.Service s) {
+    public static String serviceStateText(NetServices.Service s) {
         return s.stateText() + " (" + s.startTypeText() + ")";
     }
 
     // ===================== ETW (§11) =====================
 
     // ETW NO DISPONIBLE = ESPERADO PARA UN USUARIO ESTANDAR: INFORMACIONAL, NUNCA CAUCION
-    static State etwState(Etw.EtwCapability cap) {
+    public static State etwState(Etw.EtwCapability cap) {
         if (cap == null) return State.NEUTRAL;
         return cap.available() ? State.GOOD : State.NEUTRAL;
     }
 
-    static String etwText(Etw.EtwCapability cap) {
+    public static String etwText(Etw.EtwCapability cap) {
         if (cap == null) return "Sin datos de capacidad ETW";
         if (cap.available()) return "Seguimiento profundo disponible";
         return "Seguimiento profundo requiere elevación";
@@ -203,7 +203,7 @@ final class InterferencePills {
 
     // ===================== DIAGNOSTICO PROFUNDO (§13) =====================
 
-    static State deepState(DeepDiagnosis.DeepResult r) {
+    public static State deepState(DeepDiagnosis.DeepResult r) {
         if (r == null) return State.NEUTRAL;
         return switch (r.state()) {
             case OK -> State.GOOD;
@@ -214,7 +214,7 @@ final class InterferencePills {
         };
     }
 
-    static String deepText(DeepDiagnosis.DeepResult r) {
+    public static String deepText(DeepDiagnosis.DeepResult r) {
         if (r == null) return "Sin ejecutar";
         return switch (r.state()) {
             case OK -> "Motor WFP abierto · código " + r.wfpCode();
@@ -229,13 +229,13 @@ final class InterferencePills {
 
     // PEOR-DE(TLS, MANIPULACION DNS) COMO TITULAR DE LA SECCION "INTERFERENCIA"
     // dnsManipulation: true SI ALGUN RESOLVER TIENE hijack O divergent
-    static State headlineState(TlsInspect.State tlsOverall, boolean dnsManipulation) {
+    public static State headlineState(TlsInspect.State tlsOverall, boolean dnsManipulation) {
         State tls = tlsState(tlsOverall);
         State dns = dnsManipulation ? State.BAD : State.GOOD;
         return severity(tls) > severity(dns) ? tls : dns;
     }
 
-    static String headlineText(TlsInspect.State tlsOverall, boolean dnsManipulation) {
+    public static String headlineText(TlsInspect.State tlsOverall, boolean dnsManipulation) {
         String tlsPart = tlsOverall == null ? "TLS sin medir" : tlsText(tlsOverall);
         String dnsPart = dnsManipulation ? "Manipulación DNS detectada — ver Salud de DNS" : "DNS sin manipulación detectada";
         return tlsPart + " · " + dnsPart;

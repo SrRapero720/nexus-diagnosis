@@ -1,0 +1,154 @@
+package com.nexus.diagnosis.report;
+
+import java.util.List;
+
+/**
+ * Modelo canonico de un diagnostico: un arbol de records que refleja lo que midieron los motores, no la
+ * pantalla. Cada seccion es una referencia anulable en su padre; {@code null} significa "no medido" y se omite
+ * del JSON, mientras que una seccion medida-pero-vacia aparece con su {@code at} y listas vacias. El primer
+ * componente de cada seccion es {@code long at} (epoch-ms) con el instante de medicion. El contenido de texto es
+ * en español (es de cara al usuario, como la UI); los identificadores y las claves JSON son en ingles. Los
+ * campos de estado ({@code *State}) llevan el nombre del veredicto de los mapeadores GUI-free, no texto de la UI.
+ */
+public record DiagnosisReport(ReportMeta meta, Identity identity, LocalConfig localConfig, Ping ping,
+                              Trace trace, Bufferbloat bufferbloat, Bandwidth bandwidth, Pmtu pmtu,
+                              DualStack dualStack, Hardware hardware, Dns dns, Interference interference,
+                              Topology topology, LogExcerpt log) {
+
+    /** Metadatos de generacion y entorno; siempre presente (el reporte siempre tiene instante y equipo). */
+    public record ReportMeta(long at, String app, String version, String host, String os, String arch, String java) {}
+
+    /** Identidad externa: ASN e ISP, ASN de egreso, capas de NAT y los criterios CGNAT que se cumplieron. */
+    public record Identity(long at, String publicV4, String publicV6, Integer asn, String isp,
+                           String asnPrefix, String asnCountry,
+                           Integer egressAsn, String egressIsp, int privateLevels, String localV4,
+                           String gatewayV4, boolean cgnat, List<CgnatReason> cgnatReasons) {}
+
+    /** Un criterio CGNAT que disparo, con su codigo y su texto en español del mapeador. */
+    public record CgnatReason(String code, String text) {}
+
+    /** Configuracion local: adaptador activo, puertas de enlace, MTU por familia, DNS y la tabla de rutas. */
+    public record LocalConfig(long at, String primaryAdapter, String gatewayV4, String gatewayV6, int mtuV4,
+                              int mtuV6, List<String> dnsServers, boolean defaultRouteConflictV4,
+                              List<Adapter> adapters, List<Route> routes) {}
+
+    /** Diagnostico de un adaptador: enlace, categoria, MTU/metrica por familia, direcciones, DNS y puertas. */
+    public record Adapter(String friendly, String description, String mac, String category, boolean up,
+                          long txSpeed, long rxSpeed, int mtuV4, int mtuV6, int ipv4Metric, int ipv6Metric,
+                          String dhcpV4, String dnsSuffix, List<String> ipv4, List<String> ipv6,
+                          List<String> dnsV4, List<String> dnsV6, String gatewayV4, String gatewayV6) {}
+
+    /** Una fila de la tabla de rutas del sistema. */
+    public record Route(String destPrefix, int prefixLen, String nextHop, int ifIndex, long metric,
+                        boolean loopback, boolean isDefault) {}
+
+    /** Estadisticas de latencia de la ventana de ping, con el destino y la familia medidos. */
+    public record Ping(long at, String host, String family, int last, int min, int avg, int max, int jitter,
+                       int loss, List<Double> series) {}
+
+    /** Traza hacia el destino: los saltos que respondieron o no, con su RTT ya formateado. */
+    public record Trace(long at, String host, String family, List<TraceHop> hops) {}
+
+    /** Un salto de la traza: numero, IP, si respondio y el RTT como texto. */
+    public record TraceHop(int n, String ip, boolean ok, String ms) {}
+
+    /** Bufferbloat: linea base, hinchazon por fase, p95 y la nota Waveform con su estado. */
+    public record Bufferbloat(long at, String grade, String gradeState, int baselineMs, int downBloatMs,
+                              int upBloatMs, int p95Down, int p95Up, boolean upPresent) {}
+
+    /** Ancho de banda: velocidades medidas (o estado fallido honesto), jitter y las lineas de tasa legibles. */
+    public record Bandwidth(long at, String server, String family, boolean ok, String reason, Double dlMbps,
+                            Double ulMbps, Double jitterMs, String dlRate, String ulRate) {}
+
+    /** Path MTU: el valor medido, el veredicto con su texto/estado, la firma PPPoE y las MTU por familia. */
+    public record Pmtu(long at, String target, int mtu, String verdict, String verdictText, String state,
+                       String pppoeHint, int mtuV4, int mtuV6) {}
+
+    /** Doble pila y Happy Eyeballs: veredicto grueso con señales, veredicto fino y las carreras por ancla. */
+    public record DualStack(long at, String verdict, String verdictText, String state, boolean hasGlobalV6,
+                            boolean hasV6Gateway, boolean hasV6Dns, boolean v6Egress, String eyeVerdict,
+                            String eyeText, String eyeState, int v4AvgMs, int v6AvgMs, int v4Ok, int v6Ok,
+                            int v6Resolved, List<EyeRace> races) {}
+
+    /** Una carrera de un ancla con su pierna IPv4 y su pierna IPv6. */
+    public record EyeRace(String host, EyeLeg v4, EyeLeg v6) {}
+
+    /** Una pierna hacia un ancla: connect TCP y handshake TLS, con su texto y estado del mapeador. */
+    public record EyeLeg(boolean resolved, String addr, boolean connected, int connectMs, boolean tls,
+                         int tlsMs, boolean tlsStall, String text, String state) {}
+
+    /** Hardware (§9/§12): salud del NIC activo (anulable) y estado del radio Wi-Fi. */
+    public record Hardware(long at, Nic nic, Wifi wifi) {}
+
+    /** Salud del NIC activo: enlace, medio, driver (con antiguedad), problema del nodo y contadores/tasas. */
+    public record Nic(String description, String friendly, String category, boolean up, long txSpeed,
+                      int mediaConnectState, String mediaState, String driverProvider, String driverVersion,
+                      String driverDate, int driverYear, boolean driverOutdated, String driverState,
+                      int problemCode, String problemText, long inErrors, long outErrors, long inDiscards,
+                      long outDiscards, long inErrorsPerSec, long outErrorsPerSec, long inDiscardsPerSec,
+                      long outDiscardsPerSec, String counterState) {}
+
+    /** Radio Wi-Fi: conexion actual (si la hay) y la congestion 2.4GHz derivada del escaneo. */
+    public record Wifi(boolean present, boolean connected, String ssid, String bssid, String phy, int signalPct,
+                       long rxKbps, long txKbps, String auth, String cipher, int channel, String band,
+                       int overlap24, String congestionState, int coChannel, List<WifiScan> scan) {}
+
+    /** Un BSS visible del escaneo Wi-Fi. */
+    public record WifiScan(String ssid, String bssid, int rssiDbm, int channel, String band) {}
+
+    /** Salud DNS por resolver, con los agregados del peor caso y si hubo manipulacion. */
+    public record Dns(long at, String hostname, boolean manipulation, String dohAggregate, String dotAggregate,
+                      String dnssecAggregate, String leaksAggregate, List<DnsResolver> resolvers) {}
+
+    /** Salud de un resolver: secuestro, divergencia, DNSSEC, DoT/DoH y sombreado por hosts, con sus estados. */
+    public record DnsResolver(long at, String name, String ip, boolean hijack, boolean divergent,
+                              boolean dnssecValidates, boolean dnssecEnforces, String dot, String doh,
+                              boolean hostsShadowed, String dohState, String dotState, String dnssecState,
+                              String leaksState) {}
+
+    /** Interferencia (§5/§10/§11/§13): TLS, raices, proxy/WPAD, servicios, ETW y el diagnostico profundo. */
+    public record Interference(long at, String headline, String headlineState, String tlsOverall, String tlsText,
+                               String tlsSeverity, List<String> flaggedHosts, List<TlsChain> chains, Roots roots,
+                               String proxyState, String proxyText, String wpadState, String wpadText,
+                               boolean wpadResolves, String pacProbe, List<Proxy> proxies, String serviceState,
+                               String serviceText, List<Service> services, String etwState, String etwText,
+                               boolean etwAvailable, String etwReason, Deep deep) {}
+
+    /** Resultado por host de la inspeccion TLS: estado con su texto, detalle y campos de la cadena presentada. */
+    public record TlsChain(String host, String state, String stateText, String detail, String leafSubject,
+                           String leafIssuer, String leafIssuerOrg, int chainLen, String topSubject,
+                           String topIssuer, String protocol, String cipher, String anchor) {}
+
+    /** Auditoria del almacen de raices: totales, sospechosas/instaladas por el usuario y el resumen. */
+    public record Roots(String overall, String text, int lmTotal, int cuTotal, int userInstalled,
+                        int outsideBaseline, int suspicious, int expired, List<RootCert> suspiciousCerts) {}
+
+    /** Una raiz sospechosa listada en el reporte. */
+    public record RootCert(String store, String subject, String issuer, String thumbprint, boolean selfSigned,
+                           boolean expired) {}
+
+    /** Un origen de configuracion de proxy (WinINET o WinHTTP). */
+    public record Proxy(String source, boolean enabled, String server, String bypass, String pacUrl,
+                        boolean autoDetect) {}
+
+    /** Estado de un servicio de red vigilado, con su estado del mapeador. */
+    public record Service(String name, String display, String stateText, boolean running, boolean stopped,
+                          boolean automatic, String state) {}
+
+    /** Diagnostico profundo (§13): estado con su texto, si el motor WFP abrio y el codigo Win32 observado. */
+    public record Deep(long at, String state, String text, boolean wfpEngineOpened, int wfpCode) {}
+
+    /** Topologia: subredes descubiertas con sus dispositivos ya enriquecidos (OUI + DNS inverso + tipo). */
+    public record Topology(long at, List<TopologySubnet> subnets) {}
+
+    /** Una subred del mapa: CIDR o etiqueta, icono y sus dispositivos. */
+    public record TopologySubnet(String cidr, String label, String glyph, List<TopologyDevice> devices) {}
+
+    /** Un dispositivo de la topologia con su enriquecimiento y su estado de conexion. */
+    public record TopologyDevice(String ip, String mac, boolean router, boolean online, String name,
+                                 String kindLabel, String vendor) {}
+
+    /** Extracto acotado del fichero de log activo: la ruta, el tamaño total y el trozo final incluido. */
+    public record LogExcerpt(long at, String path, long totalBytes, int includedBytes, boolean truncated,
+                             String text) {}
+}
