@@ -220,7 +220,8 @@ public final class MainController {
                 var r = new PdfReportRenderer().render(buildReport());
                 Files.write(target.toPath(), r.bytes());
                 LOGGER.info(IT, "PDF report written to {} ({} bytes)", target, r.bytes().length);
-            } catch (IOException | RuntimeException e) {
+            } catch (Throwable e) {
+                // Throwable Y NO SOLO EXCEPTION: submit(Runnable) TRAGA LO QUE ESCAPE Y EL FALLO SERIA INVISIBLE
                 LOGGER.warn(IT, "PDF report export failed", e);
             } finally {
                 Platform.runLater(() -> btn.setDisable(false));
@@ -450,7 +451,15 @@ public final class MainController {
         deepResult.getStyleClass().removeAll("nx-good", "nx-warn", "nx-bad");
         deepResult.setText("Ejecutando…");
         pool.submit(() -> {
-            DeepDiagnosis.DeepResult r = DeepDiagnosis.run();
+            DeepDiagnosis.DeepResult run;
+            try {
+                run = DeepDiagnosis.run();
+            } catch (Throwable t) {
+                // submit(Runnable) TRAGA THROWABLES EN EL FutureTask: SIN ESTA GUARDA LA UI QUEDARIA EN "EJECUTANDO…"
+                LOGGER.error(IT, "deep diagnosis failed unexpectedly", t);
+                run = new DeepDiagnosis.DeepResult(DeepDiagnosis.State.FAILED, false, -1);
+            }
+            DeepDiagnosis.DeepResult r = run;
             lastDeepDiagnosis = r;
             lastDeepDiagnosisAt = System.currentTimeMillis();
             LOGGER.info(IT, "Deep diagnosis: state={} wfpOpened={} code={}", r.state(), r.wfpEngineOpened(), r.wfpCode());
@@ -637,7 +646,7 @@ public final class MainController {
                     List<String[]> rows = mapHops();
                     Platform.runLater(() -> dashboard.updateTrace(rows, "→ " + host + " · " + rows.size() + " saltos"));
                 });
-            } catch (IllegalStateException | IOException e) {
+            } catch (IOException | RuntimeException e) {
                 LOGGER.warn(IT, "traceroute failed", e);
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
@@ -709,66 +718,81 @@ public final class MainController {
         Bandwidth.Target target = bandwidthTarget();
         boolean ipv6 = "IPv6".equalsIgnoreCase(settings.bwFamily);
         pool.submit(() -> {
-            // BUFFERBLOAT (§7 EXT.): MUESTREA LATENCIA BAJO CARGA DENTRO DE LA VENTANA EXCLUSIVA (EXCEPCION AL GATE)
-            Bufferbloat bloat = Bufferbloat.forAnchor(factsGatewayV4);
-            bloat.start();
-            // LINEA BASE EN REPOSO ANTES DE LANZAR LA CARGA
             try {
-                Thread.sleep(Bufferbloat.BASELINE_MS);
-            } catch (InterruptedException e) {
-                Thread.currentThread().interrupt();
+                runBandwidth(target, ipv6);
+            } catch (Throwable t) {
+                // SIN ESTA GUARDA UN THROWABLE DEJARIA bandwidthRunning=true PARA SIEMPRE (TODAS LAS SONDAS APAGADAS)
+                LOGGER.error(IT, "bandwidth run failed unexpectedly", t);
+                Platform.runLater(() -> {
+                    dashboard.updateBandwidth(0, false, "ERROR", "", "Error");
+                    dashboard.bwRefresh.setDisable(false);
+                });
+                onBandwidthDone();
             }
-            Bandwidth.run(new Bandwidth.Listener() {
-                @Override
-                public void progress(boolean upload, double mbps) {
-                    bloat.phase(upload ? Bufferbloat.Phase.UPLOAD : Bufferbloat.Phase.DOWNLOAD);
-                    // LATENCIA BAJO CARGA EN VIVO: LA ULTIMA MUESTRA DEL MUESTREADOR DE BUFFERBLOAT (VACIO SIN ICMP)
-                    int rtt = bloat.lastMs();
-                    String ping = rtt >= 0 ? "ping " + rtt + " ms" : "";
-                    Platform.runLater(() -> dashboard.updateBandwidth(mbps, upload, upload ? "SUBIDA" : "DESCARGA",
-                            ping, upload ? "Midiendo subida…" : "Midiendo descarga…"));
-                }
-
-                @Override
-                public void finished(double dl, double ul, double jitter) {
-                    Bufferbloat.Result r = bloat.finish();
-                    lastBloat = r;
-                    lastBloatAt = System.currentTimeMillis();
-                    // RETIENE EL RESULTADO DE ANCHO DE BANDA (ANTES SE PINTABA Y SE DESCARTABA)
-                    lastBandwidth = new BandwidthResult(dl, ul, jitter, true, "");
-                    lastBandwidthAt = System.currentTimeMillis();
-                    LOGGER.info(IT, "Bufferbloat {} baseline={}ms downBloat={}ms upBloat={}ms p95Down={}ms p95Up={}ms upload={}",
-                            r.grade(), r.baselineMs(), r.downBloatMs(), r.upBloatMs(), r.p95Down(), r.p95Up(), r.upPresent());
-                    long at = lastBloatAt;
-                    Platform.runLater(() -> {
-                        // LA AGUJA BAJA A CERO Y ABAJO SE MUESTRAN LAS VELOCIDADES RESULTANTES
-                        dashboard.updateBandwidth(0, false, "COMPLETADO", "", "Completado");
-                        dashboard.setBandwidthResults(NetTool.rateLine(dl), NetTool.rateLine(ul), Math.round(jitter) + " ms");
-                        // LA NOTA DE BUFFERBLOAT VA ACOMPAÑADA DE LA CARGA MEDIDA (LA SUBIDA VIENE LIMITADA POR EL SERVIDOR)
-                        dashboard.updateBufferbloat(r, NetTool.rateLine(dl), NetTool.rateLine(ul), at);
-                        dashboard.bwRefresh.setDisable(false);
-                    });
-                    onBandwidthDone();
-                }
-
-                @Override
-                public void failed(String reason) {
-                    Bufferbloat.Result r = bloat.finish();   // DETIENE EL MUESTREADOR LIMPIAMENTE AUNQUE LA PRUEBA ABORTE
-                    lastBloat = r;
-                    lastBloatAt = System.currentTimeMillis();
-                    // ESTADO FALLIDO HONESTO: SIN VELOCIDADES (NaN -> null EN EL JSON), CON EL MOTIVO
-                    lastBandwidth = new BandwidthResult(Double.NaN, Double.NaN, Double.NaN, false, reason);
-                    lastBandwidthAt = System.currentTimeMillis();
-                    long at = lastBloatAt;
-                    Platform.runLater(() -> {
-                        dashboard.updateBandwidth(0, false, "ERROR", "", "Error");
-                        dashboard.updateBufferbloat(r, "—", "—", at);
-                        dashboard.bwRefresh.setDisable(false);
-                    });
-                    onBandwidthDone();
-                }
-            }, target, settings.bwDurationSec, ipv6);
         });
+    }
+
+    // CUERPO DE LA MEDICION (FUERA DEL HILO FX): BUFFERBLOAT + CARGA; LOS CALLBACKS LIBERAN EL GATE VIA onBandwidthDone
+    private void runBandwidth(Bandwidth.Target target, boolean ipv6) {
+        // BUFFERBLOAT (§7 EXT.): MUESTREA LATENCIA BAJO CARGA DENTRO DE LA VENTANA EXCLUSIVA (EXCEPCION AL GATE)
+        Bufferbloat bloat = Bufferbloat.forAnchor(factsGatewayV4);
+        bloat.start();
+        // LINEA BASE EN REPOSO ANTES DE LANZAR LA CARGA
+        try {
+            Thread.sleep(Bufferbloat.BASELINE_MS);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
+        Bandwidth.run(new Bandwidth.Listener() {
+            @Override
+            public void progress(boolean upload, double mbps) {
+                bloat.phase(upload ? Bufferbloat.Phase.UPLOAD : Bufferbloat.Phase.DOWNLOAD);
+                // LATENCIA BAJO CARGA EN VIVO: LA ULTIMA MUESTRA DEL MUESTREADOR DE BUFFERBLOAT (VACIO SIN ICMP)
+                int rtt = bloat.lastMs();
+                String ping = rtt >= 0 ? "ping " + rtt + " ms" : "";
+                Platform.runLater(() -> dashboard.updateBandwidth(mbps, upload, upload ? "SUBIDA" : "DESCARGA",
+                        ping, upload ? "Midiendo subida…" : "Midiendo descarga…"));
+            }
+
+            @Override
+            public void finished(double dl, double ul, double jitter) {
+                Bufferbloat.Result r = bloat.finish();
+                lastBloat = r;
+                lastBloatAt = System.currentTimeMillis();
+                // RETIENE EL RESULTADO DE ANCHO DE BANDA (ANTES SE PINTABA Y SE DESCARTABA)
+                lastBandwidth = new BandwidthResult(dl, ul, jitter, true, "");
+                lastBandwidthAt = System.currentTimeMillis();
+                LOGGER.info(IT, "Bufferbloat {} baseline={}ms downBloat={}ms upBloat={}ms p95Down={}ms p95Up={}ms upload={}",
+                        r.grade(), r.baselineMs(), r.downBloatMs(), r.upBloatMs(), r.p95Down(), r.p95Up(), r.upPresent());
+                long at = lastBloatAt;
+                Platform.runLater(() -> {
+                    // LA AGUJA BAJA A CERO Y ABAJO SE MUESTRAN LAS VELOCIDADES RESULTANTES
+                    dashboard.updateBandwidth(0, false, "COMPLETADO", "", "Completado");
+                    dashboard.setBandwidthResults(NetTool.rateLine(dl), NetTool.rateLine(ul), Math.round(jitter) + " ms");
+                    // LA NOTA DE BUFFERBLOAT VA ACOMPAÑADA DE LA CARGA MEDIDA (LA SUBIDA VIENE LIMITADA POR EL SERVIDOR)
+                    dashboard.updateBufferbloat(r, NetTool.rateLine(dl), NetTool.rateLine(ul), at);
+                    dashboard.bwRefresh.setDisable(false);
+                });
+                onBandwidthDone();
+            }
+
+            @Override
+            public void failed(String reason) {
+                Bufferbloat.Result r = bloat.finish();   // DETIENE EL MUESTREADOR LIMPIAMENTE AUNQUE LA PRUEBA ABORTE
+                lastBloat = r;
+                lastBloatAt = System.currentTimeMillis();
+                // ESTADO FALLIDO HONESTO: SIN VELOCIDADES (NaN -> null EN EL JSON), CON EL MOTIVO
+                lastBandwidth = new BandwidthResult(Double.NaN, Double.NaN, Double.NaN, false, reason);
+                lastBandwidthAt = System.currentTimeMillis();
+                long at = lastBloatAt;
+                Platform.runLater(() -> {
+                    dashboard.updateBandwidth(0, false, "ERROR", "", "Error");
+                    dashboard.updateBufferbloat(r, "—", "—", at);
+                    dashboard.bwRefresh.setDisable(false);
+                });
+                onBandwidthDone();
+            }
+        }, target, settings.bwDurationSec, ipv6);
     }
 
     // FIN DEL ANCHO DE BANDA: LIBERA EL GATE Y, LA PRIMERA VEZ, DISPARA LA PRIMERA RONDA DE TODO LO DEMAS

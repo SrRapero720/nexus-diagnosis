@@ -147,10 +147,14 @@ public final class HelperPipe {
     /**
      * Servidor de la tuberia en el lado del padre. Se enlaza ANTES de elevar; si {@link #create()} devuelve null
      * el padre aborta sin elevar. El bucle de aceptacion valida el PID del par y rechaza a los impostores sin
-     * dejar de escuchar hasta que llega el par verificado o vence el plazo.
+     * dejar de escuchar hasta que llega el par verificado o vence el plazo. Contrato de hilos: crear, aceptar y
+     * cerrar el servidor (y usar el {@link Peer} devuelto) en el MISMO hilo; las arenas son confinadas porque la
+     * imagen nativa no soporta cerrar arenas compartidas.
      */
     public static final class Server implements AutoCloseable {
-        private final Arena arena;   // SHARED: VIVE CON EL SERVIDOR (NOMBRE + CAPTURA DEL HILO DE ACEPTACION)
+        // CONFINADA AL HILO DEL PADRE: create/accept/close CORREN EN EL MISMO HILO. NUNCA COMPARTIDA:
+        // CERRAR UNA Arena.ofShared EN LA IMAGEN NATIVA LANZA UnsupportedFeatureError (SharedArenaSupport OFF)
+        private final Arena arena;
         private final MemorySegment handle;
         private final MemorySegment nameSeg;
         private final String id;
@@ -181,17 +185,18 @@ public final class HelperPipe {
          */
         public Peer accept(long expectedPid, long deadlineMs) {
             long end = System.nanoTime() + deadlineMs * 1_000_000L;
-            final Peer[] result = {null};
+            final boolean[] verified = {false};   // EL LATCH PUBLICA LA ESCRITURA (HAPPENS-BEFORE)
             final CountDownLatch done = new CountDownLatch(1);
-            MemorySegment cap = arena.allocate(CAP_LAYOUT);
             Thread loop = ThreadTool.daemon("nexus-helper-accept").newThread(() -> {
-                try {
+                // CAPTURA DE GetLastError EN UNA ARENA PROPIA DEL BUCLE: NACE Y MUERE EN ESTE HILO (CONFINADA)
+                try (Arena la = Arena.ofConfined()) {
+                    MemorySegment cap = la.allocate(CAP_LAYOUT);
                     while (!stop) {
                         if (!connectOne(cap)) break;   // ERROR (O TEARDOWN): TUBERIA INUTILIZABLE
                         if (stop) break;
                         long pid = clientPid();
                         if (pid != 0 && pid == expectedPid) {
-                            result[0] = new Peer(handle, false);
+                            verified[0] = true;
                             return;
                         }
                         rejected++;
@@ -210,7 +215,8 @@ public final class HelperPipe {
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
             }
-            if (result[0] != null) return result[0];
+            // EL PEER SE CONSTRUYE EN EL HILO LLAMADOR: SU ARENA QUEDA CONFINADA AL HILO QUE LO USA Y LO CIERRA
+            if (verified[0]) return new Peer(handle, false);
             // VENCIO EL PLAZO: DETENER EL BUCLE Y DESBLOQUEAR EL ConnectNamedPipe PENDIENTE CON UNA AUTO-CONEXION
             stop = true;
             unblock();
@@ -219,7 +225,7 @@ public final class HelperPipe {
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
             }
-            return result[0];
+            return verified[0] ? new Peer(handle, false) : null;
         }
 
         @Override
@@ -276,18 +282,19 @@ public final class HelperPipe {
     /**
      * Extremo conectado del canal: implementa {@link HelperProtocol.Channel} sobre {@code ReadFile}/{@code WriteFile}
      * bloqueantes. El par del servidor no posee el handle (lo cierra el {@link Server}); el par del cliente si.
+     * Se construye, se usa y se cierra en el MISMO hilo: su arena es confinada (ver nota en {@link Server}).
      */
     public static final class Peer implements HelperProtocol.Channel, AutoCloseable {
         private final MemorySegment handle;
         private final boolean ownsHandle;
-        private final Arena io;   // SHARED: EL PAR SE CREA EN UN HILO Y SE USA EN OTRO (ACEPTACION -> LLAMADOR)
+        private final Arena io;   // CONFINADA: EL PAR SE CONSTRUYE EN EL HILO QUE LO USA Y LO CIERRA
         private final MemorySegment cap, buf, count;
         private volatile boolean closed;
 
         private Peer(MemorySegment handle, boolean ownsHandle) {
             this.handle = handle;
             this.ownsHandle = ownsHandle;
-            this.io = Arena.ofShared();
+            this.io = Arena.ofConfined();
             this.cap = io.allocate(CAP_LAYOUT);
             this.buf = io.allocate(BUFSZ);
             this.count = io.allocate(JAVA_INT);
@@ -370,7 +377,7 @@ public final class HelperPipe {
      */
     public static Server create() {
         if (!available() || STR_TO_SD == null) return null;
-        Arena arena = Arena.ofShared();
+        Arena arena = Arena.ofConfined();
         try (Arena scratch = Arena.ofConfined()) {
             byte[] rnd = new byte[16];
             new SecureRandom().nextBytes(rnd);
