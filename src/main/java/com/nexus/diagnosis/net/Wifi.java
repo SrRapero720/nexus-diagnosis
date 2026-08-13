@@ -47,6 +47,17 @@ public final class Wifi {
     private static final long BSS_LIST_ROWS = 8, BSS_ENTRY_SIZE = 360, OFF_B_SSID_LEN = 0, OFF_B_BSSID = 40,
             OFF_B_RSSI = 56, OFF_B_FREQ = 92;
 
+    // DESCRIPTORES FFM PUROS — SEPARADOS PARA QUE ForeignFeature LOS LEA SIN DISPARAR CARGA DE DLL
+    public static final class Desc {
+        public static final FunctionDescriptor OPEN = FunctionDescriptor.of(JAVA_INT, JAVA_INT, ADDRESS, ADDRESS, ADDRESS);
+        public static final FunctionDescriptor ENUM = FunctionDescriptor.of(JAVA_INT, ADDRESS, ADDRESS, ADDRESS);
+        public static final FunctionDescriptor QUERY = FunctionDescriptor.of(JAVA_INT, ADDRESS, ADDRESS, JAVA_INT, ADDRESS, ADDRESS, ADDRESS, ADDRESS);
+        public static final FunctionDescriptor BSS = FunctionDescriptor.of(JAVA_INT, ADDRESS, ADDRESS, ADDRESS, JAVA_INT, JAVA_INT, ADDRESS, ADDRESS);
+        public static final FunctionDescriptor FREE = FunctionDescriptor.ofVoid(ADDRESS);
+        public static final FunctionDescriptor CLOSE = FunctionDescriptor.of(JAVA_INT, ADDRESS, ADDRESS);
+        private Desc() {}
+    }
+
     private static final Linker LINKER = Linker.nativeLinker();
     private static final MethodHandle WLAN_OPEN, WLAN_ENUM, WLAN_QUERY, WLAN_BSS, WLAN_FREE, WLAN_CLOSE;
     private static final WifiState NONE = new WifiState(false, false, null, List.of());
@@ -55,18 +66,12 @@ public final class Wifi {
         MethodHandle open = null, en9 = null, query = null, bss = null, free = null, close = null;
         try {
             SymbolLookup w = SymbolLookup.libraryLookup("wlanapi.dll", Arena.global());
-            open = LINKER.downcallHandle(w.findOrThrow("WlanOpenHandle"),
-                    FunctionDescriptor.of(JAVA_INT, JAVA_INT, ADDRESS, ADDRESS, ADDRESS));
-            en9 = LINKER.downcallHandle(w.findOrThrow("WlanEnumInterfaces"),
-                    FunctionDescriptor.of(JAVA_INT, ADDRESS, ADDRESS, ADDRESS));
-            // HANDLE, const GUID*, OpCode, PVOID, PDWORD size, PVOID* data, PWLAN_OPCODE_VALUE_TYPE
-            query = LINKER.downcallHandle(w.findOrThrow("WlanQueryInterface"),
-                    FunctionDescriptor.of(JAVA_INT, ADDRESS, ADDRESS, JAVA_INT, ADDRESS, ADDRESS, ADDRESS, ADDRESS));
-            // HANDLE, const GUID*, PDOT11_SSID, DOT11_BSS_TYPE, BOOL, PVOID, PWLAN_BSS_LIST*
-            bss = LINKER.downcallHandle(w.findOrThrow("WlanGetNetworkBssList"),
-                    FunctionDescriptor.of(JAVA_INT, ADDRESS, ADDRESS, ADDRESS, JAVA_INT, JAVA_INT, ADDRESS, ADDRESS));
-            free = LINKER.downcallHandle(w.findOrThrow("WlanFreeMemory"), FunctionDescriptor.ofVoid(ADDRESS));
-            close = LINKER.downcallHandle(w.findOrThrow("WlanCloseHandle"), FunctionDescriptor.of(JAVA_INT, ADDRESS, ADDRESS));
+            open = LINKER.downcallHandle(w.findOrThrow("WlanOpenHandle"), Desc.OPEN);
+            en9 = LINKER.downcallHandle(w.findOrThrow("WlanEnumInterfaces"), Desc.ENUM);
+            query = LINKER.downcallHandle(w.findOrThrow("WlanQueryInterface"), Desc.QUERY);
+            bss = LINKER.downcallHandle(w.findOrThrow("WlanGetNetworkBssList"), Desc.BSS);
+            free = LINKER.downcallHandle(w.findOrThrow("WlanFreeMemory"), Desc.FREE);
+            close = LINKER.downcallHandle(w.findOrThrow("WlanCloseHandle"), Desc.CLOSE);
             LOGGER.info(IT, "Native wlanapi bound (WlanOpenHandle, WlanEnumInterfaces, WlanQueryInterface, WlanGetNetworkBssList)");
         } catch (Throwable t) {
             LOGGER.warn(IT, "Native wlanapi unavailable: {}", t.toString());

@@ -22,6 +22,15 @@ import static com.nexus.diagnosis.NexusDiagnosis.LOGGER;
 public final class WindowChrome {
     private static final Marker IT = MarkerManager.getMarker(WindowChrome.class.getSimpleName());
 
+    // DESCRIPTORES FFM PUROS — SEPARADOS PARA QUE ForeignFeature LOS LEA SIN DISPARAR CARGA DE DLL
+    public static final class Desc {
+        public static final FunctionDescriptor FIND_WINDOW =
+                FunctionDescriptor.of(ValueLayout.ADDRESS, ValueLayout.ADDRESS, ValueLayout.ADDRESS);
+        public static final FunctionDescriptor DWM_SET =
+                FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.JAVA_INT);
+        private Desc() {}
+    }
+
     // DWMWA_USE_IMMERSIVE_DARK_MODE: 20 EN WIN10 2004+, 19 EN 1809-1909
     private static final int DARK_MODE = 20;
     private static final int DARK_MODE_OLD = 19;
@@ -31,24 +40,20 @@ public final class WindowChrome {
 
     private WindowChrome() {}
 
-    // HWND FindWindowW(LPCWSTR, LPCWSTR) — DESCRIPTOR INLINE PARA QUE native-image REGISTRE EL STUB
     private static MethodHandle bindFindWindow() {
         try {
             MemorySegment addr = SymbolLookup.libraryLookup("user32", Arena.global()).find("FindWindowW").orElseThrow();
-            return Linker.nativeLinker().downcallHandle(addr,
-                    FunctionDescriptor.of(ValueLayout.ADDRESS, ValueLayout.ADDRESS, ValueLayout.ADDRESS));
+            return Linker.nativeLinker().downcallHandle(addr, Desc.FIND_WINDOW);
         } catch (Throwable t) {
             LOGGER.debug(IT, "Cannot bind user32!FindWindowW", t);
             return null;
         }
     }
 
-    // HRESULT DwmSetWindowAttribute(HWND, DWORD, LPCVOID, DWORD)
     private static MethodHandle bindDwmSet() {
         try {
             MemorySegment addr = SymbolLookup.libraryLookup("dwmapi", Arena.global()).find("DwmSetWindowAttribute").orElseThrow();
-            return Linker.nativeLinker().downcallHandle(addr,
-                    FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.JAVA_INT));
+            return Linker.nativeLinker().downcallHandle(addr, Desc.DWM_SET);
         } catch (Throwable t) {
             LOGGER.debug(IT, "Cannot bind dwmapi!DwmSetWindowAttribute", t);
             return null;

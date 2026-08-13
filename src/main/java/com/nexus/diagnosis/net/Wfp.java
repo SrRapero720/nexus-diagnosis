@@ -29,6 +29,13 @@ public final class Wfp {
     // authnService DE FwpmEngineOpen0: RPC_C_AUTHN_WINNT, EL VALOR CANONICO DEL EJEMPLO MSDN
     private static final int RPC_C_AUTHN_WINNT = 10;
 
+    // DESCRIPTORES FFM PUROS — SEPARADOS PARA QUE ForeignFeature LOS LEA SIN DISPARAR CARGA DE DLL
+    public static final class Desc {
+        public static final FunctionDescriptor ENGINE_OPEN = FunctionDescriptor.of(JAVA_INT, ADDRESS, JAVA_INT, ADDRESS, ADDRESS, ADDRESS);
+        public static final FunctionDescriptor ENGINE_CLOSE = FunctionDescriptor.of(JAVA_INT, ADDRESS);
+        private Desc() {}
+    }
+
     private static final Linker LINKER = Linker.nativeLinker();
     private static final MethodHandle ENGINE_OPEN, ENGINE_CLOSE;
 
@@ -36,11 +43,8 @@ public final class Wfp {
         MethodHandle open = null, close = null;
         try {
             SymbolLookup fw = SymbolLookup.libraryLookup("fwpuclnt.dll", Arena.global());
-            // DWORD FwpmEngineOpen0(LPCWSTR serverName, UINT32 authnService, SEC_WINNT_AUTH_IDENTITY_W* authId, FWPM_SESSION0* session, HANDLE* engineHandle)
-            open = LINKER.downcallHandle(fw.findOrThrow("FwpmEngineOpen0"),
-                    FunctionDescriptor.of(JAVA_INT, ADDRESS, JAVA_INT, ADDRESS, ADDRESS, ADDRESS));
-            // DWORD FwpmEngineClose0(HANDLE engineHandle)
-            close = LINKER.downcallHandle(fw.findOrThrow("FwpmEngineClose0"), FunctionDescriptor.of(JAVA_INT, ADDRESS));
+            open = LINKER.downcallHandle(fw.findOrThrow("FwpmEngineOpen0"), Desc.ENGINE_OPEN);
+            close = LINKER.downcallHandle(fw.findOrThrow("FwpmEngineClose0"), Desc.ENGINE_CLOSE);
             LOGGER.info(IT, "Native WFP bound (fwpuclnt FwpmEngineOpen0/FwpmEngineClose0)");
         } catch (Throwable t) {
             LOGGER.warn(IT, "Native WFP unavailable: {}", t.toString());

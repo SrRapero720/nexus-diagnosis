@@ -39,6 +39,9 @@ dependencies {
     // dnsjava REGISTRA POR slf4j; ESTE PUENTE LO ENCAUZA A log4j (slf4j-api 2.x GANA LA RESOLUCION)
     runtimeOnly "org.apache.logging.log4j:log4j-slf4j2-impl:$log4j_version"
 
+    // API DE GraalVM PARA EL FEATURE PROGRAMATICO (ForeignFeature); SOLO COMPILA, NUNCA VIAJA AL RUNTIME
+    compileOnly "org.graalvm.sdk:nativeimage:$graalvm_sdk_version"
+
     testImplementation platform("org.junit:junit-bom:$junit_version")
     testImplementation 'org.junit.jupiter:junit-jupiter'
     testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
@@ -211,6 +214,7 @@ graalvmNative {
             buildArgs.addAll("-O$native_opt_level", "--gc=$native_gc", "-march=$native_march")
             buildArgs.add('--enable-native-access=ALL-UNNAMED')
             buildArgs.add('-H:+ReportExceptionStackTraces')
+            buildArgs.add('--features=com.nexus.diagnosis.bridge.ForeignFeature')
             buildArgs.add("-H:CLibraryPath=$nativeDirPath")
             if (!native_console.toBoolean()) {
                 // SUBSISTEMA GUI: SIN VENTANA DE CONSOLA; /ENTRY RESTAURA EL ARRANQUE DE CRT QUE ESPERA native-image

@@ -30,6 +30,19 @@ public final class Privilege {
     // TOKEN_INFORMATION_CLASS: TokenElevationType 18, TokenElevation 20. SecurityImpersonation = 2
     private static final int TOKEN_ELEVATION_TYPE = 18, TOKEN_ELEVATION = 20, SECURITY_IMPERSONATION = 2;
 
+    // DESCRIPTORES FFM PUROS — SEPARADOS PARA QUE ForeignFeature LOS LEA SIN DISPARAR CARGA DE DLL
+    public static final class Desc {
+        public static final FunctionDescriptor CUR_PROC = FunctionDescriptor.of(ADDRESS);
+        public static final FunctionDescriptor INT_PTR = FunctionDescriptor.of(JAVA_INT, ADDRESS);
+        public static final FunctionDescriptor LOCAL_FREE = FunctionDescriptor.of(ADDRESS, ADDRESS);
+        // OpenProcessToken, DuplicateToken
+        public static final FunctionDescriptor TOKEN_OP = FunctionDescriptor.of(JAVA_INT, ADDRESS, JAVA_INT, ADDRESS);
+        public static final FunctionDescriptor TOKEN_INFO = FunctionDescriptor.of(JAVA_INT, ADDRESS, JAVA_INT, ADDRESS, JAVA_INT, ADDRESS);
+        public static final FunctionDescriptor CHECK = FunctionDescriptor.of(JAVA_INT, ADDRESS, ADDRESS, ADDRESS);
+        public static final FunctionDescriptor CONV_SID = FunctionDescriptor.of(JAVA_INT, ADDRESS, ADDRESS);
+        private Desc() {}
+    }
+
     private static final Linker LINKER = Linker.nativeLinker();
     private static final MethodHandle CUR_PROC, OPEN_TOKEN, GET_TOKEN_INFO, DUP_TOKEN, CHECK_MEMBER,
             CONVERT_SID, CLOSE_HANDLE, LOCAL_FREE;
@@ -43,24 +56,14 @@ public final class Privilege {
         try {
             SymbolLookup adv = SymbolLookup.libraryLookup("advapi32.dll", Arena.global());
             SymbolLookup k32 = SymbolLookup.libraryLookup("kernel32.dll", Arena.global());
-            cur = LINKER.downcallHandle(k32.findOrThrow("GetCurrentProcess"), FunctionDescriptor.of(ADDRESS));
-            close = LINKER.downcallHandle(k32.findOrThrow("CloseHandle"), FunctionDescriptor.of(JAVA_INT, ADDRESS));
-            lfree = LINKER.downcallHandle(k32.findOrThrow("LocalFree"), FunctionDescriptor.of(ADDRESS, ADDRESS));
-            // BOOL OpenProcessToken(HANDLE, DWORD DesiredAccess, PHANDLE)
-            open = LINKER.downcallHandle(adv.findOrThrow("OpenProcessToken"),
-                    FunctionDescriptor.of(JAVA_INT, ADDRESS, JAVA_INT, ADDRESS));
-            // BOOL GetTokenInformation(HANDLE, TOKEN_INFORMATION_CLASS, PVOID, DWORD, PDWORD)
-            info = LINKER.downcallHandle(adv.findOrThrow("GetTokenInformation"),
-                    FunctionDescriptor.of(JAVA_INT, ADDRESS, JAVA_INT, ADDRESS, JAVA_INT, ADDRESS));
-            // BOOL DuplicateToken(HANDLE, SECURITY_IMPERSONATION_LEVEL, PHANDLE)
-            dup = LINKER.downcallHandle(adv.findOrThrow("DuplicateToken"),
-                    FunctionDescriptor.of(JAVA_INT, ADDRESS, JAVA_INT, ADDRESS));
-            // BOOL CheckTokenMembership(HANDLE, PSID, PBOOL)
-            check = LINKER.downcallHandle(adv.findOrThrow("CheckTokenMembership"),
-                    FunctionDescriptor.of(JAVA_INT, ADDRESS, ADDRESS, ADDRESS));
-            // BOOL ConvertStringSidToSidW(LPCWSTR, PSID*)
-            conv = LINKER.downcallHandle(adv.findOrThrow("ConvertStringSidToSidW"),
-                    FunctionDescriptor.of(JAVA_INT, ADDRESS, ADDRESS));
+            cur = LINKER.downcallHandle(k32.findOrThrow("GetCurrentProcess"), Desc.CUR_PROC);
+            close = LINKER.downcallHandle(k32.findOrThrow("CloseHandle"), Desc.INT_PTR);
+            lfree = LINKER.downcallHandle(k32.findOrThrow("LocalFree"), Desc.LOCAL_FREE);
+            open = LINKER.downcallHandle(adv.findOrThrow("OpenProcessToken"), Desc.TOKEN_OP);
+            info = LINKER.downcallHandle(adv.findOrThrow("GetTokenInformation"), Desc.TOKEN_INFO);
+            dup = LINKER.downcallHandle(adv.findOrThrow("DuplicateToken"), Desc.TOKEN_OP);
+            check = LINKER.downcallHandle(adv.findOrThrow("CheckTokenMembership"), Desc.CHECK);
+            conv = LINKER.downcallHandle(adv.findOrThrow("ConvertStringSidToSidW"), Desc.CONV_SID);
             LOGGER.info(IT, "Native privilege bound (advapi32 token, kernel32 handle)");
         } catch (Throwable t) {
             LOGGER.warn(IT, "Native privilege unavailable: {}", t.toString());

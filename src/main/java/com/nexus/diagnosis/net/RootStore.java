@@ -59,6 +59,14 @@ public final class RootStore {
             "Avast", "AVG", "Bitdefender", "Netskope", "Palo Alto", "PaloAlto", "Sophos", "McAfee", "Umbrella",
             "Fiddler", "Charles", "mitmproxy", "DO_NOT_TRUST", "Cisco"};
 
+    // DESCRIPTORES FFM PUROS — SEPARADOS PARA QUE ForeignFeature LOS LEA SIN DISPARAR CARGA DE DLL
+    public static final class Desc {
+        public static final FunctionDescriptor OPEN_STORE = FunctionDescriptor.of(ADDRESS, ADDRESS, JAVA_INT, ADDRESS, JAVA_INT, ADDRESS);
+        public static final FunctionDescriptor ENUM_CERTS = FunctionDescriptor.of(ADDRESS, ADDRESS, ADDRESS);
+        public static final FunctionDescriptor CLOSE_STORE = FunctionDescriptor.of(JAVA_INT, ADDRESS, JAVA_INT);
+        private Desc() {}
+    }
+
     private static final Linker LINKER = Linker.nativeLinker();
     private static final MethodHandle OPEN_STORE, ENUM_CERTS, CLOSE_STORE;
 
@@ -66,15 +74,9 @@ public final class RootStore {
         MethodHandle open = null, en9 = null, close = null;
         try {
             SymbolLookup c32 = SymbolLookup.libraryLookup("crypt32.dll", Arena.global());
-            // HCERTSTORE CertOpenStore(LPCSTR provider, DWORD enc, HCRYPTPROV, DWORD flags, const void* para)
-            open = LINKER.downcallHandle(c32.findOrThrow("CertOpenStore"),
-                    FunctionDescriptor.of(ADDRESS, ADDRESS, JAVA_INT, ADDRESS, JAVA_INT, ADDRESS));
-            // PCCERT_CONTEXT CertEnumCertificatesInStore(HCERTSTORE, PCCERT_CONTEXT pPrev)
-            en9 = LINKER.downcallHandle(c32.findOrThrow("CertEnumCertificatesInStore"),
-                    FunctionDescriptor.of(ADDRESS, ADDRESS, ADDRESS));
-            // BOOL CertCloseStore(HCERTSTORE, DWORD flags)
-            close = LINKER.downcallHandle(c32.findOrThrow("CertCloseStore"),
-                    FunctionDescriptor.of(JAVA_INT, ADDRESS, JAVA_INT));
+            open = LINKER.downcallHandle(c32.findOrThrow("CertOpenStore"), Desc.OPEN_STORE);
+            en9 = LINKER.downcallHandle(c32.findOrThrow("CertEnumCertificatesInStore"), Desc.ENUM_CERTS);
+            close = LINKER.downcallHandle(c32.findOrThrow("CertCloseStore"), Desc.CLOSE_STORE);
             LOGGER.info(IT, "Native root store bound (crypt32 CertOpenStore/CertEnumCertificatesInStore)");
         } catch (Throwable t) {
             LOGGER.warn(IT, "Native root store unavailable: {}", t.toString());

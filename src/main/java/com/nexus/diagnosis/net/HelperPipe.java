@@ -59,6 +59,26 @@ public final class HelperPipe {
     public static final long SA_SIZE = SA_LAYOUT.byteSize();
     private static final long SA_OFF_LEN = 0, SA_OFF_SD = 8, SA_OFF_INHERIT = 16;
 
+    // DESCRIPTORES FFM PUROS — SEPARADOS PARA QUE ForeignFeature LOS LEA SIN DISPARAR CARGA DE DLL
+    public static final class Desc {
+        public static final FunctionDescriptor CREATE_PIPE = FunctionDescriptor.of(ADDRESS, ADDRESS, JAVA_INT, JAVA_INT, JAVA_INT, JAVA_INT, JAVA_INT, JAVA_INT, ADDRESS);
+        // ConnectNamedPipe (CON CAPTURA), GetNamedPipeClientProcessId, ConvertSidToStringSidW
+        public static final FunctionDescriptor CONNECT = FunctionDescriptor.of(JAVA_INT, ADDRESS, ADDRESS);
+        // DisconnectNamedPipe, FlushFileBuffers, CloseHandle
+        public static final FunctionDescriptor INT_PTR = FunctionDescriptor.of(JAVA_INT, ADDRESS);
+        public static final FunctionDescriptor CREATE_FILE = FunctionDescriptor.of(ADDRESS, ADDRESS, JAVA_INT, JAVA_INT, ADDRESS, JAVA_INT, JAVA_INT, ADDRESS);
+        public static final FunctionDescriptor WAIT_PIPE = FunctionDescriptor.of(JAVA_INT, ADDRESS, JAVA_INT);
+        // ReadFile, WriteFile (CON CAPTURA)
+        public static final FunctionDescriptor IO_FILE = FunctionDescriptor.of(JAVA_INT, ADDRESS, ADDRESS, JAVA_INT, ADDRESS, ADDRESS);
+        public static final FunctionDescriptor LOCAL_FREE = FunctionDescriptor.of(ADDRESS, ADDRESS);
+        public static final FunctionDescriptor CUR_PROC = FunctionDescriptor.of(ADDRESS);
+        public static final FunctionDescriptor OPEN_TOKEN = FunctionDescriptor.of(JAVA_INT, ADDRESS, JAVA_INT, ADDRESS);
+        public static final FunctionDescriptor TOKEN_INFO = FunctionDescriptor.of(JAVA_INT, ADDRESS, JAVA_INT, ADDRESS, JAVA_INT, ADDRESS);
+        public static final FunctionDescriptor STR_TO_SD = FunctionDescriptor.of(JAVA_INT, ADDRESS, JAVA_INT, ADDRESS, ADDRESS);
+        public static final Linker.Option CAPTURE = Linker.Option.captureCallState("GetLastError");
+        private Desc() {}
+    }
+
     private static final Linker LINKER = Linker.nativeLinker();
     private static final StructLayout CAP_LAYOUT = Linker.Option.captureStateLayout();
     private static final VarHandle LAST_ERROR = CAP_LAYOUT.varHandle(MemoryLayout.PathElement.groupElement("GetLastError"));
@@ -74,36 +94,22 @@ public final class HelperPipe {
         try {
             SymbolLookup k32 = SymbolLookup.libraryLookup("kernel32.dll", Arena.global());
             SymbolLookup adv = SymbolLookup.libraryLookup("advapi32.dll", Arena.global());
-            Linker.Option cap = Linker.Option.captureCallState("GetLastError");
-            // HANDLE CreateNamedPipeW(LPCWSTR, DWORD openMode, DWORD pipeMode, DWORD maxInst, DWORD outBuf, DWORD inBuf, DWORD timeout, LPSECURITY_ATTRIBUTES)
-            createPipe = LINKER.downcallHandle(k32.findOrThrow("CreateNamedPipeW"),
-                    FunctionDescriptor.of(ADDRESS, ADDRESS, JAVA_INT, JAVA_INT, JAVA_INT, JAVA_INT, JAVA_INT, JAVA_INT, ADDRESS), cap);
-            // BOOL ConnectNamedPipe(HANDLE, LPOVERLAPPED)
-            connect = LINKER.downcallHandle(k32.findOrThrow("ConnectNamedPipe"),
-                    FunctionDescriptor.of(JAVA_INT, ADDRESS, ADDRESS), cap);
-            disconnect = LINKER.downcallHandle(k32.findOrThrow("DisconnectNamedPipe"), FunctionDescriptor.of(JAVA_INT, ADDRESS));
-            // HANDLE CreateFileW(LPCWSTR, DWORD access, DWORD share, LPSECURITY_ATTRIBUTES, DWORD disp, DWORD flags, HANDLE template)
-            createFile = LINKER.downcallHandle(k32.findOrThrow("CreateFileW"),
-                    FunctionDescriptor.of(ADDRESS, ADDRESS, JAVA_INT, JAVA_INT, ADDRESS, JAVA_INT, JAVA_INT, ADDRESS), cap);
-            waitPipe = LINKER.downcallHandle(k32.findOrThrow("WaitNamedPipeW"), FunctionDescriptor.of(JAVA_INT, ADDRESS, JAVA_INT));
-            // BOOL GetNamedPipeClientProcessId(HANDLE, PULONG)
-            clientPid = LINKER.downcallHandle(k32.findOrThrow("GetNamedPipeClientProcessId"), FunctionDescriptor.of(JAVA_INT, ADDRESS, ADDRESS));
-            // BOOL ReadFile/WriteFile(HANDLE, LPVOID, DWORD, LPDWORD, LPOVERLAPPED)
-            readFile = LINKER.downcallHandle(k32.findOrThrow("ReadFile"),
-                    FunctionDescriptor.of(JAVA_INT, ADDRESS, ADDRESS, JAVA_INT, ADDRESS, ADDRESS), cap);
-            writeFile = LINKER.downcallHandle(k32.findOrThrow("WriteFile"),
-                    FunctionDescriptor.of(JAVA_INT, ADDRESS, ADDRESS, JAVA_INT, ADDRESS, ADDRESS), cap);
-            flush = LINKER.downcallHandle(k32.findOrThrow("FlushFileBuffers"), FunctionDescriptor.of(JAVA_INT, ADDRESS));
-            closeH = LINKER.downcallHandle(k32.findOrThrow("CloseHandle"), FunctionDescriptor.of(JAVA_INT, ADDRESS));
-            localFree = LINKER.downcallHandle(k32.findOrThrow("LocalFree"), FunctionDescriptor.of(ADDRESS, ADDRESS));
-            curProc = LINKER.downcallHandle(k32.findOrThrow("GetCurrentProcess"), FunctionDescriptor.of(ADDRESS));
-            openTok = LINKER.downcallHandle(adv.findOrThrow("OpenProcessToken"), FunctionDescriptor.of(JAVA_INT, ADDRESS, JAVA_INT, ADDRESS));
-            getTok = LINKER.downcallHandle(adv.findOrThrow("GetTokenInformation"), FunctionDescriptor.of(JAVA_INT, ADDRESS, JAVA_INT, ADDRESS, JAVA_INT, ADDRESS));
-            // BOOL ConvertSidToStringSidW(PSID, LPWSTR*)
-            sidToStr = LINKER.downcallHandle(adv.findOrThrow("ConvertSidToStringSidW"), FunctionDescriptor.of(JAVA_INT, ADDRESS, ADDRESS));
-            // BOOL ConvertStringSecurityDescriptorToSecurityDescriptorW(LPCWSTR, DWORD, PSECURITY_DESCRIPTOR*, PULONG)
-            strToSd = LINKER.downcallHandle(adv.findOrThrow("ConvertStringSecurityDescriptorToSecurityDescriptorW"),
-                    FunctionDescriptor.of(JAVA_INT, ADDRESS, JAVA_INT, ADDRESS, ADDRESS));
+            createPipe = LINKER.downcallHandle(k32.findOrThrow("CreateNamedPipeW"), Desc.CREATE_PIPE, Desc.CAPTURE);
+            connect = LINKER.downcallHandle(k32.findOrThrow("ConnectNamedPipe"), Desc.CONNECT, Desc.CAPTURE);
+            disconnect = LINKER.downcallHandle(k32.findOrThrow("DisconnectNamedPipe"), Desc.INT_PTR);
+            createFile = LINKER.downcallHandle(k32.findOrThrow("CreateFileW"), Desc.CREATE_FILE, Desc.CAPTURE);
+            waitPipe = LINKER.downcallHandle(k32.findOrThrow("WaitNamedPipeW"), Desc.WAIT_PIPE);
+            clientPid = LINKER.downcallHandle(k32.findOrThrow("GetNamedPipeClientProcessId"), Desc.CONNECT);
+            readFile = LINKER.downcallHandle(k32.findOrThrow("ReadFile"), Desc.IO_FILE, Desc.CAPTURE);
+            writeFile = LINKER.downcallHandle(k32.findOrThrow("WriteFile"), Desc.IO_FILE, Desc.CAPTURE);
+            flush = LINKER.downcallHandle(k32.findOrThrow("FlushFileBuffers"), Desc.INT_PTR);
+            closeH = LINKER.downcallHandle(k32.findOrThrow("CloseHandle"), Desc.INT_PTR);
+            localFree = LINKER.downcallHandle(k32.findOrThrow("LocalFree"), Desc.LOCAL_FREE);
+            curProc = LINKER.downcallHandle(k32.findOrThrow("GetCurrentProcess"), Desc.CUR_PROC);
+            openTok = LINKER.downcallHandle(adv.findOrThrow("OpenProcessToken"), Desc.OPEN_TOKEN);
+            getTok = LINKER.downcallHandle(adv.findOrThrow("GetTokenInformation"), Desc.TOKEN_INFO);
+            sidToStr = LINKER.downcallHandle(adv.findOrThrow("ConvertSidToStringSidW"), Desc.CONNECT);
+            strToSd = LINKER.downcallHandle(adv.findOrThrow("ConvertStringSecurityDescriptorToSecurityDescriptorW"), Desc.STR_TO_SD);
             LOGGER.info(IT, "Native pipe bound (kernel32 named pipe + advapi32 SID/SD)");
         } catch (Throwable t) {
             LOGGER.warn(IT, "Native pipe unavailable: {}", t.toString());

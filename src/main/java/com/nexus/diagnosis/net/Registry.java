@@ -36,6 +36,14 @@ public final class Registry {
     // COTA DEFENSIVA DE UN VALOR: LOS BLOBS DE PROXY SON PEQUENOS, ESTO EVITA LEER BASURA SI cbData VIENE ABSURDO
     private static final int MAX_VALUE = 1 << 20;
 
+    // DESCRIPTORES FFM PUROS — SEPARADOS PARA QUE ForeignFeature LOS LEA SIN DISPARAR CARGA DE DLL
+    public static final class Desc {
+        public static final FunctionDescriptor REG_OPEN = FunctionDescriptor.of(JAVA_INT, ADDRESS, ADDRESS, JAVA_INT, JAVA_INT, ADDRESS);
+        public static final FunctionDescriptor REG_QUERY = FunctionDescriptor.of(JAVA_INT, ADDRESS, ADDRESS, ADDRESS, ADDRESS, ADDRESS, ADDRESS);
+        public static final FunctionDescriptor REG_CLOSE = FunctionDescriptor.of(JAVA_INT, ADDRESS);
+        private Desc() {}
+    }
+
     private static final Linker LINKER = Linker.nativeLinker();
     private static final MethodHandle REG_OPEN, REG_QUERY, REG_CLOSE;
 
@@ -43,13 +51,9 @@ public final class Registry {
         MethodHandle open = null, query = null, close = null;
         try {
             SymbolLookup adv = SymbolLookup.libraryLookup("advapi32.dll", Arena.global());
-            // LONG RegOpenKeyExW(HKEY, LPCWSTR, DWORD options, REGSAM, PHKEY)
-            open = LINKER.downcallHandle(adv.findOrThrow("RegOpenKeyExW"),
-                    FunctionDescriptor.of(JAVA_INT, ADDRESS, ADDRESS, JAVA_INT, JAVA_INT, ADDRESS));
-            // LONG RegQueryValueExW(HKEY, LPCWSTR, LPDWORD, LPDWORD type, LPBYTE, LPDWORD cbData)
-            query = LINKER.downcallHandle(adv.findOrThrow("RegQueryValueExW"),
-                    FunctionDescriptor.of(JAVA_INT, ADDRESS, ADDRESS, ADDRESS, ADDRESS, ADDRESS, ADDRESS));
-            close = LINKER.downcallHandle(adv.findOrThrow("RegCloseKey"), FunctionDescriptor.of(JAVA_INT, ADDRESS));
+            open = LINKER.downcallHandle(adv.findOrThrow("RegOpenKeyExW"), Desc.REG_OPEN);
+            query = LINKER.downcallHandle(adv.findOrThrow("RegQueryValueExW"), Desc.REG_QUERY);
+            close = LINKER.downcallHandle(adv.findOrThrow("RegCloseKey"), Desc.REG_CLOSE);
             LOGGER.info(IT, "Native registry bound (advapi32 RegOpenKeyExW/RegQueryValueExW)");
         } catch (Throwable t) {
             LOGGER.warn(IT, "Native registry unavailable: {}", t.toString());

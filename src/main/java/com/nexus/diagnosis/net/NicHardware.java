@@ -41,6 +41,20 @@ public final class NicHardware {
     private static final String CLASS_PATH = "SYSTEM\\CurrentControlSet\\Control\\Class\\";
     private static final int PROP_BUF = 4096, VALUE_BUF = 1024, INSTID_CHARS = 512;
 
+    // DESCRIPTORES FFM PUROS — SEPARADOS PARA QUE ForeignFeature LOS LEA SIN DISPARAR CARGA DE DLL
+    public static final class Desc {
+        public static final FunctionDescriptor GET_DEVS = FunctionDescriptor.of(ADDRESS, ADDRESS, ADDRESS, ADDRESS, JAVA_INT);
+        public static final FunctionDescriptor ENUM_DEV = FunctionDescriptor.of(JAVA_INT, ADDRESS, JAVA_INT, ADDRESS);
+        public static final FunctionDescriptor GET_PROP = FunctionDescriptor.of(JAVA_INT, ADDRESS, ADDRESS, JAVA_INT, ADDRESS, ADDRESS, JAVA_INT, ADDRESS);
+        public static final FunctionDescriptor INST_ID = FunctionDescriptor.of(JAVA_INT, ADDRESS, ADDRESS, ADDRESS, JAVA_INT, ADDRESS);
+        // SetupDiDestroyDeviceInfoList, RegCloseKey
+        public static final FunctionDescriptor INT_PTR = FunctionDescriptor.of(JAVA_INT, ADDRESS);
+        public static final FunctionDescriptor CM_STATUS = FunctionDescriptor.of(JAVA_INT, ADDRESS, ADDRESS, JAVA_INT, JAVA_INT);
+        public static final FunctionDescriptor REG_OPEN = FunctionDescriptor.of(JAVA_INT, ADDRESS, ADDRESS, JAVA_INT, JAVA_INT, ADDRESS);
+        public static final FunctionDescriptor REG_QUERY = FunctionDescriptor.of(JAVA_INT, ADDRESS, ADDRESS, ADDRESS, ADDRESS, ADDRESS, ADDRESS);
+        private Desc() {}
+    }
+
     private static final Linker LINKER = Linker.nativeLinker();
     private static final MethodHandle SETUP_GET, SETUP_ENUM, SETUP_PROP, SETUP_INSTID, SETUP_DESTROY,
             CM_STATUS, REG_OPEN, REG_QUERY, REG_CLOSE;
@@ -52,28 +66,15 @@ public final class NicHardware {
             SymbolLookup setup = SymbolLookup.libraryLookup("setupapi.dll", Arena.global());
             SymbolLookup cfg = SymbolLookup.libraryLookup("cfgmgr32.dll", Arena.global());
             SymbolLookup adv = SymbolLookup.libraryLookup("advapi32.dll", Arena.global());
-            // HDEVINFO SetupDiGetClassDevsW(const GUID*, PCWSTR, HWND, DWORD)
-            get = LINKER.downcallHandle(setup.findOrThrow("SetupDiGetClassDevsW"),
-                    FunctionDescriptor.of(ADDRESS, ADDRESS, ADDRESS, ADDRESS, JAVA_INT));
-            // BOOL SetupDiEnumDeviceInfo(HDEVINFO, DWORD, PSP_DEVINFO_DATA)
-            en9 = LINKER.downcallHandle(setup.findOrThrow("SetupDiEnumDeviceInfo"),
-                    FunctionDescriptor.of(JAVA_INT, ADDRESS, JAVA_INT, ADDRESS));
-            // BOOL SetupDiGetDeviceRegistryPropertyW(HDEVINFO, PSP_DEVINFO_DATA, DWORD, PDWORD, PBYTE, DWORD, PDWORD)
-            prop = LINKER.downcallHandle(setup.findOrThrow("SetupDiGetDeviceRegistryPropertyW"),
-                    FunctionDescriptor.of(JAVA_INT, ADDRESS, ADDRESS, JAVA_INT, ADDRESS, ADDRESS, JAVA_INT, ADDRESS));
-            // BOOL SetupDiGetDeviceInstanceIdW(HDEVINFO, PSP_DEVINFO_DATA, PWSTR, DWORD, PDWORD)
-            instId = LINKER.downcallHandle(setup.findOrThrow("SetupDiGetDeviceInstanceIdW"),
-                    FunctionDescriptor.of(JAVA_INT, ADDRESS, ADDRESS, ADDRESS, JAVA_INT, ADDRESS));
-            destroy = LINKER.downcallHandle(setup.findOrThrow("SetupDiDestroyDeviceInfoList"),
-                    FunctionDescriptor.of(JAVA_INT, ADDRESS));
-            // CONFIGRET CM_Get_DevNode_Status(PULONG status, PULONG problem, DEVINST, ULONG flags)
-            cm = LINKER.downcallHandle(cfg.findOrThrow("CM_Get_DevNode_Status"),
-                    FunctionDescriptor.of(JAVA_INT, ADDRESS, ADDRESS, JAVA_INT, JAVA_INT));
-            regOpen = LINKER.downcallHandle(adv.findOrThrow("RegOpenKeyExW"),
-                    FunctionDescriptor.of(JAVA_INT, ADDRESS, ADDRESS, JAVA_INT, JAVA_INT, ADDRESS));
-            regQuery = LINKER.downcallHandle(adv.findOrThrow("RegQueryValueExW"),
-                    FunctionDescriptor.of(JAVA_INT, ADDRESS, ADDRESS, ADDRESS, ADDRESS, ADDRESS, ADDRESS));
-            regClose = LINKER.downcallHandle(adv.findOrThrow("RegCloseKey"), FunctionDescriptor.of(JAVA_INT, ADDRESS));
+            get = LINKER.downcallHandle(setup.findOrThrow("SetupDiGetClassDevsW"), Desc.GET_DEVS);
+            en9 = LINKER.downcallHandle(setup.findOrThrow("SetupDiEnumDeviceInfo"), Desc.ENUM_DEV);
+            prop = LINKER.downcallHandle(setup.findOrThrow("SetupDiGetDeviceRegistryPropertyW"), Desc.GET_PROP);
+            instId = LINKER.downcallHandle(setup.findOrThrow("SetupDiGetDeviceInstanceIdW"), Desc.INST_ID);
+            destroy = LINKER.downcallHandle(setup.findOrThrow("SetupDiDestroyDeviceInfoList"), Desc.INT_PTR);
+            cm = LINKER.downcallHandle(cfg.findOrThrow("CM_Get_DevNode_Status"), Desc.CM_STATUS);
+            regOpen = LINKER.downcallHandle(adv.findOrThrow("RegOpenKeyExW"), Desc.REG_OPEN);
+            regQuery = LINKER.downcallHandle(adv.findOrThrow("RegQueryValueExW"), Desc.REG_QUERY);
+            regClose = LINKER.downcallHandle(adv.findOrThrow("RegCloseKey"), Desc.INT_PTR);
             LOGGER.info(IT, "Native NIC hardware bound (setupapi, cfgmgr32, advapi32)");
         } catch (Throwable t) {
             LOGGER.warn(IT, "Native NIC hardware unavailable: {}", t.toString());

@@ -49,6 +49,19 @@ public final class Elevate {
     private static final long OFF_CBSIZE = 0, OFF_FMASK = 4, OFF_VERB = 16, OFF_FILE = 24, OFF_PARAMS = 32,
             OFF_DIR = 40, OFF_NSHOW = 48, OFF_HPROCESS = 104;
 
+    // DESCRIPTORES FFM PUROS — SEPARADOS PARA QUE ForeignFeature LOS LEA SIN DISPARAR CARGA DE DLL
+    public static final class Desc {
+        // ShellExecuteExW (CON CAPTURA), GetProcessId, CloseHandle
+        public static final FunctionDescriptor SHELL_EXEC = FunctionDescriptor.of(JAVA_INT, ADDRESS);
+        public static final FunctionDescriptor MOD_FILE = FunctionDescriptor.of(JAVA_INT, ADDRESS, ADDRESS, JAVA_INT);
+        // WaitForSingleObject, CoInitializeEx
+        public static final FunctionDescriptor WAIT = FunctionDescriptor.of(JAVA_INT, ADDRESS, JAVA_INT);
+        public static final FunctionDescriptor EXIT_CODE = FunctionDescriptor.of(JAVA_INT, ADDRESS, ADDRESS);
+        public static final FunctionDescriptor CO_UNINIT = FunctionDescriptor.ofVoid();
+        public static final Linker.Option CAPTURE = Linker.Option.captureCallState("GetLastError");
+        private Desc() {}
+    }
+
     private static final Linker LINKER = Linker.nativeLinker();
     private static final StructLayout CAP_LAYOUT = Linker.Option.captureStateLayout();
     private static final VarHandle LAST_ERROR = CAP_LAYOUT.varHandle(MemoryLayout.PathElement.groupElement("GetLastError"));
@@ -63,19 +76,14 @@ public final class Elevate {
             SymbolLookup sh = SymbolLookup.libraryLookup("shell32.dll", Arena.global());
             SymbolLookup k32 = SymbolLookup.libraryLookup("kernel32.dll", Arena.global());
             SymbolLookup ole = SymbolLookup.libraryLookup("ole32.dll", Arena.global());
-            // BOOL ShellExecuteExW(SHELLEXECUTEINFOW*) — CAPTURA GetLastError PARA ERROR_CANCELLED (1223)
-            shell = LINKER.downcallHandle(sh.findOrThrow("ShellExecuteExW"),
-                    FunctionDescriptor.of(JAVA_INT, ADDRESS), Linker.Option.captureCallState("GetLastError"));
-            // DWORD GetModuleFileNameW(HMODULE, LPWSTR, DWORD)
-            modFile = LINKER.downcallHandle(k32.findOrThrow("GetModuleFileNameW"),
-                    FunctionDescriptor.of(JAVA_INT, ADDRESS, ADDRESS, JAVA_INT));
-            procId = LINKER.downcallHandle(k32.findOrThrow("GetProcessId"), FunctionDescriptor.of(JAVA_INT, ADDRESS));
-            wait = LINKER.downcallHandle(k32.findOrThrow("WaitForSingleObject"), FunctionDescriptor.of(JAVA_INT, ADDRESS, JAVA_INT));
-            exit = LINKER.downcallHandle(k32.findOrThrow("GetExitCodeProcess"), FunctionDescriptor.of(JAVA_INT, ADDRESS, ADDRESS));
-            close = LINKER.downcallHandle(k32.findOrThrow("CloseHandle"), FunctionDescriptor.of(JAVA_INT, ADDRESS));
-            // HRESULT CoInitializeEx(LPVOID, DWORD) — STA RECOMENDADA POR MSDN PARA ShellExecuteEx
-            coInit = LINKER.downcallHandle(ole.findOrThrow("CoInitializeEx"), FunctionDescriptor.of(JAVA_INT, ADDRESS, JAVA_INT));
-            coUninit = LINKER.downcallHandle(ole.findOrThrow("CoUninitialize"), FunctionDescriptor.ofVoid());
+            shell = LINKER.downcallHandle(sh.findOrThrow("ShellExecuteExW"), Desc.SHELL_EXEC, Desc.CAPTURE);
+            modFile = LINKER.downcallHandle(k32.findOrThrow("GetModuleFileNameW"), Desc.MOD_FILE);
+            procId = LINKER.downcallHandle(k32.findOrThrow("GetProcessId"), Desc.SHELL_EXEC);
+            wait = LINKER.downcallHandle(k32.findOrThrow("WaitForSingleObject"), Desc.WAIT);
+            exit = LINKER.downcallHandle(k32.findOrThrow("GetExitCodeProcess"), Desc.EXIT_CODE);
+            close = LINKER.downcallHandle(k32.findOrThrow("CloseHandle"), Desc.SHELL_EXEC);
+            coInit = LINKER.downcallHandle(ole.findOrThrow("CoInitializeEx"), Desc.WAIT);
+            coUninit = LINKER.downcallHandle(ole.findOrThrow("CoUninitialize"), Desc.CO_UNINIT);
             LOGGER.info(IT, "Native elevation bound (shell32 ShellExecuteExW), SHELLEXECUTEINFOW size={}", SEI_SIZE);
             if (SEI_SIZE != 112) LOGGER.warn(IT, "SHELLEXECUTEINFOW computed size {} != expected 112 — layout mismatch", SEI_SIZE);
         } catch (Throwable t) {

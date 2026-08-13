@@ -88,6 +88,15 @@ public final class Iphlp {
             OFF_I2_OUTOCTETS = 1280, OFF_I2_OUTUCAST = 1288, OFF_I2_OUTDISCARDS = 1304, OFF_I2_OUTERRORS = 1312;
     private static final int IF_STR_CHARS = 257;
 
+    // DESCRIPTORES FFM PUROS — SEPARADOS PARA QUE ForeignFeature LOS LEA SIN DISPARAR CARGA DE DLL
+    public static final class Desc {
+        public static final FunctionDescriptor GAA = FunctionDescriptor.of(JAVA_INT, JAVA_INT, JAVA_INT, ADDRESS, ADDRESS, ADDRESS);
+        public static final FunctionDescriptor MIB_TABLE = FunctionDescriptor.of(JAVA_INT, JAVA_SHORT, ADDRESS);
+        public static final FunctionDescriptor IF2 = FunctionDescriptor.of(JAVA_INT, ADDRESS);
+        public static final FunctionDescriptor FREE_MIB = FunctionDescriptor.ofVoid(ADDRESS);
+        private Desc() {}
+    }
+
     private static final Linker LINKER = Linker.nativeLinker();
     private static final MethodHandle GAA, GET_NEIGH, GET_ROUTES, GET_IFTABLE, GET_IF2, FREE_MIB;
 
@@ -95,17 +104,12 @@ public final class Iphlp {
         MethodHandle gaa = null, getNeigh = null, getRoutes = null, getIfTable = null, getIf2 = null, freeMib = null;
         try {
             SymbolLookup ip = SymbolLookup.libraryLookup("iphlpapi.dll", Arena.global());
-            // ULONG Family, ULONG Flags, PVOID Reserved, PIP_ADAPTER_ADDRESSES Buffer, PULONG SizePointer
-            gaa = LINKER.downcallHandle(ip.findOrThrow("GetAdaptersAddresses"),
-                    FunctionDescriptor.of(JAVA_INT, JAVA_INT, JAVA_INT, ADDRESS, ADDRESS, ADDRESS));
-            // ADDRESS_FAMILY Family, PMIB_*_TABLE *Table — LAS TRES TABLAS COMPARTEN ESTA FIRMA
-            FunctionDescriptor mibTable = FunctionDescriptor.of(JAVA_INT, JAVA_SHORT, ADDRESS);
-            getNeigh = LINKER.downcallHandle(ip.findOrThrow("GetIpNetTable2"), mibTable);
-            getRoutes = LINKER.downcallHandle(ip.findOrThrow("GetIpForwardTable2"), mibTable);
-            getIfTable = LINKER.downcallHandle(ip.findOrThrow("GetIpInterfaceTable"), mibTable);
-            // PMIB_IF_TABLE2 *Table — SIN FAMILIA, ENTREGA TODAS LAS INTERFACES CON SUS CONTADORES
-            getIf2 = LINKER.downcallHandle(ip.findOrThrow("GetIfTable2"), FunctionDescriptor.of(JAVA_INT, ADDRESS));
-            freeMib = LINKER.downcallHandle(ip.findOrThrow("FreeMibTable"), FunctionDescriptor.ofVoid(ADDRESS));
+            gaa = LINKER.downcallHandle(ip.findOrThrow("GetAdaptersAddresses"), Desc.GAA);
+            getNeigh = LINKER.downcallHandle(ip.findOrThrow("GetIpNetTable2"), Desc.MIB_TABLE);
+            getRoutes = LINKER.downcallHandle(ip.findOrThrow("GetIpForwardTable2"), Desc.MIB_TABLE);
+            getIfTable = LINKER.downcallHandle(ip.findOrThrow("GetIpInterfaceTable"), Desc.MIB_TABLE);
+            getIf2 = LINKER.downcallHandle(ip.findOrThrow("GetIfTable2"), Desc.IF2);
+            freeMib = LINKER.downcallHandle(ip.findOrThrow("FreeMibTable"), Desc.FREE_MIB);
             LOGGER.info(IT, "Native iphlpapi bound (GetAdaptersAddresses, GetIpForwardTable2, GetIpInterfaceTable, GetIpNetTable2, GetIfTable2)");
         } catch (Throwable t) {
             LOGGER.warn(IT, "Native iphlpapi unavailable: {}", t.toString());

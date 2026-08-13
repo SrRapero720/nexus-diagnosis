@@ -42,6 +42,16 @@ public final class IcmpEcho {
     private static final int IP_FLAG_DF = 0x02;    // IP_OPTION_INFORMATION.Flags: NO FRAGMENTAR
     private static final int REPLY_HDR = 48;       // COTA HOLGADA DE ICMP(V6)_ECHO_REPLY EN x64; + payload + ERROR ICMP
 
+    // DESCRIPTORES FFM PUROS — SEPARADOS PARA QUE ForeignFeature LOS LEA SIN DISPARAR CARGA DE DLL
+    public static final class Desc {
+        public static final FunctionDescriptor CREATE = FunctionDescriptor.of(ADDRESS);
+        public static final FunctionDescriptor CLOSE = FunctionDescriptor.of(JAVA_INT, ADDRESS);
+        public static final FunctionDescriptor SEND4 = FunctionDescriptor.of(JAVA_INT, ADDRESS, JAVA_INT, ADDRESS, JAVA_SHORT, ADDRESS, ADDRESS, JAVA_INT, JAVA_INT);
+        public static final FunctionDescriptor SEND6 = FunctionDescriptor.of(JAVA_INT, ADDRESS, ADDRESS, ADDRESS, ADDRESS, ADDRESS, ADDRESS, ADDRESS, JAVA_SHORT, ADDRESS, ADDRESS, JAVA_INT, JAVA_INT);
+        public static final Linker.Option CAPTURE = Linker.Option.captureCallState("GetLastError");
+        private Desc() {}
+    }
+
     private static final Linker LINKER = Linker.nativeLinker();
     private static final MethodHandle CREATE4, CREATE6, CLOSE, SEND4, SEND4_CAP, SEND6;
     // CAPTURA DE GetLastError EN LA SONDA DF: DISTINGUE IP_PACKET_TOO_BIG (PPPoE/TUNEL) DE UN TIMEOUT (AGUJERO NEGRO)
@@ -52,17 +62,12 @@ public final class IcmpEcho {
         MethodHandle create4 = null, create6 = null, close = null, send4 = null, send4cap = null, send6 = null;
         try {
             SymbolLookup ip = SymbolLookup.libraryLookup("iphlpapi.dll", Arena.global());
-            create4 = LINKER.downcallHandle(ip.findOrThrow("IcmpCreateFile"), FunctionDescriptor.of(ADDRESS));
-            create6 = LINKER.downcallHandle(ip.findOrThrow("Icmp6CreateFile"), FunctionDescriptor.of(ADDRESS));
-            close = LINKER.downcallHandle(ip.findOrThrow("IcmpCloseHandle"), FunctionDescriptor.of(JAVA_INT, ADDRESS));
-            // HANDLE, IPAddr(DWORD), RequestData, RequestSize(WORD), Options, ReplyBuffer, ReplySize, Timeout
-            FunctionDescriptor send4Desc = FunctionDescriptor.of(JAVA_INT, ADDRESS, JAVA_INT, ADDRESS, JAVA_SHORT, ADDRESS, ADDRESS, JAVA_INT, JAVA_INT);
-            send4 = LINKER.downcallHandle(ip.findOrThrow("IcmpSendEcho"), send4Desc);
-            // MISMA FUNCION CON CAPTURA DE GetLastError: EL PRIMER PARAMETRO PASA A SER EL SEGMENTO DE CAPTURA
-            send4cap = LINKER.downcallHandle(ip.findOrThrow("IcmpSendEcho"), send4Desc, Linker.Option.captureCallState("GetLastError"));
-            // HANDLE, Event, ApcRoutine, ApcContext, SourceAddr, DestAddr, RequestData, RequestSize, Options, ReplyBuffer, ReplySize, Timeout
-            send6 = LINKER.downcallHandle(ip.findOrThrow("Icmp6SendEcho2"),
-                    FunctionDescriptor.of(JAVA_INT, ADDRESS, ADDRESS, ADDRESS, ADDRESS, ADDRESS, ADDRESS, ADDRESS, JAVA_SHORT, ADDRESS, ADDRESS, JAVA_INT, JAVA_INT));
+            create4 = LINKER.downcallHandle(ip.findOrThrow("IcmpCreateFile"), Desc.CREATE);
+            create6 = LINKER.downcallHandle(ip.findOrThrow("Icmp6CreateFile"), Desc.CREATE);
+            close = LINKER.downcallHandle(ip.findOrThrow("IcmpCloseHandle"), Desc.CLOSE);
+            send4 = LINKER.downcallHandle(ip.findOrThrow("IcmpSendEcho"), Desc.SEND4);
+            send4cap = LINKER.downcallHandle(ip.findOrThrow("IcmpSendEcho"), Desc.SEND4, Desc.CAPTURE);
+            send6 = LINKER.downcallHandle(ip.findOrThrow("Icmp6SendEcho2"), Desc.SEND6);
             LOGGER.info(IT, "Native ICMP bound to iphlpapi (IcmpSendEcho, Icmp6SendEcho2)");
         } catch (Throwable t) {
             LOGGER.warn(IT, "Native ICMP unavailable, iphlpapi not bound: {}", t.toString());

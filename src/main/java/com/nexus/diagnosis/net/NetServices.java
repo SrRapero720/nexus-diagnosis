@@ -39,6 +39,16 @@ public final class NetServices {
     public static final String[] WATCHED = {"BFE", "Dnscache", "Dhcp", "NlaSvc", "netprofm", "iphlpsvc",
             "WinHttpAutoProxySvc", "WlanSvc", "nsi", "Winmgmt"};
 
+    // DESCRIPTORES FFM PUROS — SEPARADOS PARA QUE ForeignFeature LOS LEA SIN DISPARAR CARGA DE DLL
+    public static final class Desc {
+        // OpenSCManagerW, OpenServiceW
+        public static final FunctionDescriptor OPEN_SC = FunctionDescriptor.of(ADDRESS, ADDRESS, ADDRESS, JAVA_INT);
+        public static final FunctionDescriptor QUERY_STATUS = FunctionDescriptor.of(JAVA_INT, ADDRESS, JAVA_INT, ADDRESS, JAVA_INT, ADDRESS);
+        public static final FunctionDescriptor QUERY_CONFIG = FunctionDescriptor.of(JAVA_INT, ADDRESS, ADDRESS, JAVA_INT, ADDRESS);
+        public static final FunctionDescriptor CLOSE_SC = FunctionDescriptor.of(JAVA_INT, ADDRESS);
+        private Desc() {}
+    }
+
     private static final Linker LINKER = Linker.nativeLinker();
     private static final MethodHandle OPEN_SCM, OPEN_SVC, QUERY_STATUS, QUERY_CONFIG, CLOSE_SVC;
 
@@ -46,19 +56,11 @@ public final class NetServices {
         MethodHandle scm = null, svc = null, status = null, config = null, close = null;
         try {
             SymbolLookup adv = SymbolLookup.libraryLookup("advapi32.dll", Arena.global());
-            // SC_HANDLE OpenSCManagerW(LPCWSTR, LPCWSTR, DWORD)
-            scm = LINKER.downcallHandle(adv.findOrThrow("OpenSCManagerW"),
-                    FunctionDescriptor.of(ADDRESS, ADDRESS, ADDRESS, JAVA_INT));
-            // SC_HANDLE OpenServiceW(SC_HANDLE, LPCWSTR, DWORD)
-            svc = LINKER.downcallHandle(adv.findOrThrow("OpenServiceW"),
-                    FunctionDescriptor.of(ADDRESS, ADDRESS, ADDRESS, JAVA_INT));
-            // BOOL QueryServiceStatusEx(SC_HANDLE, SC_STATUS_TYPE, LPBYTE, DWORD, LPDWORD)
-            status = LINKER.downcallHandle(adv.findOrThrow("QueryServiceStatusEx"),
-                    FunctionDescriptor.of(JAVA_INT, ADDRESS, JAVA_INT, ADDRESS, JAVA_INT, ADDRESS));
-            // BOOL QueryServiceConfigW(SC_HANDLE, LPQUERY_SERVICE_CONFIGW, DWORD, LPDWORD)
-            config = LINKER.downcallHandle(adv.findOrThrow("QueryServiceConfigW"),
-                    FunctionDescriptor.of(JAVA_INT, ADDRESS, ADDRESS, JAVA_INT, ADDRESS));
-            close = LINKER.downcallHandle(adv.findOrThrow("CloseServiceHandle"), FunctionDescriptor.of(JAVA_INT, ADDRESS));
+            scm = LINKER.downcallHandle(adv.findOrThrow("OpenSCManagerW"), Desc.OPEN_SC);
+            svc = LINKER.downcallHandle(adv.findOrThrow("OpenServiceW"), Desc.OPEN_SC);
+            status = LINKER.downcallHandle(adv.findOrThrow("QueryServiceStatusEx"), Desc.QUERY_STATUS);
+            config = LINKER.downcallHandle(adv.findOrThrow("QueryServiceConfigW"), Desc.QUERY_CONFIG);
+            close = LINKER.downcallHandle(adv.findOrThrow("CloseServiceHandle"), Desc.CLOSE_SC);
             LOGGER.info(IT, "Native SCM bound (advapi32 OpenSCManagerW/QueryServiceStatusEx/QueryServiceConfigW)");
         } catch (Throwable t) {
             LOGGER.warn(IT, "Native SCM unavailable: {}", t.toString());
