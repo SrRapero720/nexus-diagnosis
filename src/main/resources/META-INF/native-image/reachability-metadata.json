@@ -94,6 +94,17 @@
       ]
     },
     {
+      "type": "com.sun.crypto.provider.HKDFKeyDerivation$HKDFSHA256",
+      "methods": [
+        {
+          "name": "<init>",
+          "parameterTypes": [
+            "javax.crypto.KDFParameters"
+          ]
+        }
+      ]
+    },
+    {
       "type": "com.sun.crypto.provider.HKDFKeyDerivation$HKDFSHA384",
       "methods": [
         {
@@ -101,6 +112,15 @@
           "parameterTypes": [
             "javax.crypto.KDFParameters"
           ]
+        }
+      ]
+    },
+    {
+      "type": "com.sun.crypto.provider.HmacCore$HmacSHA256",
+      "methods": [
+        {
+          "name": "<init>",
+          "parameterTypes": []
         }
       ]
     },
@@ -137,6 +157,55 @@
           "parameterTypes": [
             "java.lang.Throwable"
           ]
+        }
+      ]
+    },
+    {
+      "type": "com.sun.glass.ui.Clipboard",
+      "jniAccessible": true,
+      "fields": [
+        {
+          "name": "name"
+        }
+      ],
+      "methods": [
+        {
+          "name": "actionPerformed",
+          "parameterTypes": [
+            "int"
+          ]
+        },
+        {
+          "name": "contentChanged",
+          "parameterTypes": []
+        }
+      ]
+    },
+    {
+      "type": "com.sun.glass.ui.CommonDialogs",
+      "jniAccessible": true,
+      "methods": [
+        {
+          "name": "createFileChooserResult",
+          "parameterTypes": [
+            "java.lang.String[]",
+            "com.sun.glass.ui.CommonDialogs$ExtensionFilter[]",
+            "int"
+          ]
+        }
+      ]
+    },
+    {
+      "type": "com.sun.glass.ui.CommonDialogs$ExtensionFilter",
+      "jniAccessible": true,
+      "methods": [
+        {
+          "name": "extensionsToArray",
+          "parameterTypes": []
+        },
+        {
+          "name": "getDescription",
+          "parameterTypes": []
         }
       ]
     },
@@ -401,7 +470,346 @@
       ]
     },
     {
+      "type": "com.sun.glass.ui.win.WinAccessible",
+      "jniAccessible": true,
+      "methods": [
+        {
+          "name": "AddToSelection",
+          "parameterTypes": []
+        },
+        {
+          "name": "AdviseEventAdded",
+          "parameterTypes": [
+            "int",
+            "long"
+          ]
+        },
+        {
+          "name": "AdviseEventRemoved",
+          "parameterTypes": [
+            "int",
+            "long"
+          ]
+        },
+        {
+          "name": "Collapse",
+          "parameterTypes": []
+        },
+        {
+          "name": "ElementProviderFromPoint",
+          "parameterTypes": [
+            "double",
+            "double"
+          ]
+        },
+        {
+          "name": "Expand",
+          "parameterTypes": []
+        },
+        {
+          "name": "GetColumnHeaderItems",
+          "parameterTypes": []
+        },
+        {
+          "name": "GetColumnHeaders",
+          "parameterTypes": []
+        },
+        {
+          "name": "GetEmbeddedFragmentRoots",
+          "parameterTypes": []
+        },
+        {
+          "name": "GetFocus",
+          "parameterTypes": []
+        },
+        {
+          "name": "GetItem",
+          "parameterTypes": [
+            "int",
+            "int"
+          ]
+        },
+        {
+          "name": "GetPatternProvider",
+          "parameterTypes": [
+            "int"
+          ]
+        },
+        {
+          "name": "GetPropertyValue",
+          "parameterTypes": [
+            "int"
+          ]
+        },
+        {
+          "name": "GetRowHeaderItems",
+          "parameterTypes": []
+        },
+        {
+          "name": "GetRowHeaders",
+          "parameterTypes": []
+        },
+        {
+          "name": "GetRuntimeId",
+          "parameterTypes": []
+        },
+        {
+          "name": "GetSelection",
+          "parameterTypes": []
+        },
+        {
+          "name": "GetVisibleRanges",
+          "parameterTypes": []
+        },
+        {
+          "name": "Invoke",
+          "parameterTypes": []
+        },
+        {
+          "name": "Move",
+          "parameterTypes": [
+            "double",
+            "double"
+          ]
+        },
+        {
+          "name": "Navigate",
+          "parameterTypes": [
+            "int"
+          ]
+        },
+        {
+          "name": "RangeFromChild",
+          "parameterTypes": [
+            "long"
+          ]
+        },
+        {
+          "name": "RangeFromPoint",
+          "parameterTypes": [
+            "double",
+            "double"
+          ]
+        },
+        {
+          "name": "RemoveFromSelection",
+          "parameterTypes": []
+        },
+        {
+          "name": "Resize",
+          "parameterTypes": [
+            "double",
+            "double"
+          ]
+        },
+        {
+          "name": "Rotate",
+          "parameterTypes": [
+            "double"
+          ]
+        },
+        {
+          "name": "Scroll",
+          "parameterTypes": [
+            "int",
+            "int"
+          ]
+        },
+        {
+          "name": "ScrollIntoView",
+          "parameterTypes": []
+        },
+        {
+          "name": "Select",
+          "parameterTypes": []
+        },
+        {
+          "name": "SetFocus",
+          "parameterTypes": []
+        },
+        {
+          "name": "SetScrollPercent",
+          "parameterTypes": [
+            "double",
+            "double"
+          ]
+        },
+        {
+          "name": "SetValue",
+          "parameterTypes": [
+            "double"
+          ]
+        },
+        {
+          "name": "SetValueString",
+          "parameterTypes": [
+            "java.lang.String"
+          ]
+        },
+        {
+          "name": "Toggle",
+          "parameterTypes": []
+        },
+        {
+          "name": "get_BoundingRectangle",
+          "parameterTypes": []
+        },
+        {
+          "name": "get_CanMove",
+          "parameterTypes": []
+        },
+        {
+          "name": "get_CanResize",
+          "parameterTypes": []
+        },
+        {
+          "name": "get_CanRotate",
+          "parameterTypes": []
+        },
+        {
+          "name": "get_CanSelectMultiple",
+          "parameterTypes": []
+        },
+        {
+          "name": "get_Column",
+          "parameterTypes": []
+        },
+        {
+          "name": "get_ColumnCount",
+          "parameterTypes": []
+        },
+        {
+          "name": "get_ColumnSpan",
+          "parameterTypes": []
+        },
+        {
+          "name": "get_ContainingGrid",
+          "parameterTypes": []
+        },
+        {
+          "name": "get_DocumentRange",
+          "parameterTypes": []
+        },
+        {
+          "name": "get_ExpandCollapseState",
+          "parameterTypes": []
+        },
+        {
+          "name": "get_FragmentRoot",
+          "parameterTypes": []
+        },
+        {
+          "name": "get_HorizontalScrollPercent",
+          "parameterTypes": []
+        },
+        {
+          "name": "get_HorizontalViewSize",
+          "parameterTypes": []
+        },
+        {
+          "name": "get_HorizontallyScrollable",
+          "parameterTypes": []
+        },
+        {
+          "name": "get_HostRawElementProvider",
+          "parameterTypes": []
+        },
+        {
+          "name": "get_IsReadOnly",
+          "parameterTypes": []
+        },
+        {
+          "name": "get_IsSelected",
+          "parameterTypes": []
+        },
+        {
+          "name": "get_IsSelectionRequired",
+          "parameterTypes": []
+        },
+        {
+          "name": "get_LargeChange",
+          "parameterTypes": []
+        },
+        {
+          "name": "get_Maximum",
+          "parameterTypes": []
+        },
+        {
+          "name": "get_Minimum",
+          "parameterTypes": []
+        },
+        {
+          "name": "get_Row",
+          "parameterTypes": []
+        },
+        {
+          "name": "get_RowCount",
+          "parameterTypes": []
+        },
+        {
+          "name": "get_RowOrColumnMajor",
+          "parameterTypes": []
+        },
+        {
+          "name": "get_RowSpan",
+          "parameterTypes": []
+        },
+        {
+          "name": "get_SelectionContainer",
+          "parameterTypes": []
+        },
+        {
+          "name": "get_SmallChange",
+          "parameterTypes": []
+        },
+        {
+          "name": "get_SupportedTextSelection",
+          "parameterTypes": []
+        },
+        {
+          "name": "get_ToggleState",
+          "parameterTypes": []
+        },
+        {
+          "name": "get_Value",
+          "parameterTypes": []
+        },
+        {
+          "name": "get_ValueString",
+          "parameterTypes": []
+        },
+        {
+          "name": "get_VerticalScrollPercent",
+          "parameterTypes": []
+        },
+        {
+          "name": "get_VerticalViewSize",
+          "parameterTypes": []
+        },
+        {
+          "name": "get_VerticallyScrollable",
+          "parameterTypes": []
+        }
+      ]
+    },
+    {
       "type": "com.sun.glass.ui.win.WinApplication"
+    },
+    {
+      "type": "com.sun.glass.ui.win.WinDnDClipboard",
+      "jniAccessible": true,
+      "methods": [
+        {
+          "name": "getInstance",
+          "parameterTypes": []
+        },
+        {
+          "name": "setDragButton",
+          "parameterTypes": [
+            "int"
+          ]
+        }
+      ]
     },
     {
       "type": "com.sun.glass.ui.win.WinGestureSupport",
@@ -471,6 +879,168 @@
         {
           "name": "<init>",
           "parameterTypes": []
+        }
+      ]
+    },
+    {
+      "type": "com.sun.glass.ui.win.WinSystemClipboard",
+      "jniAccessible": true,
+      "fields": [
+        {
+          "name": "ptr"
+        }
+      ],
+      "methods": [
+        {
+          "name": "fosSerialize",
+          "parameterTypes": [
+            "java.lang.String",
+            "long"
+          ]
+        }
+      ]
+    },
+    {
+      "type": "com.sun.glass.ui.win.WinTextRangeProvider",
+      "jniAccessible": true,
+      "methods": [
+        {
+          "name": "AddToSelection",
+          "parameterTypes": []
+        },
+        {
+          "name": "Clone",
+          "parameterTypes": []
+        },
+        {
+          "name": "Compare",
+          "parameterTypes": [
+            "com.sun.glass.ui.win.WinTextRangeProvider"
+          ]
+        },
+        {
+          "name": "CompareEndpoints",
+          "parameterTypes": [
+            "int",
+            "com.sun.glass.ui.win.WinTextRangeProvider",
+            "int"
+          ]
+        },
+        {
+          "name": "ExpandToEnclosingUnit",
+          "parameterTypes": [
+            "int"
+          ]
+        },
+        {
+          "name": "FindAttribute",
+          "parameterTypes": [
+            "int",
+            "com.sun.glass.ui.win.WinVariant",
+            "boolean"
+          ]
+        },
+        {
+          "name": "FindText",
+          "parameterTypes": [
+            "java.lang.String",
+            "boolean",
+            "boolean"
+          ]
+        },
+        {
+          "name": "GetAttributeValue",
+          "parameterTypes": [
+            "int"
+          ]
+        },
+        {
+          "name": "GetBoundingRectangles",
+          "parameterTypes": []
+        },
+        {
+          "name": "GetChildren",
+          "parameterTypes": []
+        },
+        {
+          "name": "GetEnclosingElement",
+          "parameterTypes": []
+        },
+        {
+          "name": "GetText",
+          "parameterTypes": [
+            "int"
+          ]
+        },
+        {
+          "name": "Move",
+          "parameterTypes": [
+            "int",
+            "int"
+          ]
+        },
+        {
+          "name": "MoveEndpointByRange",
+          "parameterTypes": [
+            "int",
+            "com.sun.glass.ui.win.WinTextRangeProvider",
+            "int"
+          ]
+        },
+        {
+          "name": "MoveEndpointByUnit",
+          "parameterTypes": [
+            "int",
+            "int",
+            "int"
+          ]
+        },
+        {
+          "name": "RemoveFromSelection",
+          "parameterTypes": []
+        },
+        {
+          "name": "ScrollIntoView",
+          "parameterTypes": [
+            "boolean"
+          ]
+        },
+        {
+          "name": "Select",
+          "parameterTypes": []
+        }
+      ]
+    },
+    {
+      "type": "com.sun.glass.ui.win.WinVariant",
+      "jniAccessible": true,
+      "fields": [
+        {
+          "name": "boolVal"
+        },
+        {
+          "name": "bstrVal"
+        },
+        {
+          "name": "dblVal"
+        },
+        {
+          "name": "fltVal"
+        },
+        {
+          "name": "iVal"
+        },
+        {
+          "name": "lVal"
+        },
+        {
+          "name": "pDblVal"
+        },
+        {
+          "name": "punkVal"
+        },
+        {
+          "name": "vt"
         }
       ]
     },
@@ -792,6 +1362,22 @@
       ]
     },
     {
+      "type": "com.sun.javafx.geom.Path2D",
+      "jniAccessible": true,
+      "methods": [
+        {
+          "name": "<init>",
+          "parameterTypes": [
+            "int",
+            "byte[]",
+            "int",
+            "float[]",
+            "int"
+          ]
+        }
+      ]
+    },
+    {
       "type": "com.sun.javafx.logging.PrintLogger",
       "methods": [
         {
@@ -848,6 +1434,60 @@
         {
           "name": "<init>",
           "parameterTypes": []
+        }
+      ]
+    },
+    {
+      "type": "com.sun.pisces.AbstractSurface",
+      "jniAccessible": true,
+      "fields": [
+        {
+          "name": "nativePtr"
+        }
+      ]
+    },
+    {
+      "type": "com.sun.pisces.JavaSurface",
+      "jniAccessible": true,
+      "fields": [
+        {
+          "name": "dataInt"
+        }
+      ]
+    },
+    {
+      "type": "com.sun.pisces.PiscesRenderer",
+      "jniAccessible": true,
+      "fields": [
+        {
+          "name": "nativePtr"
+        },
+        {
+          "name": "surface"
+        }
+      ]
+    },
+    {
+      "type": "com.sun.pisces.Transform6",
+      "jniAccessible": true,
+      "fields": [
+        {
+          "name": "m00"
+        },
+        {
+          "name": "m01"
+        },
+        {
+          "name": "m02"
+        },
+        {
+          "name": "m10"
+        },
+        {
+          "name": "m11"
+        },
+        {
+          "name": "m12"
         }
       ]
     },
@@ -1071,6 +1711,15 @@
       ]
     },
     {
+      "type": "com.sun.prism.sw.SWPipeline",
+      "methods": [
+        {
+          "name": "getInstance",
+          "parameterTypes": []
+        }
+      ]
+    },
+    {
       "type": "com.sun.scenario.effect.impl.hw.d3d.D3DShaderSource",
       "methods": [
         {
@@ -1137,6 +1786,39 @@
           "parameterTypes": [
             "com.sun.scenario.effect.FilterContext"
           ]
+        }
+      ]
+    },
+    {
+      "type": "com.sun.scenario.effect.impl.prism.sw.PSWRenderer",
+      "methods": [
+        {
+          "name": "createRenderer",
+          "parameterTypes": [
+            "com.sun.scenario.effect.FilterContext"
+          ]
+        }
+      ]
+    },
+    {
+      "type": "com.sun.scenario.effect.impl.sw.sse.SSELinearConvolveShadowPeer",
+      "methods": [
+        {
+          "name": "<init>",
+          "parameterTypes": [
+            "com.sun.scenario.effect.FilterContext",
+            "com.sun.scenario.effect.impl.Renderer",
+            "java.lang.String"
+          ]
+        }
+      ]
+    },
+    {
+      "type": "com.sun.scenario.effect.impl.sw.sse.SSERendererDelegate",
+      "methods": [
+        {
+          "name": "<init>",
+          "parameterTypes": []
         }
       ]
     },
@@ -1435,12 +2117,21 @@
       "jniAccessible": true,
       "methods": [
         {
+          "name": "concat",
+          "parameterTypes": [
+            "java.lang.String"
+          ]
+        },
+        {
           "name": "toLowerCase",
           "parameterTypes": [
             "java.util.Locale"
           ]
         }
       ]
+    },
+    {
+      "type": "java.lang.String[]"
     },
     {
       "type": "java.lang.System",
@@ -1499,6 +2190,10 @@
       "type": "java.util.ArrayList",
       "jniAccessible": true,
       "methods": [
+        {
+          "name": "<init>",
+          "parameterTypes": []
+        },
         {
           "name": "<init>",
           "parameterTypes": [
@@ -1651,6 +2346,9 @@
     },
     {
       "type": "javafx.scene.shape.Circle"
+    },
+    {
+      "type": "javafx.scene.shape.Line"
     },
     {
       "type": "javafx.scene.shape.LineTo"
@@ -2116,7 +2814,45 @@
       "type": "org.apache.logging.log4j.core.config.HttpWatcher"
     },
     {
-      "type": "org.apache.logging.log4j.core.config.LoggerConfig"
+      "type": "org.apache.logging.log4j.core.config.LoggerConfig",
+      "methods": [
+        {
+          "name": "newBuilder",
+          "parameterTypes": []
+        }
+      ]
+    },
+    {
+      "type": "org.apache.logging.log4j.core.config.LoggerConfig$Builder",
+      "fields": [
+        {
+          "name": "additivity"
+        },
+        {
+          "name": "config"
+        },
+        {
+          "name": "filter"
+        },
+        {
+          "name": "includeLocation"
+        },
+        {
+          "name": "level"
+        },
+        {
+          "name": "levelAndRefs"
+        },
+        {
+          "name": "loggerName"
+        },
+        {
+          "name": "properties"
+        },
+        {
+          "name": "refs"
+        }
+      ]
     },
     {
       "type": "org.apache.logging.log4j.core.config.LoggerConfig$RootLogger",
@@ -2930,7 +3666,16 @@
       "type": "org.apache.logging.log4j.core.pattern.FullLocationPatternConverter"
     },
     {
-      "type": "org.apache.logging.log4j.core.pattern.HighlightConverter"
+      "type": "org.apache.logging.log4j.core.pattern.HighlightConverter",
+      "methods": [
+        {
+          "name": "newInstance",
+          "parameterTypes": [
+            "org.apache.logging.log4j.core.config.Configuration",
+            "java.lang.String[]"
+          ]
+        }
+      ]
     },
     {
       "type": "org.apache.logging.log4j.core.pattern.IntegerPatternConverter",
@@ -2986,7 +3731,15 @@
       "type": "org.apache.logging.log4j.core.pattern.MapPatternConverter"
     },
     {
-      "type": "org.apache.logging.log4j.core.pattern.MarkerPatternConverter"
+      "type": "org.apache.logging.log4j.core.pattern.MarkerPatternConverter",
+      "methods": [
+        {
+          "name": "newInstance",
+          "parameterTypes": [
+            "java.lang.String[]"
+          ]
+        }
+      ]
     },
     {
       "type": "org.apache.logging.log4j.core.pattern.MarkerSimpleNamePatternConverter"
@@ -3060,7 +3813,16 @@
       "type": "org.apache.logging.log4j.core.pattern.ThreadPriorityPatternConverter"
     },
     {
-      "type": "org.apache.logging.log4j.core.pattern.ThrowablePatternConverter"
+      "type": "org.apache.logging.log4j.core.pattern.ThrowablePatternConverter",
+      "methods": [
+        {
+          "name": "newInstance",
+          "parameterTypes": [
+            "org.apache.logging.log4j.core.config.Configuration",
+            "java.lang.String[]"
+          ]
+        }
+      ]
     },
     {
       "type": "org.apache.logging.log4j.core.pattern.UuidPatternConverter"
@@ -3087,7 +3849,13 @@
       "type": "org.apache.logging.log4j.util.SystemPropertiesPropertySource"
     },
     {
+      "type": "org.apache.logging.slf4j.SLF4JServiceProvider"
+    },
+    {
       "type": "org.osgi.framework.FrameworkUtil"
+    },
+    {
+      "type": "org.xbill.DNS.spi.DnsjavaInetAddressResolverProvider"
     },
     {
       "type": "sun.awt.image.IntegerComponentRaster",
@@ -3123,6 +3891,40 @@
           ]
         }
       ]
+    },
+    {
+      "type": "sun.security.mscapi.CKeyStore",
+      "jniAccessible": true,
+      "methods": [
+        {
+          "name": "generateCertificate",
+          "parameterTypes": [
+            "byte[]",
+            "java.util.Collection"
+          ]
+        },
+        {
+          "name": "generateCertificateChain",
+          "parameterTypes": [
+            "java.lang.String",
+            "java.util.Collection"
+          ]
+        },
+        {
+          "name": "generateKeyAndCertificateChain",
+          "parameterTypes": [
+            "boolean",
+            "java.lang.String",
+            "long",
+            "long",
+            "int",
+            "java.util.Collection"
+          ]
+        }
+      ]
+    },
+    {
+      "type": "sun.security.mscapi.CKeyStore$ROOT"
     },
     {
       "type": "sun.security.pkcs12.PKCS12KeyStore",
@@ -3253,7 +4055,27 @@
       ]
     },
     {
+      "type": "sun.security.provider.certpath.CollectionCertStore",
+      "methods": [
+        {
+          "name": "<init>",
+          "parameterTypes": [
+            "java.security.cert.CertStoreParameters"
+          ]
+        }
+      ]
+    },
+    {
       "type": "sun.security.provider.certpath.PKIXCertPathValidator",
+      "methods": [
+        {
+          "name": "<init>",
+          "parameterTypes": []
+        }
+      ]
+    },
+    {
+      "type": "sun.security.provider.certpath.SunCertPathBuilder",
       "methods": [
         {
           "name": "<init>",
@@ -3317,6 +4139,15 @@
     },
     {
       "type": "sun.security.ssl.SSLContextImpl$DefaultSSLContext",
+      "methods": [
+        {
+          "name": "<init>",
+          "parameterTypes": []
+        }
+      ]
+    },
+    {
+      "type": "sun.security.ssl.SSLContextImpl$TLSContext",
       "methods": [
         {
           "name": "<init>",
@@ -3469,7 +4300,22 @@
       "type": "sun.text.resources.cldr.FormatData"
     },
     {
+      "type": "sun.text.resources.cldr.FormatData_en"
+    },
+    {
+      "type": "sun.text.resources.cldr.FormatData_en_US"
+    },
+    {
       "type": "sun.util.resources.cldr.CalendarData"
+    },
+    {
+      "type": "sun.util.resources.cldr.TimeZoneNames"
+    },
+    {
+      "type": "sun.util.resources.cldr.TimeZoneNames_en"
+    },
+    {
+      "type": "sun.util.resources.cldr.TimeZoneNames_en_US"
     }
   ],
   "resources": [
@@ -3526,6 +4372,9 @@
     },
     {
       "glob": "META-INF/services/org.apache.logging.log4j.util.PropertySource"
+    },
+    {
+      "glob": "META-INF/services/org.slf4j.spi.SLF4JServiceProvider"
     },
     {
       "glob": "com/sun/glass/ui/win/themes_af.properties"
@@ -7716,6 +8565,24 @@
       "glob": "log4j2-test.yml"
     },
     {
+      "glob": "log4j2-test135fbaa4.jsn"
+    },
+    {
+      "glob": "log4j2-test135fbaa4.json"
+    },
+    {
+      "glob": "log4j2-test135fbaa4.properties"
+    },
+    {
+      "glob": "log4j2-test135fbaa4.xml"
+    },
+    {
+      "glob": "log4j2-test135fbaa4.yaml"
+    },
+    {
+      "glob": "log4j2-test135fbaa4.yml"
+    },
+    {
       "glob": "log4j2-test4b67cf4d.jsn"
     },
     {
@@ -7761,6 +8628,24 @@
       "glob": "log4j2.yml"
     },
     {
+      "glob": "log4j2135fbaa4.jsn"
+    },
+    {
+      "glob": "log4j2135fbaa4.json"
+    },
+    {
+      "glob": "log4j2135fbaa4.properties"
+    },
+    {
+      "glob": "log4j2135fbaa4.xml"
+    },
+    {
+      "glob": "log4j2135fbaa4.yaml"
+    },
+    {
+      "glob": "log4j2135fbaa4.yml"
+    },
+    {
       "glob": "log4j24b67cf4d.jsn"
     },
     {
@@ -7777,6 +8662,9 @@
     },
     {
       "glob": "log4j24b67cf4d.yml"
+    },
+    {
+      "glob": "oui.tsv.gz"
     },
     {
       "glob": "ui/main.fxml"
@@ -7807,6 +8695,14 @@
     {
       "module": "java.desktop",
       "glob": "sun/awt/resources/awt_es_MX.properties"
+    },
+    {
+      "module": "java.logging",
+      "glob": "sun/util/logging/resources/logging_es.properties"
+    },
+    {
+      "module": "java.logging",
+      "glob": "sun/util/logging/resources/logging_es_MX.properties"
     },
     {
       "module": "javafx.base",
@@ -13686,6 +14582,10 @@
     },
     {
       "module": "javafx.graphics",
+      "glob": "decora_sse.dll"
+    },
+    {
+      "module": "javafx.graphics",
       "glob": "glass.dll"
     },
     {
@@ -13710,6 +14610,10 @@
     },
     {
       "module": "javafx.graphics",
+      "glob": "prism_sw.dll"
+    },
+    {
+      "module": "javafx.graphics",
       "glob": "ucrtbase.dll"
     },
     {
@@ -13731,6 +14635,9 @@
     },
     {
       "bundle": "sun.awt.resources.awt"
+    },
+    {
+      "bundle": "sun.util.logging.resources.logging"
     }
   ],
   "foreign": {
@@ -13738,6 +14645,178 @@
       {
         "returnType": "void*",
         "parameterTypes": [
+          "void*",
+          "void*",
+          "jint"
+        ]
+      },
+      {
+        "returnType": "jint",
+        "parameterTypes": [
+          "void*",
+          "void*",
+          "void*"
+        ]
+      },
+      {
+        "returnType": "jint",
+        "parameterTypes": [
+          "void*",
+          "void*",
+          "void*",
+          "void*",
+          "void*",
+          "void*"
+        ]
+      },
+      {
+        "returnType": "jint",
+        "parameterTypes": [
+          "void*",
+          "void*",
+          "jint",
+          "jint",
+          "void*"
+        ]
+      },
+      {
+        "returnType": "void*",
+        "parameterTypes": []
+      },
+      {
+        "returnType": "jint",
+        "parameterTypes": [
+          "void*",
+          "void*",
+          "void*",
+          "void*",
+          "void*",
+          "void*",
+          "void*",
+          "jshort",
+          "void*",
+          "void*",
+          "jint",
+          "jint"
+        ]
+      },
+      {
+        "returnType": "jint",
+        "parameterTypes": [
+          "jint",
+          "jint",
+          "void*",
+          "void*",
+          "void*"
+        ]
+      },
+      {
+        "returnType": "jint",
+        "parameterTypes": [
+          "jint",
+          "void*",
+          "void*",
+          "void*"
+        ]
+      },
+      {
+        "returnType": "void*",
+        "parameterTypes": [
+          "void*",
+          "void*",
+          "void*",
+          "jint"
+        ]
+      },
+      {
+        "returnType": "jint",
+        "parameterTypes": [
+          "void*",
+          "jint",
+          "void*"
+        ]
+      },
+      {
+        "returnType": "jint",
+        "parameterTypes": [
+          "void*",
+          "void*",
+          "jint",
+          "void*",
+          "void*",
+          "void*",
+          "void*"
+        ]
+      },
+      {
+        "returnType": "void*",
+        "parameterTypes": [
+          "void*",
+          "void*"
+        ]
+      },
+      {
+        "returnType": "void*",
+        "parameterTypes": [
+          "void*",
+          "jint",
+          "void*",
+          "jint",
+          "void*"
+        ]
+      },
+      {
+        "returnType": "jint",
+        "parameterTypes": [
+          "jshort",
+          "void*"
+        ]
+      },
+      {
+        "returnType": "jint",
+        "parameterTypes": [
+          "void*",
+          "void*",
+          "jint",
+          "void*"
+        ]
+      },
+      {
+        "returnType": "jint",
+        "parameterTypes": [
+          "void*",
+          "void*",
+          "jint",
+          "void*",
+          "void*",
+          "jint",
+          "void*"
+        ]
+      },
+      {
+        "returnType": "jint",
+        "parameterTypes": [
+          "void*",
+          "void*"
+        ]
+      },
+      {
+        "returnType": "jint",
+        "parameterTypes": [
+          "void*",
+          "void*",
+          "jint",
+          "jint"
+        ]
+      },
+      {
+        "returnType": "jint",
+        "parameterTypes": [
+          "void*",
+          "void*",
+          "void*",
+          "jint",
+          "jint",
           "void*",
           "void*"
         ]
@@ -13748,6 +14827,80 @@
           "void*",
           "jint",
           "void*",
+          "jint",
+          "void*"
+        ]
+      },
+      {
+        "returnType": "void*",
+        "parameterTypes": [
+          "void*"
+        ]
+      },
+      {
+        "returnType": "jint",
+        "parameterTypes": [
+          "void*",
+          "jint",
+          "void*",
+          "jint"
+        ]
+      },
+      {
+        "returnType": "jint",
+        "parameterTypes": [
+          "void*",
+          "void*",
+          "void*",
+          "jint",
+          "void*"
+        ]
+      },
+      {
+        "returnType": "void",
+        "parameterTypes": [
+          "void*"
+        ]
+      },
+      {
+        "returnType": "jint",
+        "parameterTypes": [
+          "void*",
+          "jint",
+          "void*",
+          "jshort",
+          "void*",
+          "void*",
+          "jint",
+          "jint"
+        ],
+        "options": {
+          "captureCallState": true
+        }
+      },
+      {
+        "returnType": "jint",
+        "parameterTypes": [
+          "void*"
+        ]
+      },
+      {
+        "returnType": "jint",
+        "parameterTypes": [
+          "void*",
+          "jint"
+        ]
+      },
+      {
+        "returnType": "jint",
+        "parameterTypes": [
+          "void*",
+          "jint",
+          "void*",
+          "jshort",
+          "void*",
+          "void*",
+          "jint",
           "jint"
         ]
       }

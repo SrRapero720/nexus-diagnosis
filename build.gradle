@@ -203,7 +203,8 @@ graalvmNative {
         metadataCopy {
             inputTaskNames.add('run')
             outputDirectories.add('src/main/resources/META-INF/native-image')
-            mergeWithExisting = false
+            // ACUMULATIVO: UNA CAPTURA QUE NO RE-EJERCITA UN CAMINO (MOVER VENTANA, A11Y, AWT) NO LO PIERDE
+            mergeWithExisting = true
         }
     }
     binaries {
