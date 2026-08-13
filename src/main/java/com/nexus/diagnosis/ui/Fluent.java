@@ -105,6 +105,9 @@ final class Fluent {
     // GLIFO EXTRA: TRES PUNTOS "MORE" (U+E712) PARA EL ESTADO NEUTRO "SIN SONDEAR" DE LAS PILDORAS
     static final String I_MORE = "";
 
+    // GLIFO WIFI (U+E701) PARA LA TARJETA DE RADIO INALAMBRICO
+    static final String I_WIFI = "";
+
     private Fluent() {}
 
     // BLOQUE DE ESTILO INLINE CON LA PALETA COMO COLORES BUSCABLES -nx-*; SE APLICA UNA VEZ A LA RAIZ

@@ -181,6 +181,21 @@
 /* NEUTRO: PILDORA O VALOR AUN NO SONDEADO (NUNCA VERDE) */
 .nx-neutral { -fx-text-fill: -nx-n500; }
 
+/* ===== RUTA Y ENLACE (SECCION X+1b) ===== */
+/* TITULO DE SECCION SOBRE EL GRID DE TARJETAS DE RUTA Y ENLACE */
+.nx-section-title { -fx-font-family: "Segoe UI Semibold"; -fx-font-size: 14.5px; -fx-text-fill: -nx-text; }
+/* VALOR DE UNA LINEA DE VEREDICTO: EL COLOR LO FIJA LA CLASE DE ESTADO (nx-good/warn/bad/neutral) */
+.nx-verdict-val { -fx-font-family: "Segoe UI Semibold"; -fx-font-size: 13px; }
+/* NOTA DIMINUTA (SELLO "medido a las hh:mm", PIES DE TARJETA) EN EL NIVEL MICRO DE LA ESCALA */
+.nx-micro { -fx-font-size: 10.5px; -fx-text-fill: -nx-n500; }
+/* CELDA DE TABLA COMPACTA (PIERNAS DE HAPPY EYEBALLS); EL COLOR LO DA LA CLASE DE ESTADO */
+.nx-cell { -fx-font-size: 12px; }
+/* BANNER DE AVISO (PROBLEMA DE DISPOSITIVO / CONFLICTO DE RUTA POR DEFECTO) */
+.nx-banner { -fx-font-size: 12px; -fx-font-weight: bold; -fx-text-fill: -nx-red; }
+/* BARRA DEL HISTOGRAMA DE CANALES WIFI; -hot RESALTA EL CANAL ACTUAL */
+.nx-wifi-bar { -fx-background-color: -nx-accent-700; -fx-background-radius: 3; }
+.nx-wifi-bar-hot { -fx-background-color: -nx-accent; -fx-background-radius: 3; }
+
 /* ===== CAMPOS (CONFIG) ===== */
 .nx-field-label { -fx-font-size: 12px; -fx-text-fill: -nx-n400; }
 .nx-input, .text-field, .combo-box, .spinner .text-field {

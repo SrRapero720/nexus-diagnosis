@@ -47,7 +47,7 @@ class DualStackTest {
     // NIC SINTETICA CON IPv6 GLOBAL (2001:db8::1 CAE EN 2000::/3) PARA PROBAR EL MAPEO SIN RED
     private static AdapterFacts.Nic globalV6Nic() {
         return new AdapterFacts.Nic("test", "test", "00:00:00:00:00:00", AdapterFacts.Category.ETHERNET, true, 6,
-                0, 0, 1500, 1500, 0, 0, "", "",
+                10, 0, 0, 1500, 1500, 0, 0, "", "",
                 List.of(new Iphlp.Unicast("192.168.1.2", 24)), List.of(new Iphlp.Unicast("2001:db8::1", 64)),
                 List.of(), List.of(), "192.168.1.1", "fe80::1");
     }

@@ -44,6 +44,7 @@ import javafx.scene.layout.VBox;
 import java.io.IOException;
 import java.net.InetAddress;
 import java.net.UnknownHostException;
+import java.time.Year;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Deque;
@@ -125,6 +126,11 @@ public final class MainController {
     private volatile SystemInfo.Hardware lastHardware;
     private volatile ScheduledFuture<?> wifiTask;
     private volatile boolean hardwareInFlight;
+    // PATH MTU (§X1) Y FOTO DE ADAPTADORES/RUTAS: HANDOFFS QUE X+1b PINTA; ANTES EL PMTU SOLO LLEGABA AL LOG
+    private volatile Pmtu.PathMtu lastPmtu;
+    private volatile AdapterFacts.Snapshot lastAdapters;
+    // SELLOS DE MEDICION (epoch-ms) DE LOS HANDOFFS DE UN SOLO DISPARO: LAS TARJETAS MUESTRAN "medido a las hh:mm"
+    private volatile long lastBloatAt, lastEyeAt, lastPmtuAt, lastHardwareAt, lastAdaptersAt;
     // ULTIMA FOTO DE INTERFERENCIA X6 (§5 TLS/PROXY / §10 SERVICIOS / §11 ETW) PARA QUE X+1 LA LEA DE UNA VEZ
     private volatile Interference lastInterference;
     // ULTIMO DIAGNOSTICO PROFUNDO X7 (§13): DATOS DEL LIMITE ELEVADO O UN ESTADO HONESTO, PARA QUE X+1 LO PINTE
@@ -221,15 +227,19 @@ public final class MainController {
             factsGatewayV4 = f.gatewayV4();
             Platform.runLater(() -> {
                 dashboard.updateFacts(f.gatewayV4(), f.gatewayV6(), f.dnsServers(), f.localV4(), f.localV6());
-                // IP LOCAL EN 100.64/10 YA IMPLICA CGNAT; LA TOPOLOGIA LO CONFIRMA POR LA RUTA ASCENDENTE
-                if (IpTool.isCgnat(f.localV4())) dashboard.setCgnat(true);
+                // IP LOCAL EN 100.64/10 YA IMPLICA CGNAT (CRITERIO a); LA TOPOLOGIA LO CONFIRMA POR LA RUTA ASCENDENTE
+                if (IpTool.isCgnat(f.localV4())) dashboard.setCgnat(Topology.CgnatCriterion.SHARED_RANGE);
             });
             startDiscovery();
         });
         pool.submit(() -> {
             IdentityProbe.Identity id = IdentityProbe.identity();
             publicAsn = id.asnV4();
-            Platform.runLater(() -> dashboard.updateIdentity(id.isp(), id.asnLabel(), id.publicV4(), id.publicV6()));
+            boolean offlineAsn = IdentityProbe.offlineAsn();
+            Platform.runLater(() -> {
+                dashboard.updateIdentity(id.isp(), id.asnLabel(), id.publicV4(), id.publicV6());
+                dashboard.updateAsnDetail(id.source(), offlineAsn);
+            });
             maybeCgnatByPublic();   // CRITERIO (c): ASN DEL PRIMER PUBLICO vs ASN DE LA IP PUBLICA, AL LLEGAR LA IDENTIDAD
         });
         // HAPPY EYEBALLS (§8): CONEXIONES REALES v4/v6 A ANCLAS; ES LA SEÑAL DE EGRESO v6 DEL VEREDICTO DE DOBLE PILA
@@ -238,17 +248,51 @@ public final class MainController {
             boolean hasGlobalV6 = primary != null && primary.hasGlobalV6();
             Eyeballs.Report eye = Eyeballs.run(hasGlobalV6);
             lastEyeballs = eye;
-            lastDualStack = DualStack.assess(primary, eye);
+            DualStack.Assessment ds = DualStack.assess(primary, eye);
+            lastDualStack = ds;
+            lastEyeAt = System.currentTimeMillis();
+            long at = lastEyeAt;
+            Platform.runLater(() -> dashboard.updateDualStack(ds, eye, at));
         });
-        // UN UNICO SONDEO DE PATH MTU TRAS EL ANCHO DE BANDA, EN EL POOL DE BARRIDO (NO EN UN TEMPORIZADOR)
+        // ADAPTADORES/RUTAS + TUNEL EN LA RUTA POR DEFECTO + PATH MTU, EN EL POOL DE BARRIDO (NO EN UN TEMPORIZADOR)
         ThreadTool.sweep().submit(() -> {
+            AdapterFacts.Snapshot snap = SystemInfo.adapterFacts();
+            lastAdapters = snap;
+            lastAdaptersAt = System.currentTimeMillis();
+            AdapterFacts.Nic primary = snap.primary();
+            int mtuV4 = primary != null ? primary.mtuV4() : 0, mtuV6 = primary != null ? primary.mtuV6() : 0;
+            long snapAt = lastAdaptersAt;
+            Platform.runLater(() -> dashboard.updateRoutes(snap, snapAt));
+            // TUNEL/VPN HONESTO (T4): ADAPTADOR DE LA RUTA POR DEFECTO ACTIVA → CATEGORIA + BUS (ROOT = VIRTUAL)
+            AdapterFacts.Nic dp = PathPills.defaultPathNic(snap);
+            NicHardware.NicDevice dpDev = dp != null ? NicHardware.forName(dp.description()) : null;
+            String bus = dpDev != null ? dpDev.busType() : "";
+            boolean resolved = dp != null;
+            boolean tunnel = dp != null && PathPills.tunnelInDefaultPath(dp.category(), bus);
+            String friendly = dp != null ? dp.friendly() : "";
+            Platform.runLater(() -> dashboard.updateTunnel(resolved, tunnel, friendly));
+            // PATH MTU HACIA UN DESTINO PUBLICO (BLOQUEANTE): AHORA SE GUARDA Y SE PINTA, ANTES SOLO LLEGABA AL LOG
             Pmtu.PathMtu pm = Pmtu.discover(settings.traceHost);
+            lastPmtu = pm;
+            lastPmtuAt = System.currentTimeMillis();
             LOGGER.info(IT, "Path MTU {} = {} ({})", pm.target(), pm.mtu(), pm.verdict());
+            long pmAt = lastPmtuAt;
+            Platform.runLater(() -> dashboard.updatePmtu(pm, mtuV4, mtuV6, pmAt));
         });
         // LECTURA UNICA DE HARDWARE (§9/§12): NIC ACTIVO (DRIVER/CONTADORES/ERRORES) + RADIO WIFI. MUESTREA ~1s, VA AL POOL
         pool.submit(() -> {
-            lastHardware = SystemInfo.hardware();
-            logHardware(lastHardware);
+            SystemInfo.Hardware hw = SystemInfo.hardware();
+            lastHardware = hw;
+            lastHardwareAt = System.currentTimeMillis();
+            logHardware(hw);
+            // INVENTARIO DE DRIVERS FISICOS: DELATA UN NIC INACTIVO CON DRIVER VIEJO (p.ej. REALTEK GbE 2019)
+            List<NicHardware.NicDevice> devices = NicHardware.devices();
+            int year = Year.now().getValue();
+            long hwAt = lastHardwareAt;
+            Platform.runLater(() -> {
+                dashboard.updateNic(hw.primary(), devices, year, hwAt);
+                dashboard.updateWifi(hw.wifi(), hwAt);
+            });
         });
         // INTERFERENCIA (§5/§10/§11): LECTURA UNICA FUERA DEL HILO FX. RootStore PRIMERO Y SU Audit ALIMENTA TlsInspect
         pool.submit(() -> {
@@ -275,8 +319,12 @@ public final class MainController {
             try {
                 AdapterFacts.Nic primary = AdapterFacts.capture().primary();
                 if (primary == null || primary.category() != AdapterFacts.Category.WIFI) return;
-                lastHardware = SystemInfo.hardware();
-                logHardware(lastHardware);
+                SystemInfo.Hardware hw = SystemInfo.hardware();
+                lastHardware = hw;
+                lastHardwareAt = System.currentTimeMillis();
+                logHardware(hw);
+                long hwAt = lastHardwareAt;
+                Platform.runLater(() -> dashboard.updateWifi(hw.wifi(), hwAt));
             } finally {
                 hardwareInFlight = false;
             }
@@ -386,7 +434,6 @@ public final class MainController {
         List<String> types = settings.dnsRecords.isEmpty() ? List.of("A") : List.copyOf(settings.dnsRecords);
         List<Settings.Resolver> resolvers = List.copyOf(settings.resolvers);
         for (int i = 0; i < resolvers.size(); i++) {
-            int idx = i;
             String ip = resolvers.get(i).ip();
             pool.submit(() -> {
                 DnsCheck.Aggregate a = DnsCheck.check(ip, host, types, timeout);
@@ -396,7 +443,8 @@ public final class MainController {
                         : DashboardView.DnsStatus.OK;
                 String avg = a.ok() > 0 ? Math.round(a.sumMs() / a.ok()) + " ms" : "— ms";
                 String dnssec = a.dnssecMs() >= 0 ? Math.round(a.dnssecMs()) + " ms" : "— ms";
-                Platform.runLater(() -> dashboard.updateResolver(idx, avg, dnssec, st));
+                // EMPAREJADO POR IP: UN BARRIDO TARDIO NO ESCRIBE LATENCIA EN LA FILA EQUIVOCADA TRAS EDITAR RESOLVERS
+                Platform.runLater(() -> dashboard.updateResolver(ip, avg, dnssec, st));
             });
         }
         // GUARDIA §4/§4.4 EN LA MISMA CADENCIA; LAS SONDAS CARAS (DNSSEC/DoT/DoH) SOLO CADA 5 CICLOS Y AL ARRANCAR
@@ -553,14 +601,16 @@ public final class MainController {
         Topology.Upstream up = Topology.emitUpstream(factsGatewayV4, hopIps, this::addSubnet);
         egressAsn = up.egressAsn();
         privateLevels = up.privateLevels();
-        if (up.cgnat()) Platform.runLater(() -> dashboard.setCgnat(true));
+        // CADA CRITERIO CGNAT DE LA TRAZA (a/b) SE ENRUTA CON SU EVIDENCIA; NUNCA UN BOOLEANO SIN MOTIVO
+        for (Topology.CgnatCriterion c: up.reasons()) Platform.runLater(() -> dashboard.setCgnat(c));
+        if (up.egressAsn() != null) Platform.runLater(() -> dashboard.updateEgressAsn(up.egressAsn().label()));
         maybeCgnatByPublic();
     }
 
     // CRITERIO CGNAT (c): EL PRIMER SALTO PUBLICO ESTA EN EL MISMO AS QUE LA IP PUBLICA, CON CAPA PRIVADA POR ENCIMA
     private void maybeCgnatByPublic() {
         if (Topology.cgnatByAsn(privateLevels, egressAsn, publicAsn)) {
-            Platform.runLater(() -> dashboard.setCgnat(true));
+            Platform.runLater(() -> dashboard.setCgnat(Topology.CgnatCriterion.SAME_ASN));
         }
     }
 
@@ -601,12 +651,16 @@ public final class MainController {
                 public void finished(double dl, double ul, double jitter) {
                     Bufferbloat.Result r = bloat.finish();
                     lastBloat = r;
+                    lastBloatAt = System.currentTimeMillis();
                     LOGGER.info(IT, "Bufferbloat {} baseline={}ms downBloat={}ms upBloat={}ms p95Down={}ms p95Up={}ms upload={}",
                             r.grade(), r.baselineMs(), r.downBloatMs(), r.upBloatMs(), r.p95Down(), r.p95Up(), r.upPresent());
+                    long at = lastBloatAt;
                     Platform.runLater(() -> {
                         // LA AGUJA BAJA A CERO Y ABAJO SE MUESTRAN LAS VELOCIDADES RESULTANTES
                         dashboard.updateBandwidth(0, false, "COMPLETADO", "", "Completado");
                         dashboard.setBandwidthResults(NetTool.rateLine(dl), NetTool.rateLine(ul), Math.round(jitter) + " ms");
+                        // LA NOTA DE BUFFERBLOAT VA ACOMPAÑADA DE LA CARGA MEDIDA (LA SUBIDA VIENE LIMITADA POR EL SERVIDOR)
+                        dashboard.updateBufferbloat(r, NetTool.rateLine(dl), NetTool.rateLine(ul), at);
                         dashboard.bwRefresh.setDisable(false);
                     });
                     onBandwidthDone();
@@ -614,9 +668,13 @@ public final class MainController {
 
                 @Override
                 public void failed(String reason) {
-                    bloat.finish();   // DETIENE EL MUESTREADOR LIMPIAMENTE AUNQUE LA PRUEBA ABORTE
+                    Bufferbloat.Result r = bloat.finish();   // DETIENE EL MUESTREADOR LIMPIAMENTE AUNQUE LA PRUEBA ABORTE
+                    lastBloat = r;
+                    lastBloatAt = System.currentTimeMillis();
+                    long at = lastBloatAt;
                     Platform.runLater(() -> {
                         dashboard.updateBandwidth(0, false, "ERROR", "", "Error");
+                        dashboard.updateBufferbloat(r, "—", "—", at);
                         dashboard.bwRefresh.setDisable(false);
                     });
                     onBandwidthDone();
@@ -632,7 +690,8 @@ public final class MainController {
         if (!started) {
             started = true;
             startProbes();
-            runTrace();
+            // runTrace TOCA NODOS AL ARRANCAR Y AQUI VENIMOS DEL POOL DE ANCHO DE BANDA, NO DEL HILO FX
+            Platform.runLater(this::runTrace);
         }
     }
 
@@ -661,21 +720,19 @@ public final class MainController {
         String cidr = s.cidr() == null || s.cidr().isBlank() ? label : s.cidr();
         String glyph = subnetGlyph(s.kind());
         Platform.runLater(() -> dashboard.upsertSubnet(cidr, label, glyph, rows));
-        // CGNAT EN LA RUTA ASCENDENTE → BADGE EN LA IPv4 DE LA FRANJA DE IDENTIDAD
-        if (s.cgnat()) Platform.runLater(() -> dashboard.setCgnat(true));
+        // EL BADGE CGNAT LO ENRUTA emitUpstream CON SU CRITERIO (a/b); AQUI NO SE FIJA UN BOOLEANO SIN MOTIVO
 
-        // FABRICANTE (OUI) Y NOMBRE (DNS INVERSO) POR FILA, ACTUALIZACION PUNTUAL SIN RECONSTRUIR LA TABLA
+        // FABRICANTE (OUI) Y NOMBRE (DNS INVERSO) POR FILA: SOLO LOS CAMPOS RESUELTOS; LA FUSION VIVE EN updateDeviceRow (HILO FX)
         for (Topology.Host h: s.hosts()) {
             enrich.submit(() -> {
                 String vendor = h.mac() == null || h.mac().isBlank() ? null : Oui.vendor(h.mac());
                 String host = SystemInfo.reverseName(h.ip());
                 if (vendor == null && host == null) return;
                 DeviceKind kind = DeviceKind.classify(vendor, host, h.router());
-                String mac = h.mac() == null || h.mac().isBlank() ? "—" : h.mac();
-                DashboardView.DeviceRow row = new DashboardView.DeviceRow(Fluent.glyphFor(kind),
-                        h.router() ? ACCENT_300 : N300, host != null ? host : h.ip(), kind.label(),
-                        vendor != null ? vendor : "—", h.ip(), "—", "—", mac, "En línea", GREEN);
-                Platform.runLater(() -> dashboard.updateDeviceRow(cidr, h.ip(), row));
+                String glyphFor = Fluent.glyphFor(kind);
+                String glyphColor = h.router() ? ACCENT_300 : N300;
+                String name = host != null ? host : h.ip();
+                Platform.runLater(() -> dashboard.updateDeviceRow(cidr, h.ip(), glyphFor, glyphColor, name, kind.label(), vendor != null ? vendor : "—"));
             });
         }
     }

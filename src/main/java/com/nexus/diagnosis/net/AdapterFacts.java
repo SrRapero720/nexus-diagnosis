@@ -21,7 +21,7 @@ public final class AdapterFacts {
 
     /** Datos de diagnostico de un adaptador: enlace, categoria, MTU/metrica por familia, DHCP, prefijos. */
     public record Nic(String friendly, String description, String mac, Category category, boolean up, int ifType,
-                      long txSpeed, long rxSpeed, int mtuV4, int mtuV6, int ipv4Metric, int ipv6Metric,
+                      int ifIndex, long txSpeed, long rxSpeed, int mtuV4, int mtuV6, int ipv4Metric, int ipv6Metric,
                       String dhcpV4, String dnsSuffix, List<Iphlp.Unicast> unicastV4, List<Iphlp.Unicast> unicastV6,
                       List<String> dnsV4, List<String> dnsV6, String gatewayV4, String gatewayV6) {
         public boolean hasGlobalV6() {
@@ -71,7 +71,7 @@ public final class AdapterFacts {
             int mtuV4 = mtuFor(ifRows, AF_INET, a.ifIndex(), a.mtu());
             int mtuV6 = mtuFor(ifRows, AF_INET6, a.ipv6IfIndex(), a.mtu());
             Nic nic = new Nic(a.friendly(), a.description(), a.mac(), category(a.ifType()), a.up(), a.ifType(),
-                    a.txSpeed(), a.rxSpeed(), mtuV4, mtuV6, a.ipv4Metric(), a.ipv6Metric(), a.dhcpV4(), a.dnsSuffix(),
+                    a.ifIndex(), a.txSpeed(), a.rxSpeed(), mtuV4, mtuV6, a.ipv4Metric(), a.ipv6Metric(), a.dhcpV4(), a.dnsSuffix(),
                     a.unicastV4(), a.unicastV6(), a.dnsV4(), a.dnsV6(), a.gatewayV4(), a.gatewayV6());
             nics.add(nic);
             // ADAPTADOR ACTIVO: UP, NO LOOPBACK, CON IP v4 Y PUERTA DE ENLACE v4; SI NINGUNO, EL PRIMERO CON IP v4

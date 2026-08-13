@@ -3,6 +3,7 @@ package com.nexus.diagnosis.net;
 import java.io.IOException;
 import java.net.InetAddress;
 import java.util.ArrayList;
+import java.util.EnumSet;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -31,15 +32,18 @@ public final class Topology {
 
     public enum Kind { PRIMARY_DHCP, SECONDARY_ROUTER, UPSTREAM_ROUTER, ONT, ONT_EGRESS }
 
+    /** Criterio de deteccion de CGNAT (RFC 6598): rango compartido 100.64/10, capas de NAT, o AS del primer publico == AS publico. */
+    public enum CgnatCriterion { SHARED_RANGE, PRIVATE_LAYERS, SAME_ASN }
+
     public record Host(String ip, String mac, boolean router) {}
 
     public record Subnet(String cidr, String label, Kind kind, boolean cgnat, List<Host> hosts) {}
 
     /**
-     * Resultado de la cadena ascendente: salida WAN (primer publico), bandera CGNAT, niveles privados y el
-     * ASN del primer salto publico (nullable), material para anotar el salto y afinar el criterio (c).
+     * Resultado de la cadena ascendente: salida WAN (primer publico), bandera CGNAT, niveles privados, el
+     * ASN del primer salto publico (nullable) y los criterios de CGNAT que se cumplieron en la traza.
      */
-    public record Upstream(String egress, boolean cgnat, int privateLevels, Asn egressAsn) {}
+    public record Upstream(String egress, boolean cgnat, int privateLevels, Asn egressAsn, Set<CgnatCriterion> reasons) {}
 
     /** Un pool DHCP secundario detectado (router propio dentro de la LAN): prefijo, router y su MAC. */
     public record SecondaryPool(String prefix, int prefixLen, String routerIp, String routerMac) {}
@@ -127,8 +131,10 @@ public final class Topology {
         }
 
         // CGNAT POR TRAZA: (a) ALGUN SALTO EN 100.64/10 O (b) >=2 CAPAS PRIVADAS. (c) LO AÑADE cgnatByAsn CON EL ASN
-        boolean cgnat = privates.size() >= 2;
-        for (String ip: privates) if (IpTool.isCgnat(ip)) cgnat = true;
+        EnumSet<CgnatCriterion> reasons = EnumSet.noneOf(CgnatCriterion.class);
+        if (privates.size() >= 2) reasons.add(CgnatCriterion.PRIVATE_LAYERS);
+        for (String ip: privates) if (IpTool.isCgnat(ip)) reasons.add(CgnatCriterion.SHARED_RANGE);
+        boolean cgnat = !reasons.isEmpty();
 
         // ETIQUETADO POR FRONTERA: EL ULTIMO PRIVADO ANTES DEL PUBLICO ES LA ONT, LOS DEMAS ROUTERS ASCENDENTES
         int p = privates.size();
@@ -150,7 +156,7 @@ public final class Topology {
         }
         // ASN DEL PRIMER SALTO PUBLICO (CACHEADO): ALIMENTA cgnatByAsn Y LA ANOTACION DE SALTO DE X+1
         Asn egressAsn = egress == null ? null : IdentityProbe.asnOf(egress);
-        return new Upstream(egress, cgnat, p, egressAsn);
+        return new Upstream(egress, cgnat, p, egressAsn, Set.copyOf(reasons));
     }
 
     /**
