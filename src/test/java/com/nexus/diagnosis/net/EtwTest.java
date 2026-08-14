@@ -1,9 +1,13 @@
 package com.nexus.diagnosis.net;
 
+import java.lang.foreign.Arena;
+import java.lang.foreign.MemorySegment;
+
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 
 import static com.nexus.diagnosis.NexusDiagnosis.LOGGER;
+import static java.lang.foreign.ValueLayout.JAVA_SHORT;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
@@ -55,5 +59,45 @@ class EtwTest {
         // LA SEGUNDA MUESTRA DEBE DAR EL MISMO VEREDICTO: SI LA PRIMERA DEJARA UNA SESION COLGADA, ESTA VERIA ALREADY_EXISTS
         Etw.Sample again = Etw.sample();
         assertEquals(s.started(), again.started(), "a leaked session would change the second sample's verdict");
+    }
+
+    @Test
+    void eventRecordIdOffsetFixture() {
+        // FIXTURE EN MEMORIA PLANA: EL MISMO LECTOR DEL CALLBACK LEE EventDescriptor.Id EN EL OFFSET ABSOLUTO 40 (SIN ETW)
+        try (Arena ar = Arena.ofConfined()) {
+            MemorySegment rec = ar.allocate(112, 8);
+            rec.set(JAVA_SHORT, 40, (short) 1300);
+            assertEquals(1300, Etw.readEventId(rec));
+            // EL id ES USHORT: UN VALOR ALTO DEBE LEERSE SIN SIGNO, NO NEGATIVO
+            rec.set(JAVA_SHORT, 40, (short) 0xF00D);
+            assertEquals(0xF00D, Etw.readEventId(rec));
+        }
+    }
+
+    @Test
+    @Timeout(30)
+    void eventsAreHonestAndCleanUp() {
+        assumeTrue(Etw.eventsAvailable(), "ETW consumer APIs (OpenTraceW/ProcessTrace/CloseTrace) not bound (non-Windows?)");
+        Etw.Events e = Etw.events();
+        assertNotNull(e);
+        LOGGER.info("ETW events: started={} code={} elapsed={} eventsSeen={} distinctIds={} (elevated={})",
+                e.started(), e.code(), e.elapsedMs(), e.eventsSeen(), e.histogram().size(), Privilege.elevated());
+        assertFalse(e.mapped(), "phase 1 never maps ids to meaning");
+        if (e.started()) {
+            // CONSUMIR IMPLICA ELEVACION O Performance Log Users; EL HISTOGRAMA NO SUPERA EL TOPE
+            assertTrue(Privilege.elevated() || Privilege.memberOf("S-1-5-32-559"),
+                    "an ETW consumer can only run when elevated or in Performance Log Users");
+            assertEquals(0, e.code(), "a running consumer reports no failure code");
+            assertTrue(e.histogram().size() <= Etw.MAX_HISTOGRAM_IDS, "the histogram is capped");
+            assertTrue(e.eventsSeen() >= 0);
+        } else {
+            // SIN PERMISO: EL CODIGO WIN32 ES REAL Y NO SE VIO NINGUN EVENTO
+            assertNotEquals(0, e.code(), "a denied consumer must carry a real Win32 code");
+            assertEquals(0, e.eventsSeen());
+            assertTrue(e.histogram().isEmpty());
+        }
+        // SEGUNDA CORRIDA: MISMO VEREDICTO — UNA SESION COLGADA HARIA QUE LA SEGUNDA VIERA ALREADY_EXISTS
+        Etw.Events again = Etw.events();
+        assertEquals(e.started(), again.started(), "a leaked session would change the second verdict");
     }
 }

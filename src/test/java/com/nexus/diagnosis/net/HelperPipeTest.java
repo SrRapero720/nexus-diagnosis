@@ -13,6 +13,7 @@ import com.nexus.diagnosis.net.HelperProtocol.Response;
 import com.nexus.diagnosis.net.HelperProtocol.Status;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
@@ -93,6 +94,15 @@ class HelperPipeTest {
                 assertEquals(Status.OK, es.status(), "ETW sample always replies OK; the verdict is in the payload");
                 Etw.Sample sample = DeepDiagnosis.decodeEtw(es.payload());
                 assertNotNull(sample, "the ETW sample payload must decode");
+
+                // X8: RESUMEN DE EVENTOS ETW POR EL CANAL REAL — DISPATCH DEL HELPER + DECODE ESTRICTO HACEN ROUND-TRIP
+                HelperProtocol.writeRequest(peer, Op.ETW_EVENTS, null);
+                Response ev = HelperProtocol.readResponse(peer);
+                assertNotNull(ev, "helper must answer the ETW events");
+                assertEquals(Status.OK, ev.status(), "ETW events always replies OK; the verdict is in the payload");
+                Etw.Events events = DeepDiagnosis.decodeEtwEvents(ev.payload());
+                assertNotNull(events, "the ETW events payload must decode");
+                assertFalse(events.mapped(), "phase 1 never maps ids to meaning");
             } finally {
                 peer.close();
             }

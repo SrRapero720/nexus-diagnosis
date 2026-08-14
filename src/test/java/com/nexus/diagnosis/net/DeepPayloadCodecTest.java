@@ -8,6 +8,7 @@ import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -108,5 +109,74 @@ class DeepPayloadCodecTest {
     void malformedEtwPayloadRejected() {
         assertNull(DeepDiagnosis.decodeEtw(null));
         assertNull(DeepDiagnosis.decodeEtw(new byte[25]), "a payload shorter than 26 bytes is rejected");
+    }
+
+    @Test
+    void etwEventsRoundTrips() {
+        List<Etw.IdCount> hist = List.of(new Etw.IdCount(1300, 42), new Etw.IdCount(1157, 7), new Etw.IdCount(10, 1));
+        Etw.Events in = new Etw.Events(true, 0, 3005, 50, hist, false, 0, 0, 0, 0);
+        Etw.Events out = DeepDiagnosis.decodeEtwEvents(Helper.encodeEtwEvents(in));
+        assertNotNull(out);
+        assertTrue(out.started());
+        assertEquals(0, out.code());
+        assertEquals(3005, out.elapsedMs());
+        assertEquals(50, out.eventsSeen());
+        assertFalse(out.mapped(), "phase 1 never sets the mapped flag");
+        assertEquals(hist.size(), out.histogram().size());
+        for (int i = 0; i < hist.size(); i++) {
+            assertEquals(hist.get(i).id(), out.histogram().get(i).id());
+            assertEquals(hist.get(i).count(), out.histogram().get(i).count());
+        }
+    }
+
+    @Test
+    void etwEventsDeniedRoundTrips() {
+        // SIN ELEVACION: StartTraceW DEVUELVE UN CODIGO WIN32 REAL Y EL HISTOGRAMA VA VACIO
+        Etw.Events out = DeepDiagnosis.decodeEtwEvents(
+                Helper.encodeEtwEvents(new Etw.Events(false, 5, 12, 0, List.of(), false, 0, 0, 0, 0)));
+        assertNotNull(out);
+        assertFalse(out.started());
+        assertEquals(5, out.code());
+        assertTrue(out.histogram().isEmpty());
+        assertFalse(out.mapped());
+    }
+
+    @Test
+    void etwEventsMappedRoundTrips() {
+        // FASE 2 (FORMATO YA SOPORTADO): mapped=true ARRASTRA LOS CUATRO CONTADORES DERIVADOS SIN CAMBIAR LA TRAMA
+        Etw.Events in = new Etw.Events(true, 0, 3000, 99, List.of(new Etw.IdCount(1300, 40)), true, 12, 3, 4, 1);
+        Etw.Events out = DeepDiagnosis.decodeEtwEvents(Helper.encodeEtwEvents(in));
+        assertNotNull(out);
+        assertTrue(out.mapped());
+        assertEquals(12, out.retrans());
+        assertEquals(3, out.rstIn());
+        assertEquals(4, out.rstOut());
+        assertEquals(1, out.connFail());
+    }
+
+    @Test
+    void etwEventsHistogramIsCapped() {
+        // MAS IDS QUE EL TOPE: SOLO VIAJAN MAX_HISTOGRAM_IDS ENTRADAS Y EL DECODE ESTRICTO LAS ACEPTA
+        List<Etw.IdCount> many = new ArrayList<>();
+        for (int i = 0; i < Etw.MAX_HISTOGRAM_IDS + 40; i++) many.add(new Etw.IdCount(i, i + 1));
+        Etw.Events out = DeepDiagnosis.decodeEtwEvents(
+                Helper.encodeEtwEvents(new Etw.Events(true, 0, 3000, 5000, many, false, 0, 0, 0, 0)));
+        assertNotNull(out);
+        assertEquals(Etw.MAX_HISTOGRAM_IDS, out.histogram().size(), "the id histogram is capped to MAX_HISTOGRAM_IDS");
+    }
+
+    @Test
+    void malformedEtwEventsPayloadRejected() {
+        assertNull(DeepDiagnosis.decodeEtwEvents(null));
+        assertNull(DeepDiagnosis.decodeEtwEvents(new byte[13]), "shorter than the fixed header is rejected");
+        assertNull(DeepDiagnosis.decodeEtwEvents(new byte[14]), "missing the mandatory mapped flag is rejected");
+        // histCount=2 PERO SIN LOS BYTES DE LAS ENTRADAS: RECHAZO
+        byte[] truncated = new byte[14];
+        truncated[13] = 2;
+        assertNull(DeepDiagnosis.decodeEtwEvents(truncated));
+        // histCount POR ENCIMA DEL TOPE: RECHAZO
+        byte[] overCap = new byte[15];
+        overCap[13] = (byte) (Etw.MAX_HISTOGRAM_IDS + 1);
+        assertNull(DeepDiagnosis.decodeEtwEvents(overCap));
     }
 }

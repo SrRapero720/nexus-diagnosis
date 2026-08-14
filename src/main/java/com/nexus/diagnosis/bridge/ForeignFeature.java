@@ -112,10 +112,16 @@ public final class ForeignFeature implements Feature {
         RuntimeForeignAccess.registerForDowncall(Wfp.Desc.ENUM_DESTROY);
         RuntimeForeignAccess.registerForDowncall(Wfp.Desc.FREE_MEM);
 
-        // --- Etw (advapi32): muestra de sesion de traza en tiempo real acotada ---
+        // --- Etw (advapi32): muestra de sesion de traza en tiempo real acotada + consumidor por evento ---
         RuntimeForeignAccess.registerForDowncall(Etw.Desc.START_TRACE);
         RuntimeForeignAccess.registerForDowncall(Etw.Desc.CONTROL_TRACE);
         RuntimeForeignAccess.registerForDowncall(Etw.Desc.ENABLE_TRACE);
+        RuntimeForeignAccess.registerForDowncall(Etw.Desc.OPEN_TRACE, Etw.Desc.CAPTURE);
+        RuntimeForeignAccess.registerForDowncall(Etw.Desc.PROCESS_TRACE);
+        RuntimeForeignAccess.registerForDowncall(Etw.Desc.CLOSE_TRACE);
+        // LOS DOS UPCALL DEL CONSUMIDOR: PRIMER registerForUpcall DEL PROYECTO (MISMA CONSTANTE Desc QUE EL RUNTIME)
+        RuntimeForeignAccess.registerForUpcall(Etw.Desc.EVENT_RECORD_CB);
+        RuntimeForeignAccess.registerForUpcall(Etw.Desc.BUFFER_CB);
 
         // --- Wifi (wlanapi) ---
         RuntimeForeignAccess.registerForDowncall(Wifi.Desc.OPEN);

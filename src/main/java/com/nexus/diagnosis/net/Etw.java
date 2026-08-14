@@ -3,10 +3,17 @@ package com.nexus.diagnosis.net;
 import java.lang.foreign.Arena;
 import java.lang.foreign.FunctionDescriptor;
 import java.lang.foreign.Linker;
+import java.lang.foreign.MemoryLayout;
 import java.lang.foreign.MemorySegment;
+import java.lang.foreign.StructLayout;
 import java.lang.foreign.SymbolLookup;
 import java.lang.foreign.ValueLayout;
 import java.lang.invoke.MethodHandle;
+import java.lang.invoke.MethodHandles;
+import java.lang.invoke.MethodType;
+import java.lang.invoke.VarHandle;
+import java.util.ArrayList;
+import java.util.List;
 
 import org.apache.logging.log4j.Marker;
 import org.apache.logging.log4j.MarkerManager;
@@ -39,6 +46,13 @@ public final class Etw {
     private static final String SESSION = "NexusDiagnosis-ETW";
     // VENTANA ACOTADA DE MUESTREO; CABE HOLGADAMENTE EN EL TOPE DE VIDA DE ~180s DEL HELPER
     private static final int SAMPLE_MS = 2500;
+    // CONSUMIDOR POR EVENTO: VENTANA DE CONSUMO (<=5s) Y ESPERA ACOTADA A QUE ProcessTrace RETORNE TRAS EL STOP
+    private static final int EVENTS_MS = 3000;
+    private static final long CONSUMER_JOIN_MS = 4000;
+    // FRENO POR VOLUMEN EN BufferCallback ANTE UNA TORMENTA DE EVENTOS
+    private static final long EVENTS_CAP = 2_000_000;
+    // TOP-N DE IDS QUE VIAJAN EN EL PAYLOAD: CABE EN 1 BYTE (<=255) Y HOLGADAMENTE EN LA COTA DE RESPUESTA
+    public static final int MAX_HISTOGRAM_IDS = 64;
 
     // EVENT_TRACE_PROPERTIES x64 (120) + BUFFER PARA LOS NOMBRES AL FINAL. ControlTraceW ESCRIBE DE VUELTA EL NOMBRE
     // DE SESION Y EL DE FICHERO, ASI QUE SE RESERVA MAX_PATH WCHAR PARA CADA UNO COMO MANDA LA DOCUMENTACION
@@ -58,6 +72,25 @@ public final class Etw {
     // Microsoft-Windows-TCPIP {2F07E2EE-15DB-40F1-90EF-9D7BA282188A}
     private static final byte[] TCPIP_GUID = guid(0x2F07E2EE, 0x15DB, 0x40F1, 0x90, 0xEF, 0x9D, 0x7B, 0xA2, 0x82, 0x18, 0x8A);
 
+    // EVENT_TRACE_LOGFILEW x64 (448): SOLO SE ESCRIBEN LOS CAMPOS DE ENTRADA DEL CONSUMIDOR EN TIEMPO REAL.
+    // OFFSETS DERIVADOS DE LOS HEADERS DEL SDK LOCAL (evntrace.h) Y VALIDADOS EMPIRICAMENTE, NUNCA RECORDADOS
+    private static final long LOGFILE_SIZE = 448, OFF_LOGFILE_NAME_PTR = 0, OFF_LOGGER_NAME_PTR = 8,
+            OFF_PROCESS_MODE = 28, OFF_BUFFER_CB = 400, OFF_EVENT_CB = 424, OFF_CONTEXT = 440;
+    // EVENT_RECORD x64 (112): EventDescriptor.Id (USHORT) EN EL OFFSET ABSOLUTO 40 (evntcons.h + evntprov.h)
+    private static final long EVENT_RECORD_SIZE = 112, OFF_EVENT_ID = 40;
+    // ProcessTraceMode = PROCESS_TRACE_MODE_REAL_TIME(0x100) | PROCESS_TRACE_MODE_EVENT_RECORD(0x10000000)
+    private static final int PROCESS_TRACE_MODE = 0x00000100 | 0x10000000;
+    // OpenTraceW DEVUELVE INVALID_PROCESSTRACE_HANDLE (x64: 0xFFFFFFFFFFFFFFFF = -1) Y DEJA EL MOTIVO EN GetLastError
+    private static final long INVALID_TRACE_HANDLE = -1L;
+
+    // GUARDA DE CARGA: OFFSETS COHERENTES DENTRO DE SUS ESTRUCTURAS; UNA ERRATA REVIENTA AQUI, NO EN CODIGO NATIVO
+    static {
+        if (OFF_EVENT_ID + Short.BYTES > EVENT_RECORD_SIZE || OFF_EVENT_CB + 8 > LOGFILE_SIZE
+                || OFF_CONTEXT + 8 > LOGFILE_SIZE || OFF_PROCESS_MODE + Integer.BYTES > LOGFILE_SIZE) {
+            throw new AssertionError("ETW consumer layout constants are inconsistent");
+        }
+    }
+
     // DESCRIPTORES FFM PUROS — SEPARADOS PARA QUE ForeignFeature LOS LEA SIN DISPARAR CARGA DE DLL
     public static final class Desc {
         // StartTraceW(PTRACEHANDLE, LPCWSTR, PEVENT_TRACE_PROPERTIES)
@@ -66,14 +99,29 @@ public final class Etw {
         public static final FunctionDescriptor CONTROL_TRACE = FunctionDescriptor.of(JAVA_INT, JAVA_LONG, ADDRESS, ADDRESS, JAVA_INT);
         // EnableTraceEx2(TRACEHANDLE, LPCGUID, ULONG, UCHAR, ULONGLONG, ULONGLONG, ULONG, PENABLE_TRACE_PARAMETERS)
         public static final FunctionDescriptor ENABLE_TRACE = FunctionDescriptor.of(JAVA_INT, JAVA_LONG, ADDRESS, JAVA_INT, JAVA_BYTE, JAVA_LONG, JAVA_LONG, JAVA_INT, ADDRESS);
+        // OpenTraceW(PEVENT_TRACE_LOGFILEW) -> TRACEHANDLE
+        public static final FunctionDescriptor OPEN_TRACE = FunctionDescriptor.of(JAVA_LONG, ADDRESS);
+        // ProcessTrace(PTRACEHANDLE, ULONG count, LPFILETIME start, LPFILETIME end) -> ULONG
+        public static final FunctionDescriptor PROCESS_TRACE = FunctionDescriptor.of(JAVA_INT, ADDRESS, JAVA_INT, ADDRESS, ADDRESS);
+        // CloseTrace(TRACEHANDLE) -> ULONG
+        public static final FunctionDescriptor CLOSE_TRACE = FunctionDescriptor.of(JAVA_INT, JAVA_LONG);
+        // EventRecordCallback: void (EVENT_RECORD*) — UPCALL DEL CONSUMIDOR
+        public static final FunctionDescriptor EVENT_RECORD_CB = FunctionDescriptor.ofVoid(ADDRESS);
+        // BufferCallback: ULONG (EVENT_TRACE_LOGFILEW*) — UPCALL DE FRENO (FALSE ABORTA ProcessTrace)
+        public static final FunctionDescriptor BUFFER_CB = FunctionDescriptor.of(JAVA_INT, ADDRESS);
+        // CAPTURA GetLastError DE OpenTraceW (DEVUELVE INVALID_PROCESSTRACE_HANDLE Y EL MOTIVO VIVE AHI)
+        public static final Linker.Option CAPTURE = Linker.Option.captureCallState("GetLastError");
         private Desc() {}
     }
 
     private static final Linker LINKER = Linker.nativeLinker();
-    private static final MethodHandle START_TRACE, CONTROL_TRACE, ENABLE_TRACE;
+    private static final MethodHandle START_TRACE, CONTROL_TRACE, ENABLE_TRACE, OPEN_TRACE, PROCESS_TRACE, CLOSE_TRACE;
+    // CAPTURA DE GetLastError PARA OpenTraceW: MISMO MECANISMO QUE IcmpEcho/HelperPipe
+    private static final StructLayout CAP_LAYOUT = Linker.Option.captureStateLayout();
+    private static final VarHandle LAST_ERROR = CAP_LAYOUT.varHandle(MemoryLayout.PathElement.groupElement("GetLastError"));
 
     static {
-        MethodHandle start = null, control = null, enable = null;
+        MethodHandle start = null, control = null, enable = null, open = null, process = null, close = null;
         try {
             SymbolLookup adv = SymbolLookup.libraryLookup("advapi32.dll", Arena.global());
             start = LINKER.downcallHandle(adv.findOrThrow("StartTraceW"), Desc.START_TRACE);
@@ -83,9 +131,22 @@ public final class Etw {
         } catch (Throwable t) {
             LOGGER.warn(IT, "Native ETW unavailable: {}", t.toString());
         }
+        // EL TRIO DEL CONSUMIDOR EN SU PROPIO try: SU AUSENCIA NO DEBE DESACTIVAR LA MUESTRA sample()
+        try {
+            SymbolLookup adv = SymbolLookup.libraryLookup("advapi32.dll", Arena.global());
+            open = LINKER.downcallHandle(adv.findOrThrow("OpenTraceW"), Desc.OPEN_TRACE, Desc.CAPTURE);
+            process = LINKER.downcallHandle(adv.findOrThrow("ProcessTrace"), Desc.PROCESS_TRACE);
+            close = LINKER.downcallHandle(adv.findOrThrow("CloseTrace"), Desc.CLOSE_TRACE);
+            LOGGER.info(IT, "Native ETW consumer bound (advapi32 OpenTraceW/ProcessTrace/CloseTrace)");
+        } catch (Throwable t) {
+            LOGGER.warn(IT, "Native ETW consumer unavailable: {}", t.toString());
+        }
         START_TRACE = start;
         CONTROL_TRACE = control;
         ENABLE_TRACE = enable;
+        OPEN_TRACE = open;
+        PROCESS_TRACE = process;
+        CLOSE_TRACE = close;
     }
 
     private Etw() {}
@@ -102,9 +163,27 @@ public final class Etw {
     public record Sample(boolean started, boolean providerEnabled, int code, int elapsedMs, long numberOfBuffers,
                          long buffersWritten, long eventsLost, long realtimeLost) {}
 
+    /** Una entrada del histograma: el id crudo de EventDescriptor.Id y su cuenta observada, sin interpretacion. */
+    public record IdCount(int id, long count) {}
+
+    /**
+     * Resumen del consumidor ETW por evento: si el consumidor corrio de punta a punta ({@code started}), el codigo
+     * Win32 del fallo (0 si todo bien), los ms transcurridos, el total de eventos vistos y un histograma top-N de
+     * EventDescriptor.Id CRUDOS. Fase 1: sin interpretacion —el mapeo a significado (retransmision, reset, fallo de
+     * conexion) es la fase 2 con evidencia medida—; {@code mapped} queda false y los contadores derivados en 0, y
+     * existen para que la fase 2 los rellene sin tocar el hilo consumidor ni el formato de la trama.
+     */
+    public record Events(boolean started, int code, int elapsedMs, long eventsSeen, List<IdCount> histogram,
+                         boolean mapped, long retrans, long rstIn, long rstOut, long connFail) {}
+
     /** Indica si el binding contra las APIs de control de traza quedo enlazado. */
     public static boolean available() {
         return START_TRACE != null && CONTROL_TRACE != null && ENABLE_TRACE != null;
+    }
+
+    /** Indica si el binding del consumidor (OpenTraceW/ProcessTrace/CloseTrace) quedo enlazado ademas del control. */
+    public static boolean eventsAvailable() {
+        return available() && OPEN_TRACE != null && PROCESS_TRACE != null && CLOSE_TRACE != null;
     }
 
     // RESPONDE LA CAPACIDAD SEGUN EL TOKEN ACTUAL; NUNCA ARRANCA UNA SESION DE TRAZA
@@ -193,6 +272,199 @@ public final class Etw {
                 }
                 sessionUp = false;
             }
+        }
+    }
+
+    /**
+     * Levanta la misma sesion en tiempo real contra Microsoft-Windows-TCPIP y le ADJUNTA un consumidor por evento:
+     * {@code OpenTraceW} + {@code ProcessTrace} en un hilo dedicado (que bloquea), con dos upcall —el de evento
+     * cuenta por EventDescriptor.Id en un histograma acotado, el de buffer es el freno que aborta ProcessTrace—. El
+     * hilo principal para la sesion tras una ventana acotada (lo que hace retornar ProcessTrace) y espera al hilo.
+     * Sin elevacion ni pertenencia a Performance Log Users la sesion no arranca y el resumen sale honesto
+     * (started=false con el codigo). La sesion se para siempre, incluso ante fallo.
+     */
+    public static Events events() {
+        if (!eventsAvailable()) return new Events(false, -1, 0, 0, List.of(), false, 0, 0, 0, 0);
+        armReaper();
+        try (Arena ar = Arena.ofConfined()) {
+            MemorySegment name = wide(ar, SESSION);
+            // PARA UNA SESION COLGADA CON ESTE NOMBRE ANTES DE ARRANCAR (UNA CORRIDA PREVIA PUDO DEJARLA VIVA)
+            controlByName(ar, name, CTRL_STOP);
+
+            MemorySegment handleOut = ar.allocate(JAVA_LONG);
+            int rc = startTrace(ar, name, handleOut);
+            if (rc == ERROR_ALREADY_EXISTS) {
+                controlByName(ar, name, CTRL_STOP);
+                rc = startTrace(ar, name, handleOut);
+            }
+            if (rc != 0) {
+                LOGGER.info(IT, "ETW events session start denied rc={} (elevated={})", rc, Privilege.elevated());
+                return new Events(false, rc, 0, 0, List.of(), false, 0, 0, 0, 0);
+            }
+            long sessionHandle = handleOut.get(JAVA_LONG, 0);
+            sessionUp = true;
+            long t0 = System.nanoTime();
+            try {
+                // HABILITA EL PROVEEDOR EN LA SESION; LOS EVENTOS SE BUFFERIZAN HASTA QUE EL CONSUMIDOR CORRA
+                int re;
+                try {
+                    re = (int) ENABLE_TRACE.invokeExact(sessionHandle, seg(ar, TCPIP_GUID), ENABLE_PROVIDER,
+                            (byte) LEVEL_INFO, 0L, 0L, 0, MemorySegment.NULL);
+                } catch (Throwable t) {
+                    throw new IllegalStateException("EnableTraceEx2 threw", t);
+                }
+                if (re != 0) LOGGER.debug(IT, "EnableTraceEx2 rc={}", re);
+
+                // EL CONSUMIDOR CORRE EN SU PROPIO HILO: ProcessTrace BLOQUEA HASTA EL STOP O EL FRENO POR BUFFER
+                Consumer consumer = new Consumer();
+                Thread ct = ThreadTool.daemon("nexus-etw-consumer").newThread(consumer);
+                ct.start();
+
+                sleepBounded(EVENTS_MS);   // VENTANA ACOTADA DE CONSUMO
+
+                // FRENO 1: STOP DE LA SESION HACE QUE ProcessTrace RETORNE. FRENO 2: BufferCallback DEVUELVE FALSE
+                consumer.stop = true;
+                MemorySegment stopProps = freshProps(ar);
+                try {
+                    int ignored = (int) CONTROL_TRACE.invokeExact(sessionHandle, MemorySegment.NULL, stopProps, CTRL_STOP);
+                } catch (Throwable t) {
+                    LOGGER.debug(IT, "ControlTraceW(STOP) threw", t);
+                }
+                sessionUp = false;
+
+                try {
+                    ct.join(CONSUMER_JOIN_MS);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                }
+                int elapsed = (int) ((System.nanoTime() - t0) / 1_000_000L);
+                if (ct.isAlive()) LOGGER.warn(IT, "ETW consumer thread still running after join timeout ({}ms)", CONSUMER_JOIN_MS);
+
+                // started=true SOLO SI EL CONSUMIDOR SE ADJUNTO Y ProcessTrace CORRIO; SI NO, CODIGO HONESTO DEL FALLO
+                if (!consumer.opened) {
+                    LOGGER.info(IT, "ETW consumer did not attach: OpenTraceW err={}", consumer.openErr);
+                    return new Events(false, consumer.openErr, elapsed, 0, List.of(), false, 0, 0, 0, 0);
+                }
+                List<IdCount> hist = consumer.topHistogram();
+                LOGGER.info(IT, "ETW events: consumed eventsSeen={} distinctIds={} top={} elapsed={}ms",
+                        consumer.eventsSeen, hist.size(), hist.isEmpty() ? "-" : hist.get(0), elapsed);
+                return new Events(true, 0, elapsed, consumer.eventsSeen, hist, false, 0, 0, 0, 0);
+            } finally {
+                // PARA LA SESION SIEMPRE (IDEMPOTENTE); UNA SESION DE TRAZA HUERFANA SOBREVIVE AL PROCESO
+                if (sessionUp) {
+                    MemorySegment stop = freshProps(ar);
+                    try {
+                        int ignored = (int) CONTROL_TRACE.invokeExact(sessionHandle, MemorySegment.NULL, stop, CTRL_STOP);
+                    } catch (Throwable t) {
+                        LOGGER.debug(IT, "ControlTraceW(STOP) threw", t);
+                    }
+                    sessionUp = false;
+                }
+            }
+        }
+    }
+
+    // LEE EventDescriptor.Id (USHORT) DE UN EVENT_RECORD. MISMO LECTOR QUE USA EL CALLBACK Y LA PRUEBA DE FIXTURE.
+    // EL SEGMENTO DE UN UPCALL LLEGA SIN TAMANO: HAY QUE REINTERPRETARLO A EVENT_RECORD_SIZE ANTES DE LEER
+    static int readEventId(MemorySegment record) {
+        return record.reinterpret(EVENT_RECORD_SIZE).get(JAVA_SHORT, OFF_EVENT_ID) & 0xFFFF;
+    }
+
+    // ESTADO POR EJECUCION DEL CONSUMIDOR: DOS UPCALL EN ARENA CONFINADA A SU HILO, TRAZA EN TIEMPO REAL Y PROCESO.
+    // HISTOGRAMA FIJO INDEXADO POR EL ID; EL PRINCIPAL LO LEE TRAS join(). LOS CUERPOS DE CALLBACK SON TOTALES
+    private static final class Consumer implements Runnable {
+        // ID USHORT -> CUENTA: TAMANO FIJO (256KB), INCREMENTO SIN ASIGNAR NI RAMIFICAR EN EL CAMINO CALIENTE
+        private final int[] histogram = new int[1 << 16];
+        // ESCRITO SOLO POR ESTE HILO; LEIDO POR EL PRINCIPAL TRAS join()
+        private long eventsSeen;
+        private volatile boolean opened;   // ¿OpenTraceW DIO UN HANDLE VALIDO Y ProcessTrace CORRIO?
+        private volatile int openErr;      // GetLastError DE OpenTraceW SI FALLO
+        private volatile boolean stop;     // FRENO: EL PRINCIPAL LO PONE PARA QUE BufferCallback ABORTE ProcessTrace
+
+        @Override
+        public void run() {
+            // ARENA CONFINADA A ESTE HILO: LOS STUBS Y EL EVENT_TRACE_LOGFILEW VIVEN LO QUE DURA ProcessTrace
+            try (Arena ar = Arena.ofConfined()) {
+                MethodHandles.Lookup lk = MethodHandles.lookup();
+                // CALLBACK DE INSTANCIA: findVirtual + bindTo(this) ES LA FORMA QUE registerForUpcall ENLAZA EN LA IMAGEN NATIVA
+                MemorySegment onEvent = LINKER.upcallStub(
+                        lk.findVirtual(Consumer.class, "onEvent", MethodType.methodType(void.class, MemorySegment.class)).bindTo(this),
+                        Desc.EVENT_RECORD_CB, ar);
+                MemorySegment onBuffer = LINKER.upcallStub(
+                        lk.findVirtual(Consumer.class, "onBuffer", MethodType.methodType(int.class, MemorySegment.class)).bindTo(this),
+                        Desc.BUFFER_CB, ar);
+
+                MemorySegment logfile = ar.allocate(LOGFILE_SIZE, 8);   // ARENA ZEROA; ALINEADO A 8 PARA LOS PUNTEROS
+                logfile.set(ADDRESS, OFF_LOGFILE_NAME_PTR, MemorySegment.NULL);   // SIN FICHERO: TIEMPO REAL
+                logfile.set(ADDRESS, OFF_LOGGER_NAME_PTR, wide(ar, SESSION));
+                logfile.set(JAVA_INT, OFF_PROCESS_MODE, PROCESS_TRACE_MODE);
+                logfile.set(ADDRESS, OFF_BUFFER_CB, onBuffer);
+                logfile.set(ADDRESS, OFF_EVENT_CB, onEvent);
+                logfile.set(ADDRESS, OFF_CONTEXT, MemorySegment.NULL);
+
+                MemorySegment cap = ar.allocate(CAP_LAYOUT);
+                long handle;
+                try {
+                    handle = (long) OPEN_TRACE.invokeExact(cap, logfile);
+                } catch (Throwable t) {
+                    throw new IllegalStateException("OpenTraceW threw", t);
+                }
+                if (handle == INVALID_TRACE_HANDLE) {
+                    openErr = (int) LAST_ERROR.get(cap, 0L);
+                    LOGGER.debug(IT, "OpenTraceW failed err={}", openErr);
+                    return;
+                }
+                opened = true;
+                try {
+                    MemorySegment handles = ar.allocate(JAVA_LONG);
+                    handles.set(JAVA_LONG, 0, handle);
+                    int pr;
+                    try {
+                        pr = (int) PROCESS_TRACE.invokeExact(handles, 1, MemorySegment.NULL, MemorySegment.NULL);
+                    } catch (Throwable t) {
+                        throw new IllegalStateException("ProcessTrace threw", t);
+                    }
+                    if (pr != 0) LOGGER.debug(IT, "ProcessTrace rc={}", pr);
+                } finally {
+                    try {
+                        int ignored = (int) CLOSE_TRACE.invokeExact(handle);
+                    } catch (Throwable t) {
+                        LOGGER.debug(IT, "CloseTrace threw", t);
+                    }
+                }
+            } catch (Throwable t) {
+                LOGGER.warn(IT, "ETW consumer thread failed", t);
+            }
+        }
+
+        // CALLBACK DE EVENTO (UPCALL). CUERPO TOTAL: SOLO INCREMENTA; NUNCA DEJA ESCAPAR UNA EXCEPCION AL NATIVO
+        void onEvent(MemorySegment rec) {
+            try {
+                histogram[readEventId(rec)]++;
+                eventsSeen++;
+            } catch (Throwable t) {
+                // UNA EXCEPCION QUE ESCAPA UN UPCALL MATA EL PROCESO: SE TRAGA SIEMPRE
+            }
+        }
+
+        // CALLBACK DE BUFFER (UPCALL). TRUE(1) SIGUE; FALSE(0) ABORTA ProcessTrace (FRENO POR VENTANA/VOLUMEN)
+        // CUERPO TOTAL: ANTE CUALQUIER FALLO ABORTA (0) EN VEZ DE DEJAR ESCAPAR LA EXCEPCION AL NATIVO
+        int onBuffer(MemorySegment logfile) {
+            try {
+                return stop || eventsSeen >= EVENTS_CAP ? 0 : 1;
+            } catch (Throwable t) {
+                return 0;
+            }
+        }
+
+        // TOP-N DEL HISTOGRAMA POR CUENTA DESCENDENTE, ACOTADO A MAX_HISTOGRAM_IDS. CORRE EN EL PRINCIPAL TRAS join()
+        List<IdCount> topHistogram() {
+            List<IdCount> all = new ArrayList<>();
+            for (int id = 0; id < histogram.length; id++) {
+                if (histogram[id] != 0) all.add(new IdCount(id, histogram[id] & 0xFFFFFFFFL));
+            }
+            all.sort((a, b) -> Long.compare(b.count(), a.count()));
+            return all.size() > MAX_HISTOGRAM_IDS ? new ArrayList<>(all.subList(0, MAX_HISTOGRAM_IDS)) : all;
         }
     }
 

@@ -137,6 +137,9 @@ public final class Helper {
                 } else if (op == Op.ETW_SAMPLE) {
                     // SIEMPRE OK: EL PAYLOAD LLEVA EL VEREDICTO HONESTO (started + codigo); EL PADRE LO INTERPRETA
                     HelperProtocol.writeResponse(peer, Status.OK, encodeEtw(Etw.sample()));
+                } else if (op == Op.ETW_EVENTS) {
+                    // SIEMPRE OK: EL PAYLOAD LLEVA started + codigo + HISTOGRAMA CRUDO DE IDS; EL PADRE LO INTERPRETA
+                    HelperProtocol.writeResponse(peer, Status.OK, encodeEtwEvents(Etw.events()));
                 } else {
                     // AUTH SOLO VALE EN EL SALUDO; REPETIRLO O CUALQUIER OPCODE DESCONOCIDO: ERROR, NUNCA UNA ACCION
                     Status st = op == Op.AUTH ? Status.BAD_REQUEST : Status.UNKNOWN_OP;
@@ -203,6 +206,33 @@ public final class Helper {
         putInt(b, 18, clampU32(s.eventsLost()));
         putInt(b, 22, clampU32(s.realtimeLost()));
         return b;
+    }
+
+    // PAYLOAD DE ETW_EVENTS (BE, VARIABLE): started(1) code(4) elapsedMs(4) eventsSeen(4) histCount(1)
+    // LUEGO histCount ENTRADAS { id(2) count(4) }, LUEGO mapped(1) Y, SI mapped, retrans(4) rstIn(4) rstOut(4) connFail(4)
+    static byte[] encodeEtwEvents(Etw.Events e) {
+        ByteArrayOutputStream out = new ByteArrayOutputStream(64);
+        out.write(e.started() ? 1 : 0);
+        writeInt(out, e.code());
+        writeInt(out, e.elapsedMs());
+        writeInt(out, clampU32(e.eventsSeen()));
+        List<Etw.IdCount> hist = e.histogram();
+        // TOPE DURO: EL histCount CABE EN 1 BYTE Y EL PAYLOAD ENTERO EN LA COTA DE RESPUESTA
+        int count = Math.min(hist.size(), Etw.MAX_HISTOGRAM_IDS);
+        out.write(count);
+        for (int i = 0; i < count; i++) {
+            Etw.IdCount ic = hist.get(i);
+            writeShort(out, ic.id() & 0xFFFF);
+            writeInt(out, clampU32(ic.count()));
+        }
+        out.write(e.mapped() ? 1 : 0);
+        if (e.mapped()) {
+            writeInt(out, clampU32(e.retrans()));
+            writeInt(out, clampU32(e.rstIn()));
+            writeInt(out, clampU32(e.rstOut()));
+            writeInt(out, clampU32(e.connFail()));
+        }
+        return out.toByteArray();
     }
 
     private static void writeInt(ByteArrayOutputStream out, int v) {

@@ -34,13 +34,14 @@ public final class DeepDiagnosis {
 
     /**
      * Resultado del diagnostico profundo: estado, si el motor WFP se abrio y el codigo Win32 exacto, mas los
-     * hechos ricos del conjunto cerrado —el resumen de filtros ALE y la muestra ETW— anulables cuando no se
-     * midieron (estados honestos) o llegaron malformados. El constructor corto cubre los estados sin datos.
+     * hechos ricos del conjunto cerrado —el resumen de filtros ALE, la muestra ETW y el resumen de eventos ETW—
+     * anulables cuando no se midieron (estados honestos) o llegaron malformados. El constructor corto cubre los
+     * estados sin datos.
      */
     public record DeepResult(State state, boolean wfpEngineOpened, int wfpCode, Wfp.FilterSummary filters,
-                             Etw.Sample etw) {
+                             Etw.Sample etw, Etw.Events etwEvents) {
         public DeepResult(State state, boolean wfpEngineOpened, int wfpCode) {
-            this(state, wfpEngineOpened, wfpCode, null, null);
+            this(state, wfpEngineOpened, wfpCode, null, null, null);
         }
     }
 
@@ -53,9 +54,10 @@ public final class DeepDiagnosis {
             Wfp.EngineProbe p = Wfp.probeEngine();
             Wfp.FilterSummary fs = Wfp.filterSummary();
             Etw.Sample es = Etw.sample();
-            DeepResult r = new DeepResult(p.opened() ? State.OK : State.REQUIRES_ELEVATION, p.opened(), p.code(), fs, es);
-            LOGGER.info(IT, "Deep diagnosis in-process (elevated): wfpOpened={} code={} filters={}/{} etwStarted={} -> {}",
-                    p.opened(), p.code(), fs.blocking(), fs.total(), es.started(), r.state());
+            Etw.Events ev = Etw.events();
+            DeepResult r = new DeepResult(p.opened() ? State.OK : State.REQUIRES_ELEVATION, p.opened(), p.code(), fs, es, ev);
+            LOGGER.info(IT, "Deep diagnosis in-process (elevated): wfpOpened={} code={} filters={}/{} etwStarted={} etwEvents={}/{} -> {}",
+                    p.opened(), p.code(), fs.blocking(), fs.total(), es.started(), ev.started(), ev.eventsSeen(), r.state());
             return r;
         }
         if (!HelperPipe.available() || !Elevate.available()) {
@@ -122,11 +124,14 @@ public final class DeepDiagnosis {
             Wfp.FilterSummary filters = decodeFilters(payloadOf(HelperProtocol.readResponse(peer)));
             HelperProtocol.writeRequest(peer, Op.ETW_SAMPLE, null);
             Etw.Sample etw = decodeEtw(payloadOf(HelperProtocol.readResponse(peer)));
+            HelperProtocol.writeRequest(peer, Op.ETW_EVENTS, null);
+            Etw.Events etwEvents = decodeEtwEvents(payloadOf(HelperProtocol.readResponse(peer)));
 
-            DeepResult r = new DeepResult(opened ? State.OK : State.REQUIRES_ELEVATION, opened, code, filters, etw);
-            LOGGER.info(IT, "Deep diagnosis via helper: wfpOpened={} code={} filters={} etwStarted={} -> {}",
+            DeepResult r = new DeepResult(opened ? State.OK : State.REQUIRES_ELEVATION, opened, code, filters, etw, etwEvents);
+            LOGGER.info(IT, "Deep diagnosis via helper: wfpOpened={} code={} filters={} etwStarted={} etwEvents={} -> {}",
                     opened, code, filters != null ? filters.blocking() + "/" + filters.total() : "none",
-                    etw != null && etw.started(), r.state());
+                    etw != null && etw.started(),
+                    etwEvents != null ? etwEvents.started() + "/" + etwEvents.eventsSeen() : "none", r.state());
             return r;
         } catch (IOException e) {
             LOGGER.warn(IT, "helper exchange failed", e);
@@ -171,6 +176,38 @@ public final class DeepDiagnosis {
         if (pl == null || pl.length < 26) return null;
         return new Etw.Sample(pl[0] != 0, pl[1] != 0, i32(pl, 2), i32(pl, 6),
                 u32(pl, 10), u32(pl, 14), u32(pl, 18), u32(pl, 22));
+    }
+
+    // ETW_EVENTS: started(1) code(4) elapsedMs(4) eventsSeen(4) histCount(1) + histCount{ id(2) count(4) }
+    // + mapped(1) + (si mapped) retrans(4) rstIn(4) rstOut(4) connFail(4). CABECERA FIJA DE 14 + EL FLAG mapped
+    static Etw.Events decodeEtwEvents(byte[] pl) {
+        if (pl == null || pl.length < 14) return null;
+        boolean started = pl[0] != 0;
+        int code = i32(pl, 1);
+        int elapsed = i32(pl, 5);
+        long seen = u32(pl, 9);
+        int count = pl[13] & 0xFF;
+        if (count > Etw.MAX_HISTOGRAM_IDS) return null;
+        int idx = 14;
+        List<Etw.IdCount> hist = new ArrayList<>();
+        for (int i = 0; i < count; i++) {
+            if (idx + 6 > pl.length) return null;
+            hist.add(new Etw.IdCount(u16(pl, idx), u32(pl, idx + 2)));
+            idx += 6;
+        }
+        // EL FLAG mapped ES OBLIGATORIO EN LA TRAMA: SI FALTA, ES MALFORMADA
+        if (idx >= pl.length) return null;
+        boolean mapped = pl[idx] != 0;
+        idx += 1;
+        long retrans = 0, rstIn = 0, rstOut = 0, connFail = 0;
+        if (mapped) {
+            if (idx + 16 > pl.length) return null;
+            retrans = u32(pl, idx);
+            rstIn = u32(pl, idx + 4);
+            rstOut = u32(pl, idx + 8);
+            connFail = u32(pl, idx + 12);
+        }
+        return new Etw.Events(started, code, elapsed, seen, hist, mapped, retrans, rstIn, rstOut, connFail);
     }
 
     private static int i32(byte[] b, int off) {

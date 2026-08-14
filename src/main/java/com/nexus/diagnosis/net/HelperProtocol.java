@@ -28,7 +28,7 @@ public final class HelperProtocol {
 
     /** Operaciones del conjunto cerrado; el entero es el que viaja en la trama. AUTH es el reto del saludo inicial. */
     public enum Op {
-        AUTH(1), PING(2), WFP_ENGINE_PROBE(3), WFP_FILTER_SUMMARY(4), ETW_SAMPLE(5);
+        AUTH(1), PING(2), WFP_ENGINE_PROBE(3), WFP_FILTER_SUMMARY(4), ETW_SAMPLE(5), ETW_EVENTS(6);
 
         private final int code;
 
