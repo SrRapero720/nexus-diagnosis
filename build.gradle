@@ -114,6 +114,8 @@ tasks.register('bundleJavafxNatives', Copy) {
     into layout.buildDirectory.dir('native/nativeCompile')
 }
 
+def graalvmHome = providers.environmentVariable('GRAALVM_HOME')
+
 tasks.named('nativeCompile') {
     finalizedBy 'bundleJavafxNatives'
     doFirst { task ->
