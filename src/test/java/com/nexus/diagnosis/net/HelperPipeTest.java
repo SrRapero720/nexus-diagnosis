@@ -13,7 +13,6 @@ import com.nexus.diagnosis.net.HelperProtocol.Response;
 import com.nexus.diagnosis.net.HelperProtocol.Status;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
@@ -102,7 +101,8 @@ class HelperPipeTest {
                 assertEquals(Status.OK, ev.status(), "ETW events always replies OK; the verdict is in the payload");
                 Etw.Events events = DeepDiagnosis.decodeEtwEvents(ev.payload());
                 assertNotNull(events, "the ETW events payload must decode");
-                assertFalse(events.mapped(), "phase 1 never maps ids to meaning");
+                // SIN ELEVAR EL CONSUMIDOR NO ARRANCA: mapped SE PONE EXACTAMENTE CUANDO CORRIO (AQUI, false)
+                assertEquals(events.started(), events.mapped(), "mapped is set exactly when the consumer ran");
             } finally {
                 peer.close();
             }

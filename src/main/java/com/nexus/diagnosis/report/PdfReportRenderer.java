@@ -416,6 +416,7 @@ public final class PdfReportRenderer implements ReportRenderer {
             if (!fp.isEmpty()) d.table(new String[]{"Proveedor con filtros BLOCK en capas ALE", "BLOCK"},
                     new double[]{0.8, 0.2}, fp, "");
             d.field("Muestra ETW", dash(dp.etwText()), stateColor(dp.etwState()));
+            d.field("Eventos ETW", dash(dp.etwEventsText()), stateColor(dp.etwEventsState()));
         }
     }
 

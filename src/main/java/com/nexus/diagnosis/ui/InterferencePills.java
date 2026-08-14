@@ -271,6 +271,32 @@ public final class InterferencePills {
                 + " buffers, " + s.eventsLost() + " eventos perdidos";
     }
 
+    // ===================== EVENTOS ETW (§11, FASE 2) =====================
+
+    // UMBRALES HEURISTICOS SOBRE LA VENTANA DE ~3s (Etw.EVENTS_MS): UN RST/REINTENTO SUELTO ES NORMAL, NUNCA ALARMA.
+    // AMBAR = ENLACE QUE SUFRE; ROJO = ENLACE CLARAMENTE ENFERMO. EL RST SALIENTE ES MENOS DIAGNOSTICO: SOLO AMBAR
+    private static final long RETRANS_AMBER = 10, RETRANS_BAD = 40;
+    private static final long RST_IN_AMBER = 5, RST_IN_BAD = 20;
+    private static final long RST_OUT_AMBER = 10;
+    private static final long CONNFAIL_AMBER = 2, CONNFAIL_BAD = 8;
+
+    // RESUMEN DEL CONSUMIDOR POR EVENTO: NO INICIADO O SIN MAPEO = NEUTRAL HONESTO, NUNCA UN VERDE LIMPIO EN CERO
+    public static State etwEventsState(Etw.Events e) {
+        if (e == null || !e.started() || !e.mapped()) return State.NEUTRAL;
+        if (e.retrans() >= RETRANS_BAD || e.rstIn() >= RST_IN_BAD || e.connFail() >= CONNFAIL_BAD) return State.BAD;
+        if (e.retrans() >= RETRANS_AMBER || e.rstIn() >= RST_IN_AMBER || e.rstOut() >= RST_OUT_AMBER
+                || e.connFail() >= CONNFAIL_AMBER) return State.AMBER;
+        return State.GOOD;
+    }
+
+    public static String etwEventsText(Etw.Events e) {
+        if (e == null) return "Sin resumen de eventos ETW";
+        if (!e.started()) return "Consumidor ETW no iniciado · código " + e.code() + " (requiere elevación)";
+        if (!e.mapped()) return "Consumidor ETW sin mapeo de eventos";
+        return "Ventana " + e.elapsedMs() + " ms · " + e.eventsSeen() + " eventos · " + e.retrans()
+                + " retransm · RST " + e.rstIn() + " ent/" + e.rstOut() + " sal · " + e.connFail() + " fallos de conexión";
+    }
+
     // ===================== TITULAR AGREGADO (T3) =====================
 
     // PEOR-DE(TLS, MANIPULACION DNS) COMO TITULAR DE LA SECCION "INTERFERENCIA"

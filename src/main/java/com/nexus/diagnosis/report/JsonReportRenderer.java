@@ -542,6 +542,16 @@ public final class JsonReportRenderer implements ReportRenderer {
         key(b, "etwBuffersWritten"); b.append(d.etwBuffersWritten());
         key(b, "etwEventsLost"); b.append(d.etwEventsLost());
         key(b, "etwCode"); b.append(d.etwCode());
+        key(b, "etwEventsText"); str(b, d.etwEventsText());
+        key(b, "etwEventsState"); str(b, d.etwEventsState());
+        key(b, "etwEventsStarted"); b.append(d.etwEventsStarted());
+        key(b, "etwEventsMapped"); b.append(d.etwEventsMapped());
+        key(b, "etwEventsSeen"); b.append(d.etwEventsSeen());
+        key(b, "etwRetrans"); b.append(d.etwRetrans());
+        key(b, "etwRstIn"); b.append(d.etwRstIn());
+        key(b, "etwRstOut"); b.append(d.etwRstOut());
+        key(b, "etwConnFail"); b.append(d.etwConnFail());
+        key(b, "etwEventsCode"); b.append(d.etwEventsCode());
         b.append('}');
     }
 

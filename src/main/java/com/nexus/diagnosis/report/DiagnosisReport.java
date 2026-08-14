@@ -137,14 +137,18 @@ public record DiagnosisReport(ReportMeta meta, Identity identity, LocalConfig lo
 
     /**
      * Diagnostico profundo (§13): el estado y texto del motor WFP, mas los hechos ricos del conjunto cerrado —el
-     * resumen de filtros de las capas ALE (totales, BLOCK, proveedores) y la muestra ETW acotada (sesion,
-     * contadores)— con su texto y estado de mapeador. Los campos ricos quedan neutros cuando no se midieron.
+     * resumen de filtros de las capas ALE (totales, BLOCK, proveedores), la muestra ETW acotada (sesion, contadores)
+     * y el resumen del consumidor por evento (retransmisiones, RST entrante/saliente, fallos de conexion)— con su
+     * texto y estado de mapeador. Los campos ricos quedan neutros cuando no se midieron.
      */
     public record Deep(long at, String state, String text, boolean wfpEngineOpened, int wfpCode,
                        String filtersText, String filtersState, boolean filtersOpened, int filtersTotal,
                        int filtersBlocking, boolean filtersCapped, List<DeepProvider> filterProviders,
                        String etwText, String etwState, boolean etwStarted, boolean etwProviderEnabled,
-                       int etwElapsedMs, long etwBuffersWritten, long etwEventsLost, int etwCode) {}
+                       int etwElapsedMs, long etwBuffersWritten, long etwEventsLost, int etwCode,
+                       String etwEventsText, String etwEventsState, boolean etwEventsStarted, boolean etwEventsMapped,
+                       long etwEventsSeen, long etwRetrans, long etwRstIn, long etwRstOut, long etwConnFail,
+                       int etwEventsCode) {}
 
     /** Un proveedor de filtros WFP (firewall/AV/VPN o Windows) y cuantos filtros BLOCK posee en las capas ALE. */
     public record DeepProvider(String name, int blocking) {}

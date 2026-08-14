@@ -200,8 +200,8 @@ final class DashboardView {
     private VLine servicesV;
     private VBox serviceChips;
     private Label servicesWhen;
-    // DIAGNOSTICO PROFUNDO: BOTON + MOTOR WFP + FILTROS ALE + MUESTRA ETW + CAPACIDAD ETW
-    private VLine deepV, filtersV, etwSampleV, etwV;
+    // DIAGNOSTICO PROFUNDO: BOTON + MOTOR WFP + FILTROS ALE + MUESTRA ETW + EVENTOS ETW + CAPACIDAD ETW
+    private VLine deepV, filtersV, etwSampleV, etwEventsV, etwV;
     private Label deepWhen;
     // TABLA DE CADENAS TLS
     private static final Col[] TLS_COLS = {
@@ -1231,11 +1231,13 @@ final class DashboardView {
         deepV = vline();
         filtersV = vline();
         etwSampleV = vline();
+        etwEventsV = vline();
         etwV = vline();
         deepWhen = styled("", "nx-micro");
         // BOTON Y LINEA DE RESULTADO YA CREADOS EN MainController; SE INYECTAN POR setDeepControls
         VBox body = new VBox(6, deepV.pill().node, metric("Filtros WFP", filtersV.pill().node),
-                metric("Muestra ETW", etwSampleV.pill().node), metric("Capacidad ETW", etwV.pill().node), deepWhen);
+                metric("Muestra ETW", etwSampleV.pill().node), metric("Eventos ETW", etwEventsV.pill().node),
+                metric("Capacidad ETW", etwV.pill().node), deepWhen);
         return card(12, head(I_UNLOCK, "Diagnóstico profundo", styled("Sonda elevada: motor WFP, filtros ALE y muestra ETW (§13)", "nx-sub"), null), body);
     }
 
@@ -1413,6 +1415,9 @@ final class DashboardView {
         setV(filtersV, InterferencePills.filtersState(f), InterferencePills.filtersText(f), InterferencePills.filtersText(f));
         Etw.Sample s = r != null ? r.etw() : null;
         setV(etwSampleV, InterferencePills.etwSampleState(s), InterferencePills.etwSampleText(s), InterferencePills.etwSampleText(s));
+        // RESUMEN DEL CONSUMIDOR POR EVENTO (FASE 2): RETRANSMISIONES/RST/FALLOS DE CONEXION DE LA VENTANA MUESTREADA
+        Etw.Events ev = r != null ? r.etwEvents() : null;
+        setV(etwEventsV, InterferencePills.etwEventsState(ev), InterferencePills.etwEventsText(ev), InterferencePills.etwEventsText(ev));
         // LA MUESTRA INICIADA DEMUESTRA LA CAPACIDAD AUNQUE ESTE PROCESO SIGA SIN ELEVAR: REPINTA LA PILDORA
         etwProven = s;
         String ct = InterferencePills.etwText(etwCap, etwProven);

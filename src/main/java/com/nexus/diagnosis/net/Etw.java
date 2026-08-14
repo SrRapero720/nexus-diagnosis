@@ -54,6 +54,14 @@ public final class Etw {
     // TOP-N DE IDS QUE VIAJAN EN EL PAYLOAD: CABE EN 1 BYTE (<=255) Y HOLGADAMENTE EN LA COTA DE RESPUESTA
     public static final int MAX_HISTOGRAM_IDS = 64;
 
+    // IDS DE EVENTO Microsoft-Windows-TCPIP MAPEADOS DEL MANIFIESTO DE ESTA MAQUINA (docs/X8.md, FASE 2); NIVEL<=4 (INFO)
+    // RETRANSMISION: 1186 REINTENTO DE CONEXION (SYN), 1187 REINTENTO DE DATOS
+    private static final int EV_RETRANS_CONNECT = 1186, EV_RETRANS_DATA = 1187;
+    // RST SALIENTE (1479) Y RST ENTRANTE QUE TERMINA UNA CONEXION ESTABLECIDA (1184)
+    private static final int EV_RST_SEND = 1479, EV_RST_RECV = 1184;
+    // FALLO DE CONEXION: 1045 TIMEOUT DEL SYN, 1183 RECHAZADA POR RST RECIBIDO
+    private static final int EV_CONNECT_TIMEOUT = 1045, EV_CONNECT_RST = 1183;
+
     // EVENT_TRACE_PROPERTIES x64 (120) + BUFFER PARA LOS NOMBRES AL FINAL. ControlTraceW ESCRIBE DE VUELTA EL NOMBRE
     // DE SESION Y EL DE FICHERO, ASI QUE SE RESERVA MAX_PATH WCHAR PARA CADA UNO COMO MANDA LA DOCUMENTACION
     private static final long PROPS_SIZE = 120, NAME_BYTES = 2 * 260 * 2, ALLOC = PROPS_SIZE + NAME_BYTES;
@@ -169,9 +177,10 @@ public final class Etw {
     /**
      * Resumen del consumidor ETW por evento: si el consumidor corrio de punta a punta ({@code started}), el codigo
      * Win32 del fallo (0 si todo bien), los ms transcurridos, el total de eventos vistos y un histograma top-N de
-     * EventDescriptor.Id CRUDOS. Fase 1: sin interpretacion —el mapeo a significado (retransmision, reset, fallo de
-     * conexion) es la fase 2 con evidencia medida—; {@code mapped} queda false y los contadores derivados en 0, y
-     * existen para que la fase 2 los rellene sin tocar el hilo consumidor ni el formato de la trama.
+     * EventDescriptor.Id CRUDOS. Cuando el consumidor arranca, {@code mapped} queda true (se aplico la tabla del
+     * manifiesto de docs/X8.md) y los contadores derivados —retransmisiones, RST entrante/saliente y fallos de
+     * conexion— son la suma exacta de sus ids sobre el histograma completo; sin elevacion nada arranca, mapped
+     * queda false y los contadores en 0. Los ids no mapeados siguen sin etiqueta en el histograma.
      */
     public record Events(boolean started, int code, int elapsedMs, long eventsSeen, List<IdCount> histogram,
                          boolean mapped, long retrans, long rstIn, long rstOut, long connFail) {}
@@ -346,9 +355,12 @@ public final class Etw {
                     return new Events(false, consumer.openErr, elapsed, 0, List.of(), false, 0, 0, 0, 0);
                 }
                 List<IdCount> hist = consumer.topHistogram();
-                LOGGER.info(IT, "ETW events: consumed eventsSeen={} distinctIds={} top={} elapsed={}ms",
-                        consumer.eventsSeen, hist.size(), hist.isEmpty() ? "-" : hist.get(0), elapsed);
-                return new Events(true, 0, elapsed, consumer.eventsSeen, hist, false, 0, 0, 0, 0);
+                // FASE 2: APLICA LA TABLA DEL MANIFIESTO (docs/X8.md) SOBRE EL HISTOGRAMA COMPLETO; mapped=true = TABLA APLICADA
+                Mapped m = mapCounters(consumer.histogram);
+                LOGGER.info(IT, "ETW events: consumed eventsSeen={} distinctIds={} top={} retrans={} rstIn={} rstOut={} connFail={} elapsed={}ms",
+                        consumer.eventsSeen, hist.size(), hist.isEmpty() ? "-" : hist.get(0),
+                        m.retrans(), m.rstIn(), m.rstOut(), m.connFail(), elapsed);
+                return new Events(true, 0, elapsed, consumer.eventsSeen, hist, true, m.retrans(), m.rstIn(), m.rstOut(), m.connFail());
             } finally {
                 // PARA LA SESION SIEMPRE (IDEMPOTENTE); UNA SESION DE TRAZA HUERFANA SOBREVIVE AL PROCESO
                 if (sessionUp) {
@@ -368,6 +380,23 @@ public final class Etw {
     // EL SEGMENTO DE UN UPCALL LLEGA SIN TAMANO: HAY QUE REINTERPRETARLO A EVENT_RECORD_SIZE ANTES DE LEER
     static int readEventId(MemorySegment record) {
         return record.reinterpret(EVENT_RECORD_SIZE).get(JAVA_SHORT, OFF_EVENT_ID) & 0xFFFF;
+    }
+
+    // CUENTAS DERIVADAS DEL MAPEO FASE 2: SUMA POR CATEGORIA DE LOS IDS DEL MANIFIESTO DE ESTA MAQUINA
+    record Mapped(long retrans, long rstIn, long rstOut, long connFail) {}
+
+    // SUMA DEL HISTOGRAMA COMPLETO (NO DEL TOP-N) POR CATEGORIA: UN ID DE CUENTA BAJA NO SE PIERDE EN EL TOP-N.
+    // CORRE EN EL PRINCIPAL TRAS join(); LEE EL ARRAY DEL CONSUMIDOR POR INDICE EXACTO (LOS IDS SON USHORT)
+    static Mapped mapCounters(int[] histogram) {
+        return new Mapped(
+                bucket(histogram, EV_RETRANS_CONNECT) + bucket(histogram, EV_RETRANS_DATA),
+                bucket(histogram, EV_RST_RECV),
+                bucket(histogram, EV_RST_SEND),
+                bucket(histogram, EV_CONNECT_TIMEOUT) + bucket(histogram, EV_CONNECT_RST));
+    }
+
+    private static long bucket(int[] h, int id) {
+        return h[id] & 0xFFFFFFFFL;
     }
 
     // ESTADO POR EJECUCION DEL CONSUMIDOR: DOS UPCALL EN ARENA CONFINADA A SU HILO, TRAZA EN TIEMPO REAL Y PROCESO.

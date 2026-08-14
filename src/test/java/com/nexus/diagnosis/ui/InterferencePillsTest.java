@@ -241,6 +241,73 @@ class InterferencePillsTest {
         assertEquals(State.NEUTRAL, InterferencePills.etwState(cap, failed));
     }
 
+    // ===================== EVENTOS ETW (FASE 2) =====================
+
+    @Test
+    void etwEventsNullIsNeutral() {
+        assertEquals(State.NEUTRAL, InterferencePills.etwEventsState(null));
+        assertEquals("Sin resumen de eventos ETW", InterferencePills.etwEventsText(null));
+    }
+
+    @Test
+    void etwEventsNotStartedIsHonestNeutral() {
+        // SIN ELEVACION EL CONSUMIDOR NO ARRANCA: NEUTRAL Y TEXTO HONESTO, NUNCA UN VERDE LIMPIO EN CERO
+        Etw.Events e = new Etw.Events(false, 5, 0, 0, List.of(), false, 0, 0, 0, 0);
+        assertEquals(State.NEUTRAL, InterferencePills.etwEventsState(e));
+        assertTrue(InterferencePills.etwEventsText(e).contains("requiere elevación"));
+    }
+
+    @Test
+    void etwEventsUnmappedIsNeutralNotGreen() {
+        // started PERO SIN MAPEO: SIGUE SIENDO "SIN MEDIR", NUNCA UN VERDE
+        Etw.Events e = new Etw.Events(true, 0, 3000, 50, List.of(), false, 0, 0, 0, 0);
+        assertEquals(State.NEUTRAL, InterferencePills.etwEventsState(e));
+    }
+
+    @Test
+    void etwEventsCleanWindowIsGood() {
+        Etw.Events e = new Etw.Events(true, 0, 3000, 200, List.of(), true, 0, 0, 0, 0);
+        assertEquals(State.GOOD, InterferencePills.etwEventsState(e));
+    }
+
+    @Test
+    void etwEventsStrayRstStaysGreen() {
+        // CALIBRACION CRITICA: UN RST/REINTENTO SUELTO ES NORMAL Y NO DEBE ALARMAR
+        Etw.Events e = new Etw.Events(true, 0, 3000, 200, List.of(), true, 1, 1, 1, 0);
+        assertEquals(State.GOOD, InterferencePills.etwEventsState(e));
+    }
+
+    @Test
+    void etwEventsModerateRetransIsAmber() {
+        Etw.Events e = new Etw.Events(true, 0, 3000, 500, List.of(), true, 12, 0, 0, 0);
+        assertEquals(State.AMBER, InterferencePills.etwEventsState(e));
+    }
+
+    @Test
+    void etwEventsConnectFailureIsAmber() {
+        Etw.Events e = new Etw.Events(true, 0, 3000, 300, List.of(), true, 0, 0, 0, 2);
+        assertEquals(State.AMBER, InterferencePills.etwEventsState(e));
+    }
+
+    @Test
+    void etwEventsHeavyRstInIsBad() {
+        Etw.Events e = new Etw.Events(true, 0, 3000, 500, List.of(), true, 0, 25, 0, 0);
+        assertEquals(State.BAD, InterferencePills.etwEventsState(e));
+    }
+
+    @Test
+    void etwEventsManyConnectFailuresIsBad() {
+        Etw.Events e = new Etw.Events(true, 0, 3000, 400, List.of(), true, 0, 0, 0, 10);
+        assertEquals(State.BAD, InterferencePills.etwEventsState(e));
+    }
+
+    @Test
+    void etwEventsOutboundRstAloneNeverEscalatesPastAmber() {
+        // EL RST SALIENTE ES MENOS DIAGNOSTICO DEL ENLACE: MUCHO RST SALIENTE SE QUEDA EN AMBAR, NO ROJO
+        Etw.Events e = new Etw.Events(true, 0, 3000, 5000, List.of(), true, 0, 0, 500, 0);
+        assertEquals(State.AMBER, InterferencePills.etwEventsState(e));
+    }
+
     // ===================== DIAGNOSTICO PROFUNDO =====================
 
     @Test

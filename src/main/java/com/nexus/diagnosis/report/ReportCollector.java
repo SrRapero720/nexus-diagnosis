@@ -360,6 +360,7 @@ public final class ReportCollector {
         DeepDiagnosis.DeepResult d = in.deep();
         Wfp.FilterSummary fs = d.filters();
         Etw.Sample es = d.etw();
+        Etw.Events ev = d.etwEvents();
         List<DeepProvider> providers = new ArrayList<>();
         if (fs != null) for (Wfp.ProviderBlock p: fs.providers()) providers.add(new DeepProvider(p.name(), p.blocking()));
         return new Deep(in.deepAt(), d.state().name(), InterferencePills.deepText(d), d.wfpEngineOpened(), d.wfpCode(),
@@ -369,7 +370,12 @@ public final class ReportCollector {
                 InterferencePills.etwSampleText(es), InterferencePills.etwSampleState(es).name(),
                 es != null && es.started(), es != null && es.providerEnabled(),
                 es != null ? es.elapsedMs() : 0, es != null ? es.buffersWritten() : 0,
-                es != null ? es.eventsLost() : 0, es != null ? es.code() : 0);
+                es != null ? es.eventsLost() : 0, es != null ? es.code() : 0,
+                InterferencePills.etwEventsText(ev), InterferencePills.etwEventsState(ev).name(),
+                ev != null && ev.started(), ev != null && ev.mapped(),
+                ev != null ? ev.eventsSeen() : 0, ev != null ? ev.retrans() : 0,
+                ev != null ? ev.rstIn() : 0, ev != null ? ev.rstOut() : 0, ev != null ? ev.connFail() : 0,
+                ev != null ? ev.code() : 0);
     }
 
     private static Roots roots(RootStore.Audit a) {
