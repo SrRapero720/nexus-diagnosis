@@ -58,10 +58,14 @@ import java.nio.file.Files;
 import java.time.Year;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.Deque;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
@@ -96,6 +100,8 @@ import static com.nexus.diagnosis.ui.Fluent.styled;
  */
 public final class MainController {
     private static final Marker IT = MarkerManager.getMarker(MainController.class.getSimpleName());
+    // PLAZO DEL LOTE DE ENRIQUECIMIENTO: LO QUE NO RESOLVIO A TIEMPO ENTRA EN EL SIGUIENTE BARRIDO, NO CUELGA EL LOTE
+    private static final long ENRICH_BATCH_TIMEOUT_MS = 45_000;
 
     private final StackPane root = new StackPane();
 
@@ -112,6 +118,8 @@ public final class MainController {
     private final ExecutorService pool = Executors.newFixedThreadPool(4, ThreadTool.daemon("nexus-probe"));
     // ENRIQUECIMIENTO DE DISPOSITIVOS (OUI + DNS INVERSO): APARTE PORQUE EL PTR PUEDE BLOQUEAR SEGUNDOS
     private final ExecutorService enrich = Executors.newFixedThreadPool(6, ThreadTool.daemon("nexus-enrich"));
+    // DIAGNOSTICO PROFUNDO APARTE: RETIENE SU HILO HASTA ~68 s (PROMPT DEL UAC + reap) Y AHOGARIA EL POOL DE SONDAS
+    private final ExecutorService deepPool = Executors.newSingleThreadExecutor(ThreadTool.daemon("nexus-deep"));
     private final ScheduledExecutorService scheduler = Executors.newSingleThreadScheduledExecutor(ThreadTool.daemon("nexus-ping"));
     private final Deque<Double> pingWindow = new ArrayDeque<>();
     private final List<Traceroute.Hop> traceHops = new ArrayList<>();
@@ -183,8 +191,15 @@ public final class MainController {
         dashboard.traceRefresh.setOnAction(e -> runTrace());
         dashboard.bwRefresh.setOnAction(e -> runBandwidth());
 
-        // ANCHO DE BANDA PRIMERO Y SOLO; SU FIN DISPARA SONDAS, TRAZA Y DESCUBRIMIENTO
-        runBandwidth();
+        // LA PRUEBA SATURA EL ENLACE CONTRA UN SERVIDOR PUBLICO AJENO: SOLO ARRANCA SOLA CON CONSENTIMIENTO Y FUERA
+        // DEL INTERVALO MINIMO. SIN ELLO EL RESTO DEL DIAGNOSTICO EMPIEZA YA Y LA MEDICION ESPERA AL BOTON
+        if (settings.bwAutoAllowed()) {
+            runBandwidth();
+        } else {
+            dashboard.updateBandwidth(0, false, "EN ESPERA", "", bwWaitingSub());
+            dashboard.setBandwidthNote(Settings.BW_ATTRIBUTION);
+            onBandwidthDone();
+        }
 
         // ATAJO DE VERIFICACION / SOPORTE
         if ("config".equalsIgnoreCase(System.getenv("NEXUS_VIEW"))) openConfig();
@@ -280,6 +295,10 @@ public final class MainController {
         dashboard.setPingTarget(settings.pingHost);
         dashboard.setTraceTarget(settings.traceHost);
         dashboard.setResolvers(settings.resolvers);
+        // UN RESOLVER BORRADO DEBE DESAPARECER TAMBIEN DEL MODELO: SI NO, SEGUIA SALIENDO EN EL REPORTE PARA SIEMPRE
+        Set<String> live = new HashSet<>();
+        for (Settings.Resolver r: settings.resolvers) live.add(r.ip());
+        health.keySet().retainAll(live);
         restartDns();
         restartPing();
         closeConfig();
@@ -449,7 +468,7 @@ public final class MainController {
     void runDeepDiagnosis() {
         deepBtn.setDisable(true);
         deepResult.setText("Ejecutando…");
-        pool.submit(() -> {
+        deepPool.submit(() -> {
             DeepDiagnosis.DeepResult run;
             try {
                 run = DeepDiagnosis.run();
@@ -545,10 +564,11 @@ public final class MainController {
         }
         // PILDORAS EN UN SOLO runLater CON TODO EL LOTE (COALESCED); LA VISTA LO EMPAREJA POR IP DE RESOLVER
         // EL TITULAR DE INTERFERENCIA SE ACTUALIZA EN LA CADENCIA DNS, NO CONGELADO EN EL DISPARO UNICO
-        boolean dnsManipulation = false;
-        for (DnsGuard.Health h: batch) if (h.hijack() || h.divergent()) dnsManipulation = true;
+        // NULO MIENTRAS EL BARRIDO NO DEVUELVA NADA: EL TITULAR NO PUEDE AFIRMAR "SIN MANIPULACION" SIN HABER MEDIDO
+        Boolean dnsManipulation = null;
+        for (DnsGuard.Health h: batch) dnsManipulation = Boolean.TRUE.equals(dnsManipulation) || h.hijack() || h.divergent();
         Interference it = lastInterference;
-        boolean dnsFlag = dnsManipulation;
+        Boolean dnsFlag = dnsManipulation;
         Platform.runLater(() -> {
             dashboard.updateDnsHealth(batch);
             dashboard.updateInterferenceHeadline(it != null ? it.tls().overall() : null, dnsFlag);
@@ -651,20 +671,21 @@ public final class MainController {
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
             } finally {
+                // SE CONGELAN LOS SALTOS ANTES DE SOLTAR EL GATE: UN RE-CLIC LIMPIA traceHops MIENTRAS SE RECORRIA
+                List<String> answered = answeredIps();
                 tracing = false;
                 Platform.runLater(() -> dashboard.traceRefresh.setDisable(false));
                 // LA MISMA TRAZA ALIMENTA LA TOPOLOGIA (UNA SOLA, NO DOS)
-                feedTopology();
+                feedTopology(answered);
             }
         });
     }
 
     // ALIMENTA LA CADENA ASCENDENTE CON LA TRAZA DEL USUARIO SI SIRVE (IPv4 A DESTINO PUBLICO), O UNA TRAZA v4 SILENCIOSA A 1.1.1.1
-    private void feedTopology() {
+    private void feedTopology(List<String> ips) {
         boolean ipv6 = "IPv6".equalsIgnoreCase(settings.traceFamily);
         boolean privateV4 = IpTool.isV4Literal(settings.traceHost) && IpTool.isPrivate(settings.traceHost);
         boolean suitable = !ipv6 && !IpTool.isV6Literal(settings.traceHost) && !privateV4;
-        List<String> ips = answeredIps();
         if (suitable && !ips.isEmpty()) {
             emitUpstream(ips);
             return;
@@ -708,11 +729,23 @@ public final class MainController {
         return ips;
     }
 
+    // TEXTO DE ESPERA: DISTINGUE "NUNCA SE HA CONSENTIDO" DE "YA SE MIDIO HACE POCO"
+    private String bwWaitingSub() {
+        if (!settings.bwConsent) return "Pulsa ↻ para medir (usa un servidor de terceros)";
+        long mins = (Settings.BW_MIN_INTERVAL_MS - (System.currentTimeMillis() - settings.bwLastRunAt)) / 60_000;
+        return "Medido hace poco · siguiente automática en " + Math.max(1, mins / 60) + " h";
+    }
+
     private void runBandwidth() {
         if (measuring) return;
+        // PULSAR EL BOTON ES LA ACCION EXPLICITA QUE CONCEDE EL CONSENTIMIENTO; EL SELLO ACOTA LA CADENCIA AUTOMATICA
+        settings.bwConsent = true;
+        settings.bwLastRunAt = System.currentTimeMillis();
+        settings.save();
         measuring = true;
         bandwidthRunning = true;
         dashboard.bwRefresh.setDisable(true);
+        dashboard.setBandwidthNote(Settings.BW_ATTRIBUTION);
         dashboard.updateBandwidth(0, false, "DESCARGA", "", "Preparando…");
 
         Bandwidth.Target target = bandwidthTarget();
@@ -842,21 +875,37 @@ public final class MainController {
         topology.upsert(cidr, label, glyph, seeds);
         // EL BADGE CGNAT LO ENRUTA emitUpstream CON SU CRITERIO (a/b); AQUI NO SE FIJA UN BOOLEANO SIN MOTIVO
 
-        // FABRICANTE (OUI) Y NOMBRE (DNS INVERSO) POR FILA: SOLO LOS CAMPOS RESUELTOS; LA FUSION VIVE EN updateDeviceRow (HILO FX)
+        // FABRICANTE (OUI) Y NOMBRE (DNS INVERSO) POR FILA: SOLO LOS CAMPOS RESUELTOS; LA FUSION VIVE EN updateDeviceRows.
+        // EL LOTE SE PUBLICA EN UN SOLO runLater (COMO LAS PILDORAS DNS): 500 DISPOSITIVOS ERAN 500 SALTOS AL HILO FX
+        List<DashboardView.DeviceFacts> batch = Collections.synchronizedList(new ArrayList<>(s.hosts().size()));
+        CountDownLatch pending = new CountDownLatch(s.hosts().size());
         for (Topology.Host h: s.hosts()) {
             enrich.submit(() -> {
-                String vendor = h.mac() == null || h.mac().isBlank() ? null : Oui.vendor(h.mac());
-                String host = SystemInfo.reverseName(h.ip());
-                if (vendor == null && host == null) return;
-                DeviceKind kind = DeviceKind.classify(vendor, host, h.router());
-                String glyphFor = Fluent.glyphFor(kind);
-                String glyphColor = h.router() ? ACCENT_300 : N300;
-                String name = host != null ? host : h.ip();
-                // MISMA FUSION QUE LA UI, RETENIDA EN EL MODELO PARA EL REPORTE
-                topology.enrich(cidr, h.ip(), name, kind.label(), vendor);
-                Platform.runLater(() -> dashboard.updateDeviceRow(cidr, h.ip(), glyphFor, glyphColor, name, kind.label(), vendor != null ? vendor : "—"));
+                try {
+                    String vendor = h.mac() == null || h.mac().isBlank() ? null : Oui.vendor(h.mac());
+                    String host = SystemInfo.reverseName(h.ip());
+                    if (vendor == null && host == null) return;
+                    DeviceKind kind = DeviceKind.classify(vendor, host, h.router());
+                    String name = host != null ? host : h.ip();
+                    // MISMA FUSION QUE LA UI, RETENIDA EN EL MODELO PARA EL REPORTE
+                    topology.enrich(cidr, h.ip(), name, kind.label(), vendor);
+                    batch.add(new DashboardView.DeviceFacts(h.ip(), Fluent.glyphFor(kind),
+                            h.router() ? ACCENT_300 : N300, name, kind.label(), vendor != null ? vendor : "—"));
+                } finally {
+                    pending.countDown();
+                }
             });
         }
+        // UN HILO DE ENRIQUECIMIENTO ESPERA AL LOTE Y PINTA UNA SOLA VEZ; EL PLAZO EVITA COLGARSE SI UN PTR SE ETERNIZA
+        enrich.submit(() -> {
+            try {
+                pending.await(ENRICH_BATCH_TIMEOUT_MS, TimeUnit.MILLISECONDS);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+            List<DashboardView.DeviceFacts> done = List.copyOf(batch);
+            if (!done.isEmpty()) Platform.runLater(() -> dashboard.updateDeviceRows(cidr, done));
+        });
     }
 
     private DashboardView.DeviceRow hostRow(Topology.Host h) {

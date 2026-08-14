@@ -183,7 +183,7 @@ public final class DnsGuard {
             String dns = Base64.getUrlEncoder().withoutPadding().encodeToString(m.toWire());
             String authority = host.indexOf(':') >= 0 ? "[" + host + "]" : host;
             URI uri = URI.create("https://" + authority + "/dns-query?dns=" + dns);
-            HttpRequest req = HttpRequest.newBuilder(uri)
+            HttpRequest req = NetTool.request(uri)
                     .timeout(Duration.ofMillis(timeoutMs))
                     .header("accept", "application/dns-message")
                     .GET().build();

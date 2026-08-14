@@ -28,6 +28,10 @@ final class Gauge extends Pane {
             new Stop(0, Fluent.C_ACCENT_600), new Stop(0.55, Fluent.C_ACCENT), new Stop(1, Fluent.C_ACCENT_200));
     private static final LinearGradient GRAD_UL = new LinearGradient(0, 0, 1, 0, true, CycleMethod.NO_CYCLE,
             new Stop(0, Fluent.C_UP_0), new Stop(0.55, Fluent.C_UP_1), new Stop(1, Fluent.C_UP_2));
+    // COLORES, FUENTE Y ETIQUETAS DE LA ESCALA: CONSTANTES, NO SE RECONSTRUYEN EN CADA UNO DE LOS ~60 FOTOGRAMAS/s
+    private static final Color TICK_MAJOR = Color.web(Fluent.N400, 0.85), TICK_MINOR = Color.web(Fluent.N400, 0.45);
+    private static final Font LABEL_FONT = Font.font("Segoe UI", 11.5);
+    private static final String[] GIG_LABELS = {"2G", "3G", "4G", "5G", "6G", "7G", "8G", "9G", "10G"};
 
     private final Canvas canvas = new Canvas();
     private double value;       // VALOR MOSTRADO, ANIMADO HACIA target
@@ -143,12 +147,12 @@ final class Gauge extends Pane {
         for (int gg = 2; gg <= 10; gg++) {
             double f = vfrac(gg * 1000);
             tick(g, f, true);
-            label(g, f, gg + "G");
+            label(g, f, GIG_LABELS[gg - 2]);
         }
     }
 
     private void tick(GraphicsContext g, double f, boolean major) {
-        g.setStroke(Color.web(Fluent.N400, major ? 0.85 : 0.45));
+        g.setStroke(major ? TICK_MAJOR : TICK_MINOR);
         g.setLineWidth(major ? 2.4 : 1.3);
         g.setLineCap(StrokeLineCap.ROUND);
         g.strokeLine(ax(f, R + (major ? 17 : 13)), ay(f, R + (major ? 17 : 13)), ax(f, R + 9.5), ay(f, R + 9.5));
@@ -156,7 +160,7 @@ final class Gauge extends Pane {
 
     private void label(GraphicsContext g, double f, String text) {
         g.setFill(Fluent.C_N500);
-        g.setFont(Font.font("Segoe UI", 11.5));
+        g.setFont(LABEL_FONT);
         g.setTextAlign(TextAlignment.CENTER);
         g.setTextBaseline(VPos.CENTER);
         g.fillText(text, ax(f, R + 29), ay(f, R + 29));

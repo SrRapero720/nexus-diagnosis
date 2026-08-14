@@ -69,7 +69,7 @@ public final class DeepDiagnosis {
             return new DeepResult(State.FAILED, false, -1);
         }
         try {
-            Elevate.Result el = Elevate.launch(server.id());
+            Elevate.Result el = Elevate.launch(server.id(), server.token());
             if (el.state() == Elevate.State.DECLINED) return new DeepResult(State.DECLINED, false, 0);
             if (el.state() == Elevate.State.UNAVAILABLE_IN_DEV) return new DeepResult(State.UNAVAILABLE_IN_DEV, false, 0);
             if (el.state() != Elevate.State.LAUNCHED) return new DeepResult(State.FAILED, false, el.error());
@@ -81,7 +81,7 @@ public final class DeepDiagnosis {
                     return new DeepResult(State.FAILED, false, 0);
                 }
                 try {
-                    return exchange(peer);
+                    return exchange(peer, server.token());
                 } finally {
                     peer.close();
                 }
@@ -93,9 +93,14 @@ public final class DeepDiagnosis {
         }
     }
 
-    // PING PARA CONFIRMAR EL CANAL, LUEGO EL CONJUNTO CERRADO; DECODIFICA CADA PAYLOAD CON VALIDACION ESTRICTA
-    private static DeepResult exchange(HelperPipe.Peer peer) {
+    // SALUDO, PING PARA CONFIRMAR EL CANAL, LUEGO EL CONJUNTO CERRADO; DECODIFICA CADA PAYLOAD CON VALIDACION ESTRICTA
+    private static DeepResult exchange(HelperPipe.Peer peer, String token) {
         try {
+            // EL HELPER RETA PRIMERO: SIN RESPONDER CON LA PRUEBA DEL SECRETO NO SIRVE NINGUNA OPERACION
+            if (!HelperProtocol.answerChallenge(peer, token)) {
+                LOGGER.warn(IT, "helper challenge could not be answered");
+                return new DeepResult(State.FAILED, false, 0);
+            }
             HelperProtocol.writeRequest(peer, Op.PING, null);
             Response pong = HelperProtocol.readResponse(peer);
             if (pong == null || pong.status() != Status.OK) {
@@ -158,7 +163,7 @@ public final class DeepDiagnosis {
             providers.add(new Wfp.ProviderBlock(new String(pl, idx, nameLen, StandardCharsets.UTF_8), blk));
             idx += nameLen;
         }
-        return new Wfp.FilterSummary(opened, code, total, blocking, capped, providers);
+        return new Wfp.FilterSummary(opened, code, total, blocking, capped, providers, providerCount);
     }
 
     // ETW_SAMPLE: started(1) providerEnabled(1) code(4) elapsedMs(4) numberOfBuffers(4) buffersWritten(4) eventsLost(4) realtimeLost(4)

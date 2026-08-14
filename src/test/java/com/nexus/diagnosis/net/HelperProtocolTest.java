@@ -12,6 +12,7 @@ import com.nexus.diagnosis.net.HelperProtocol.Status;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -131,5 +132,79 @@ class HelperProtocolTest {
     void cleanEofAtFrameBoundaryYieldsNull() throws IOException {
         assertNull(HelperProtocol.readRequest(new Loopback()), "empty channel is a clean EOF, not an error");
         assertTrue(HelperProtocol.MAX_REQUEST_PAYLOAD < HelperProtocol.MAX_RESPONSE_PAYLOAD);
+    }
+
+    // ===================== SALUDO: EL PADRE PRUEBA EL SECRETO =====================
+
+    private static final String TOKEN_A = "0123456789abcdef0123456789abcdef";
+    private static final String TOKEN_B = "fedcba9876543210fedcba9876543210";
+
+    @Test
+    void challengeSucceedsWhenBothSidesShareTheSecret() throws IOException {
+        // DOS CANALES CRUZADOS MODELAN LA TUBERIA DUPLEX: EL RETO VA POR UNO Y LA PRUEBA VUELVE POR EL OTRO
+        Loopback toParent = new Loopback(), toHelper = new Loopback();
+        HelperProtocol.Channel helperSide = split(toParent, toHelper);
+        HelperProtocol.Channel parentSide = split(toHelper, toParent);
+
+        byte[] challenge = new byte[HelperProtocol.CHALLENGE_BYTES];
+        HelperProtocol.writeRequest(helperSide, Op.AUTH, challenge);
+        assertTrue(HelperProtocol.answerChallenge(parentSide, TOKEN_A), "the parent answers its own challenge");
+        Response proof = HelperProtocol.readResponse(helperSide);
+        assertEquals(Status.OK, proof.status());
+        assertEquals(HelperProtocol.MAC_BYTES, proof.payload().length, "the proof is a full HMAC-SHA256");
+    }
+
+    @Test
+    void challengeFailsForAServerThatDoesNotKnowTheSecret() throws IOException {
+        // EL IMPOSTOR CONOCE EL NOMBRE DE LA TUBERIA (ES ENUMERABLE) PERO NO EL SECRETO: proveServer LO RECHAZA
+        Loopback toParent = new Loopback(), toHelper = new Loopback();
+        HelperProtocol.Channel helperSide = split(toParent, toHelper);
+        HelperProtocol.Channel impostorSide = split(toHelper, toParent);
+
+        Thread impostor = new Thread(() -> {
+            try {
+                HelperProtocol.answerChallenge(impostorSide, TOKEN_B);
+            } catch (IOException ignored) {
+                // EL IMPOSTOR PUEDE FALLAR ESCRIBIENDO; LO QUE IMPORTA ES EL VEREDICTO DEL HELPER
+            }
+        });
+        impostor.start();
+        boolean ok = HelperProtocol.proveServer(helperSide, TOKEN_A);
+        try {
+            impostor.join(5000);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
+        assertFalse(ok, "a wrong-secret answer must not authenticate the server");
+    }
+
+    @Test
+    void challengeFailsOnSilentServer() throws IOException {
+        // SERVIDOR QUE NO CONTESTA: EOF LIMPIO, NI EXCEPCION NI ACEPTACION
+        Loopback toParent = new Loopback(), toHelper = new Loopback();
+        assertFalse(HelperProtocol.proveServer(split(toParent, toHelper), TOKEN_A));
+    }
+
+    @Test
+    void parentRejectsAFrameThatIsNotAChallenge() throws IOException {
+        Loopback toParent = new Loopback(), toHelper = new Loopback();
+        HelperProtocol.writeRequest(split(toParent, toHelper), Op.PING, null);
+        assertFalse(HelperProtocol.answerChallenge(split(toHelper, toParent), TOKEN_A),
+                "only an AUTH frame with an exact-size challenge is answered");
+    }
+
+    // CANAL QUE ESCRIBE EN UN Loopback Y LEE DEL OTRO (UN EXTREMO DE UNA TUBERIA DUPLEX)
+    private static HelperProtocol.Channel split(HelperProtocol.Channel write, HelperProtocol.Channel read) {
+        return new HelperProtocol.Channel() {
+            @Override
+            public void writeAll(byte[] src, int off, int len) throws IOException {
+                write.writeAll(src, off, len);
+            }
+
+            @Override
+            public boolean readFully(byte[] dst, int off, int len) throws IOException {
+                return read.readFully(dst, off, len);
+            }
+        };
     }
 }

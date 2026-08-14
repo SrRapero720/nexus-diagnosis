@@ -48,6 +48,8 @@ build/native/
 logs/
 # User settings written by the Configuration screen (external override of the bundled defaults)
 /connection.properties
+# Exported diagnosis reports
+*.pdf
 *.pdb
 *.ilk
 *.exp

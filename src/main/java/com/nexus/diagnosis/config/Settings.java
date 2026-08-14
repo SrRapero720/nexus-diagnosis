@@ -51,6 +51,13 @@ public final class Settings {
     public String bwCustomHost = "";
     public String bwCustomProtocol = "iPerf";  // "HTTP" | "iPerf"
 
+    // LA PRUEBA SATURA EL ENLACE CONTRA UN SERVIDOR PUBLICO AJENO: HACE FALTA CONSENTIMIENTO Y UN INTERVALO MINIMO
+    public static final long BW_MIN_INTERVAL_MS = 6L * 60 * 60 * 1000;
+    public static final String BW_ATTRIBUTION =
+            "Mide contra servidores iperf3 públicos cortesía de DataPacket; transfiere varios GB por prueba.";
+    public boolean bwConsent;
+    public long bwLastRunAt;
+
     // DNS
     public String dnsHostname = "example.com";
     public final List<Resolver> resolvers = new ArrayList<>();
@@ -86,6 +93,11 @@ public final class Settings {
         return s;
     }
 
+    /** Indica si procede medir el ancho de banda sin preguntar: hay consentimiento y paso el intervalo minimo. */
+    public boolean bwAutoAllowed() {
+        return bwConsent && System.currentTimeMillis() - bwLastRunAt >= BW_MIN_INTERVAL_MS;
+    }
+
     // SOBRESCRIBE SOLO LAS CLAVES PRESENTES; LO AUSENTE CONSERVA EL DEFAULT
     private void overlay(Properties p) {
         pingHost = p.getProperty("ping.host", pingHost).trim();
@@ -104,6 +116,8 @@ public final class Settings {
         bwFamily = p.getProperty("bandwidth.family", bwFamily).trim();
         bwCustomHost = p.getProperty("bandwidth.custom.host", bwCustomHost).trim();
         bwCustomProtocol = p.getProperty("bandwidth.custom.protocol", bwCustomProtocol).trim();
+        bwConsent = Boolean.parseBoolean(p.getProperty("bandwidth.consent", Boolean.toString(bwConsent)));
+        bwLastRunAt = longProp(p, "bandwidth.lastrun.epoch.ms", bwLastRunAt);
         dnsHostname = p.getProperty("dns.hostname", dnsHostname).trim();
 
         String res = p.getProperty("dns.resolvers", "");
@@ -137,6 +151,8 @@ public final class Settings {
         p.setProperty("bandwidth.family", bwFamily);
         p.setProperty("bandwidth.custom.host", bwCustomHost);
         p.setProperty("bandwidth.custom.protocol", bwCustomProtocol);
+        p.setProperty("bandwidth.consent", Boolean.toString(bwConsent));
+        p.setProperty("bandwidth.lastrun.epoch.ms", Long.toString(bwLastRunAt));
         p.setProperty("dns.hostname", dnsHostname);
 
         StringBuilder res = new StringBuilder();
@@ -158,6 +174,14 @@ public final class Settings {
     private static int intProp(Properties p, String key, int def) {
         try {
             return Integer.parseInt(p.getProperty(key, "").trim());
+        } catch (NumberFormatException e) {
+            return def;
+        }
+    }
+
+    private static long longProp(Properties p, String key, long def) {
+        try {
+            return Long.parseLong(p.getProperty(key, "").trim());
         } catch (NumberFormatException e) {
             return def;
         }

@@ -5,7 +5,6 @@ import java.io.InputStream;
 import java.net.InetAddress;
 import java.net.URI;
 import java.net.http.HttpClient;
-import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.time.Duration;
 
@@ -72,7 +71,7 @@ public final class Bandwidth {
         long start = System.nanoTime(), lastTick = start, lastBytes = 0, bytes = 0;
         long deadline = System.currentTimeMillis() + budgetMs;
         while (System.currentTimeMillis() < deadline) {
-            HttpResponse<InputStream> resp = c.send(HttpRequest.newBuilder(URI.create(url)).GET().build(),
+            HttpResponse<InputStream> resp = c.send(NetTool.request(url).GET().build(),
                     HttpResponse.BodyHandlers.ofInputStream());
             try (InputStream in = resp.body()) {
                 byte[] buf = new byte[65536];

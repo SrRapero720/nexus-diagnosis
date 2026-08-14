@@ -45,6 +45,7 @@ import com.nexus.diagnosis.net.Wifi;
 
 import java.util.ArrayList;
 import java.util.EnumSet;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -151,7 +152,7 @@ final class DashboardView {
     private String pubV4 = "", pubV6 = "";
     private boolean cgnat;
     private Label pingSub, pingLast, pingMin, pingAvg, pingMax, pingJitter, pingLoss;
-    private Label traceSub, bwSub;
+    private Label traceSub, bwSub, bwAttribution;
     private Label bwCenterLabel, bwCenterNum, bwCenterUnit, bwPingLine, bwDl, bwUl, bwJitter;
     private Label deviceCount;
     // LATENCIA Y ESTADO DNS EMPAREJADOS POR IP DE RESOLVER: UN BARRIDO TARDIO NUNCA ESCRIBE EN LA FILA EQUIVOCADA
@@ -219,6 +220,9 @@ final class DashboardView {
     // SUBREDES DESCUBIERTAS: PESTAÑAS CLICABLES, CADA UNA CON SUS DISPOSITIVOS
     private HBox subnetTabsBox;
     private List<Subnet> subnets = new ArrayList<>();
+    // BARRIDOS CONSECUTIVOS SIN RESPUESTA POR "cidr|ip"; SOLO HILO FX, IGUAL QUE subnets
+    private static final int MAX_MISSES = 30;
+    private final Map<String, Integer> misses = new HashMap<>();
     private int selectedSubnet;
     private static final String PLACEHOLDER_CIDR = "Buscando…";
 
@@ -585,6 +589,8 @@ final class DashboardView {
 
     private VBox bwCard() {
         bwSub = styled("Listo", "nx-sub");
+        bwAttribution = styled("", "nx-micro");
+        bwAttribution.setWrapText(true);
         bwRefresh = refreshButton();
         gaugeBox.setMinHeight(230);
         VBox.setVgrow(gaugeBox, Priority.ALWAYS);
@@ -602,7 +608,14 @@ final class DashboardView {
                 statBit(null, null, "Jitter", bwJitter));
         legend.setAlignment(Pos.CENTER);
 
-        return card(8, head(I_SPEED, "Ancho de banda", bwSub, bwRefresh), gaugeBox, legend);
+        return card(8, head(I_SPEED, "Ancho de banda", bwSub, bwRefresh), gaugeBox, legend, bwAttribution);
+    }
+
+    // ATRIBUCION DEL SERVIDOR DE TERCEROS; SIEMPRE VISIBLE MIENTRAS LA PRUEBA NO SE HAYA CONSENTIDO O ESTE EN ESPERA
+    void setBandwidthNote(String note) {
+        bwAttribution.setText(note);
+        bwAttribution.setManaged(!note.isEmpty());
+        bwAttribution.setVisible(!note.isEmpty());
     }
 
     private VBox bwReadout() {
@@ -1235,8 +1248,8 @@ final class DashboardView {
 
     // ---- ACTUALIZACIONES DE INTERFERENCIA ----
 
-    // TITULAR AGREGADO: SE ACTUALIZA EN LA CADENCIA DNS
-    void updateInterferenceHeadline(TlsInspect.State tlsOverall, boolean dnsManipulation) {
+    // TITULAR AGREGADO: SE ACTUALIZA EN LA CADENCIA DNS; dnsManipulation NULO MIENTRAS NO HAYA UN BARRIDO
+    void updateInterferenceHeadline(TlsInspect.State tlsOverall, Boolean dnsManipulation) {
         DnsPills.State st = InterferencePills.headlineState(tlsOverall, dnsManipulation);
         String text = InterferencePills.headlineText(tlsOverall, dnsManipulation);
         setV(headlineV, st, text, text);
@@ -1301,7 +1314,7 @@ final class DashboardView {
         rootsOutside.getStyleClass().removeAll("nx-good", "nx-warn", "nx-bad", "nx-neutral");
         rootsOutside.getStyleClass().add("nx-neutral");
         // CADUCADAS: NEUTRAL A MENOS QUE ALGUNA SEA SOSPECHOSA
-        DnsPills.State expSt = InterferencePills.expiredState(a.expired(), a.suspicious());
+        DnsPills.State expSt = InterferencePills.expiredState(a.suspicious());
         rootsExpired.setText("Caducadas (aún en la tienda): " + a.expired());
         rootsExpired.getStyleClass().removeAll("nx-good", "nx-warn", "nx-bad", "nx-neutral");
         rootsExpired.getStyleClass().add(stateClass(expSt));
@@ -1451,48 +1464,57 @@ final class DashboardView {
             subnets.add(new Subnet(cidr, label, glyph, new ArrayList<>(rows)));
         } else {
             Subnet old = subnets.get(idx);
-            subnets.set(idx, new Subnet(cidr, label, glyph, mergeRows(old.devices(), rows)));
+            subnets.set(idx, new Subnet(cidr, label, glyph, mergeRows(cidr, old.devices(), rows)));
         }
         if (selectedSubnet >= subnets.size()) selectedSubnet = 0;
         rebuildSubnetTabs();
         showSubnet(selectedSubnet);
     }
 
-    // ENRIQUECIMIENTO PUNTUAL (FABRICANTE/NOMBRE/TIPO) FUSIONADO EN EL HILO FX: CONSERVA EL ESTADO DE LIVENESS DE LA
-    // FILA (NO RESUCITA UN DISPOSITIVO QUE UN RESCAN MARCO DESCONECTADO). NO-OP SI LA FILA O EL CIDR YA NO EXISTEN
-    void updateDeviceRow(String cidr, String ip, String glyph, String glyphColor, String name, String kindLabel, String vendor) {
+    /** Enriquecimiento resuelto de un dispositivo: solo identidad, nunca estado de conexion. */
+    record DeviceFacts(String ip, String glyph, String glyphColor, String name, String kindLabel, String vendor) {}
+
+    // ENRIQUECIMIENTO POR LOTES (FABRICANTE/NOMBRE/TIPO) FUSIONADO EN EL HILO FX: CONSERVA EL ESTADO DE LIVENESS DE LA
+    // FILA (NO RESUCITA UN DISPOSITIVO QUE UN RESCAN MARCO DESCONECTADO). UN SOLO INDICE POR IP EN VEZ DE UN BARRIDO POR FILA
+    void updateDeviceRows(String cidr, List<DeviceFacts> facts) {
         int si = indexOfCidr(cidr);
-        if (si < 0) return;
+        if (si < 0 || facts.isEmpty()) return;
+        Map<String, DeviceFacts> byIp = new HashMap<>(facts.size() * 2);
+        for (DeviceFacts f: facts) byIp.put(f.ip(), f);
         List<DeviceRow> rows = subnets.get(si).devices();
+        boolean visible = si == selectedSubnet;
         for (int i = 0; i < rows.size(); i++) {
             DeviceRow cur = rows.get(i);
-            if (cur.ipv4().equals(ip)) {
-                // SOLO SE ACTUALIZA LA IDENTIDAD; EL ESTADO Y SU COLOR SALEN DE LA FILA ACTUAL. ICONO EN GRIS SI OFFLINE
-                boolean offline = "Desconectado".equals(cur.status());
-                DeviceRow merged = new DeviceRow(glyph, offline ? cur.glyphColor() : glyphColor, name, kindLabel, vendor,
-                        cur.ipv4(), cur.ipv6Public(), cur.ipv6Local(), cur.mac(), cur.status(), cur.statusColor());
-                rows.set(i, merged);
-                if (si == selectedSubnet && i < deviceRows.getChildren().size()) {
-                    deviceRows.getChildren().set(i, deviceRow(merged));
-                }
-                return;
-            }
+            DeviceFacts f = byIp.get(cur.ipv4());
+            if (f == null) continue;
+            // SOLO SE ACTUALIZA LA IDENTIDAD; EL ESTADO Y SU COLOR SALEN DE LA FILA ACTUAL. ICONO EN GRIS SI OFFLINE
+            boolean offline = "Desconectado".equals(cur.status());
+            DeviceRow merged = new DeviceRow(f.glyph(), offline ? cur.glyphColor() : f.glyphColor(), f.name(),
+                    f.kindLabel(), f.vendor(), cur.ipv4(), cur.ipv6Public(), cur.ipv6Local(), cur.mac(),
+                    cur.status(), cur.statusColor());
+            rows.set(i, merged);
+            if (visible && i < deviceRows.getChildren().size()) deviceRows.getChildren().set(i, deviceRow(merged));
         }
     }
 
-    // MERGE POR IP: CONSERVA EL ENRIQUECIMIENTO DE LAS FILAS QUE SIGUEN VIVAS, MARCA OFFLINE LAS AUSENTES, AÑADE NUEVAS
-    private List<DeviceRow> mergeRows(List<DeviceRow> existing, List<DeviceRow> incoming) {
+    // MERGE POR IP: CONSERVA EL ENRIQUECIMIENTO DE LAS FILAS QUE SIGUEN VIVAS, MARCA OFFLINE LAS AUSENTES, AÑADE NUEVAS.
+    // TRAS MAX_MISSES BARRIDOS SIN RESPONDER LA FILA SE RETIRA: LA TABLA NO PUEDE CRECER PARA SIEMPRE CON DHCP ROTATIVO
+    private List<DeviceRow> mergeRows(String cidr, List<DeviceRow> existing, List<DeviceRow> incoming) {
         Map<String, DeviceRow> liveByIp = new LinkedHashMap<>();
         for (DeviceRow r: incoming) liveByIp.put(r.ipv4(), r);
         Set<String> kept = new HashSet<>();
         List<DeviceRow> merged = new ArrayList<>();
         for (DeviceRow r: existing) {
             DeviceRow in = liveByIp.get(r.ipv4());
+            String key = cidr + '|' + r.ipv4();
             if (in != null) {
+                misses.remove(key);
                 merged.add(online(adoptFacts(r, in)));
                 kept.add(r.ipv4());
             } else {
-                merged.add(offline(r));
+                int n = misses.merge(key, 1, Integer::sum);
+                if (n <= MAX_MISSES) merged.add(offline(r));
+                else misses.remove(key);
             }
         }
         for (DeviceRow r: incoming) if (!kept.contains(r.ipv4())) merged.add(r);

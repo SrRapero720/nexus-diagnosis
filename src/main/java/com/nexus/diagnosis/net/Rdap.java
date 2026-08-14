@@ -1,7 +1,5 @@
 package com.nexus.diagnosis.net;
 
-import java.net.URI;
-import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.time.Duration;
 import java.util.Map;
@@ -50,7 +48,7 @@ public final class Rdap {
         String url = "https://rdap.org/ip/" + ip;
         try {
             for (int hop = 0; hop < MAX_REDIRECTS; hop++) {
-                HttpResponse<String> r = NetTool.http().send(HttpRequest.newBuilder(URI.create(url))
+                HttpResponse<String> r = NetTool.http().send(NetTool.request(url)
                         .timeout(Duration.ofSeconds(4)).header("Accept", "application/rdap+json").GET().build(),
                         HttpResponse.BodyHandlers.ofString());
                 int sc = r.statusCode();

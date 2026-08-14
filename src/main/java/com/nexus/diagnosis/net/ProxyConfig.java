@@ -1,6 +1,5 @@
 package com.nexus.diagnosis.net;
 
-import java.net.URI;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
@@ -108,7 +107,7 @@ public final class ProxyConfig {
     // DESCARGA EL PAC PARA REPORTAR ALCANCE Y TAMANO; NO EJECUTA SU JAVASCRIPT
     private static String probePac(String pacUrl) {
         try {
-            HttpRequest req = HttpRequest.newBuilder(URI.create(pacUrl.trim()))
+            HttpRequest req = NetTool.request(pacUrl.trim())
                     .timeout(Duration.ofSeconds(PAC_TIMEOUT_S)).GET().build();
             HttpResponse<byte[]> resp = NetTool.http().send(req, HttpResponse.BodyHandlers.ofByteArray());
             return "reachable: HTTP " + resp.statusCode() + ", " + resp.body().length + " bytes";

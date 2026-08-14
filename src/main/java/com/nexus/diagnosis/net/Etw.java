@@ -40,8 +40,9 @@ public final class Etw {
     // VENTANA ACOTADA DE MUESTREO; CABE HOLGADAMENTE EN EL TOPE DE VIDA DE ~180s DEL HELPER
     private static final int SAMPLE_MS = 2500;
 
-    // EVENT_TRACE_PROPERTIES x64 (120) + BUFFER PARA EL NOMBRE DE LA SESION AL FINAL
-    private static final long PROPS_SIZE = 120, NAME_BYTES = 128, ALLOC = PROPS_SIZE + NAME_BYTES;
+    // EVENT_TRACE_PROPERTIES x64 (120) + BUFFER PARA LOS NOMBRES AL FINAL. ControlTraceW ESCRIBE DE VUELTA EL NOMBRE
+    // DE SESION Y EL DE FICHERO, ASI QUE SE RESERVA MAX_PATH WCHAR PARA CADA UNO COMO MANDA LA DOCUMENTACION
+    private static final long PROPS_SIZE = 120, NAME_BYTES = 2 * 260 * 2, ALLOC = PROPS_SIZE + NAME_BYTES;
     // WNODE_HEADER: BufferSize@0 (TAMANO TOTAL EN BYTES), ClientContext@40, Flags@44
     private static final long OFF_WNODE_SIZE = 0, OFF_CLIENT_CTX = 40, OFF_WNODE_FLAGS = 44;
     // EVENT_TRACE_PROPERTIES: BufferSize(KB)@48, MinBuffers@52, MaxBuffers@56, LogFileMode@64, FlushTimer@68,
@@ -128,6 +129,7 @@ public final class Etw {
      */
     public static Sample sample() {
         if (!available()) return new Sample(false, false, -1, 0, 0, 0, 0, 0);
+        armReaper();
         try (Arena ar = Arena.ofConfined()) {
             MemorySegment name = wide(ar, SESSION);
             // PARA UNA SESION COLGADA CON ESTE NOMBRE ANTES DE ARRANCAR (UNA CORRIDA PREVIA PUDO DEJARLA VIVA)
@@ -144,6 +146,7 @@ public final class Etw {
                 return new Sample(false, false, rc, 0, 0, 0, 0, 0);
             }
             long handle = handleOut.get(JAVA_LONG, 0);
+            sessionUp = true;
             boolean providerEnabled = false;
             int elapsed = 0;
             long numBuf = 0, bufWritten = 0, eventsLost = 0, rtLost = 0;
@@ -188,11 +191,31 @@ public final class Etw {
                 } catch (Throwable t) {
                     LOGGER.debug(IT, "ControlTraceW(STOP) threw", t);
                 }
+                sessionUp = false;
             }
         }
     }
 
     // ===================== INTERNO =====================
+
+    // EL TOPE DE VIDA DEL HELPER SALE POR System.exit Y SE SALTARIA EL finally DE ARRIBA; EL GANCHO DE CIERRE SI CORRE
+    private static volatile boolean sessionUp;
+    private static volatile boolean reaperArmed;
+
+    private static synchronized void armReaper() {
+        if (reaperArmed) return;
+        reaperArmed = true;
+        try {
+            Runtime.getRuntime().addShutdownHook(ThreadTool.daemon("nexus-etw-reaper").newThread(() -> {
+                if (!sessionUp) return;
+                try (Arena ar = Arena.ofConfined()) {
+                    controlByName(ar, wide(ar, SESSION), CTRL_STOP);
+                }
+            }));
+        } catch (Throwable t) {
+            LOGGER.debug(IT, "could not arm the ETW shutdown hook", t);
+        }
+    }
 
     private static int startTrace(Arena ar, MemorySegment name, MemorySegment handleOut) {
         MemorySegment props = freshProps(ar);

@@ -16,10 +16,11 @@ import com.nexus.diagnosis.net.HelperProtocol.Status;
 import static com.nexus.diagnosis.NexusDiagnosis.LOGGER;
 
 /**
- * Runtime del helper elevado (el mismo binario relanzado con {@code --helper=<id>}): valida el interruptor como
- * hex de longitud fija, se conecta de vuelta a la tuberia del padre dentro de una ventana acotada, sirve el
- * conjunto CERRADO de operaciones de solo lectura y se autotermina (EOF, violacion de protocolo o el tope
- * absoluto de vida de ~3 min). No acepta ninguna cadena que dirija lo que ejecuta: solo opcodes.
+ * Runtime del helper elevado (el mismo binario relanzado con {@code --helper=<id> --token=<secreto> --parent=<pid>}):
+ * valida los interruptores, se conecta de vuelta a la tuberia del padre dentro de una ventana acotada, exige que el
+ * servidor sea el proceso que lo lanzo Y que pruebe el secreto compartido, sirve el conjunto CERRADO de operaciones
+ * de solo lectura y se autotermina (EOF, violacion de protocolo o el tope absoluto de vida de ~3 min). No acepta
+ * ninguna cadena que dirija lo que ejecuta: solo opcodes.
  */
 public final class Helper {
     private static final Marker IT = MarkerManager.getMarker(Helper.class.getSimpleName());
@@ -28,13 +29,18 @@ public final class Helper {
     public static final int HEX_LEN = 32;
     private static final long CONNECT_WINDOW_MS = 10_000, LIFETIME_CAP_MS = 180_000;
     // CODIGOS DE SALIDA DEL PROCESO HELPER
-    private static final int EXIT_OK = 0, EXIT_BAD_ARGS = 2, EXIT_NO_CONNECT = 3, EXIT_LIFETIME = 4;
+    private static final int EXIT_OK = 0, EXIT_NO_CONNECT = 3, EXIT_LIFETIME = 4, EXIT_UNAUTHORIZED = 5;
 
     private Helper() {}
 
+    /** Interruptores validados del helper: endpoint, secreto compartido y PID del padre que lo lanzo. */
+    public record Switches(String id, String token, long parentPid) {}
+
     /** Indica si hay un interruptor de helper en los argumentos (presente pero invalido es distinto de ausente). */
     public static boolean hasHelperSwitch(String[] args) {
-        for (String a: args) if (a.startsWith("--helper=") || a.startsWith("--token=")) return true;
+        for (String a: args) {
+            if (a.startsWith("--helper=") || a.startsWith("--token=") || a.startsWith("--parent=")) return true;
+        }
         return false;
     }
 
@@ -50,35 +56,38 @@ public final class Helper {
     }
 
     /**
-     * Extrae y valida el id del helper de los argumentos. Devuelve el id si {@code --helper=<hex32>} es valido y
-     * cualquier {@code --token=<hex32>} presente tambien lo es; devuelve null si el interruptor esta ausente o
-     * malformado (el llamador entonces arranca la GUI o sale). Es la frontera de entrada de un proceso a punto de
-     * tener derechos de administrador: sin rutas, sin texto libre, sin sorpresas de longitud.
+     * Extrae y valida los tres interruptores. Los tres son OBLIGATORIOS y estrictos: sin secreto no hay forma de
+     * distinguir al padre de un servidor impostor, asi que no existe ruta degradada. Devuelve null si falta o esta
+     * malformado cualquiera (el llamador entonces arranca la GUI o sale). Es la frontera de entrada de un proceso a
+     * punto de tener derechos de administrador: sin rutas, sin texto libre, sin sorpresas de longitud.
      */
-    public static String helperId(String[] args) {
-        String id = null, token = null;
-        boolean tokenSeen = false;
+    public static Switches switches(String[] args) {
+        String id = null, token = null, parent = null;
         for (String a: args) {
             if (a.startsWith("--helper=")) id = a.substring("--helper=".length());
-            else if (a.startsWith("--token=")) {
-                token = a.substring("--token=".length());
-                tokenSeen = true;
-            }
+            else if (a.startsWith("--token=")) token = a.substring("--token=".length());
+            else if (a.startsWith("--parent=")) parent = a.substring("--parent=".length());
         }
-        if (id == null || !validHex(id)) return null;
-        if (tokenSeen && !validHex(token)) return null;   // TOKEN PRESENTE PERO MALFORMADO: RECHAZO ESTRICTO
-        return id;
+        if (!validHex(id) || !validHex(token) || parent == null) return null;
+        long pid;
+        try {
+            pid = Long.parseLong(parent);
+        } catch (NumberFormatException e) {
+            return null;
+        }
+        if (pid <= 0) return null;
+        return new Switches(id, token, pid);
     }
 
-    /** Corre el bucle del helper para el id ya validado; devuelve el codigo de salida del proceso. */
-    public static int run(String id) {
+    /** Corre el bucle del helper para los interruptores ya validados; devuelve el codigo de salida del proceso. */
+    public static int run(Switches sw) {
         if (!HelperPipe.available()) {
             LOGGER.warn(IT, "helper transport unavailable");
             return EXIT_NO_CONNECT;
         }
-        HelperPipe.Peer peer = HelperPipe.connect(id, CONNECT_WINDOW_MS);
+        HelperPipe.Peer peer = HelperPipe.connect(sw.id(), sw.parentPid(), CONNECT_WINDOW_MS);
         if (peer == null) {
-            LOGGER.warn(IT, "helper could not connect to parent within {} ms", CONNECT_WINDOW_MS);
+            LOGGER.warn(IT, "helper could not connect to (or verify) the parent within {} ms", CONNECT_WINDOW_MS);
             return EXIT_NO_CONNECT;
         }
         // TOPE ABSOLUTO DE VIDA: SI EL PADRE CUELGA LA SESION, EL PROCESO SE AUTOTERMINA
@@ -94,8 +103,16 @@ public final class Helper {
         });
         life.start();
         try {
+            // SALUDO ANTES DE CUALQUIER OPERACION: EL PADRE PRUEBA EL SECRETO O NO SE SIRVE NADA
+            if (!HelperProtocol.proveServer(peer, sw.token())) {
+                LOGGER.warn(IT, "pipe server failed the challenge, refusing to serve");
+                return EXIT_UNAUTHORIZED;
+            }
             serve(peer);
             return EXIT_OK;
+        } catch (IOException e) {
+            LOGGER.warn(IT, "helper handshake failed: {}", e.getMessage());
+            return EXIT_UNAUTHORIZED;
         } finally {
             peer.close();
         }
@@ -121,7 +138,7 @@ public final class Helper {
                     // SIEMPRE OK: EL PAYLOAD LLEVA EL VEREDICTO HONESTO (started + codigo); EL PADRE LO INTERPRETA
                     HelperProtocol.writeResponse(peer, Status.OK, encodeEtw(Etw.sample()));
                 } else {
-                    // AUTH (INESPERADO EN LA RUTA DE TUBERIA) O CUALQUIER OPCODE DESCONOCIDO: ERROR, NUNCA UNA ACCION
+                    // AUTH SOLO VALE EN EL SALUDO; REPETIRLO O CUALQUIER OPCODE DESCONOCIDO: ERROR, NUNCA UNA ACCION
                     Status st = op == Op.AUTH ? Status.BAD_REQUEST : Status.UNKNOWN_OP;
                     LOGGER.debug(IT, "unexpected opcode {} (raw {})", op, req.opCode());
                     HelperProtocol.writeResponse(peer, st, null);
@@ -152,9 +169,10 @@ public final class Helper {
         writeInt(out, Math.max(0, s.blocking()));
         out.write(s.capped() ? 1 : 0);
         List<Wfp.ProviderBlock> ps = s.providers();
-        int providerCount = Math.min(ps.size(), 0xFFFF);
+        // providerCount ES EL TOTAL REAL (PUEDE SUPERAR A LOS NOMBRES EMITIDOS); nameCount SOLO LOS QUE VIAJAN
+        int providerCount = Math.min(Math.max(s.providerTotal(), ps.size()), 0xFFFF);
         writeShort(out, providerCount);
-        int nameCount = Math.min(providerCount, Wfp.MAX_PROVIDER_NAMES);
+        int nameCount = Math.min(ps.size(), Wfp.MAX_PROVIDER_NAMES);
         out.write(nameCount);
         for (int i = 0; i < nameCount; i++) {
             Wfp.ProviderBlock pb = ps.get(i);

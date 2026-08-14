@@ -90,7 +90,7 @@ public final class InterferencePills {
     }
 
     // BUCKET "CADUCADO": NEUTRAL SIEMPRE (RAICES LEGACY CADUCADAS SON NORMALES EN WINDOWS)
-    static State expiredState(int expiredCount, List<RootStore.RootCert> suspicious) {
+    static State expiredState(List<RootStore.RootCert> suspicious) {
         // SOLO ES ALARMA SI ALGUNA CADUCADA TAMBIEN ES SOSPECHOSA
         for (RootStore.RootCert s: suspicious) if (s.expired()) return State.BAD;
         return State.NEUTRAL;
@@ -229,11 +229,11 @@ public final class InterferencePills {
         };
     }
 
-    // FILTROS WFP: RESUMEN INFORMACIONAL DE LA CAPA DE FILTRADO (¿QUIEN BLOQUEA?); VERDE = SE LEYO LA CAPA
+    // FILTROS WFP: RESUMEN INFORMACIONAL DE LA CAPA DE FILTRADO (¿QUIEN BLOQUEA?); VERDE = SE LEYERON TODAS LAS CAPAS
     public static State filtersState(Wfp.FilterSummary f) {
         if (f == null || !f.opened()) return State.NEUTRAL;
-        // MOTOR ABIERTO PERO ENUMERACION FALLIDA (code!=0 CON CERO LEIDOS): AMBAR, NUNCA UN "SIN FILTROS" LIMPIO
-        if (f.total() == 0 && f.code() != 0) return State.AMBER;
+        // CUALQUIER CAPA ALE DENEGADA (code!=0) ES LECTURA PARCIAL: AMBAR, NUNCA UN "SIN FILTROS" LIMPIO EN VERDE
+        if (f.code() != 0) return State.AMBER;
         return f.total() > 0 ? State.GOOD : State.NEUTRAL;
     }
 
@@ -244,11 +244,15 @@ public final class InterferencePills {
         if (f.total() == 0) return "Sin filtros en las capas ALE de autorización";
         StringBuilder b = new StringBuilder();
         b.append(f.blocking()).append(" BLOCK de ").append(f.total()).append(" filtros ALE");
+        if (f.code() != 0) b.append(" · lectura parcial, código ").append(f.code());
         if (f.capped()) b.append(" (tope alcanzado)");
         if (!f.providers().isEmpty()) {
             List<String> parts = new ArrayList<>();
             for (Wfp.ProviderBlock p: f.providers()) parts.add(p.name() + " (" + p.blocking() + ")");
             b.append(" · ").append(String.join(", ", parts));
+            // LOS NOMBRES VIAJAN ACOTADOS: EL RESTO SE CUENTA EN VEZ DE DESAPARECER SIN AVISO
+            int hidden = f.providerTotal() - f.providers().size();
+            if (hidden > 0) b.append(" y ").append(hidden).append(" más");
         }
         return b.toString();
     }
@@ -270,16 +274,18 @@ public final class InterferencePills {
     // ===================== TITULAR AGREGADO (T3) =====================
 
     // PEOR-DE(TLS, MANIPULACION DNS) COMO TITULAR DE LA SECCION "INTERFERENCIA"
-    // dnsManipulation: true SI ALGUN RESOLVER TIENE hijack O divergent
-    public static State headlineState(TlsInspect.State tlsOverall, boolean dnsManipulation) {
+    // dnsManipulation: true SI ALGUN RESOLVER TIENE hijack O divergent, false SI NINGUNO, null SI AUN NO SE MIDIO
+    public static State headlineState(TlsInspect.State tlsOverall, Boolean dnsManipulation) {
         State tls = tlsState(tlsOverall);
-        State dns = dnsManipulation ? State.BAD : State.GOOD;
+        // "SIN MEDIR" NO ES "LIMPIO": UN TITULAR EN VERDE ANTES DEL PRIMER BARRIDO SERIA UNA AFIRMACION FALSA
+        State dns = dnsManipulation == null ? State.NEUTRAL : dnsManipulation ? State.BAD : State.GOOD;
         return severity(tls) > severity(dns) ? tls : dns;
     }
 
-    public static String headlineText(TlsInspect.State tlsOverall, boolean dnsManipulation) {
+    public static String headlineText(TlsInspect.State tlsOverall, Boolean dnsManipulation) {
         String tlsPart = tlsOverall == null ? "TLS sin medir" : tlsText(tlsOverall);
-        String dnsPart = dnsManipulation ? "Manipulación DNS detectada — ver Salud de DNS" : "DNS sin manipulación detectada";
+        String dnsPart = dnsManipulation == null ? "DNS sin medir"
+                : dnsManipulation ? "Manipulación DNS detectada — ver Salud de DNS" : "DNS sin manipulación detectada";
         return tlsPart + " · " + dnsPart;
     }
 

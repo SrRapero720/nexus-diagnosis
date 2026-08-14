@@ -13,6 +13,7 @@ import com.nexus.diagnosis.net.HelperProtocol.Response;
 import com.nexus.diagnosis.net.HelperProtocol.Status;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -25,8 +26,8 @@ import static org.junit.jupiter.api.Assumptions.assumeTrue;
  */
 class HelperPipeTest {
 
-    // LANZA EL MISMO BINARIO EN MODO HELPER (java -cp ... NexusDiagnosis --helper=<id>); SIN elevacion, SIN UAC
-    private static Process spawnHelper(String id) throws Exception {
+    // LANZA EL MISMO BINARIO EN MODO HELPER CON EL JUEGO COMPLETO DE INTERRUPTORES; SIN elevacion, SIN UAC
+    private static Process spawnHelper(HelperPipe.Server server) throws Exception {
         String javaBin = System.getProperty("java.home") + File.separator + "bin" + File.separator + "java.exe";
         List<String> cmd = new ArrayList<>();
         cmd.add(javaBin);
@@ -34,7 +35,9 @@ class HelperPipeTest {
         cmd.add("-cp");
         cmd.add(System.getProperty("java.class.path"));
         cmd.add("com.nexus.diagnosis.NexusDiagnosis");
-        cmd.add("--helper=" + id);
+        cmd.add("--helper=" + server.id());
+        cmd.add("--token=" + server.token());
+        cmd.add("--parent=" + ProcessHandle.current().pid());
         return new ProcessBuilder(cmd)
                 .redirectOutput(ProcessBuilder.Redirect.DISCARD)
                 .redirectError(ProcessBuilder.Redirect.DISCARD)
@@ -59,11 +62,13 @@ class HelperPipeTest {
         assertNotNull(server, "the parent must bind the endpoint before launching");
         Process child = null;
         try {
-            child = spawnHelper(server.id());
+            child = spawnHelper(server);
             // EL PID ESPERADO ES EL DEL PROCESO LANZADO; GetNamedPipeClientProcessId DEBE COINCIDIR
             HelperPipe.Peer peer = server.accept(child.pid(), 20_000);
             assertNotNull(peer, "the genuine peer (matching PID) must be accepted");
             try {
+                // EL HELPER RETA PRIMERO: SIN RESPONDER LA PRUEBA NO SIRVE NINGUNA OPERACION
+                assertTrue(HelperProtocol.answerChallenge(peer, server.token()), "the parent must answer the challenge");
                 HelperProtocol.writeRequest(peer, Op.PING, null);
                 Response pong = HelperProtocol.readResponse(peer);
                 assertNotNull(pong, "helper must answer PING");
@@ -105,7 +110,7 @@ class HelperPipeTest {
         assertNotNull(server);
         Process impostor = null;
         try {
-            impostor = spawnHelper(server.id());
+            impostor = spawnHelper(server);
             // SE ESPERA UN PID QUE NUNCA SE CONECTA (EL PROPIO JVM DE PRUEBAS): EL IMPOSTOR NO PUEDE COINCIDIR
             long neverConnects = ProcessHandle.current().pid();
             HelperPipe.Peer peer = server.accept(neverConnects, 12_000);
@@ -114,6 +119,37 @@ class HelperPipeTest {
                     "the impostor must have been rejected AND the listener kept accepting until the deadline (rejected=" + server.rejected() + ")");
         } finally {
             kill(impostor);
+            server.close();
+        }
+    }
+
+    @Test
+    @Timeout(60)
+    void serverThatCannotProveTheSecretIsRefusedByTheHelper() throws Exception {
+        assumeTrue(HelperPipe.available(), "named pipe not bound (non-Windows?)");
+        // EL NOMBRE DE LA TUBERIA ES ENUMERABLE POR CUALQUIER PROCESO: SOLO EL SECRETO SEPARA AL PADRE DE UN IMPOSTOR
+        HelperPipe.Server server = HelperPipe.create();
+        assertNotNull(server);
+        Process child = null;
+        try {
+            child = spawnHelper(server);
+            HelperPipe.Peer peer = server.accept(child.pid(), 20_000);
+            assertNotNull(peer, "the helper still connects; the refusal happens at the handshake");
+            try {
+                // SE CONTESTA EL RETO CON UN SECRETO DISTINTO, QUE ES LO QUE TENDRIA UN SERVIDOR SUPLANTADOR
+                String wrong = "0".repeat(Helper.HEX_LEN);
+                assertNotEquals(wrong, server.token());
+                assertTrue(HelperProtocol.answerChallenge(peer, wrong), "the frame is well formed, only the proof is wrong");
+                HelperProtocol.writeRequest(peer, Op.PING, null);
+                assertNull(HelperProtocol.readResponse(peer),
+                        "the helper must hang up instead of serving an operation to an unproven server");
+            } finally {
+                peer.close();
+            }
+            assertTrue(child.waitFor(20, TimeUnit.SECONDS), "the helper must terminate itself");
+            assertEquals(5, child.exitValue(), "the helper exits UNAUTHORIZED");
+        } finally {
+            kill(child);
             server.close();
         }
     }

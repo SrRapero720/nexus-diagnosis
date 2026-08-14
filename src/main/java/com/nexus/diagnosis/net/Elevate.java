@@ -121,12 +121,12 @@ public final class Elevate {
     }
 
     /**
-     * Lanza el helper elevado con el id de endpoint dado. En la imagen nativa eleva el propio {@code .exe}; en
-     * desarrollo solo eleva {@code java.exe} si se pasa {@code -Dnexus.dev.elevate=true} (si no, devuelve
-     * {@code UNAVAILABLE_IN_DEV} sin lanzar nada). Nunca dispara un UAC automatico: es responsabilidad del
-     * llamador invocarlo solo tras una accion explicita del usuario.
+     * Lanza el helper elevado con el endpoint, el secreto compartido y el PID de este proceso. En la imagen nativa
+     * eleva el propio {@code .exe}; en desarrollo solo eleva {@code java.exe} si se pasa
+     * {@code -Dnexus.dev.elevate=true} (si no, devuelve {@code UNAVAILABLE_IN_DEV} sin lanzar nada). Nunca dispara
+     * un UAC automatico: es responsabilidad del llamador invocarlo solo tras una accion explicita del usuario.
      */
-    public static Result launch(String helperId) {
+    public static Result launch(String helperId, String token) {
         if (SHELL_EXEC == null) return new Result(State.FAILED, 0, 0, -1);
         boolean image = imageRuntime();
         // DEV SIN LA PROPIEDAD EXPLICITA: NO SE ELEVA NADA (Y NO SE DISPARA NINGUN UAC EN PRUEBAS)
@@ -135,6 +135,8 @@ public final class Elevate {
             return new Result(State.UNAVAILABLE_IN_DEV, 0, 0, 0);
         }
 
+        // EL SECRETO VIAJA SOLO AQUI: LA LINEA DE COMANDOS DE UN PROCESO DE INTEGRIDAD ALTA NO LA LEE UNO MEDIO
+        String switches = "--helper=" + helperId + " --token=" + token + " --parent=" + ProcessHandle.current().pid();
         String file, params;
         if (image) {
             file = moduleFileName();
@@ -142,11 +144,11 @@ public final class Elevate {
                 LOGGER.warn(IT, "GetModuleFileNameW failed; cannot resolve own image path");
                 return new Result(State.FAILED, 0, 0, -1);
             }
-            params = "--helper=" + helperId;
+            params = switches;
         } else {
             // DEV: RELANZA java.exe EN MODO CLASSPATH; EL UAC MUESTRA MARCA JAVA Y LA IDENTIDAD POR IMAGEN NO APLICA
             file = ProcessHandle.current().info().command().orElse(System.getProperty("java.home") + "\\bin\\java.exe");
-            params = "-cp \"" + System.getProperty("java.class.path") + "\" " + NexusDiagnosis.class.getName() + " --helper=" + helperId;
+            params = "-cp \"" + System.getProperty("java.class.path") + "\" " + NexusDiagnosis.class.getName() + " " + switches;
         }
 
         boolean coInit = coInitialize();

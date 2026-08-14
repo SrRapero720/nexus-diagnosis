@@ -18,7 +18,7 @@ class ElevateTest {
     void launchIsUnavailableInDevWithoutFiringAnything() {
         // ESTE JVM NO ES UNA IMAGEN NATIVA Y NO SE PASA -Dnexus.dev.elevate: NO SE LANZA NI SE ELEVA NADA
         assumeTrue(Elevate.available(), "shell32 not bound (non-Windows?)");
-        Elevate.Result r = Elevate.launch("0123456789abcdef0123456789abcdef");
+        Elevate.Result r = Elevate.launch("0123456789abcdef0123456789abcdef", "fedcba9876543210fedcba9876543210");
         assertSame(Elevate.State.UNAVAILABLE_IN_DEV, r.state(),
                 "dev without the explicit property must not reach ShellExecuteExW");
         assertEquals(0, r.pid());

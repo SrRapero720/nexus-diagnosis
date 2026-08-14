@@ -12,8 +12,7 @@ import java.lang.foreign.ValueLayout;
 import java.lang.invoke.MethodHandle;
 import java.lang.invoke.VarHandle;
 import java.security.SecureRandom;
-import java.util.concurrent.CountDownLatch;
-import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 import org.apache.logging.log4j.Marker;
 import org.apache.logging.log4j.MarkerManager;
@@ -27,11 +26,12 @@ import static java.lang.foreign.ValueLayout.JAVA_SHORT;
  * Canal IPC parent-helper sobre una tuberia con nombre local (kernel32), enlazado por FFM como el resto del
  * proyecto. El padre CREA la tuberia {@code \\.\pipe\nexus-<random128>} antes de lanzar nada, con una DACL
  * restringida al SID del usuario actual y {@code FILE_FLAG_FIRST_PIPE_INSTANCE}; el helper la abre con
- * {@code CreateFileW}. Dos hechos que sostienen el diseno: la DACL solo excluye a OTROS usuarios y el acceso
- * remoto (el malware del MISMO usuario comparte el SID, asi que quien lo frena es el chequeo de PID por
- * {@code GetNamedPipeClientProcessId}, no la DACL); y el nombre aleatorio de 128 bits es tambien la
- * autenticacion del servidor hacia el helper (viaja solo en la linea de comandos del helper, ilegible desde
- * integridad media, y FIRST_PIPE_INSTANCE garantiza que el padre reclamo el nombre primero).
+ * {@code CreateFileW}. Que sostiene el diseno: la DACL excluye a OTROS usuarios y el acceso remoto (el malware
+ * del MISMO usuario comparte el SID, asi que quien lo frena es el chequeo de PID por
+ * {@code GetNamedPipeClientProcessId}); el nombre aleatorio impide reclamar el nombre antes que el padre; y
+ * como el espacio de nombres de tuberias es ENUMERABLE por cualquier proceso, ese nombre NO autentica a nadie:
+ * el helper valida al servidor por {@code GetNamedPipeServerProcessId} y por el reto HMAC sobre el secreto que
+ * solo viaja en su linea de comandos.
  */
 @SuppressWarnings("restricted")
 public final class HelperPipe {
@@ -62,7 +62,7 @@ public final class HelperPipe {
     // DESCRIPTORES FFM PUROS — SEPARADOS PARA QUE ForeignFeature LOS LEA SIN DISPARAR CARGA DE DLL
     public static final class Desc {
         public static final FunctionDescriptor CREATE_PIPE = FunctionDescriptor.of(ADDRESS, ADDRESS, JAVA_INT, JAVA_INT, JAVA_INT, JAVA_INT, JAVA_INT, JAVA_INT, ADDRESS);
-        // ConnectNamedPipe (CON CAPTURA), GetNamedPipeClientProcessId, ConvertSidToStringSidW
+        // ConnectNamedPipe (CON CAPTURA), GetNamedPipeClientProcessId, GetNamedPipeServerProcessId, ConvertSidToStringSidW
         public static final FunctionDescriptor CONNECT = FunctionDescriptor.of(JAVA_INT, ADDRESS, ADDRESS);
         // DisconnectNamedPipe, FlushFileBuffers, CloseHandle
         public static final FunctionDescriptor INT_PTR = FunctionDescriptor.of(JAVA_INT, ADDRESS);
@@ -84,13 +84,13 @@ public final class HelperPipe {
     private static final VarHandle LAST_ERROR = CAP_LAYOUT.varHandle(MemoryLayout.PathElement.groupElement("GetLastError"));
 
     private static final MethodHandle CREATE_PIPE, CONNECT, DISCONNECT, CREATE_FILE, WAIT_PIPE, CLIENT_PID,
-            READ_FILE, WRITE_FILE, FLUSH, CLOSE_HANDLE, LOCAL_FREE, CUR_PROC,
+            SERVER_PID, READ_FILE, WRITE_FILE, FLUSH, CLOSE_HANDLE, LOCAL_FREE, CUR_PROC,
             OPEN_TOKEN, GET_TOKEN_INFO, SID_TO_STR, STR_TO_SD;
 
     static {
         MethodHandle createPipe = null, connect = null, disconnect = null, createFile = null, waitPipe = null,
-                clientPid = null, readFile = null, writeFile = null, flush = null, closeH = null, localFree = null,
-                curProc = null, openTok = null, getTok = null, sidToStr = null, strToSd = null;
+                clientPid = null, serverPid = null, readFile = null, writeFile = null, flush = null, closeH = null,
+                localFree = null, curProc = null, openTok = null, getTok = null, sidToStr = null, strToSd = null;
         try {
             SymbolLookup k32 = SymbolLookup.libraryLookup("kernel32.dll", Arena.global());
             SymbolLookup adv = SymbolLookup.libraryLookup("advapi32.dll", Arena.global());
@@ -100,6 +100,7 @@ public final class HelperPipe {
             createFile = LINKER.downcallHandle(k32.findOrThrow("CreateFileW"), Desc.CREATE_FILE, Desc.CAPTURE);
             waitPipe = LINKER.downcallHandle(k32.findOrThrow("WaitNamedPipeW"), Desc.WAIT_PIPE);
             clientPid = LINKER.downcallHandle(k32.findOrThrow("GetNamedPipeClientProcessId"), Desc.CONNECT);
+            serverPid = LINKER.downcallHandle(k32.findOrThrow("GetNamedPipeServerProcessId"), Desc.CONNECT);
             readFile = LINKER.downcallHandle(k32.findOrThrow("ReadFile"), Desc.IO_FILE, Desc.CAPTURE);
             writeFile = LINKER.downcallHandle(k32.findOrThrow("WriteFile"), Desc.IO_FILE, Desc.CAPTURE);
             flush = LINKER.downcallHandle(k32.findOrThrow("FlushFileBuffers"), Desc.INT_PTR);
@@ -120,6 +121,7 @@ public final class HelperPipe {
         CREATE_FILE = createFile;
         WAIT_PIPE = waitPipe;
         CLIENT_PID = clientPid;
+        SERVER_PID = serverPid;
         READ_FILE = readFile;
         WRITE_FILE = writeFile;
         FLUSH = flush;
@@ -136,7 +138,7 @@ public final class HelperPipe {
 
     /** Indica si el binding contra kernel32/advapi32 quedo enlazado. */
     public static boolean available() {
-        return CREATE_PIPE != null && CONNECT != null && CLIENT_PID != null && READ_FILE != null;
+        return CREATE_PIPE != null && CONNECT != null && CLIENT_PID != null && SERVER_PID != null && READ_FILE != null;
     }
 
     /** Nombre canonico de la tuberia para un id de 32 hex; padre y helper lo derivan igual. */
@@ -158,19 +160,26 @@ public final class HelperPipe {
         private final MemorySegment handle;
         private final MemorySegment nameSeg;
         private final String id;
+        private final String token;
         private volatile boolean stop;
         private volatile long rejected;
 
-        private Server(Arena arena, MemorySegment handle, MemorySegment nameSeg, String id) {
+        private Server(Arena arena, MemorySegment handle, MemorySegment nameSeg, String id, String token) {
             this.arena = arena;
             this.handle = handle;
             this.nameSeg = nameSeg;
             this.id = id;
+            this.token = token;
         }
 
         /** El id de 32 hex que viaja en la linea de comandos del helper (no la ruta completa). */
         public String id() {
             return id;
+        }
+
+        /** Secreto compartido de 32 hex: prueba la identidad del padre ante el helper. Nunca se registra ni se muestra. */
+        public String token() {
+            return token;
         }
 
         /** Numero de conexiones rechazadas por PID no coincidente; para observar el bucle en pruebas. */
@@ -185,8 +194,8 @@ public final class HelperPipe {
          */
         public Peer accept(long expectedPid, long deadlineMs) {
             long end = System.nanoTime() + deadlineMs * 1_000_000L;
-            final boolean[] verified = {false};   // EL LATCH PUBLICA LA ESCRITURA (HAPPENS-BEFORE)
-            final CountDownLatch done = new CountDownLatch(1);
+            // BANDERA PURA (SET/GET): EL PLAZO PUEDE VENCER Y DEJAR LA LECTURA SIN HAPPENS-BEFORE CON EL HILO DEL BUCLE
+            AtomicBoolean verified = new AtomicBoolean();
             Thread loop = ThreadTool.daemon("nexus-helper-accept").newThread(() -> {
                 // CAPTURA DE GetLastError EN UNA ARENA PROPIA DEL BUCLE: NACE Y MUERE EN ESTE HILO (CONFINADA)
                 try (Arena la = Arena.ofConfined()) {
@@ -194,9 +203,9 @@ public final class HelperPipe {
                     while (!stop) {
                         if (!connectOne(cap)) break;   // ERROR (O TEARDOWN): TUBERIA INUTILIZABLE
                         if (stop) break;
-                        long pid = clientPid();
+                        long pid = pidOf(CLIENT_PID, handle);
                         if (pid != 0 && pid == expectedPid) {
-                            verified[0] = true;
+                            verified.set(true);
                             return;
                         }
                         rejected++;
@@ -204,28 +213,26 @@ public final class HelperPipe {
                     }
                 } catch (Throwable t) {
                     LOGGER.warn(IT, "accept loop failed", t);
-                } finally {
-                    done.countDown();
                 }
             });
             loop.start();
             try {
-                long waitMs = Math.max(1L, (end - System.nanoTime()) / 1_000_000L);
-                done.await(waitMs, TimeUnit.MILLISECONDS);
+                loop.join(Math.max(1L, (end - System.nanoTime()) / 1_000_000L));
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
             }
             // EL PEER SE CONSTRUYE EN EL HILO LLAMADOR: SU ARENA QUEDA CONFINADA AL HILO QUE LO USA Y LO CIERRA
-            if (verified[0]) return new Peer(handle, false);
+            if (verified.get()) return new Peer(handle, false);
             // VENCIO EL PLAZO: DETENER EL BUCLE Y DESBLOQUEAR EL ConnectNamedPipe PENDIENTE CON UNA AUTO-CONEXION
             stop = true;
             unblock();
+            // SE ESPERA AL HILO, NO SOLO AL LATCH: CERRAR EL HANDLE CON UN ConnectNamedPipe PENDIENTE ES UNA CARRERA
             try {
-                done.await(2000, TimeUnit.MILLISECONDS);
+                loop.join(2000);
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
             }
-            return verified[0] ? new Peer(handle, false) : null;
+            return verified.get() ? new Peer(handle, false) : null;
         }
 
         @Override
@@ -251,19 +258,6 @@ public final class HelperPipe {
             if (err == ERROR_PIPE_CONNECTED) return true;
             if (!stop) LOGGER.debug(IT, "ConnectNamedPipe err={}", err);
             return false;
-        }
-
-        // PID DEL CLIENTE CONECTADO VIA GetNamedPipeClientProcessId, O 0 SI FALLA
-        private long clientPid() {
-            try (Arena ar = Arena.ofConfined()) {
-                MemorySegment out = ar.allocate(JAVA_INT);
-                int ok = (int) CLIENT_PID.invokeExact(handle, out);
-                if (ok == 0) return 0;
-                return out.get(JAVA_INT, 0) & 0xFFFFFFFFL;
-            } catch (Throwable t) {
-                LOGGER.debug(IT, "GetNamedPipeClientProcessId failed", t);
-                return 0;
-            }
         }
 
         // AUTO-CONEXION PARA DESBLOQUEAR EL ConnectNamedPipe PENDIENTE AL VENCER EL PLAZO; EL BUCLE SALE POR stop
@@ -379,9 +373,12 @@ public final class HelperPipe {
         if (!available() || STR_TO_SD == null) return null;
         Arena arena = Arena.ofConfined();
         try (Arena scratch = Arena.ofConfined()) {
-            byte[] rnd = new byte[16];
-            new SecureRandom().nextBytes(rnd);
-            String id = hex(rnd);
+            // DOS VALORES DISTINTOS: EL id NOMBRA LA TUBERIA (PUBLICO, ENUMERABLE) Y EL token AUTENTICA AL PADRE
+            SecureRandom rng = new SecureRandom();
+            byte[] rnd = new byte[16], secret = new byte[16];
+            rng.nextBytes(rnd);
+            rng.nextBytes(secret);
+            String id = hex(rnd), token = hex(secret);
             MemorySegment nameSeg = wide(arena, pipeName(id));
 
             String sid = currentUserSid(scratch);
@@ -390,8 +387,9 @@ public final class HelperPipe {
                 arena.close();
                 return null;
             }
-            // DACL PROTEGIDA: SOLO EL USUARIO ACTUAL, ACCESO TOTAL. EXCLUYE A OTROS USUARIOS Y (POR PIPE_MODE) AL ACCESO REMOTO
-            MemorySegment sddl = wide(scratch, "D:P(A;;GA;;;" + sid + ")");
+            // DACL PROTEGIDA: USUARIO ACTUAL MAS ADMINISTRADORES. BA HACE FALTA PORQUE EN UNA CUENTA ESTANDAR EL UAC
+            // ELEVA CON OTRA CUENTA Y EL HELPER TENDRIA OTRO SID; SOLO AÑADE PROCESOS YA ELEVADOS, QUE NO GANAN NADA
+            MemorySegment sddl = wide(scratch, "D:P(A;;GA;;;" + sid + ")(A;;GA;;;BA)");
             MemorySegment ppSD = scratch.allocate(ADDRESS);
             int okSd;
             try {
@@ -428,7 +426,7 @@ public final class HelperPipe {
                 return null;
             }
             LOGGER.info(IT, "Helper pipe bound (single instance, user-only DACL)");
-            return new Server(arena, handle, nameSeg, id);
+            return new Server(arena, handle, nameSeg, id, token);
         } catch (RuntimeException e) {
             arena.close();
             throw e;
@@ -437,9 +435,11 @@ public final class HelperPipe {
 
     /**
      * Lado del helper: abre la tuberia del padre reintentando dentro de {@code windowMs}. Un {@code ERROR_PIPE_BUSY}
-     * se reintenta via WaitNamedPipeW (reintento de CONEXION, nunca de elevacion). Devuelve el par o null.
+     * se reintenta via WaitNamedPipeW (reintento de CONEXION, nunca de elevacion). Exige que el servidor sea el
+     * proceso {@code expectedServerPid}: el nombre de la tuberia es publico, el PID del padre no se puede suplantar.
+     * Devuelve el par verificado o null.
      */
-    public static Peer connect(String id, long windowMs) {
+    public static Peer connect(String id, long expectedServerPid, long windowMs) {
         if (!available()) return null;
         long end = System.nanoTime() + windowMs * 1_000_000L;
         try (Arena scratch = Arena.ofConfined()) {
@@ -453,7 +453,13 @@ public final class HelperPipe {
                 } catch (Throwable t) {
                     throw new IllegalStateException("CreateFileW threw", t);
                 }
-                if (h.address() != INVALID_HANDLE) return new Peer(h, true);
+                if (h.address() != INVALID_HANDLE) {
+                    long owner = pidOf(SERVER_PID, h);
+                    if (owner != 0 && owner == expectedServerPid) return new Peer(h, true);
+                    LOGGER.warn(IT, "pipe server pid {} does not match the launching parent {}", owner, expectedServerPid);
+                    invoke0(CLOSE_HANDLE, h);
+                    return null;
+                }
                 int err = (int) LAST_ERROR.get(cap, 0L);
                 long remainMs = (end - System.nanoTime()) / 1_000_000L;
                 if (remainMs <= 0) return null;
@@ -507,6 +513,20 @@ public final class HelperPipe {
         } catch (Throwable t) {
             LOGGER.warn(IT, "currentUserSid failed: {}", t.toString());
             return null;
+        }
+    }
+
+    // PID DEL EXTREMO PEDIDO (GetNamedPipeClientProcessId / GetNamedPipeServerProcessId), O 0 SI FALLA
+    private static long pidOf(MethodHandle mh, MemorySegment h) {
+        if (mh == null) return 0;
+        try (Arena ar = Arena.ofConfined()) {
+            MemorySegment out = ar.allocate(JAVA_INT);
+            int ok = (int) mh.invokeExact(h, out);
+            if (ok == 0) return 0;
+            return out.get(JAVA_INT, 0) & 0xFFFFFFFFL;
+        } catch (Throwable t) {
+            LOGGER.debug(IT, "named pipe process id lookup failed", t);
+            return 0;
         }
     }
 

@@ -10,6 +10,7 @@ import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 
 import org.apache.logging.log4j.Marker;
 import org.apache.logging.log4j.MarkerManager;
@@ -166,15 +167,31 @@ public final class SystemInfo {
         return map;
     }
 
-    // NOMBRE DEL HOST POR DNS INVERSO (PTR), O null SI NO RESUELVE. PUEDE BLOQUEAR: LLAMAR FUERA DEL HILO FX
+    // CACHE DE PTR: EL BARRIDO REPITE LAS MISMAS IP CADA 60 s Y CADA FALLO CUESTA EL TIMEOUT COMPLETO DEL RESOLVER.
+    // SE CACHEAN TAMBIEN LOS NEGATIVOS (LA MAYORIA EN UNA LAN) CON UN TTL MAS CORTO Y UN TOPE DURO DE ENTRADAS
+    private static final long PTR_TTL_MS = 30 * 60_000L, PTR_MISS_TTL_MS = 10 * 60_000L;
+    private static final int PTR_CACHE_MAX = 1024;
+    private static final Map<String, String[]> PTR_CACHE = new ConcurrentHashMap<>();
+
+    /**
+     * Nombre del host por DNS inverso (PTR), o null si no resuelve. Cacheado con TTL porque el barrido reconsulta
+     * las mismas IP cada minuto. Puede bloquear en un fallo de cache: llamar fuera del hilo de JavaFX.
+     */
     public static String reverseName(String ip) {
+        String[] hit = PTR_CACHE.get(ip);
+        long now = System.currentTimeMillis();
+        if (hit != null && now < Long.parseLong(hit[1])) return hit[0];
+        String host = null;
         try {
-            String host = InetAddress.getByName(ip).getCanonicalHostName();
-            if (host != null && !host.equals(ip)) return host;
+            String r = InetAddress.getByName(ip).getCanonicalHostName();
+            if (r != null && !r.equals(ip)) host = r;
         } catch (Exception e) {
             LOGGER.debug(IT, "reverse DNS failed for {}", ip, e);
         }
-        return null;
+        // TOPE DURO: EN UNA RED GRANDE ESTO CRECERIA SIN FRENO; SE VACIA ENTERO ANTES QUE ARRASTRAR UNA FUGA
+        if (PTR_CACHE.size() >= PTR_CACHE_MAX) PTR_CACHE.clear();
+        PTR_CACHE.put(ip, new String[]{host, Long.toString(now + (host != null ? PTR_TTL_MS : PTR_MISS_TTL_MS))});
+        return host;
     }
 
     // ===================== HELPERS =====================

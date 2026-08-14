@@ -1,8 +1,6 @@
 package com.nexus.diagnosis.net;
 
 import java.io.IOException;
-import java.net.URI;
-import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.file.Path;
 import java.time.Duration;
@@ -150,7 +148,7 @@ public final class IdentityProbe {
     // RESPALDO HTTP CON EL CLIENTE COMPARTIDO; ACEPTA SOLO SI EL CUERPO CUADRA CON LA FAMILIA PEDIDA
     private static String httpIp(String url, boolean v6) {
         try {
-            String s = NetTool.http().send(HttpRequest.newBuilder(URI.create(url))
+            String s = NetTool.http().send(NetTool.request(url)
                     .timeout(Duration.ofSeconds(3)).GET().build(), HttpResponse.BodyHandlers.ofString()).body().trim();
             if (v6 ? s.contains(":") : IpTool.isV4Literal(s)) return s;
         } catch (Exception e) {

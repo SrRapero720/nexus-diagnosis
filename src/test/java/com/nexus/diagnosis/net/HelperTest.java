@@ -37,15 +37,32 @@ class HelperTest {
         assertFalse(Helper.validHex("../../../../etc/passwd0123456789"), "traversal-like input");
     }
 
+    private static String[] full() {
+        return new String[]{"--helper=" + hex32(), "--token=" + hex32(), "--parent=4321"};
+    }
+
     @Test
-    void helperIdExtractionAndValidation() {
-        assertEquals(hex32(), Helper.helperId(new String[]{"--helper=" + hex32()}));
-        assertEquals(hex32(), Helper.helperId(new String[]{"--helper=" + hex32(), "--token=" + hex32()}));
-        assertNull(Helper.helperId(new String[]{}), "absent switch yields null (GUI path)");
-        assertNull(Helper.helperId(new String[]{"--helper=nope"}), "malformed id");
-        assertNull(Helper.helperId(new String[]{"--helper=" + hex32() + "extra"}), "oversized id");
-        assertNull(Helper.helperId(new String[]{"--helper=C:\\evil.dll0123456789abcdef00"}), "path-like id");
-        assertNull(Helper.helperId(new String[]{"--helper=" + hex32(), "--token=bad"}), "valid id but malformed token is rejected");
+    void completeSwitchSetIsAccepted() {
+        Helper.Switches sw = Helper.switches(full());
+        assertEquals(hex32(), sw.id());
+        assertEquals(hex32(), sw.token());
+        assertEquals(4321L, sw.parentPid());
+    }
+
+    @Test
+    void everySwitchIsMandatoryAndStrict() {
+        // NO EXISTE RUTA DEGRADADA: SIN SECRETO NO SE PUEDE DISTINGUIR AL PADRE DE UN SERVIDOR IMPOSTOR
+        assertNull(Helper.switches(new String[]{}), "absent switches yield null (GUI path)");
+        assertNull(Helper.switches(new String[]{"--helper=" + hex32()}), "id alone is not enough anymore");
+        assertNull(Helper.switches(new String[]{"--helper=" + hex32(), "--token=" + hex32()}), "parent pid is mandatory");
+        assertNull(Helper.switches(new String[]{"--helper=" + hex32(), "--parent=4321"}), "token is mandatory");
+        assertNull(Helper.switches(new String[]{"--helper=nope", "--token=" + hex32(), "--parent=4321"}), "malformed id");
+        assertNull(Helper.switches(new String[]{"--helper=" + hex32(), "--token=bad", "--parent=4321"}), "malformed token");
+        assertNull(Helper.switches(new String[]{"--helper=" + hex32() + "extra", "--token=" + hex32(), "--parent=4321"}), "oversized id");
+        assertNull(Helper.switches(new String[]{"--helper=C:\\evil.dll0123456789abcdef00", "--token=" + hex32(), "--parent=4321"}), "path-like id");
+        assertNull(Helper.switches(new String[]{"--helper=" + hex32(), "--token=" + hex32(), "--parent=abc"}), "non-numeric parent pid");
+        assertNull(Helper.switches(new String[]{"--helper=" + hex32(), "--token=" + hex32(), "--parent=0"}), "parent pid 0 is not a process");
+        assertNull(Helper.switches(new String[]{"--helper=" + hex32(), "--token=" + hex32(), "--parent=-1"}), "negative parent pid");
     }
 
     @Test
@@ -53,6 +70,7 @@ class HelperTest {
         // PRESENTE-PERO-INVALIDO DEBE PODER DISTINGUIRSE DE AUSENTE: EL PRIMERO SALE, EL SEGUNDO ARRANCA LA GUI
         assertTrue(Helper.hasHelperSwitch(new String[]{"--helper=nope"}));
         assertTrue(Helper.hasHelperSwitch(new String[]{"--token=" + hex32()}));
+        assertTrue(Helper.hasHelperSwitch(new String[]{"--parent=4321"}));
         assertFalse(Helper.hasHelperSwitch(new String[]{"--other=1"}));
         assertFalse(Helper.hasHelperSwitch(new String[]{}));
     }

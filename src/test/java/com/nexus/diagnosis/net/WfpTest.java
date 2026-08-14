@@ -67,5 +67,26 @@ class WfpTest {
             sum += p.blocking();
         }
         assertTrue(sum <= f.blocking(), "provider BLOCK counts cannot exceed the total BLOCK count");
+        assertTrue(f.providerTotal() >= f.providers().size(), "the provider total cannot be below the named ones");
+    }
+
+    /**
+     * Guarda del layout de FWPM_FILTER0. Los conteos anteriores son satisfechos por un cero: si {@code action.type}
+     * se lee en el offset equivocado, {@code blocking} sale 0, la lista de proveedores sale vacia y TODA asercion de
+     * cota se cumple igual mientras la UI pinta "0 BLOCK" en verde. Windows siempre trae filtros BLOCK en las capas
+     * ALE de autorizacion (el propio Firewall de Windows los pone), asi que leer filtros y no ver NINGUN BLOCK
+     * delata el offset, no una maquina sin cortafuegos.
+     */
+    @Test
+    @Timeout(30)
+    void blockingFiltersAreActuallyDecodedWhenTheLayerIsReadable() {
+        assumeTrue(Wfp.available(), "fwpuclnt not bound (non-Windows?)");
+        assumeTrue(Privilege.elevated(), "needs an elevated console to read the ALE layers");
+        Wfp.FilterSummary f = Wfp.filterSummary();
+        assumeTrue(f.opened() && f.total() > 0, "no ALE filters were readable in this environment");
+        assertTrue(f.blocking() > 0,
+                "an elevated read of " + f.total() + " ALE filters found zero BLOCK actions: FWPM_FILTER0 action.type "
+                        + "is being read at the wrong offset (x64: action @128, sizeof 200)");
+        assertFalse(f.providers().isEmpty(), "BLOCK filters must resolve to at least one owning provider");
     }
 }

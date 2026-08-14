@@ -18,6 +18,12 @@ final class Sparkline extends Pane {
     private final Canvas canvas = new Canvas();
     private double[] samples = new double[0];
 
+    // GUIAS Y DEGRADADO CONSTANTES: redraw() CORRE EN CADA MUESTRA Y EN CADA PIXEL DE REDIMENSIONADO
+    private static final Color GUIDE_MAX = Fluent.C_AMBER.deriveColor(0, 1, 1, 0.7);
+    private static final Color GUIDE_MIN = Fluent.C_GREEN.deriveColor(0, 1, 1, 0.7);
+    private static final LinearGradient FILL = new LinearGradient(0, 0, 0, 1, true, CycleMethod.NO_CYCLE,
+            new Stop(0, Color.web(Fluent.ACCENT, 0.32)), new Stop(1, Color.web(Fluent.ACCENT, 0)));
+
     Sparkline() {
         getChildren().add(canvas);
     }
@@ -54,9 +60,9 @@ final class Sparkline extends Pane {
         double yMax = y(dmax, h, pad, lo, hi), yMin = y(dmin, h, pad, lo, hi);
         g.setLineWidth(1);
         g.setLineDashes(4, 4);
-        g.setStroke(Fluent.C_AMBER.deriveColor(0, 1, 1, 0.7));
+        g.setStroke(GUIDE_MAX);
         g.strokeLine(0, yMax, w, yMax);
-        g.setStroke(Fluent.C_GREEN.deriveColor(0, 1, 1, 0.7));
+        g.setStroke(GUIDE_MIN);
         g.strokeLine(0, yMin, w, yMin);
         g.setLineDashes();
 
@@ -72,8 +78,7 @@ final class Sparkline extends Pane {
         for (int i = 0; i < n; i++) g.lineTo(xs[i], ys[i]);
         g.lineTo(w, h);
         g.closePath();
-        g.setFill(new LinearGradient(0, 0, 0, 1, true, CycleMethod.NO_CYCLE,
-                new Stop(0, Color.web(Fluent.ACCENT, 0.32)), new Stop(1, Color.web(Fluent.ACCENT, 0))));
+        g.setFill(FILL);
         g.fill();
 
         // TRAZO

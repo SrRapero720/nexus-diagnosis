@@ -37,8 +37,8 @@ public final class Wfp {
     // authnService DE FwpmEngineOpen0: RPC_C_AUTHN_WINNT, EL VALOR CANONICO DEL EJEMPLO MSDN
     private static final int RPC_C_AUTHN_WINNT = 10;
 
-    // FWPM_FILTER0 x64 (192): providerKey* @40, action.type @124; SOLO SE LEEN ESOS DOS OFFSETS (MINIMA SUPERFICIE)
-    private static final long FILTER_SIZE = 192, OFF_PROVIDERKEY = 40, OFF_ACTION = 124;
+    // FWPM_FILTER0 x64 (200): providerKey* @40, action.type @128 (filterCondition* @120 VA 8-ALINEADO, PAD EN 116..119)
+    private static final long FILTER_SIZE = 200, OFF_PROVIDERKEY = 40, OFF_ACTION = 128;
     // FWPM_PROVIDER0 x64 (64): displayData.name (LPWSTR) @16
     private static final long PROVIDER_SIZE = 64, OFF_PROV_NAME = 16;
     // FWPM_FILTER_ENUM_TEMPLATE0 x64 (72): layerKey @8, enumType @24, actionMask @56
@@ -110,12 +110,13 @@ public final class Wfp {
     }
 
     /**
-     * Resumen compacto de los filtros WFP en las capas ALE de autorizacion: si el motor abrio y su codigo, el
-     * total enumerado (acotado), cuantos son de accion BLOCK, si se alcanzo el tope, y los proveedores que poseen
-     * esos filtros BLOCK con su conteo. Es la respuesta a "¿hay una capa de firewall/filtrado interfiriendo?".
+     * Resumen compacto de los filtros WFP en las capas ALE de autorizacion: si el motor abrio, el codigo del primer
+     * fallo de enumeracion (0 si todas las capas se leyeron), el total enumerado (acotado), cuantos son de accion
+     * BLOCK, si se alcanzo el tope, los proveedores nombrados y cuantos hay en total. Es la respuesta a "¿hay una
+     * capa de firewall/filtrado interfiriendo?".
      */
     public record FilterSummary(boolean opened, int code, int total, int blocking, boolean capped,
-                                List<ProviderBlock> providers) {}
+                                List<ProviderBlock> providers, int providerTotal) {}
 
     /** Un proveedor (firewall/AV/VPN o el propio Windows) y cuantos filtros BLOCK posee en las capas ALE. */
     public record ProviderBlock(String name, int blocking) {}
@@ -149,11 +150,11 @@ public final class Wfp {
      * {@code FwpmProviderGetByKey0} y libera cada bloque con {@code FwpmFreeMemory0}. Solo lectura de principio a fin.
      */
     public static FilterSummary filterSummary() {
-        if (!available()) return new FilterSummary(false, -1, 0, 0, false, List.of());
+        if (!available()) return new FilterSummary(false, -1, 0, 0, false, List.of(), 0);
         if (ENUM_CREATE == null || FILTER_ENUM == null || FREE_MEM == null) {
             // SIN LA SUPERFICIE DE ENUMERACION SOLO SE PUEDE PROBAR LA APERTURA
             EngineProbe p = probeEngine();
-            return new FilterSummary(p.opened(), p.code(), 0, 0, false, List.of());
+            return new FilterSummary(p.opened(), p.code(), 0, 0, false, List.of(), 0);
         }
         try (Arena ar = Arena.ofConfined()) {
             MemorySegment engineOut = ar.allocate(JAVA_LONG);
@@ -161,7 +162,7 @@ public final class Wfp {
             if (engine == 0) {
                 int rc = engineOut.get(JAVA_INT, 0);
                 LOGGER.info(IT, "WFP filter summary: engine open denied rc={} (elevated={})", rc, Privilege.elevated());
-                return new FilterSummary(false, rc, 0, 0, false, List.of());
+                return new FilterSummary(false, rc, 0, 0, false, List.of(), 0);
             }
             try {
                 return enumerate(ar, engine);
@@ -300,10 +301,12 @@ public final class Wfp {
             String name = providerName(ar, eng, guids.get(e.getKey()));
             providers.add(new ProviderBlock(name != null ? name : "{" + e.getKey() + "}", e.getValue()[0]));
         }
-        LOGGER.info(IT, "WFP filter summary: total={} blocking={} providers={} capped={} firstErr={} (elevated={})",
-                total, blocking, providers.size(), capped, firstErr, Privilege.elevated());
-        // CERO LEIDO CON ENUMERACION FALLIDA NO ES "SIN FILTROS": EL CODIGO DELATA LA DENEGACION (rc=5 SIN ELEVAR)
-        return new FilterSummary(true, total == 0 ? firstErr : 0, total, blocking, capped, providers);
+        // TOTAL REAL DE PROVEEDORES DISTINTOS, ANTES DE LOS DOS TOPES (RESUELTOS Y NOMBRES EN EL CABLE)
+        int providerTotal = counts.size() + (noProvider > 0 ? 1 : 0);
+        LOGGER.info(IT, "WFP filter summary: total={} blocking={} providers={}/{} capped={} firstErr={} (elevated={})",
+                total, blocking, providers.size(), providerTotal, capped, firstErr, Privilege.elevated());
+        // firstErr SOBREVIVE SIEMPRE: UNA CAPA DENEGADA CON OTRAS LEIDAS ES UNA LECTURA PARCIAL, NO UN CERO LIMPIO
+        return new FilterSummary(true, firstErr, total, blocking, capped, providers, providerTotal);
     }
 
     // RESUELVE EL NOMBRE DE UN PROVEEDOR POR SU GUID VIA FwpmProviderGetByKey0; null SI NO SE ENCUENTRA

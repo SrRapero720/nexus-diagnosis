@@ -22,12 +22,16 @@ public final class LiveTopology {
     /** Semilla de un dispositivo recien descubierto (sin enriquecer): IP, MAC, si es router, tipo base y sus IPv6. */
     public record TopoSeed(String ip, String mac, boolean router, String baseKind, String v6, String v6Local) {}
 
+    // UN DISPOSITIVO QUE LLEVA ESTE TIEMPO SIN RESPONDER SE OLVIDA: SI NO, UNA RED CON DHCP ROTATIVO CRECE SIN FRENO
+    private static final long OFFLINE_TTL_MS = 30 * 60_000L;
+
     // ESTADO MUTABLE POR DISPOSITIVO: LOS HILOS DE POOL/ENRIQUECIMIENTO ESCRIBEN, EL HILO DEL REPORTE LEE
     private static final class Dev {
         final String ip;
         volatile String mac = "";
         volatile boolean router;
         volatile boolean online = true;
+        volatile long offlineSince;
         volatile String name;
         volatile String kindLabel;
         volatile String vendor;
@@ -58,15 +62,26 @@ public final class LiveTopology {
             d.mac = seed.mac() == null ? "" : seed.mac();
             d.router = seed.router();
             d.online = true;
+            d.offlineSince = 0;
             if (d.kindLabel == null) d.kindLabel = seed.baseKind();
             if (d.name == null) d.name = seed.ip();
             // ESPEJO DE adoptFacts: LAS IPv6 DEL NDP SE ADOPTAN CUANDO LLEGAN, SIN BORRARSE EN UN RESCAN SIN NDP
             if (d.v6.isEmpty() && seed.v6() != null && !seed.v6().isEmpty()) d.v6 = seed.v6();
             if (d.v6Local.isEmpty() && seed.v6Local() != null && !seed.v6Local().isEmpty()) d.v6Local = seed.v6Local();
         }
-        // ESPEJO DE mergeRows: UN DISPOSITIVO YA CONOCIDO QUE NO RESPONDE EN EL RESCAN QUEDA DESCONECTADO
-        for (Dev d: s.devices.values()) if (!live.contains(d.ip)) d.online = false;
-        updatedAt = System.currentTimeMillis();
+        // ESPEJO DE mergeRows: UN DISPOSITIVO YA CONOCIDO QUE NO RESPONDE EN EL RESCAN QUEDA DESCONECTADO Y, PASADO
+        // EL TTL, SE OLVIDA; SI NO, EL REPORTE ACABA LISTANDO TODO LO QUE PASO POR LA RED EN TODA LA SESION
+        long now = System.currentTimeMillis();
+        for (Dev d: s.devices.values()) {
+            if (live.contains(d.ip)) continue;
+            if (d.online) {
+                d.online = false;
+                d.offlineSince = now;
+            } else if (d.offlineSince > 0 && now - d.offlineSince > OFFLINE_TTL_MS) {
+                s.devices.remove(d.ip);
+            }
+        }
+        updatedAt = now;
     }
 
     // ENRIQUECIMIENTO (fin del enrich): SOLO ACTUALIZA LOS CAMPOS RESUELTOS DE UN DISPOSITIVO YA SEMBRADO

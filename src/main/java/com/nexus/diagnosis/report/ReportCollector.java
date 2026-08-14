@@ -302,10 +302,11 @@ public final class ReportCollector {
                 resolvers);
     }
 
-    private static boolean manipulation(List<DnsGuard.Health> hs) {
-        if (hs == null) return false;
-        for (DnsGuard.Health h: hs) if (h.hijack() || h.divergent()) return true;
-        return false;
+    // null SI NO HAY NI UN RESOLVER MEDIDO: EL REPORTE NO PUEDE AFIRMAR "SIN MANIPULACION" SOBRE UNA MUESTRA VACIA
+    private static Boolean manipulation(List<DnsGuard.Health> hs) {
+        if (hs == null || hs.isEmpty()) return null;
+        for (DnsGuard.Health h: hs) if (h.hijack() || h.divergent()) return Boolean.TRUE;
+        return Boolean.FALSE;
     }
 
     // ===================== INTERFERENCIA =====================
@@ -320,7 +321,7 @@ public final class ReportCollector {
         // LA MUESTRA DEL HELPER (SI ARRANCO) DEMUESTRA LA CAPACIDAD: EL REPORTE PINTA LO MISMO QUE LA UI
         Etw.Sample proven = in.deep() != null ? in.deep().etw() : null;
         TlsInspect.State overall = tls != null ? tls.overall() : null;
-        boolean dnsManip = manipulation(in.dnsHealth());
+        Boolean dnsManip = manipulation(in.dnsHealth());
         boolean wifiPresent = in.hardware() != null && in.hardware().wifi() != null && in.hardware().wifi().present();
 
         List<TlsChain> chains = new ArrayList<>();

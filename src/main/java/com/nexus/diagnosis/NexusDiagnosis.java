@@ -47,13 +47,13 @@ public final class NexusDiagnosis {
     public static void main(String[] args) {
         // FRONTERA DE ENTRADA DE UN PROCESO A PUNTO DE TENER DERECHOS DE ADMIN: SWITCH PRESENTE PERO INVALIDO -> RECHAZO Y SALIDA
         if (Helper.hasHelperSwitch(args)) {
-            String id = Helper.helperId(args);
-            if (id == null) {
-                LOGGER.warn(IT, "helper switch present but malformed; refusing to run");
+            Helper.Switches sw = Helper.switches(args);
+            if (sw == null) {
+                LOGGER.warn(IT, "helper switches present but incomplete or malformed; refusing to run");
                 System.exit(2);
                 return;
             }
-            System.exit(Helper.run(id));
+            System.exit(Helper.run(sw));
             return;
         }
         LOGGER.info(IT, "{} starting - {} {} on {}", NAME, System.getProperty("os.name"), System.getProperty("os.arch"), Runtime.version());
@@ -61,7 +61,18 @@ public final class NexusDiagnosis {
         LOGGER.info(IT, "{} stopped", NAME);
     }
 
-    // DETECTA EL MODO HELPER POR LA LINEA DE COMANDOS (NO POR args, AUN NO DISPONIBLES) Y FIJA nexus.logdir/nexus.logfile
+    /**
+     * Carpeta de datos por usuario ({@code %LOCALAPPDATA%\NexusDiagnosis}) para el helper elevado, cuyo CWD lo
+     * hereda de {@code runas} y no es el de la aplicacion portable. No registra nada: corre antes que Log4j.
+     */
+    public static Path dataDir() {
+        String local = System.getenv("LOCALAPPDATA");
+        if (local == null || local.isBlank()) local = System.getProperty("user.home") + "\\AppData\\Local";
+        return Path.of(local, "NexusDiagnosis");
+    }
+
+    // DETECTA EL MODO HELPER POR LA LINEA DE COMANDOS (NO POR args, AUN NO DISPONIBLES) Y FIJA nexus.logdir/nexus.logfile.
+    // LA GUI NO SE TOCA: ES PORTABLE Y SU logs/ RELATIVO AL CWD ES EL DISENO
     private static void redirectHelperLog() {
         try {
             // sun.java.command SOLO EXISTE EN HotSpot; ProcessHandle.commandLine() VIENE VACIO EN WINDOWS.
@@ -70,9 +81,7 @@ public final class NexusDiagnosis {
             boolean helper = cmd.contains("--helper=");
             if (!helper) helper = nativeCommandLine().contains("--helper=");
             if (!helper) return;
-            String local = System.getenv("LOCALAPPDATA");
-            if (local == null || local.isBlank()) local = System.getProperty("user.home") + "\\AppData\\Local";
-            Path dir = Path.of(local, "NexusDiagnosis", "helper");
+            Path dir = dataDir().resolve("helper");
             try {
                 Files.createDirectories(dir);
             } catch (Exception ignored) {

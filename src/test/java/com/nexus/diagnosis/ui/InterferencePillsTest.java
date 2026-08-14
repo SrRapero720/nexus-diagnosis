@@ -14,7 +14,9 @@ import com.nexus.diagnosis.net.TlsInspect;
 import com.nexus.diagnosis.ui.DnsPills.State;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
  * Prueba pura (sin GUI) del mapeo de interferencia: verifica la calibracion de cada estado a su severidad correcta,
@@ -92,7 +94,7 @@ class InterferencePillsTest {
     @Test
     void expiredAloneIsNeutral() {
         // CALIBRACION CRITICA: 8 RAICES CADUCADAS SON NORMALES (LEGACY MICROSOFT/ADDTRUST)
-        assertEquals(State.NEUTRAL, InterferencePills.expiredState(8, List.of()));
+        assertEquals(State.NEUTRAL, InterferencePills.expiredState(List.of()));
     }
 
     @Test
@@ -100,7 +102,7 @@ class InterferencePillsTest {
         Instant old = Instant.parse("2000-01-01T00:00:00Z");
         Instant expired = Instant.parse("2020-01-01T00:00:00Z");
         RootStore.RootCert rc = new RootStore.RootCert("LM", "CN=Test", "CN=Test", "AA", old, expired, true, "SPKI");
-        assertEquals(State.BAD, InterferencePills.expiredState(1, List.of(rc)));
+        assertEquals(State.BAD, InterferencePills.expiredState(List.of(rc)));
     }
 
     @Test
@@ -297,6 +299,21 @@ class InterferencePillsTest {
     @Test
     void headlineNullTlsIsNeutral() {
         assertEquals(State.NEUTRAL, InterferencePills.headlineState(null, false));
+    }
+
+    @Test
+    void headlineUnmeasuredDnsIsNeverGreen() {
+        // ANTES DEL PRIMER BARRIDO DE RESOLVERS NO SE PUEDE AFIRMAR "SIN MANIPULACION": SERIA UN VERDE MENTIROSO
+        assertEquals(State.NEUTRAL, InterferencePills.headlineState(TlsInspect.State.CLEAN, null));
+        String text = InterferencePills.headlineText(TlsInspect.State.CLEAN, null);
+        assertTrue(text.contains("DNS sin medir"), "an unmeasured DNS must say so: " + text);
+        assertFalse(text.contains("sin manipulación"), "it must not claim a clean DNS it never measured");
+    }
+
+    @Test
+    void headlineUnmeasuredDnsStillLosesToInterceptedTls() {
+        // UN VEREDICTO TLS REAL SIGUE MANDANDO SOBRE UN DNS SIN MEDIR
+        assertEquals(State.BAD, InterferencePills.headlineState(TlsInspect.State.INTERCEPTED, null));
     }
 
     // ===================== CICLO DE VIDA (SIN MEDIR) =====================

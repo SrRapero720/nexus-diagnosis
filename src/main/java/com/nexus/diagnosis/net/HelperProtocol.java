@@ -1,13 +1,21 @@
 package com.nexus.diagnosis.net;
 
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.security.GeneralSecurityException;
+import java.security.MessageDigest;
+import java.security.SecureRandom;
+
+import javax.crypto.Mac;
+import javax.crypto.spec.SecretKeySpec;
 
 /**
  * Framing binario cerrado del canal parent-helper: peticiones y respuestas con prefijo de longitud, sin
- * ninguna serializacion de objetos ni mecanismo reflexivo. Una peticion es un solo opcode (mas un payload
- * acotado que hoy solo usa AUTH); una respuesta es un codigo de estado mas un payload acotado. Los tamanos
- * se limitan y se rechazan en ambos lados para que un par hostil o defectuoso no fuerce una asignacion
- * ilimitada. Un opcode desconocido produce una respuesta de error, nunca una accion por defecto.
+ * ninguna serializacion de objetos ni mecanismo reflexivo. Una peticion es un solo opcode mas un payload
+ * acotado; una respuesta es un codigo de estado mas un payload acotado. Los tamanos se limitan y se rechazan
+ * en ambos lados para que un par hostil o defectuoso no fuerce una asignacion ilimitada. Un opcode desconocido
+ * produce una respuesta de error, nunca una accion por defecto. Incluye el saludo de autenticacion mutua:
+ * el padre fija el PID del helper y el helper reta al padre a probar el secreto compartido.
  */
 public final class HelperProtocol {
     // MAGIC + VERSION DAN UN GUARDA BARATO DE VERSION Y DE DESINCRONIZACION AL INICIO DE CADA TRAMA
@@ -18,7 +26,7 @@ public final class HelperProtocol {
 
     private HelperProtocol() {}
 
-    /** Operaciones del conjunto cerrado; el entero es el que viaja en la trama. AUTH solo aplica al respaldo AF_UNIX. */
+    /** Operaciones del conjunto cerrado; el entero es el que viaja en la trama. AUTH es el reto del saludo inicial. */
     public enum Op {
         AUTH(1), PING(2), WFP_ENGINE_PROBE(3), WFP_FILTER_SUMMARY(4), ETW_SAMPLE(5);
 
@@ -107,6 +115,59 @@ public final class HelperProtocol {
     public static Response readResponse(Channel ch) throws IOException {
         Frame f = readFrame(ch, MAX_RESPONSE_PAYLOAD);
         return f == null ? null : new Response(f.kind, Status.from(f.kind), f.payload);
+    }
+
+    // ===================== SALUDO: EL PADRE PRUEBA QUE CONOCE EL SECRETO =====================
+
+    // RETO DE 128 BITS Y PRUEBA HMAC-SHA256 DE 256 BITS
+    public static final int CHALLENGE_BYTES = 16, MAC_BYTES = 32;
+    private static final String HMAC = "HmacSHA256";
+
+    /**
+     * Lado del helper: reta al servidor y verifica su prueba. El nombre de la tuberia es enumerable por cualquier
+     * proceso ({@code \\.\pipe\}), asi que no autentica a nadie; el secreto compartido viaja SOLO por la linea de
+     * comandos del helper elevado y nunca entra en el espacio de nombres de objetos. Devuelve false ante EOF,
+     * trama inesperada o MAC que no cuadra: el helper se autotermina sin servir una sola operacion.
+     */
+    public static boolean proveServer(Channel ch, String token) throws IOException {
+        byte[] challenge = new byte[CHALLENGE_BYTES];
+        new SecureRandom().nextBytes(challenge);
+        writeRequest(ch, Op.AUTH, challenge);
+        Response r = readResponse(ch);
+        if (r == null || r.status() != Status.OK || r.payload().length != MAC_BYTES) return false;
+        byte[] expected = mac(token, challenge);
+        // MessageDigest.isEqual COMPARA EN TIEMPO CONSTANTE: NO FILTRA EL PREFIJO CORRECTO POR TIEMPO
+        return expected != null && MessageDigest.isEqual(expected, r.payload());
+    }
+
+    /**
+     * Lado del padre: lee el reto del helper y responde con la prueba derivada del secreto. Devuelve false si la
+     * trama no es un AUTH con un reto del tamano exacto; el padre entonces abandona la sesion.
+     */
+    public static boolean answerChallenge(Channel ch, String token) throws IOException {
+        Request q = readRequest(ch);
+        if (q == null || q.op() != Op.AUTH || q.payload().length != CHALLENGE_BYTES) {
+            if (q != null) writeResponse(ch, Status.UNAUTHORIZED, null);
+            return false;
+        }
+        byte[] proof = mac(token, q.payload());
+        if (proof == null) {
+            writeResponse(ch, Status.ERROR, null);
+            return false;
+        }
+        writeResponse(ch, Status.OK, proof);
+        return true;
+    }
+
+    // HMAC-SHA256(token, reto); null SI EL ALGORITMO NO ESTA (NUNCA EN UN JDK ESTANDAR)
+    private static byte[] mac(String token, byte[] challenge) {
+        try {
+            Mac m = Mac.getInstance(HMAC);
+            m.init(new SecretKeySpec(token.getBytes(StandardCharsets.US_ASCII), HMAC));
+            return m.doFinal(challenge);
+        } catch (GeneralSecurityException e) {
+            return null;
+        }
     }
 
     // ===================== INTERNO =====================

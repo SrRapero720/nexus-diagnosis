@@ -24,7 +24,7 @@ class DeepPayloadCodecTest {
         Wfp.FilterSummary in = new Wfp.FilterSummary(true, 0, 137, 12, false,
                 List.of(new Wfp.ProviderBlock("(no provider)", 5),
                         new Wfp.ProviderBlock("Microsoft Corporation", 4),
-                        new Wfp.ProviderBlock("Some Firewall Vendor", 3)));
+                        new Wfp.ProviderBlock("Some Firewall Vendor", 3)), 3);
         Wfp.FilterSummary out = DeepDiagnosis.decodeFilters(Helper.encodeFilters(in));
         assertEquals(in.opened(), out.opened());
         assertEquals(in.code(), out.code());
@@ -41,7 +41,7 @@ class DeepPayloadCodecTest {
     @Test
     void filterSummaryNotOpenedCarriesCode() {
         Wfp.FilterSummary out = DeepDiagnosis.decodeFilters(
-                Helper.encodeFilters(new Wfp.FilterSummary(false, 5, 0, 0, false, List.of())));
+                Helper.encodeFilters(new Wfp.FilterSummary(false, 5, 0, 0, false, List.of(), 0)));
         assertFalse(out.opened());
         assertEquals(5, out.code());
         assertTrue(out.providers().isEmpty());
@@ -53,8 +53,9 @@ class DeepPayloadCodecTest {
         List<Wfp.ProviderBlock> many = new ArrayList<>();
         for (int i = 0; i < 10; i++) many.add(new Wfp.ProviderBlock("Provider-" + i, i + 1));
         Wfp.FilterSummary out = DeepDiagnosis.decodeFilters(
-                Helper.encodeFilters(new Wfp.FilterSummary(true, 0, 500, 55, true, many)));
+                Helper.encodeFilters(new Wfp.FilterSummary(true, 0, 500, 55, true, many, many.size())));
         assertEquals(Wfp.MAX_PROVIDER_NAMES, out.providers().size(), "names are capped to MAX_PROVIDER_NAMES");
+        assertEquals(10, out.providerTotal(), "the real provider count survives the name cap");
         assertTrue(out.capped());
         assertEquals("Provider-0", out.providers().get(0).name());
     }
@@ -64,7 +65,7 @@ class DeepPayloadCodecTest {
         // NOMBRE CON UN CHAR MULTIBYTE JUSTO EN EL LIMITE: EL RECORTE NO DEBE PARTIR LA SECUENCIA UTF-8
         String name = "á".repeat(50);   // 100 BYTES UTF-8, POR ENCIMA DEL TOPE DE 64
         Wfp.FilterSummary out = DeepDiagnosis.decodeFilters(Helper.encodeFilters(
-                new Wfp.FilterSummary(true, 0, 1, 1, false, List.of(new Wfp.ProviderBlock(name, 1)))));
+                new Wfp.FilterSummary(true, 0, 1, 1, false, List.of(new Wfp.ProviderBlock(name, 1)), 1)));
         String got = out.providers().get(0).name();
         assertTrue(got.getBytes(StandardCharsets.UTF_8).length <= Wfp.MAX_PROVIDER_NAME_BYTES);
         assertTrue(name.startsWith(got), "the truncated name is a clean prefix of the original");
