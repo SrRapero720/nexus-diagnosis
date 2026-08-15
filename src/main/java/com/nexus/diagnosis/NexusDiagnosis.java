@@ -10,6 +10,7 @@ import java.lang.invoke.MethodHandle;
 import java.nio.file.Files;
 import java.nio.file.Path;
 
+import com.nexus.diagnosis.boot.NativeLibs;
 import com.nexus.diagnosis.net.Helper;
 import com.nexus.diagnosis.ui.DiagnosisApp;
 import javafx.application.Application;
@@ -57,6 +58,8 @@ public final class NexusDiagnosis {
             return;
         }
         LOGGER.info(IT, "{} starting - {} {} on {}", NAME, System.getProperty("os.name"), System.getProperty("os.arch"), Runtime.version());
+        // AUTOEXTRAE LAS DLL EMBEBIDAS Y FIJA java.library.path ANTES DE QUE JAVAFX CARGUE PRISM/GLASS
+        NativeLibs.prepare();
         Application.launch(DiagnosisApp.class, args);
         LOGGER.info(IT, "{} stopped", NAME);
     }

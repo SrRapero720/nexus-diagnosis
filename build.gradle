@@ -102,22 +102,97 @@ graalvmNative {
     }
 }
 
-// NativeLibLoader DE OPENJFX NO EXTRAE DLL DESDE RECURSOS EN native-image; DEBEN VIAJAR JUNTO AL .exe
-tasks.register('bundleJavafxNatives', Copy) {
+// EL .exe NATIVO ES DE UN SOLO ARCHIVO: LAS DLL DE JAVAFX/PRISM/CRT VIAJAN COMPRIMIDAS DENTRO (natives.zip)
+// Y NativeLibs LAS AUTOEXTRAE EN EL PRIMER ARRANQUE (JavaFX NUNCA CARGA DLL DESDE DENTRO DEL .exe).
+def nativesDir = layout.buildDirectory.dir('generated/natives')
+tasks.register('stageNatives', Zip) {
     group = 'native'
-    description = 'Extracts the JavaFX native DLLs beside the produced .exe (the CRT api-ms/msvcp set ships with Windows or the VC redist)'
+    description = 'Packs the JavaFX/Prism/CRT DLLs into an embedded, compressed natives.zip plus a fingerprint stamp'
     def graphicsJar = configurations.runtimeClasspath.filter { it.name.startsWith('javafx-graphics') && it.name.endsWith('-win.jar') }
     from({ zipTree(graphicsJar.singleFile) }) {
         include '*.dll'
+        // api-ms-* SON STUBS DEL API-SET QUE YA TRAE WINDOWS 10/11; LO NO-api-ms DEL JAR ES JUSTO PRISM+GLASS+CRT MINIMO
         exclude 'api-ms-*.dll'
     }
-    into layout.buildDirectory.dir('native/nativeCompile')
+    archiveFileName = 'natives.zip'
+    destinationDirectory = nativesDir
+    // REPRODUCIBLE: LA HUELLA SOLO CAMBIA CUANDO CAMBIAN LAS DLL, NO EN CADA BUILD
+    preserveFileTimestamps = false
+    reproducibleFileOrder = true
+    doLast {
+        def zip = archiveFile.get().asFile
+        def md = java.security.MessageDigest.getInstance('SHA-256')
+        zip.eachByte(1 << 16) { buf, len -> md.update(buf, 0, len) }
+        new File(zip.parentFile, 'natives.stamp').text = md.digest().encodeHex().toString()
+    }
 }
+
+// natives.zip Y natives.stamp SE VUELVEN RECURSOS DEL CLASSPATH: native-image LOS EMBEBE (ver resource-config)
+sourceSets.main.resources.srcDir(nativesDir)
+tasks.named('processResources') { dependsOn 'stageNatives' }
 
 def graalvmHome = providers.environmentVariable('GRAALVM_HOME')
 
+// COMPRIME EL .exe CON UPX SI ESTA DISPONIBLE: EL BINARIO NATIVO NO SE COMPRIME SOLO. SIN UPX, SE AVISA Y SIGUE
+def nativeCompress = providers.gradleProperty('native_compress').map { it.toBoolean() }.orElse(true)
+tasks.register('compressExe') {
+    group = 'native'
+    description = 'Compresses the produced .exe with UPX when available (smaller single-file download)'
+    def exeFile = layout.buildDirectory.file("native/nativeCompile/${appname}.exe")
+    onlyIf { nativeCompress.get() }
+    doLast {
+        def exe = exeFile.get().asFile
+        if (!exe.exists()) {
+            logger.warn("compressExe: ${exe} not found; skipping")
+            return
+        }
+        def upx = providers.environmentVariable('UPX_HOME').map { "$it${File.separator}upx" }.orElse('upx').get()
+        boolean available
+        try {
+            available = providers.exec { commandLine upx, '--version'; ignoreExitValue = true }.result.get().exitValue == 0
+        } catch (Exception ignored) {
+            available = false
+        }
+        if (!available) {
+            logger.warn("compressExe: UPX not found (set UPX_HOME or put upx on PATH); shipping the uncompressed ${exe.length() >> 20} MB exe")
+            return
+        }
+        // IDEMPOTENTE: upx -t DEVUELVE 0 SOLO SI YA ESTA EMPACADO; ASI UN nativeCompile UP-TO-DATE NO RE-EMPACA (UPX FALLARIA)
+        def packed = providers.exec { commandLine upx, '-t', exe.absolutePath; ignoreExitValue = true }.result.get().exitValue == 0
+        if (packed) {
+            logger.lifecycle("compressExe: ${exe.name} already UPX-packed (${exe.length() >> 20} MB); nothing to do")
+            return
+        }
+        def before = exe.length()
+        providers.exec { commandLine upx, '--best', '--lzma', exe.absolutePath }.result.get().assertNormalExitValue()
+        // VALIDA QUE EL PE EMPACADO SIGA ARRANCANDO: UPX DEJA UN native-image EN BAD_EXE_FORMAT (exit 193, verificado
+        // con GraalVM 25 + UPX 5.2.0). SI NO LEVANTA, REVIERTE CON upx -d Y CONSERVA EL EXE FUNCIONAL: NUNCA SE ENVIA UN BINARIO ROTO
+        def proc = new ProcessBuilder(exe.absolutePath).directory(exe.parentFile).start()
+        Thread.sleep(2500)
+        boolean alive = proc.isAlive()
+        int code = alive ? 0 : proc.exitValue()
+        if (alive) { proc.destroyForcibly(); proc.waitFor() }
+        if (!alive && code != 0) {
+            providers.exec { commandLine upx, '-d', exe.absolutePath }.result.get().assertNormalExitValue()
+            logger.warn("compressExe: UPX-packed exe failed to launch (exit ${code}); reverted to the working ${exe.length() >> 20} MB exe. UPX is incompatible with this GraalVM native image")
+        } else {
+            logger.lifecycle("compressExe: ${before >> 20} MB -> ${exe.length() >> 20} MB with UPX (verified it still launches)")
+        }
+    }
+}
+
+// DESCARGA COMPRIMIDA: EL .exe ES AUTOCONTENIDO, ASI QUE EL ZIP SOLO LO LLEVA A EL (DEFLATE). EL USUARIO DESCOMPRIME Y LE QUEDA EL MISMO EXE UNICO
+tasks.register('distNativeZip', Zip) {
+    group = 'native'
+    description = 'Packs the self-contained single-file .exe into a compressed distribution zip'
+    dependsOn 'nativeCompile'
+    from(layout.buildDirectory.file("native/nativeCompile/${appname}.exe"))
+    archiveFileName = "$appname-$version-win64.zip"
+    destinationDirectory = layout.buildDirectory.dir('dist')
+}
+
 tasks.named('nativeCompile') {
-    finalizedBy 'bundleJavafxNatives'
+    finalizedBy 'compressExe'
     doFirst { task ->
         // native-image SE TOMA DEL GraalVM DE GRAALVM_HOME; SIN EL, LA BUILD NATIVA FALLA DE INMEDIATO
         if (!graalvmHome.isPresent()) {

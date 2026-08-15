@@ -2,6 +2,8 @@
   "resources": {
     "includes": [
       {"pattern": "connection\\.properties"},
+      {"pattern": "natives\\.zip"},
+      {"pattern": "natives\\.stamp"},
       {"pattern": "oui\\.tsv\\.gz"},
       {"pattern": "log4j2\\.xml"},
       {"pattern": "ui/.*\\.fxml"},
