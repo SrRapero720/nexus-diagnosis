@@ -53,15 +53,14 @@ class HelperProtocolTest {
     void requestRoundTripEveryOp() throws IOException {
         byte[] token = new byte[32];
         for (int i = 0; i < token.length; i++) token[i] = (byte) i;
-        byte[][] payloads = {token, new byte[0], new byte[0], new byte[0], new byte[0]};
-        Op[] ops = {Op.AUTH, Op.PING, Op.WFP_ENGINE_PROBE, Op.WFP_FILTER_SUMMARY, Op.ETW_SAMPLE};
-        for (int i = 0; i < ops.length; i++) {
+        for (Op op: Op.values()) {
             Loopback ch = new Loopback();
-            HelperProtocol.writeRequest(ch, ops[i], payloads[i]);
+            byte[] payload = op == Op.AUTH ? token : new byte[]{(byte) op.code()};
+            HelperProtocol.writeRequest(ch, op, payload);
             Request r = HelperProtocol.readRequest(ch);
-            assertEquals(ops[i], r.op(), "op round-trips");
-            assertEquals(ops[i].code(), r.opCode(), "raw opcode round-trips");
-            assertArrayEquals(payloads[i], r.payload(), "payload round-trips");
+            assertEquals(op, r.op(), "op round-trips");
+            assertEquals(op.code(), r.opCode(), "raw opcode round-trips");
+            assertArrayEquals(payload, r.payload(), "payload round-trips");
             assertNull(HelperProtocol.readRequest(ch), "clean EOF after the frame yields null");
         }
     }

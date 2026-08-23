@@ -1,8 +1,9 @@
 package com.nexus.diagnosis.config;
 
 import java.io.IOException;
-import java.io.InputStream;
-import java.io.OutputStream;
+import java.io.Reader;
+import java.io.Writer;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -36,10 +37,10 @@ public final class Settings {
     public boolean traceResolve = false;
     public String traceFamily = "IPv4";
 
-    // ANCHO DE BANDA: SERVIDORES iperf3 DE DATAPACKET + OPCION PERSONALIZADA
-    public static final String BW_QRO = "Querétaro — DataPacket iPerf";
-    public static final String BW_DAL = "Dallas, TX — DataPacket iPerf";
-    public static final String BW_CUSTOM = "Personalizado";
+    // ANCHO DE BANDA: CLAVES ESTABLES ASCII PARA connection.properties; LA ETIQUETA HUMANA SALE DE bwLabel
+    public static final String BW_QRO = "QRO";
+    public static final String BW_DAL = "DAL";
+    public static final String BW_CUSTOM = "CUSTOM";
     public static final String BW_QRO_IP = "121.127.43.65";
     public static final String BW_DAL_IP = "89.187.164.1";
     public static final int IPERF_PORT = 5201;
@@ -47,9 +48,9 @@ public final class Settings {
     public String bwServer = BW_QRO;
     public int bwDurationSec = 15;
     public String bwFamily = "IPv4";
-    // SOLO APLICAN CUANDO bwServer == BW_CUSTOM
+    // SOLO APLICAN CUANDO bwServer == BW_CUSTOM; EL PROTOCOLO SE PERSISTE COMO CLAVE "IPERF" | "HTTP"
     public String bwCustomHost = "";
-    public String bwCustomProtocol = "iPerf";  // "HTTP" | "iPerf"
+    public String bwCustomProtocol = "IPERF";
 
     // LA PRUEBA SATURA EL ENLACE CONTRA UN SERVIDOR PUBLICO AJENO: HACE FALTA CONSENTIMIENTO Y UN INTERVALO MINIMO
     public static final long BW_MIN_INTERVAL_MS = 6L * 60 * 60 * 1000;
@@ -57,6 +58,9 @@ public final class Settings {
             "Mide contra servidores iperf3 públicos cortesía de DataPacket; transfiere varios GB por prueba.";
     public boolean bwConsent;
     public long bwLastRunAt;
+
+    // MODO NEXUS: PUERTO UDP DEL ORQUESTADOR; LOS CLIENTES USAN UN PUERTO EFIMERO PERSISTENTE
+    public static final int NEXUS_PORT = 63987;
 
     // DNS
     public String dnsHostname = "example.com";
@@ -82,7 +86,7 @@ public final class Settings {
 
         if (Files.isReadable(FILE)) {
             Properties p = new Properties();
-            try (InputStream in = Files.newInputStream(FILE)) {
+            try (Reader in = Files.newBufferedReader(FILE, StandardCharsets.UTF_8)) {
                 p.load(in);
                 s.overlay(p);
                 LOGGER.info(IT, "Loaded user settings from {}", FILE.toAbsolutePath());
@@ -98,6 +102,16 @@ public final class Settings {
         return bwConsent && System.currentTimeMillis() - bwLastRunAt >= BW_MIN_INTERVAL_MS;
     }
 
+    /** Etiqueta en espanol de un servidor de ancho de banda a partir de su clave estable. */
+    public static String bwLabel(String key) {
+        return switch (key == null ? "" : key) {
+            case BW_DAL -> "Dallas, TX — DataPacket iPerf";
+            case BW_CUSTOM -> "Personalizado";
+            // QRO Y CUALQUIER CLAVE DESCONOCIDA CAEN AL SERVIDOR POR DEFECTO (QUERETARO)
+            default -> "Querétaro — DataPacket iPerf";
+        };
+    }
+
     // SOBRESCRIBE SOLO LAS CLAVES PRESENTES; LO AUSENTE CONSERVA EL DEFAULT
     private void overlay(Properties p) {
         pingHost = p.getProperty("ping.host", pingHost).trim();
@@ -110,8 +124,11 @@ public final class Settings {
         traceResolve = Boolean.parseBoolean(p.getProperty("traceroute.resolve", Boolean.toString(traceResolve)));
         traceFamily = p.getProperty("traceroute.family", traceFamily).trim();
         bwServer = p.getProperty("bandwidth.server", bwServer).trim();
-        // SOLO LOS TRES SERVIDORES REGISTRADOS SON VALIDOS; CUALQUIER VALOR VIEJO CAE AL DEFAULT (QUERETARO)
-        if (!bwServer.equals(BW_QRO) && !bwServer.equals(BW_DAL) && !bwServer.equals(BW_CUSTOM)) bwServer = BW_QRO;
+        // SOLO LAS TRES CLAVES REGISTRADAS SON VALIDAS; CUALQUIER OTRO VALOR CAE AL DEFAULT (QUERETARO) Y SE AVISA
+        if (!bwServer.equals(BW_QRO) && !bwServer.equals(BW_DAL) && !bwServer.equals(BW_CUSTOM)) {
+            LOGGER.warn(IT, "bandwidth.server='{}' is not a known key, using {}", bwServer, BW_QRO);
+            bwServer = BW_QRO;
+        }
         bwDurationSec = intProp(p, "bandwidth.duration.s", bwDurationSec);
         bwFamily = p.getProperty("bandwidth.family", bwFamily).trim();
         bwCustomHost = p.getProperty("bandwidth.custom.host", bwCustomHost).trim();
@@ -163,7 +180,7 @@ public final class Settings {
         p.setProperty("dns.resolvers", res.toString());
         p.setProperty("dns.records", String.join(",", dnsRecords));
 
-        try (OutputStream out = Files.newOutputStream(FILE)) {
+        try (Writer out = Files.newBufferedWriter(FILE, StandardCharsets.UTF_8)) {
             p.store(out, "Nexus Diagnosis user settings");
             LOGGER.info(IT, "Saved user settings to {}", FILE.toAbsolutePath());
         } catch (IOException e) {

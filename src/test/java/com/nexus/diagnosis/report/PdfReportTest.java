@@ -4,8 +4,6 @@ import java.nio.charset.StandardCharsets;
 
 import org.junit.jupiter.api.Test;
 
-import com.nexus.diagnosis.report.ReportRenderer.Rendered;
-
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -22,8 +20,8 @@ class PdfReportTest {
     @Test
     void fullReportIsValidPdfWithVerbatimWording() {
         DiagnosisReport r = ReportCollector.collect(ReportFixtures.fullInput());
-        Rendered out = new PdfReportRenderer(false).render(r);
-        String pdf = latin1(out.bytes());
+        byte[] out = new PdfReportRenderer(false).render(r);
+        String pdf = latin1(out);
 
         assertTrue(pdf.startsWith("%PDF-"), "debe empezar con la cabecera %PDF-");
         assertTrue(pdf.contains("%%EOF"), "debe terminar con la marca %%EOF");
@@ -32,19 +30,28 @@ class PdfReportTest {
         assertTrue(pdf.contains("/BaseFont /Helvetica-Bold"), "falta la fuente Helvetica-Bold");
         assertTrue(pdf.contains("/Encoding /WinAnsiEncoding"), "las fuentes deben ir en WinAnsi");
 
-        // TEXTO VERBATIM DE LOS MAPEADORES (SIN RASPAR LA UI): TLS, RAICES, PMTU Y DOBLE PILA
+        // TEXTO VERBATIM DE LOS MAPEADORES (SIN RASPAR LA UI): TLS, RAICES, PMTU, DOBLE PILA, PPPOE Y CGNAT
         assertTrue(pdf.contains("Sin interceptación TLS"), "falta el texto de estado TLS");
         assertTrue(pdf.contains("Almacén limpio"), "falta el texto de estado de raices");
         assertTrue(pdf.contains("MTU reducida por el operador"), "falta el texto PMTU");
         assertTrue(pdf.contains("Doble pila correcta"), "falta el texto de doble pila");
+        assertTrue(pdf.contains("Firma de enlace PPPoE"), "falta la firma PPPoE de PathVerdict");
+        assertTrue(pdf.contains("rango compartido 100.64/10"), "falta el criterio CGNAT de PathVerdict");
         // NOTA WAVEFORM DE BUFFERBLOAT (LA NOTA + SU GRADO) Y DATOS DE TABLAS
         assertTrue(pdf.contains("Nota Waveform"), "falta la nota Waveform de bufferbloat");
         assertTrue(pdf.contains("router.lan"), "falta el nombre PTR del salto de traza");
         assertTrue(pdf.contains("my-laptop"), "falta el nombre de dispositivo enriquecido");
+        // ANOMALIAS LAN: DHCP MULTIPLE CON CONFIGURACION DIVERGENTE, TORMENTA Y CONFLICTO DE IP
+        assertTrue(pdf.contains("Anomalías de la LAN"), "falta la sección de anomalías LAN");
+        assertTrue(pdf.contains("2 respondedores con configuraciones diferentes"), "falta el conflicto DHCP");
+        assertTrue(pdf.contains("Tormenta broadcast entrante sostenida"), "falta la evidencia de tormenta");
+        assertTrue(pdf.contains("192.168.1.50"), "falta la IP en conflicto");
+        assertTrue(pdf.contains("00:11:22:33:44:55"), "falta la primera MAC del conflicto");
+        assertTrue(pdf.contains("66:77:88:99:AA:BB"), "falta la segunda MAC del conflicto");
 
-        // NOMBRE Y TIPO DE CONTENIDO
-        assertTrue(out.filename().matches("nexus-diagnosis-report-\\d{8}-\\d{6}\\.pdf"), out.filename());
-        assertTrue("application/pdf".equals(out.contentType()));
+        // NOMBRE DE FICHERO SUGERIDO
+        String name = PdfReportRenderer.suggestedName(r.meta().at());
+        assertTrue(name.matches("nexus-diagnosis-report-\\d{8}-\\d{6}\\.pdf"), name);
     }
 
     // ===================== (b) COMPRESION ACTIVA: PDF VALIDO PERO SIN LAS CADENAS EN CRUDO =====================
@@ -52,8 +59,8 @@ class PdfReportTest {
     @Test
     void compressedReportHidesRawWordingButStaysValid() {
         DiagnosisReport r = ReportCollector.collect(ReportFixtures.fullInput());
-        Rendered out = new PdfReportRenderer().render(r);
-        String pdf = latin1(out.bytes());
+        byte[] out = new PdfReportRenderer().render(r);
+        String pdf = latin1(out);
 
         assertTrue(pdf.startsWith("%PDF-"));
         assertTrue(pdf.contains("%%EOF"));
@@ -69,8 +76,8 @@ class PdfReportTest {
     @Test
     void minimalReportOmitsAbsentAndNotesEmptyMeasured() {
         DiagnosisReport r = ReportCollector.collect(ReportFixtures.emptyTraceInput());
-        Rendered out = new PdfReportRenderer(false).render(r);
-        String pdf = latin1(out.bytes());
+        byte[] out = new PdfReportRenderer(false).render(r);
+        String pdf = latin1(out);
 
         assertTrue(pdf.startsWith("%PDF-"));
         assertTrue(pdf.contains("%%EOF"));
@@ -87,6 +94,7 @@ class PdfReportTest {
         assertFalse(pdf.contains("Salud de DNS"), "DNS ausente no debe aparecer");
         assertFalse(pdf.contains("Dispositivos en la red local"), "topologia ausente no debe aparecer");
         assertFalse(pdf.contains("Configuración local"), "config local ausente no debe aparecer");
+        assertFalse(pdf.contains("Anomalías de la LAN"), "LAN ausente no debe aparecer");
     }
 
     // ===================== HELPERS =====================

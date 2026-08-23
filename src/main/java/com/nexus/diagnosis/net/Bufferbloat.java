@@ -6,10 +6,10 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 
+import com.nexus.diagnosis.data.BufferbloatResult;
 import org.apache.logging.log4j.Marker;
 import org.apache.logging.log4j.MarkerManager;
-
-import static com.nexus.diagnosis.NexusDiagnosis.LOGGER;
+import com.nexus.diagnosis.win.IcmpEcho;
 
 /**
  * Medicion de latencia bajo carga (bufferbloat) dentro de la ventana exclusiva del ancho de banda: un hilo
@@ -28,9 +28,6 @@ public final class Bufferbloat {
 
     /** Fase de la prueba que etiqueta cada muestra de latencia. */
     public enum Phase { IDLE, DOWNLOAD, UPLOAD, DONE }
-
-    /** Resultado: linea base, hinchazon por fase (mediana bajo carga - base), p95 de latencia por fase y la nota. */
-    public record Result(int baselineMs, int downBloatMs, int upBloatMs, String grade, int p95Down, int p95Up, boolean upPresent) {}
 
     private final InetAddress anchor;
     private final boolean disabled;
@@ -81,7 +78,7 @@ public final class Bufferbloat {
     }
 
     /** Detiene el muestreador, espera su cierre y calcula el resultado; grade "N/A" si no hubo linea base. */
-    public Result finish() {
+    public BufferbloatResult finish() {
         phase = Phase.DONE;
         running = false;
         if (sampler != null) {
@@ -99,7 +96,7 @@ public final class Bufferbloat {
             upC = new ArrayList<>(up);
         }
         // SIN LINEA BASE NO HAY NADA QUE CALIFICAR (ICMP CAIDO U OFFLINE)
-        if (idleC.isEmpty()) return new Result(-1, -1, -1, "N/A", -1, -1, false);
+        if (idleC.isEmpty()) return new BufferbloatResult(-1, -1, -1, "N/A", -1, -1, false);
 
         int baseline = (int) Math.round(median(idleC));
         boolean upPresent = !upC.isEmpty();
@@ -113,7 +110,7 @@ public final class Bufferbloat {
         if (!downC.isEmpty()) { sum += downBloat; n++; }
         if (upPresent) { sum += upBloat; n++; }
         String grade = grade(n > 0 ? sum / n : 0);
-        return new Result(baseline, downBloat, upBloat, grade, p95Down, p95Up, upPresent);
+        return new BufferbloatResult(baseline, downBloat, upBloat, grade, p95Down, p95Up, upPresent);
     }
 
     // BUCLE DEL MUESTREADOR: UNA SONDA ICMP POR VUELTA ATRIBUIDA A LA FASE VIGENTE, A ~200ms DESCONTANDO EL RTT

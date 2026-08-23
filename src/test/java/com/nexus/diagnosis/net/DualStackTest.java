@@ -1,7 +1,10 @@
 package com.nexus.diagnosis.net;
 
+import com.nexus.diagnosis.TestShell;
 import java.util.List;
 
+import com.nexus.diagnosis.data.Assessment;
+import com.nexus.diagnosis.data.IphlpUnicast;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -9,6 +12,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
+import com.nexus.diagnosis.win.Iphlp;
 
 /**
  * Comprueba que la señal de puerta de enlace IPv6 de la evaluacion de doble pila coincide con la que
@@ -21,9 +25,9 @@ class DualStackTest {
         assumeTrue(Iphlp.available(), "iphlpapi binding unavailable");
         AdapterFacts.Nic primary = AdapterFacts.capture().primary();
         assumeTrue(primary != null, "no active adapter");
-        // LOS EGRESOS NO INFLUYEN EN hasV6Gateway; SE FIJAN A UN VALOR CUALQUIERA
-        DualStack.Assessment a = DualStack.assess(primary, true, false);
-        String ps = Shell.ps("(Get-NetIPConfiguration -InterfaceAlias '" + primary.friendly() + "').IPv6DefaultGateway.NextHop").trim();
+        // LOS EGRESOS NO INFLUYEN EN hasV6Gateway; UN REPORTE CON EGRESO v4 Y SIN v6 BASTA
+        Assessment a = DualStack.assess(primary, v4EgressOnly());
+        String ps = TestShell.ps("(Get-NetIPConfiguration -InterfaceAlias '" + primary.friendly() + "').IPv6DefaultGateway.NextHop").trim();
         boolean psHasV6Gw = ps.contains(":");
         assertEquals(psHasV6Gw, a.hasV6Gateway(),
                 "hasV6Gateway must match Get-NetIPConfiguration IPv6DefaultGateway (ps='" + ps + "')");
@@ -35,7 +39,7 @@ class DualStackTest {
         AdapterFacts.Nic primary = AdapterFacts.capture().primary();
         assumeTrue(primary != null, "no active adapter");
         // v4 CON EGRESO, SIN v6 GLOBAL → SOLO v4; CON v6 GLOBAL PERO SIN EGRESO v6 → v6 ROTA
-        DualStack.Assessment v4only = DualStack.assess(primary, true, false);
+        Assessment v4only = DualStack.assess(primary, v4EgressOnly());
         assertNotNull(v4only.verdict());
         if (!primary.hasGlobalV6()) {
             assertEquals(DualStack.Verdict.V4_ONLY, v4only.verdict(), "no global v6 + v4 egress must read V4_ONLY");
@@ -44,11 +48,17 @@ class DualStackTest {
         }
     }
 
+    // REPORTE Eyeballs CON EGRESO v4 Y SIN EGRESO v6, PARA EL assess(Nic, Report) SIN TOCAR LA RED
+    private static Eyeballs.Report v4EgressOnly() {
+        return new Eyeballs.Report(List.of(), Eyeballs.Verdict.V6_CONNECT_FAIL, 20, -1, 3, 0, 0, false);
+    }
+
     // NIC SINTETICA CON IPv6 GLOBAL (2001:db8::1 CAE EN 2000::/3) PARA PROBAR EL MAPEO SIN RED
     private static AdapterFacts.Nic globalV6Nic() {
-        return new AdapterFacts.Nic("test", "test", "00:00:00:00:00:00", AdapterFacts.Category.ETHERNET, true, 6,
-                10, 0, 0, 1500, 1500, 0, 0, "", "",
-                List.of(new Iphlp.Unicast("192.168.1.2", 24)), List.of(new Iphlp.Unicast("2001:db8::1", 64)),
+        return new AdapterFacts.Nic("test", "test", "00:00:00:00:00:00",
+                "{00000000-0000-0000-0000-000000000000}", AdapterFacts.Category.ETHERNET, true, 6,
+                10, 0, 0, 1500, 1500, 0, 0, true, "", "",
+                List.of(new IphlpUnicast("192.168.1.2", 24, 4)), List.of(new IphlpUnicast("2001:db8::1", 64, 4)),
                 List.of(), List.of(), "192.168.1.1", "fe80::1");
     }
 
@@ -57,7 +67,7 @@ class DualStackTest {
         AdapterFacts.Nic nic = globalV6Nic();
         // v6 EGRESA (v6Ok>0) → DUAL_OK Y v6Egress=true; LA SEÑAL SALE DE Eyeballs, NO DEL FETCH api6.ipify
         Eyeballs.Report working = new Eyeballs.Report(List.of(), Eyeballs.Verdict.V6_OK, 20, 25, 3, 3, 3, true);
-        DualStack.Assessment ok = DualStack.assess(nic, working);
+        Assessment ok = DualStack.assess(nic, working);
         assertTrue(ok.v6Egress(), "v6Egress must come from Eyeballs (v6Ok>0)");
         assertEquals(DualStack.Verdict.DUAL_OK, ok.verdict());
         assertEquals(Eyeballs.Verdict.V6_OK, ok.eye());
@@ -68,7 +78,7 @@ class DualStackTest {
         AdapterFacts.Nic nic = globalV6Nic();
         // AAAA RESUELVE PERO NINGUN connect v6 (v6Ok=0) → v6Egress=false Y V6_BROKEN, NO UN FALSO OK
         Eyeballs.Report broken = new Eyeballs.Report(List.of(), Eyeballs.Verdict.V6_CONNECT_FAIL, 20, -1, 3, 0, 3, false);
-        DualStack.Assessment a = DualStack.assess(nic, broken);
+        Assessment a = DualStack.assess(nic, broken);
         assertFalse(a.v6Egress(), "no v6 connect must read v6Egress=false");
         assertEquals(DualStack.Verdict.V6_BROKEN, a.verdict());
         assertEquals(Eyeballs.Verdict.V6_CONNECT_FAIL, a.eye());

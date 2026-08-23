@@ -1,0 +1,75 @@
+package com.nexus.diagnosis.report;
+
+import java.util.List;
+
+import org.junit.jupiter.api.Test;
+
+import com.nexus.diagnosis.data.DnsHealth;
+import com.nexus.diagnosis.data.DnsHealth.Probe;
+import com.nexus.diagnosis.net.Text;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+
+/**
+ * Prueba pura (sin GUI) del mapeo salud->pildora: cada estado de Probe, la escala DNSSEC incluyendo la ventana
+ * "sin sondear", las señales de manipulacion (hijack/divergent/hostsShadowed) y el agregado de peor caso.
+ */
+class DnsVerdictTest {
+
+    private static DnsHealth h(Probe dot, Probe doh, boolean validates, boolean enforces,
+                               boolean hijack, boolean divergent, boolean hosts) {
+        return new DnsHealth("r", "1.1.1.1", hijack, divergent, validates, enforces, dot, doh, hosts, 0L);
+    }
+
+    @Test
+    void probeMapsEveryState() {
+        assertEquals(State.GOOD, DnsVerdict.fromProbe(DnsHealth.Probe.SUPPORTED));
+        assertEquals(State.BAD, DnsVerdict.fromProbe(DnsHealth.Probe.REFUSED));
+        assertEquals(State.BAD, DnsVerdict.fromProbe(DnsHealth.Probe.UNSUPPORTED));
+        assertEquals(State.AMBER, DnsVerdict.fromProbe(DnsHealth.Probe.TIMEOUT));
+        assertEquals(State.NEUTRAL, DnsVerdict.fromProbe(DnsHealth.Probe.UNKNOWN));
+    }
+
+    @Test
+    void dnssecScaleCoversNotProbedAndNeither() {
+        // AMBAS CIFRADAS EN UNKNOWN = EXPENSIVE NO CORRIO => NEUTRAL AUNQUE LOS BOOLEANOS SEAN false
+        assertEquals(State.NEUTRAL, DnsVerdict.dnssec(h(DnsHealth.Probe.UNKNOWN, DnsHealth.Probe.UNKNOWN, false, false, false, false, false)));
+        // SONDEADO (dot conocido): VALIDA + EXIGE => VERDE
+        assertEquals(State.GOOD, DnsVerdict.dnssec(h(DnsHealth.Probe.SUPPORTED, DnsHealth.Probe.UNKNOWN, true, true, false, false, false)));
+        // SOLO UNA => AMBAR
+        assertEquals(State.AMBER, DnsVerdict.dnssec(h(DnsHealth.Probe.SUPPORTED, DnsHealth.Probe.SUPPORTED, true, false, false, false, false)));
+        assertEquals(State.AMBER, DnsVerdict.dnssec(h(DnsHealth.Probe.REFUSED, DnsHealth.Probe.REFUSED, false, true, false, false, false)));
+        // NINGUNA PERO SONDEADO => ROJO (SIN PROTECCION DNSSEC)
+        assertEquals(State.BAD, DnsVerdict.dnssec(h(DnsHealth.Probe.SUPPORTED, DnsHealth.Probe.SUPPORTED, false, false, false, false, false)));
+    }
+
+    @Test
+    void leaksSurfacesEveryFinding() {
+        assertEquals(State.GOOD, DnsVerdict.leaks(h(DnsHealth.Probe.SUPPORTED, DnsHealth.Probe.SUPPORTED, true, true, false, false, false)));
+        assertEquals(State.BAD, DnsVerdict.leaks(h(DnsHealth.Probe.SUPPORTED, DnsHealth.Probe.SUPPORTED, true, true, true, false, false)));
+        assertEquals(State.BAD, DnsVerdict.leaks(h(DnsHealth.Probe.SUPPORTED, DnsHealth.Probe.SUPPORTED, true, true, false, true, false)));
+        assertEquals(State.AMBER, DnsVerdict.leaks(h(DnsHealth.Probe.SUPPORTED, DnsHealth.Probe.SUPPORTED, true, true, false, false, true)));
+        // UNA MANIPULACION ACTIVA DOMINA AL SOMBREADO LOCAL
+        assertEquals(State.BAD, DnsVerdict.leaks(h(DnsHealth.Probe.SUPPORTED, DnsHealth.Probe.SUPPORTED, true, true, true, false, true)));
+    }
+
+    @Test
+    void aggregateIsWeakestLink() {
+        DnsHealth good = h(DnsHealth.Probe.SUPPORTED, DnsHealth.Probe.SUPPORTED, true, true, false, false, false);
+        DnsHealth refused = h(DnsHealth.Probe.REFUSED, DnsHealth.Probe.REFUSED, false, false, false, false, false);
+        DnsHealth unknown = h(DnsHealth.Probe.UNKNOWN, DnsHealth.Probe.UNKNOWN, false, false, false, false, false);
+        assertEquals(State.NEUTRAL, DnsVerdict.aggregate(List.of(), DnsVerdict::doh));
+        assertEquals(State.GOOD, DnsVerdict.aggregate(List.of(good, good), DnsVerdict::doh));
+        assertEquals(State.BAD, DnsVerdict.aggregate(List.of(good, refused), DnsVerdict::doh));
+        // CONFIRMADO BUENO + DESCONOCIDO => NEUTRAL (DESCONOCIDO ES MAS DEBIL QUE CONFIRMADO)
+        assertEquals(State.NEUTRAL, DnsVerdict.aggregate(List.of(good, unknown), DnsVerdict::doh));
+    }
+
+    @Test
+    void stampFormatsAsClock() {
+        String s = Text.hms(0L);
+        assertEquals(8, s.length());
+        assertEquals(':', s.charAt(2));
+        assertEquals(':', s.charAt(5));
+    }
+}

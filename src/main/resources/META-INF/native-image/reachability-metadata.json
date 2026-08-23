@@ -1,31 +1,10 @@
 {
   "reflection": [
     {
-      "type": "com.fasterxml.jackson.databind.ObjectMapper"
-    },
-    {
       "type": "com.nexus.diagnosis.ui.DiagnosisApp",
       "methods": [
         {
           "name": "<init>",
-          "parameterTypes": []
-        }
-      ]
-    },
-    {
-      "type": "com.nexus.diagnosis.ui.MainController",
-      "fields": [
-        {
-          "name": "root"
-        }
-      ],
-      "methods": [
-        {
-          "name": "<init>",
-          "parameterTypes": []
-        },
-        {
-          "name": "initialize",
           "parameterTypes": []
         }
       ]
@@ -2261,9 +2240,6 @@
     },
     {
       "type": "javafx.css.Rule"
-    },
-    {
-      "type": "javafx.fxml.FXMLLoader"
     },
     {
       "type": "javafx.scene.Camera"
@@ -8665,9 +8641,6 @@
     },
     {
       "glob": "oui.tsv.gz"
-    },
-    {
-      "glob": "ui/main.fxml"
     },
     {
       "glob": "ui/nexus.css"

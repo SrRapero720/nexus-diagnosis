@@ -20,7 +20,7 @@ import org.apache.logging.log4j.MarkerManager;
 import static com.nexus.diagnosis.NexusDiagnosis.LOGGER;
 import static java.lang.foreign.ValueLayout.ADDRESS;
 import static java.lang.foreign.ValueLayout.JAVA_INT;
-import static java.lang.foreign.ValueLayout.JAVA_SHORT;
+import com.nexus.diagnosis.win.WinTools;
 
 /**
  * Canal IPC parent-helper sobre una tuberia con nombre local (kernel32), enlazado por FFM como el resto del
@@ -378,8 +378,8 @@ public final class HelperPipe {
             byte[] rnd = new byte[16], secret = new byte[16];
             rng.nextBytes(rnd);
             rng.nextBytes(secret);
-            String id = hex(rnd), token = hex(secret);
-            MemorySegment nameSeg = wide(arena, pipeName(id));
+            String id = Hex.hex(rnd), token = Hex.hex(secret);
+            MemorySegment nameSeg = WinTools.wide(arena, pipeName(id));
 
             String sid = currentUserSid(scratch);
             if (sid == null) {
@@ -389,7 +389,7 @@ public final class HelperPipe {
             }
             // DACL PROTEGIDA: USUARIO ACTUAL MAS ADMINISTRADORES. BA HACE FALTA PORQUE EN UNA CUENTA ESTANDAR EL UAC
             // ELEVA CON OTRA CUENTA Y EL HELPER TENDRIA OTRO SID; SOLO AÑADE PROCESOS YA ELEVADOS, QUE NO GANAN NADA
-            MemorySegment sddl = wide(scratch, "D:P(A;;GA;;;" + sid + ")(A;;GA;;;BA)");
+            MemorySegment sddl = WinTools.wide(scratch, "D:P(A;;GA;;;" + sid + ")(A;;GA;;;BA)");
             MemorySegment ppSD = scratch.allocate(ADDRESS);
             int okSd;
             try {
@@ -443,7 +443,7 @@ public final class HelperPipe {
         if (!available()) return null;
         long end = System.nanoTime() + windowMs * 1_000_000L;
         try (Arena scratch = Arena.ofConfined()) {
-            MemorySegment nameSeg = wide(scratch, pipeName(id));
+            MemorySegment nameSeg = WinTools.wide(scratch, pipeName(id));
             MemorySegment cap = scratch.allocate(CAP_LAYOUT);
             while (true) {
                 MemorySegment h;
@@ -504,7 +504,7 @@ public final class HelperPipe {
                 MemorySegment strOut = ar.allocate(ADDRESS);
                 if ((int) SID_TO_STR.invokeExact(sidPtr, strOut) == 0) return null;
                 MemorySegment strSid = strOut.get(ADDRESS, 0);
-                String sid = wstr(strSid);
+                String sid = WinTools.wstr(strSid);
                 localFree(strSid);
                 return sid;
             } finally {
@@ -557,33 +557,4 @@ public final class HelperPipe {
         }
     }
 
-    private static String hex(byte[] b) {
-        StringBuilder s = new StringBuilder(b.length * 2);
-        for (byte x: b) {
-            s.append(Character.forDigit((x >>> 4) & 0xF, 16));
-            s.append(Character.forDigit(x & 0xF, 16));
-        }
-        return s.toString();
-    }
-
-    // CADENA UTF-16 NULL-TERMINADA NATIVA A PARTIR DE UN String JAVA (PARA LPCWSTR DE ENTRADA)
-    private static MemorySegment wide(Arena ar, String s) {
-        MemorySegment seg = ar.allocate((s.length() + 1L) * 2);
-        for (int i = 0; i < s.length(); i++) seg.set(JAVA_SHORT, (long) i * 2, (short) s.charAt(i));
-        seg.set(JAVA_SHORT, (long) s.length() * 2, (short) 0);
-        return seg;
-    }
-
-    // CADENA UTF-16 NULL-TERMINADA APUNTADA POR ptr (LPWSTR), ACOTADA DEFENSIVAMENTE
-    private static String wstr(MemorySegment ptr) {
-        if (ptr == null || ptr.address() == 0) return "";
-        MemorySegment s = ptr.reinterpret(1024);
-        StringBuilder b = new StringBuilder(64);
-        for (long i = 0; i < 512; i++) {
-            char c = (char) (s.get(JAVA_SHORT, i * 2) & 0xFFFF);
-            if (c == 0) break;
-            b.append(c);
-        }
-        return b.toString();
-    }
 }

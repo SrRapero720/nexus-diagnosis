@@ -8,7 +8,7 @@ import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 
 import com.nexus.diagnosis.report.DiagnosisReport.TopologyDevice;
-import com.nexus.diagnosis.report.DiagnosisReport.TopologySubnet;
+import com.nexus.diagnosis.report.DiagnosisReport.SubnetNode;
 
 /**
  * Retencion del mapa de red del lado del modelo. La topologia se pintaba fila a fila en {@code DashboardView} y
@@ -35,6 +35,7 @@ public final class LiveTopology {
         volatile String name;
         volatile String kindLabel;
         volatile String vendor;
+        volatile String hostname = "";
         volatile String v6 = "";
         volatile String v6Local = "";
 
@@ -85,7 +86,7 @@ public final class LiveTopology {
     }
 
     // ENRIQUECIMIENTO (fin del enrich): SOLO ACTUALIZA LOS CAMPOS RESUELTOS DE UN DISPOSITIVO YA SEMBRADO
-    public void enrich(String cidr, String ip, String name, String kindLabel, String vendor) {
+    public void enrich(String cidr, String ip, String name, String kindLabel, String vendor, String hostname) {
         Sub s = subnets.get(cidr);
         if (s == null) return;
         Dev d = s.devices.get(ip);
@@ -93,6 +94,8 @@ public final class LiveTopology {
         if (name != null) d.name = name;
         if (kindLabel != null) d.kindLabel = kindLabel;
         if (vendor != null) d.vendor = vendor;
+        // ESPEJO DEL ADOPTA-SIN-BORRAR DEL upsert: UN RESCAN QUE NO REANUNCIA EL NOMBRE NO LO BORRA
+        if (hostname != null && !hostname.isEmpty()) d.hostname = hostname;
         updatedAt = System.currentTimeMillis();
     }
 
@@ -101,16 +104,17 @@ public final class LiveTopology {
     public long updatedAt() { return updatedAt; }
 
     // FOTO INMUTABLE PARA EL REPORTE: RECORRE EL MAPA CONCURRENTE (CONSISTENTE EN LO DEBIL) Y CONGELA CADA FILA
-    public List<TopologySubnet> snapshot() {
-        List<TopologySubnet> out = new ArrayList<>(subnets.size());
+    public List<SubnetNode> snapshot() {
+        List<SubnetNode> out = new ArrayList<>(subnets.size());
         for (Map.Entry<String, Sub> e: subnets.entrySet()) {
             Sub s = e.getValue();
             List<TopologyDevice> devs = new ArrayList<>(s.devices.size());
             for (Dev d: s.devices.values()) {
                 devs.add(new TopologyDevice(d.ip, d.mac, d.router, d.online, d.name, d.kindLabel, d.vendor,
-                        d.v6.isEmpty() ? null : d.v6, d.v6Local.isEmpty() ? null : d.v6Local));
+                        d.v6.isEmpty() ? null : d.v6, d.v6Local.isEmpty() ? null : d.v6Local,
+                        d.hostname.isEmpty() ? null : d.hostname));
             }
-            out.add(new TopologySubnet(e.getKey(), s.label, s.glyph, devs));
+            out.add(new SubnetNode(e.getKey(), s.label, s.glyph, devs));
         }
         return out;
     }

@@ -7,6 +7,9 @@ import static com.nexus.diagnosis.NexusDiagnosis.LOGGER;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
+import com.nexus.diagnosis.win.Elevate;
+import com.nexus.diagnosis.win.Privilege;
+import com.nexus.diagnosis.win.Wfp;
 
 /**
  * Prueba de la entrada unica del diagnostico profundo SIN disparar UAC. Elevado: corre en proceso y da OK (o

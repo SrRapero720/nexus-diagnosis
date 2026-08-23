@@ -92,7 +92,8 @@ graalvmNative {
             buildArgs.addAll("-O$native_opt_level", "--gc=$native_gc", "-march=$native_march")
             buildArgs.add('--enable-native-access=ALL-UNNAMED')
             buildArgs.add('-H:+ReportExceptionStackTraces')
-            buildArgs.add('--features=com.nexus.diagnosis.bridge.ForeignFeature')
+            buildArgs.add("--features=$native_feature")
+            buildArgs.add("--initialize-at-run-time=$native_runtime_init")
             if (!native_console.toBoolean()) {
                 // SUBSISTEMA GUI: SIN VENTANA DE CONSOLA; /ENTRY RESTAURA EL ARRANQUE DE CRT QUE ESPERA native-image
                 buildArgs.add('-H:NativeLinkerOption=/SUBSYSTEM:WINDOWS')

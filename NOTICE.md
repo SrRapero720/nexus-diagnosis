@@ -6,7 +6,7 @@ Copyright (c) Jorge Raul Arroyo Perez, Nexus Telecomm (Mexico).
 This product bundles third-party data and queries third-party network services. Everything listed here is
 attributed below with what it is used for and how often it is contacted. Nexus Diagnosis identifies itself on
 every outbound HTTP request with the `User-Agent` defined in
-`src/main/java/com/nexus/diagnosis/net/NetTool.java` (`NexusDiagnosis (Nexus Telecomm network diagnostics)`).
+`src/main/java/com/nexus/diagnosis/net/Http.java` (`NexusDiagnosis (Nexus Telecomm network diagnostics)`).
 
 ## Bundled data
 
@@ -19,16 +19,23 @@ compressed; no IEEE assignment data is modified. Source: <https://standards-oui.
 Bundling it offline is deliberate: it replaced a rate-limited third-party vendor API, so Nexus Diagnosis makes
 **zero** network requests for vendor lookups.
 
-## Data deliberately NOT bundled
+### Microsoft Fluent UI System Icons — `src/main/resources/fonts/FluentSystemIcons-Filled.ttf`
+Used for the application iconography. Copyright (c) 2020 Microsoft Corporation. Source:
+<https://github.com/microsoft/fluentui-system-icons>. Licensed under the MIT License:
 
-### MaxMind GeoLite2 ASN
-`net/Mmdb.java` and `net/IdentityProbe.java` read a `geolite2-asn.mmdb` file from the working directory **if
-the user supplies one**, and silently fall back to DNS-based ASN lookup when absent. The database is neither
-shipped nor downloaded by this product, because the GeoLite2 End User License Agreement governs
-redistribution and requires the user to accept it and register with MaxMind directly. Users who want offline
-ASN data download it themselves from <https://www.maxmind.com/> under their own licence.
+Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated
+documentation files (the "Software"), to deal in the Software without restriction, including without limitation
+the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and
+to permit persons to whom the Software is furnished to do so, subject to the following conditions:
 
-This product includes no MaxMind data and is not endorsed by MaxMind.
+The above copyright notice and this permission notice shall be included in all copies or substantial portions
+of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
+TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL
+THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF
+CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS
+IN THE SOFTWARE.
 
 ## Network services queried
 

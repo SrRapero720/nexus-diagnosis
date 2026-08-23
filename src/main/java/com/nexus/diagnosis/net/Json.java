@@ -1,0 +1,229 @@
+package com.nexus.diagnosis.net;
+
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+
+/**
+ * JSON minimo y acotado para los cuerpos del plano de control Nexus: escritura de objetos planos y lectura de
+ * objetos/arrays/cadenas/numeros/booleanos/null. Sin reflexion (native-image limpio) y con guarda de profundidad;
+ * los cuerpos ya llegan topados por el transporte. Un texto malformado lanza {@link IllegalArgumentException}.
+ * Lo comparten el servidor (cuerpos de peticion) y el cliente de descubrimiento (cuerpos de respuesta).
+ */
+public final class Json {
+    private static final int MAX_DEPTH = 16;
+
+    private Json() {}
+
+    // ===================== ESCRITURA (OBJETO PLANO) =====================
+
+    // SERIALIZA UN MAPA PLANO; VALORES ADMITIDOS: String, Boolean, Long/Integer Y null (EL RESTO SALE COMO CADENA)
+    public static String write(Map<String, Object> fields) {
+        StringBuilder b = new StringBuilder(96);
+        b.append('{');
+        boolean first = true;
+        for (Map.Entry<String, Object> e: fields.entrySet()) {
+            if (!first) b.append(',');
+            first = false;
+            b.append('"');
+            escape(b, e.getKey());
+            b.append("\":");
+            val(b, e.getValue());
+        }
+        b.append('}');
+        return b.toString();
+    }
+
+    private static void val(StringBuilder b, Object v) {
+        if (v == null) {
+            b.append("null");
+        } else if (v instanceof Boolean || v instanceof Long || v instanceof Integer) {
+            b.append(v);
+        } else {
+            b.append('"');
+            escape(b, v.toString());
+            b.append('"');
+        }
+    }
+
+    // SOLO SE ESCAPAN COMILLA, BARRA Y CONTROL; EL RESTO SALE EN UTF-8 TAL CUAL
+    private static void escape(StringBuilder b, String s) {
+        for (int i = 0; i < s.length(); i++) {
+            char c = s.charAt(i);
+            switch (c) {
+                case '"' -> b.append("\\\"");
+                case '\\' -> b.append("\\\\");
+                case '\n' -> b.append("\\n");
+                case '\r' -> b.append("\\r");
+                case '\t' -> b.append("\\t");
+                default -> {
+                    if (c < 0x20) b.append(String.format("\\u%04x", (int) c));
+                    else b.append(c);
+                }
+            }
+        }
+    }
+
+    // ===================== LECTURA =====================
+
+    // PARSEO CRUDO A Object (Map/List/String/Long/Double/Boolean/null); LANZA EN MALFORMADO. SOLO LO USA object()
+    private static Object parse(String text) {
+        return new Parser(text).top();
+    }
+
+    // OBJETO PLANO O null SI NO ES JSON VALIDO NI UN OBJETO; NUNCA LANZA
+    public static Map<String, Object> object(String text) {
+        Object v;
+        try {
+            v = parse(text);
+        } catch (RuntimeException e) {
+            return null;
+        }
+        if (v instanceof Map<?, ?> m) {
+            @SuppressWarnings("unchecked")
+            Map<String, Object> mm = (Map<String, Object>) m;
+            return mm;
+        }
+        return null;
+    }
+
+    public static String str(Map<String, Object> m, String key) {
+        return m.get(key) instanceof String s ? s : null;
+    }
+
+    public static boolean bool(Map<String, Object> m, String key) {
+        return m.get(key) instanceof Boolean b && b;
+    }
+
+    private static final class Parser {
+        private final String s;
+        private int i;
+
+        private Parser(String s) {
+            this.s = s;
+        }
+
+        private Object top() {
+            ws();
+            Object v = value(0);
+            ws();
+            if (i != s.length()) throw new IllegalArgumentException("trailing content");
+            return v;
+        }
+
+        private Object value(int depth) {
+            if (depth > MAX_DEPTH) throw new IllegalArgumentException("too deep");
+            ws();
+            char c = peek();
+            return switch (c) {
+                case '{' -> object(depth);
+                case '[' -> array(depth);
+                case '"' -> string();
+                case 't', 'f' -> bool();
+                case 'n' -> nul();
+                default -> number();
+            };
+        }
+
+        private Map<String, Object> object(int depth) {
+            Map<String, Object> m = new LinkedHashMap<>();
+            i++;   // '{'
+            ws();
+            if (peek() == '}') { i++; return m; }
+            while (true) {
+                ws();
+                if (peek() != '"') throw new IllegalArgumentException("key expected");
+                String key = string();
+                ws();
+                if (next() != ':') throw new IllegalArgumentException("colon expected");
+                m.put(key, value(depth + 1));
+                ws();
+                char c = next();
+                if (c == '}') return m;
+                if (c != ',') throw new IllegalArgumentException("comma expected");
+            }
+        }
+
+        private List<Object> array(int depth) {
+            List<Object> a = new ArrayList<>();
+            i++;   // '['
+            ws();
+            if (peek() == ']') { i++; return a; }
+            while (true) {
+                a.add(value(depth + 1));
+                ws();
+                char c = next();
+                if (c == ']') return a;
+                if (c != ',') throw new IllegalArgumentException("comma expected");
+            }
+        }
+
+        private String string() {
+            i++;   // COMILLA DE APERTURA
+            StringBuilder b = new StringBuilder();
+            while (true) {
+                char c = next();
+                if (c == '"') return b.toString();
+                if (c == '\\') {
+                    char e = next();
+                    switch (e) {
+                        case '"' -> b.append('"');
+                        case '\\' -> b.append('\\');
+                        case '/' -> b.append('/');
+                        case 'n' -> b.append('\n');
+                        case 'r' -> b.append('\r');
+                        case 't' -> b.append('\t');
+                        case 'b' -> b.append('\b');
+                        case 'f' -> b.append('\f');
+                        case 'u' -> {
+                            b.append((char) Integer.parseInt(s, i, i + 4, 16));
+                            i += 4;
+                        }
+                        default -> throw new IllegalArgumentException("bad escape");
+                    }
+                } else {
+                    b.append(c);
+                }
+            }
+        }
+
+        private Boolean bool() {
+            if (s.startsWith("true", i)) { i += 4; return Boolean.TRUE; }
+            if (s.startsWith("false", i)) { i += 5; return Boolean.FALSE; }
+            throw new IllegalArgumentException("bad literal");
+        }
+
+        private Object nul() {
+            if (s.startsWith("null", i)) { i += 4; return null; }
+            throw new IllegalArgumentException("bad literal");
+        }
+
+        private Object number() {
+            int start = i;
+            while (i < s.length() && "+-0123456789.eE".indexOf(s.charAt(i)) >= 0) i++;
+            String num = s.substring(start, i);
+            if (num.isEmpty()) throw new IllegalArgumentException("value expected");
+            if (num.indexOf('.') < 0 && num.indexOf('e') < 0 && num.indexOf('E') < 0) return Long.parseLong(num);
+            return Double.parseDouble(num);
+        }
+
+        private void ws() {
+            while (i < s.length()) {
+                char c = s.charAt(i);
+                if (c == ' ' || c == '\t' || c == '\n' || c == '\r') i++;
+                else break;
+            }
+        }
+
+        private char peek() {
+            if (i >= s.length()) throw new IllegalArgumentException("unexpected end");
+            return s.charAt(i);
+        }
+
+        private char next() {
+            if (i >= s.length()) throw new IllegalArgumentException("unexpected end");
+            return s.charAt(i++);
+        }
+    }
+}

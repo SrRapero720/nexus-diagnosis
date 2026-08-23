@@ -11,12 +11,14 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import com.nexus.diagnosis.win.Etw;
+import com.nexus.diagnosis.win.Wfp;
 
 /**
- * Pruebas del formato binario de los payloads X7b (WFP_FILTER_SUMMARY y ETW_SAMPLE): la codificacion del helper
- * y la decodificacion estricta del padre hacen ida y vuelta exacta, la lista de proveedores se acota a
- * {@link Wfp#MAX_PROVIDER_NAMES}, los nombres largos se recortan sin partir UTF-8, y un payload malformado o corto
- * se rechaza a null (el padre nunca confia ciego en lo que viene del proceso elevado).
+ * Pruebas del formato binario de los payloads del helper profundo (WFP_FILTER_SUMMARY y ETW_SAMPLE): la
+ * codificacion del helper y la decodificacion estricta del padre hacen ida y vuelta exacta, la lista de
+ * proveedores se acota a {@link Wfp#MAX_PROVIDER_NAMES}, los nombres largos se recortan sin partir UTF-8, y un
+ * payload malformado o corto se rechaza a null (el padre nunca confia ciego en lo que viene del proceso elevado).
  */
 class DeepPayloadCodecTest {
 
@@ -121,7 +123,7 @@ class DeepPayloadCodecTest {
         assertEquals(0, out.code());
         assertEquals(3005, out.elapsedMs());
         assertEquals(50, out.eventsSeen());
-        assertFalse(out.mapped(), "phase 1 never sets the mapped flag");
+        assertFalse(out.mapped(), "el resumen simple no debe marcar el histograma como mapeado");
         assertEquals(hist.size(), out.histogram().size());
         for (int i = 0; i < hist.size(); i++) {
             assertEquals(hist.get(i).id(), out.histogram().get(i).id());
@@ -143,7 +145,7 @@ class DeepPayloadCodecTest {
 
     @Test
     void etwEventsMappedRoundTrips() {
-        // FASE 2 (FORMATO YA SOPORTADO): mapped=true ARRASTRA LOS CUATRO CONTADORES DERIVADOS SIN CAMBIAR LA TRAMA
+        // mapped=true ARRASTRA LOS CUATRO CONTADORES DERIVADOS SIN CAMBIAR LA TRAMA
         Etw.Events in = new Etw.Events(true, 0, 3000, 99, List.of(new Etw.IdCount(1300, 40)), true, 12, 3, 4, 1);
         Etw.Events out = DeepDiagnosis.decodeEtwEvents(Helper.encodeEtwEvents(in));
         assertNotNull(out);

@@ -3,12 +3,15 @@ package com.nexus.diagnosis.net;
 import java.time.Instant;
 import java.util.List;
 
+import com.nexus.diagnosis.data.TlsChain;
+import com.nexus.diagnosis.data.TlsEvidence;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
+import com.nexus.diagnosis.win.RootStore;
 
 /**
  * Pruebas del clasificador de interceptacion TLS: la logica de veredicto se prueba pura con cadenas y
@@ -22,27 +25,27 @@ class TlsInspectTest {
 
     @Test
     void cleanWhenBothStoresValidate() {
-        TlsInspect.Chain c = TlsInspect.classify(ev(true, true, false, true, true, true, "CN=DigiCert", "", "SPKI-PUB", old(), false), EMPTY);
+        TlsChain c = TlsInspect.classify(ev(true, true, false, true, true, true, "CN=DigiCert", "", "SPKI-PUB", old(), false), EMPTY);
         assertEquals(TlsInspect.State.CLEAN, c.state());
     }
 
     @Test
     void distrustedByWindowsWhenCacertsOkWindowsFail() {
-        TlsInspect.Chain c = TlsInspect.classify(ev(true, true, false, true, true, false, "CN=DigiCert", "", "SPKI-PUB", old(), false), EMPTY);
+        TlsChain c = TlsInspect.classify(ev(true, true, false, true, true, false, "CN=DigiCert", "", "SPKI-PUB", old(), false), EMPTY);
         assertEquals(TlsInspect.State.DISTRUSTED_BY_WINDOWS, c.state());
     }
 
     @Test
     void anchorGapWhenWindowsOkAndAnchorMatchesCacertsBySpki() {
         // 4a: EL ANCLA RECUPERADA COINCIDE CON UNA CA DE cacerts -> DESFASE DE GENERACION, NUNCA INTERCEPTED
-        TlsInspect.Chain c = TlsInspect.classify(ev(true, true, false, true, false, true, "CN=USERTrust RSA", "", "SPKI-PUB", old(), true), EMPTY);
+        TlsChain c = TlsInspect.classify(ev(true, true, false, true, false, true, "CN=USERTrust RSA", "", "SPKI-PUB", old(), true), EMPTY);
         assertEquals(TlsInspect.State.ANCHOR_GAP, c.state());
     }
 
     @Test
     void interceptedWhenAnchorMatchesVendorList() {
         // 4b: ANCLA NO PUBLICA CON NOMBRE DE FABRICANTE DE INSPECCION TLS
-        TlsInspect.Chain c = TlsInspect.classify(ev(true, true, false, true, false, true, "CN=FortiGate CA, O=Fortinet Ltd", "Fortinet Ltd", "SPKI-EVIL", old(), false), EMPTY);
+        TlsChain c = TlsInspect.classify(ev(true, true, false, true, false, true, "CN=FortiGate CA, O=Fortinet Ltd", "Fortinet Ltd", "SPKI-EVIL", old(), false), EMPTY);
         assertEquals(TlsInspect.State.INTERCEPTED, c.state());
         assertTrue(c.detail().contains("vendor-name"), c.detail());
     }
@@ -53,7 +56,7 @@ class TlsInspectTest {
         RootStore.RootCert ui = new RootStore.RootCert("CurrentUser", "CN=Corp Proxy", "CN=Corp Proxy", "THUMB",
                 old(), future(), true, "SPKI-USER");
         RootStore.Audit audit = new RootStore.Audit(45, 46, List.of(ui), List.of(ui), List.of(ui), List.of(ui), 0);
-        TlsInspect.Chain c = TlsInspect.classify(ev(true, true, false, true, false, true, "CN=Corp Proxy", "", "SPKI-USER", old(), false), audit);
+        TlsChain c = TlsInspect.classify(ev(true, true, false, true, false, true, "CN=Corp Proxy", "", "SPKI-USER", old(), false), audit);
         assertEquals(TlsInspect.State.INTERCEPTED, c.state());
         assertTrue(c.detail().contains("user-installed"), c.detail());
     }
@@ -61,7 +64,7 @@ class TlsInspectTest {
     @Test
     void interceptedWhenAnchorNotBeforeIsRecent() {
         // 4b: ANCLA NO PUBLICA, SIN FABRICANTE NI ORIGEN DE USUARIO, PERO CON NotBefore RECIENTE
-        TlsInspect.Chain c = TlsInspect.classify(ev(true, true, false, true, false, true, "CN=Some Local Root", "", "SPKI-NEW", Instant.now().minusSeconds(3600), false), EMPTY);
+        TlsChain c = TlsInspect.classify(ev(true, true, false, true, false, true, "CN=Some Local Root", "", "SPKI-NEW", Instant.now().minusSeconds(3600), false), EMPTY);
         assertEquals(TlsInspect.State.INTERCEPTED, c.state());
         assertTrue(c.detail().contains("recent"), c.detail());
     }
@@ -69,7 +72,7 @@ class TlsInspectTest {
     @Test
     void anchorGapInconclusiveWhenNoPublicMatchAndNoSignal() {
         // 4c: ANCLA SOLO EN WINDOWS, VIEJA, SIN FABRICANTE NI ORIGEN DE USUARIO -> INCONCLUSA, NO ALARMA
-        TlsInspect.Chain c = TlsInspect.classify(ev(true, true, false, true, false, true, "CN=Legacy OEM Root", "", "SPKI-OLD", old(), false), EMPTY);
+        TlsChain c = TlsInspect.classify(ev(true, true, false, true, false, true, "CN=Legacy OEM Root", "", "SPKI-OLD", old(), false), EMPTY);
         assertEquals(TlsInspect.State.ANCHOR_GAP, c.state());
         assertTrue(c.detail().contains("inconclusive"), c.detail());
     }
@@ -77,20 +80,20 @@ class TlsInspectTest {
     @Test
     void untrustedInterceptorWhenBothValidationsFail() {
         // 5: CAPTURA OK PERO cacerts Y WINDOWS RECHAZAN -> INTERCEPTOR NO CONFIABLE / MITM
-        TlsInspect.Chain c = TlsInspect.classify(ev(true, true, false, true, false, false, "", "", "", null, false), EMPTY);
+        TlsChain c = TlsInspect.classify(ev(true, true, false, true, false, false, "", "", "", null, false), EMPTY);
         assertEquals(TlsInspect.State.UNTRUSTED_INTERCEPTOR, c.state());
     }
 
     @Test
     void unreachableWhenTcpFails() {
-        TlsInspect.Chain c = TlsInspect.classify(ev(false, false, false, true, false, false, "", "", "", null, false), EMPTY);
+        TlsChain c = TlsInspect.classify(ev(false, false, false, true, false, false, "", "", "", null, false), EMPTY);
         assertEquals(TlsInspect.State.UNREACHABLE, c.state());
         assertTrue(c.detail().toLowerCase().contains("tcp"), c.detail());
     }
 
     @Test
     void unreachableWithBlockingFingerprintWhenHandshakeKilled() {
-        TlsInspect.Chain c = TlsInspect.classify(ev(true, false, true, true, false, false, "", "", "", null, false), EMPTY);
+        TlsChain c = TlsInspect.classify(ev(true, false, true, true, false, false, "", "", "", null, false), EMPTY);
         assertEquals(TlsInspect.State.UNREACHABLE, c.state());
         assertTrue(c.detail().toLowerCase().contains("killed"), c.detail());
     }
@@ -130,7 +133,7 @@ class TlsInspectTest {
         boolean anyReachable = v.chains().stream().anyMatch(c -> c.state() != TlsInspect.State.UNREACHABLE);
         assumeTrue(anyReachable, "no anchor reachable (offline) — skipped");
         // NINGUN HOST DEBE SALIR COMO INTERCEPTADO EN UNA MAQUINA LIMPIA
-        for (TlsInspect.Chain c: v.chains()) {
+        for (TlsChain c: v.chains()) {
             assertFalse(c.state() == TlsInspect.State.INTERCEPTED || c.state() == TlsInspect.State.UNTRUSTED_INTERCEPTOR,
                     "unexpected interception on " + c.host() + ": " + c.detail());
         }
@@ -150,17 +153,17 @@ class TlsInspectTest {
         return Instant.parse("2035-01-01T00:00:00Z");
     }
 
-    private static TlsInspect.Evidence ev(boolean tcp, boolean capHs, boolean killed, boolean winAvail,
-                                          boolean cacertsOk, boolean windowsOk, String anchorSubject, String anchorOrg,
-                                          String anchorSpki, Instant anchorNotBefore, boolean anchorInCacerts) {
+    private static TlsEvidence ev(boolean tcp, boolean capHs, boolean killed, boolean winAvail,
+                                  boolean cacertsOk, boolean windowsOk, String anchorSubject, String anchorOrg,
+                                  String anchorSpki, Instant anchorNotBefore, boolean anchorInCacerts) {
         Instant now = Instant.now();
-        return new TlsInspect.Evidence("host", tcp, capHs, killed, winAvail, cacertsOk, windowsOk,
+        return new TlsEvidence("host", tcp, capHs, killed, winAvail, cacertsOk, windowsOk,
                 "CN=leaf", "CN=issuer", "IssuerOrg", 2, "CN=top", "CN=topissuer",
                 now.minusSeconds(1000), now.plusSeconds(1000), "TLSv1.3", "TLS_AES_128_GCM_SHA256",
                 anchorSubject, anchorOrg, anchorSpki, anchorNotBefore, anchorInCacerts);
     }
 
-    private static TlsInspect.Chain chain(String host, TlsInspect.State s) {
-        return new TlsInspect.Chain(host, s, "", "", "", "", 0, "", "", null, null, "", "", "");
+    private static TlsChain chain(String host, TlsInspect.State s) {
+        return new TlsChain(host, s, "", "", "", "", 0, "", "", null, null, "", "", "");
     }
 }

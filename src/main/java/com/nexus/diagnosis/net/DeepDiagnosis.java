@@ -4,6 +4,7 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 
 import org.apache.logging.log4j.Marker;
 import org.apache.logging.log4j.MarkerManager;
@@ -11,21 +12,23 @@ import org.apache.logging.log4j.MarkerManager;
 import com.nexus.diagnosis.net.HelperProtocol.Op;
 import com.nexus.diagnosis.net.HelperProtocol.Response;
 import com.nexus.diagnosis.net.HelperProtocol.Status;
+import com.nexus.diagnosis.data.LanAnomalies.DhcpScan;
 
 import static com.nexus.diagnosis.NexusDiagnosis.LOGGER;
+import com.nexus.diagnosis.win.Etw;
+import com.nexus.diagnosis.win.DhcpRaw;
+import com.nexus.diagnosis.win.Privilege;
+import com.nexus.diagnosis.win.Wfp;
 
 /**
- * Entrada unica del diagnostico profundo (§13). Si el proceso ya esta elevado corre las operaciones en el
- * propio proceso; si no, enlaza el endpoint ANTES de elevar, lanza el helper elevado, corre el conjunto cerrado
- * de operaciones (sonda del motor WFP, resumen de filtros ALE y muestra ETW acotada) y devuelve un
- * {@link DeepResult} con los datos o un estado honesto. NO se llama al arrancar ni en ningun temporizador: solo
- * por accion explicita del usuario.
+ * Entrada unica del diagnostico profundo. Si el proceso ya esta elevado corre las operaciones en el propio
+ * proceso; si no, enlaza el endpoint ANTES de elevar, lanza el helper elevado, corre el conjunto cerrado de
+ * operaciones (WFP, filtros ALE, muestra ETW y auditoría DHCP raw acotada) y devuelve un
+ * {@link DeepResult} con los datos o un estado honesto. NO se llama al arrancar ni en ningun temporizador:
+ * solo por accion explicita del usuario.
  */
 public final class DeepDiagnosis {
     private static final Marker IT = MarkerManager.getMarker(DeepDiagnosis.class.getSimpleName());
-
-    private static final long ACCEPT_DEADLINE_MS = 60_000;   // EL USUARIO PUEDE TARDAR EN EL PROMPT DEL UAC
-    private static final int REAP_TIMEOUT_MS = 8_000;
 
     private DeepDiagnosis() {}
 
@@ -39,9 +42,9 @@ public final class DeepDiagnosis {
      * estados sin datos.
      */
     public record DeepResult(State state, boolean wfpEngineOpened, int wfpCode, Wfp.FilterSummary filters,
-                             Etw.Sample etw, Etw.Events etwEvents) {
+                             Etw.Sample etw, Etw.Events etwEvents, DhcpScan dhcp) {
         public DeepResult(State state, boolean wfpEngineOpened, int wfpCode) {
-            this(state, wfpEngineOpened, wfpCode, null, null, null);
+            this(state, wfpEngineOpened, wfpCode, null, null, null, null);
         }
     }
 
@@ -55,54 +58,30 @@ public final class DeepDiagnosis {
             Wfp.FilterSummary fs = Wfp.filterSummary();
             Etw.Sample es = Etw.sample();
             Etw.Events ev = Etw.events();
-            DeepResult r = new DeepResult(p.opened() ? State.OK : State.REQUIRES_ELEVATION, p.opened(), p.code(), fs, es, ev);
-            LOGGER.info(IT, "Deep diagnosis in-process (elevated): wfpOpened={} code={} filters={}/{} etwStarted={} etwEvents={}/{} -> {}",
-                    p.opened(), p.code(), fs.blocking(), fs.total(), es.started(), ev.started(), ev.eventsSeen(), r.state());
+            DhcpTarget target = dhcpTarget();
+            DhcpScan dhcp = target == null ? new DhcpScan(System.currentTimeMillis(), false,
+                    "Sin adaptador IPv4 apto", false, List.of())
+                    : DhcpRaw.audit(target.guid(), target.ipv4());
+            DeepResult r = new DeepResult(p.opened() ? State.OK : State.REQUIRES_ELEVATION, p.opened(), p.code(),
+                    fs, es, ev, dhcp);
+            LOGGER.info(IT, "Deep diagnosis in-process: wfpOpened={} code={} filters={}/{} etwStarted={} etwEvents={}/{} dhcp={} -> {}",
+                    p.opened(), p.code(), fs.blocking(), fs.total(), es.started(), ev.started(), ev.eventsSeen(),
+                    dhcp.servers().size(), r.state());
             return r;
         }
-        if (!HelperPipe.available() || !Elevate.available()) {
-            LOGGER.warn(IT, "deep diagnosis unavailable: native transport/elevation not bound");
-            return new DeepResult(State.FAILED, false, -1);
-        }
-        // BIND ANTES DE ELEVAR: SI NO SE PUEDE CREAR EL ENDPOINT, ABORTAR SIN ELEVAR
-        HelperPipe.Server server = HelperPipe.create();
-        if (server == null) {
-            LOGGER.warn(IT, "could not bind helper endpoint; aborting without elevation");
-            return new DeepResult(State.FAILED, false, -1);
-        }
-        try {
-            Elevate.Result el = Elevate.launch(server.id(), server.token());
-            if (el.state() == Elevate.State.DECLINED) return new DeepResult(State.DECLINED, false, 0);
-            if (el.state() == Elevate.State.UNAVAILABLE_IN_DEV) return new DeepResult(State.UNAVAILABLE_IN_DEV, false, 0);
-            if (el.state() != Elevate.State.LAUNCHED) return new DeepResult(State.FAILED, false, el.error());
-            try {
-                // PID DEL PROCESO LANZADO; EL HANDLE ABIERTO LO FIJA CONTRA REUSO DURANTE LA ACEPTACION
-                HelperPipe.Peer peer = server.accept(el.pid(), ACCEPT_DEADLINE_MS);
-                if (peer == null) {
-                    LOGGER.warn(IT, "elevated helper did not connect/verify within {} ms", ACCEPT_DEADLINE_MS);
-                    return new DeepResult(State.FAILED, false, 0);
-                }
-                try {
-                    return exchange(peer, server.token());
-                } finally {
-                    peer.close();
-                }
-            } finally {
-                Elevate.reap(el.process(), REAP_TIMEOUT_MS);
-            }
-        } finally {
-            server.close();
-        }
+        // ELEVACION COMPARTIDA: ENLAZA, ELEVA, ACEPTA Y AUTENTICA; EL CUERPO CORRE EL CONJUNTO CERRADO SOBRE EL PEER
+        Elevated.Session<DeepResult> s = Elevated.run(DeepDiagnosis::exchange);
+        return switch (s.outcome()) {
+            case OK -> s.value();
+            case DECLINED -> new DeepResult(State.DECLINED, false, 0);
+            case UNAVAILABLE_IN_DEV -> new DeepResult(State.UNAVAILABLE_IN_DEV, false, 0);
+            case FAILED -> new DeepResult(State.FAILED, false, s.code());
+        };
     }
 
-    // SALUDO, PING PARA CONFIRMAR EL CANAL, LUEGO EL CONJUNTO CERRADO; DECODIFICA CADA PAYLOAD CON VALIDACION ESTRICTA
-    private static DeepResult exchange(HelperPipe.Peer peer, String token) {
+    // PING PARA CONFIRMAR EL CANAL YA AUTENTICADO, LUEGO EL CONJUNTO CERRADO; DECODIFICA CADA PAYLOAD CON VALIDACION ESTRICTA
+    private static DeepResult exchange(HelperPipe.Peer peer) {
         try {
-            // EL HELPER RETA PRIMERO: SIN RESPONDER CON LA PRUEBA DEL SECRETO NO SIRVE NINGUNA OPERACION
-            if (!HelperProtocol.answerChallenge(peer, token)) {
-                LOGGER.warn(IT, "helper challenge could not be answered");
-                return new DeepResult(State.FAILED, false, 0);
-            }
             HelperProtocol.writeRequest(peer, Op.PING, null);
             Response pong = HelperProtocol.readResponse(peer);
             if (pong == null || pong.status() != Status.OK) {
@@ -127,11 +106,27 @@ public final class DeepDiagnosis {
             HelperProtocol.writeRequest(peer, Op.ETW_EVENTS, null);
             Etw.Events etwEvents = decodeEtwEvents(payloadOf(HelperProtocol.readResponse(peer)));
 
-            DeepResult r = new DeepResult(opened ? State.OK : State.REQUIRES_ELEVATION, opened, code, filters, etw, etwEvents);
-            LOGGER.info(IT, "Deep diagnosis via helper: wfpOpened={} code={} filters={} etwStarted={} etwEvents={} -> {}",
+            DhcpTarget target = dhcpTarget();
+            DhcpScan dhcp;
+            if (target == null) {
+                dhcp = new DhcpScan(System.currentTimeMillis(), false, "Sin adaptador IPv4 apto", false, List.of());
+            } else {
+                byte[] request = Json.write(Map.of("ifGuid", target.guid(), "ipv4", target.ipv4()))
+                        .getBytes(StandardCharsets.UTF_8);
+                HelperProtocol.writeRequest(peer, Op.DHCP_AUDIT, request);
+                Response response = HelperProtocol.readResponse(peer);
+                dhcp = response != null && response.status() == Status.OK ? DhcpProbe.decode(response.payload()) : null;
+                if (dhcp == null) dhcp = new DhcpScan(System.currentTimeMillis(), false,
+                        "Respuesta DHCP del helper malformada", false, List.of());
+            }
+
+            DeepResult r = new DeepResult(opened ? State.OK : State.REQUIRES_ELEVATION, opened, code,
+                    filters, etw, etwEvents, dhcp);
+            LOGGER.info(IT, "Deep diagnosis via helper: wfpOpened={} code={} filters={} etwStarted={} etwEvents={} dhcp={} -> {}",
                     opened, code, filters != null ? filters.blocking() + "/" + filters.total() : "none",
                     etw != null && etw.started(),
-                    etwEvents != null ? etwEvents.started() + "/" + etwEvents.eventsSeen() : "none", r.state());
+                    etwEvents != null ? etwEvents.started() + "/" + etwEvents.eventsSeen() : "none",
+                    dhcp.servers().size(), r.state());
             return r;
         } catch (IOException e) {
             LOGGER.warn(IT, "helper exchange failed", e);
@@ -142,6 +137,14 @@ public final class DeepDiagnosis {
     private static byte[] payloadOf(Response r) {
         return r == null ? null : r.payload();
     }
+
+    private static DhcpTarget dhcpTarget() {
+        AdapterFacts.Nic primary = AdapterFacts.capture().primary();
+        if (primary == null || primary.guid() == null || primary.unicastV4().isEmpty()) return null;
+        return new DhcpTarget(primary.guid(), primary.unicastV4().getFirst().ip());
+    }
+
+    private record DhcpTarget(String guid, String ipv4) {}
 
     // ===================== DECODE ESTRICTO DE PAYLOADS =====================
 

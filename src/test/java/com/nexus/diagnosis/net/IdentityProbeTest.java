@@ -17,7 +17,7 @@ class IdentityProbeTest {
         IdentityProbe.Identity id = IdentityProbe.identity();
         assumeFalse(id.publicV4().isBlank() && id.publicV6().isBlank(), "no public IP resolved (offline?) — skipped");
         if (!id.publicV4().isBlank()) {
-            assertTrue(IpTool.isV4Literal(id.publicV4()), "public v4 must be a dotted literal (got '" + id.publicV4() + "')");
+            assertTrue(IpTools.isV4Literal(id.publicV4()), "public v4 must be a dotted literal (got '" + id.publicV4() + "')");
         }
         if (!id.publicV6().isBlank()) {
             assertTrue(id.publicV6().contains(":"), "public v6 must be an IPv6 literal (got '" + id.publicV6() + "')");

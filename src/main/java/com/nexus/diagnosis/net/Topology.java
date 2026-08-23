@@ -1,7 +1,9 @@
 package com.nexus.diagnosis.net;
 
 import java.io.IOException;
+import java.net.Inet6Address;
 import java.net.InetAddress;
+import java.net.UnknownHostException;
 import java.util.ArrayList;
 import java.util.EnumSet;
 import java.util.HashSet;
@@ -14,10 +16,13 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Future;
 import java.util.function.Consumer;
 
+import com.nexus.diagnosis.data.*;
 import org.apache.logging.log4j.Marker;
 import org.apache.logging.log4j.MarkerManager;
 
 import static com.nexus.diagnosis.NexusDiagnosis.LOGGER;
+import com.nexus.diagnosis.win.IcmpEcho;
+import com.nexus.diagnosis.win.Iphlp;
 
 /**
  * Descubrimiento de topologia sin privilegios: barre por ping el /24 local (subred primaria) y construye la
@@ -32,29 +37,14 @@ public final class Topology {
 
     public enum Kind { PRIMARY_DHCP, SECONDARY_ROUTER, UPSTREAM_ROUTER, ONT, ONT_EGRESS }
 
-    /** Criterio de deteccion de CGNAT (RFC 6598): rango compartido 100.64/10, capas de NAT, o AS del primer publico == AS publico. */
-    public enum CgnatCriterion { SHARED_RANGE, PRIVATE_LAYERS, SAME_ASN }
-
-    /** Un host descubierto: IPv4, MAC y sus IPv6 de la tabla NDP correlacionadas por MAC (vacias si no hay). */
-    public record Host(String ip, String mac, boolean router, String v6, String v6Local) {}
-
-    public record Subnet(String cidr, String label, Kind kind, boolean cgnat, List<Host> hosts) {}
-
-    /**
-     * Resultado de la cadena ascendente: salida WAN (primer publico), bandera CGNAT, niveles privados, el
-     * ASN del primer salto publico (nullable) y los criterios de CGNAT que se cumplieron en la traza.
-     */
-    public record Upstream(String egress, boolean cgnat, int privateLevels, Asn egressAsn, Set<CgnatCriterion> reasons) {}
-
-    /** Un pool DHCP secundario detectado (router propio dentro de la LAN): prefijo, router y su MAC. */
-    public record SecondaryPool(String prefix, int prefixLen, String routerIp, String routerMac) {}
-
     // BARRE EL /24 LOCAL Y EMITE LA SUBRED PRIMARIA, LUEGO LOS POOLS DHCP SECUNDARIOS (DOBLE NAT) SI LOS HAY
-    public static void discover(String localV4, String gateway, Consumer<Subnet> onSubnet) {
+    public static void discover(String localV4, String gateway, Consumer<TopologySubnet> onSubnet) {
         String[] o = localV4 == null ? null : localV4.split("\\.");
         if (o == null || o.length != 4) return;
+        // CACHE NDP CALIENTE: SOLICITA VECINOS v6 ANTES DEL BARRIDO PARA QUE v6ByMac TENGA DATOS QUE CORRELAR POR MAC
+        warmV6(localV4);
         String base24 = o[0] + "." + o[1] + "." + o[2];
-        onSubnet.accept(new Subnet(base24 + ".0/24", "DHCP primario · puerta de enlace",
+        onSubnet.accept(new TopologySubnet(base24 + ".0/24", "DHCP primario · puerta de enlace",
                 Kind.PRIMARY_DHCP, false, sweep(base24, gateway)));
         emitSecondaryPools(localV4, gateway, onSubnet);
     }
@@ -68,18 +58,18 @@ public final class Topology {
         List<Iphlp.Neighbor> neigh = Iphlp.neighbors();
         if (neigh.isEmpty()) return List.of();
         int primaryPrefix = primaryPrefixLen(localV4);
-        long primaryNet = v4Int(localV4) & maskOf(primaryPrefix);
+        long primaryNet = IpTools.v4Int(localV4) & IpTools.maskOf(primaryPrefix);
 
         // AGRUPA VECINOS PRIVADOS POR MAC (PARA EL ROUTER MULTI-HOMED) Y POR /24 AJENO (PARA POOLS DESCONOCIDOS)
         Map<String, List<String>> macToIps = new LinkedHashMap<>();
         Map<String, List<String>> foreignBlocks = new LinkedHashMap<>();
         for (Iphlp.Neighbor n: neigh) {
-            if (!IpTool.isPrivate(n.ip())) continue;
-            long ipv = v4Int(n.ip());
+            if (!IpTools.isPrivate(n.ip())) continue;
+            long ipv = IpTools.v4Int(n.ip());
             if (ipv < 0) continue;
             macToIps.computeIfAbsent(n.mac(), k -> new ArrayList<>()).add(n.ip());
-            if ((ipv & maskOf(primaryPrefix)) != primaryNet) {
-                foreignBlocks.computeIfAbsent(block24(n.ip()), k -> new ArrayList<>()).add(n.ip());
+            if ((ipv & IpTools.maskOf(primaryPrefix)) != primaryNet) {
+                foreignBlocks.computeIfAbsent(IpTools.block24(n.ip()), k -> new ArrayList<>()).add(n.ip());
             }
         }
 
@@ -87,11 +77,11 @@ public final class Topology {
         // (a) MAC MULTI-HOMED: MISMA MAC EN >=2 /24; SU PATA FUERA DE LA SUBRED PRIMARIA ES LA PUERTA DEL POOL
         for (Map.Entry<String, List<String>> e: macToIps.entrySet()) {
             Set<String> blocks = new HashSet<>();
-            for (String ip: e.getValue()) blocks.add(block24(ip));
+            for (String ip: e.getValue()) blocks.add(IpTools.block24(ip));
             if (blocks.size() < 2) continue;
             for (String ip: e.getValue()) {
-                if ((v4Int(ip) & maskOf(primaryPrefix)) != primaryNet) {
-                    pools.putIfAbsent(block24(ip), new SecondaryPool(block24(ip) + ".0/24", 24, ip, e.getKey()));
+                if ((IpTools.v4Int(ip) & IpTools.maskOf(primaryPrefix)) != primaryNet) {
+                    pools.putIfAbsent(IpTools.block24(ip), new SecondaryPool(IpTools.block24(ip) + ".0/24", 24, ip, e.getKey()));
                 }
             }
         }
@@ -115,7 +105,7 @@ public final class Topology {
      * Construye y emite la cadena por encima del gateway a partir de los saltos de un traceroute (IPs de los
      * saltos que respondieron, en orden de TTL). Etiqueta por la frontera privado→publico y detecta CGNAT.
      */
-    public static Upstream emitUpstream(String gateway, List<String> hopIps, Consumer<Subnet> onSubnet) {
+    public static TopologyUpstream emitUpstream(String gateway, List<String> hopIps, List<String> hopV6, Consumer<TopologySubnet> onSubnet) {
         String base24 = gwBase24(gateway);
         // SALTOS ASCENDENTES: PRIVADOS FUERA DEL /24 DEL GATEWAY HASTA EL PRIMER PUBLICO (LA SALIDA)
         List<String> privates = new ArrayList<>();
@@ -123,7 +113,7 @@ public final class Topology {
         for (String ip: hopIps) {
             if (ip == null || ip.isBlank() || ip.equals(gateway)) continue;
             if (base24 != null && ip.startsWith(base24)) continue;   // MISMO /24 QUE EL GATEWAY = LAN, NO ASCENDENTE
-            if (IpTool.isPrivate(ip)) {
+            if (IpTools.isPrivate(ip)) {
                 privates.add(ip);
             } else {
                 egress = ip;   // PRIMER PUBLICO = SALIDA ONT
@@ -132,32 +122,51 @@ public final class Topology {
         }
 
         // CGNAT POR TRAZA: (a) ALGUN SALTO EN 100.64/10 O (b) >=2 CAPAS PRIVADAS. (c) LO AÑADE cgnatByAsn CON EL ASN
-        EnumSet<CgnatCriterion> reasons = EnumSet.noneOf(CgnatCriterion.class);
-        if (privates.size() >= 2) reasons.add(CgnatCriterion.PRIVATE_LAYERS);
-        for (String ip: privates) if (IpTool.isCgnat(ip)) reasons.add(CgnatCriterion.SHARED_RANGE);
+        EnumSet<TopologyUpstream.CgnatCriterion> reasons = EnumSet.noneOf(TopologyUpstream.CgnatCriterion.class);
+        if (privates.size() >= 2) reasons.add(TopologyUpstream.CgnatCriterion.PRIVATE_LAYERS);
+        for (String ip: privates) if (IpTools.isCgnat(ip)) reasons.add(TopologyUpstream.CgnatCriterion.SHARED_RANGE);
         boolean cgnat = !reasons.isEmpty();
 
-        // ETIQUETADO POR FRONTERA: EL ULTIMO PRIVADO ANTES DEL PUBLICO ES LA ONT, LOS DEMAS ROUTERS ASCENDENTES
+        // EGRESO v6: EL PRIMER SALTO GLOBAL (2000::/3), EL ANALOGO v6 DEL PRIMER PUBLICO v4. NO EL ULTIMO (SERIA EL DESTINO DE
+        // LA TRAZA) NI LINK-LOCAL/ULA. v4 Y v6 SON RUTAS DISTINTAS; SOLO ESTE EXTREMO PUBLICO ES COMPARABLE, POR ESO VA EN LA SALIDA
+        String v6Egress = "";
+        if (hopV6 != null) for (String hop: hopV6) {
+            if (hop != null && IpTools.isGlobalV6(hop)) { v6Egress = hop; break; }
+        }
         int p = privates.size();
-        for (int i = 0; i < p; i++) {
-            String ip = privates.get(i);
-            Kind kind;
-            String label;
-            if (i == p - 1) {
-                kind = Kind.ONT;
-                label = "ONT";
-            } else {
-                kind = Kind.UPSTREAM_ROUTER;
-                label = "Router ascendente " + (i + 1);
-            }
-            onSubnet.accept(new Subnet(ip, label, kind, cgnat, List.of(new Host(ip, "", true, "", ""))));
+
+        // PARTICION: LOCALES (MISMO /16 QUE EL GATEWAY = ROUTERS DEL USUARIO + ONT) VS CGNAT (100.64/10 U OTRO BLOQUE PRIVADO = ISP).
+        // HEURISTICA: UN ROUTER PROPIO EN OTRO /16 PODRIA VERSE COMO CGNAT; CON GATEWAY DESCONOCIDO SOLO 100.64/10 CUENTA COMO CGNAT
+        List<String> local = new ArrayList<>();
+        List<String> cgnatHops = new ArrayList<>();
+        boolean inCgnat = false;
+        boolean gwOk = gateway != null && !gateway.isBlank();
+        for (String ip: privates) {
+            if (IpTools.isCgnat(ip) || (gwOk && !sameBlock(ip, gateway))) inCgnat = true;
+            (inCgnat ? cgnatHops : local).add(ip);
+        }
+
+        // LOCALES: EL ULTIMO ES LA ONT (FRONTERA CON EL ISP), LOS ANTERIORES ROUTERS ASCENDENTES; SIN v6 (NO VERIFICABLE POR SALTO)
+        int nl = local.size();
+        for (int i = 0; i < nl; i++) {
+            boolean ont = i == nl - 1;
+            String label = ont ? "ONT" : "Router ascendente " + (i + 1);
+            onSubnet.accept(new TopologySubnet(local.get(i), label, ont ? Kind.ONT : Kind.UPSTREAM_ROUTER, cgnat,
+                    List.of(new TopologyHost(local.get(i), "", true, "", ""))));
+        }
+        // LO QUE HAY FUERA DE LA ONT: SALTOS CGNAT NUMERADOS (LA ETIQUETA YA LO DICE, SIN SUFIJO REDUNDANTE)
+        for (int i = 0; i < cgnatHops.size(); i++) {
+            onSubnet.accept(new TopologySubnet(cgnatHops.get(i), "CGNAT " + (i + 1), Kind.UPSTREAM_ROUTER, cgnat,
+                    List.of(new TopologyHost(cgnatHops.get(i), "", true, "", ""))));
         }
         if (egress != null) {
-            onSubnet.accept(new Subnet(egress, "Salida ONT", Kind.ONT_EGRESS, cgnat, List.of(new Host(egress, "", true, "", ""))));
+            // SALIDA: EXTREMO PUBLICO. SU PRIMER SALTO GLOBAL v6 SE MUESTRA AQUI (v6 EGRESA DIRECTA, SIN CGNAT); "" SI NO HAY v6
+            onSubnet.accept(new TopologySubnet(egress, "Salida", Kind.ONT_EGRESS, cgnat,
+                    List.of(new TopologyHost(egress, "", true, v6Egress, ""))));
         }
-        // ASN DEL PRIMER SALTO PUBLICO (CACHEADO): ALIMENTA cgnatByAsn Y LA ANOTACION DE SALTO DE X+1
+        // ASN DEL PRIMER SALTO PUBLICO (CACHEADO): ALIMENTA cgnatByAsn Y LA ANOTACION DEL SALTO DE EGRESO
         Asn egressAsn = egress == null ? null : IdentityProbe.asnOf(egress);
-        return new Upstream(egress, cgnat, p, egressAsn, Set.copyOf(reasons));
+        return new TopologyUpstream(egress, cgnat, p, egressAsn, Set.copyOf(reasons));
     }
 
     /**
@@ -171,11 +180,11 @@ public final class Topology {
     }
 
     // BARRIDO PING DE base.1..254 EN PARALELO, CON LA MAC DE LA TABLA ARP Y SUS IPv6 DE LA TABLA NDP
-    private static List<Host> sweep(String base, String gateway) {
+    private static List<TopologyHost> sweep(String base, String gateway) {
         List<String> live = pingAll(range(base, 1, 254));
         Map<String, String> arp = SystemInfo.arpMap();
         Map<String, String[]> v6 = v6ByMac();
-        List<Host> hosts = new ArrayList<>();
+        List<TopologyHost> hosts = new ArrayList<>();
         boolean hasGw = false;
         for (String ip: live) {
             boolean isGw = ip.equals(gateway);
@@ -202,14 +211,53 @@ public final class Topology {
         return map;
     }
 
-    private static Host host(String ip, String mac, boolean router, Map<String, String[]> v6ByMac) {
+    private static TopologyHost host(String ip, String mac, boolean router, Map<String, String[]> v6ByMac) {
         String[] v6 = mac.isEmpty() ? null : v6ByMac.get(mac);
-        return new Host(ip, mac, router, v6 == null ? "" : v6[0], v6 == null ? "" : v6[1]);
+        return new TopologyHost(ip, mac, router, v6 == null ? "" : v6[0], v6 == null ? "" : v6[1]);
+    }
+
+    // MISMO BLOQUE /16 (DOS PRIMEROS OCTETOS) QUE EL GATEWAY: DISTINGUE LOS ROUTERS DEL USUARIO DEL CGNAT DEL ISP
+    private static boolean sameBlock(String a, String b) {
+        if (a == null || b == null || a.indexOf(':') >= 0 || b.indexOf(':') >= 0) return false;
+        int ai = a.indexOf('.', a.indexOf('.') + 1);
+        int bi = b.indexOf('.', b.indexOf('.') + 1);
+        return ai > 0 && bi > 0 && a.substring(0, ai).equals(b.substring(0, bi));
+    }
+
+    // SOLICITUD DE VECINOS v6: UN ECO A ff02::1 EN LA INTERFAZ ACTIVA PUEBLA LA TABLA NDP CON LOS LINK-LOCAL DE LA LAN.
+    // BEST-EFFORT Y ASINCRONA: SIN v6 O SIN INTERFAZ NO HACE NADA; LAS RESPUESTAS LLEGAN MIENTRAS CORRE EL BARRIDO v4
+    private static void warmV6(String localV4) {
+        if (!IcmpEcho.available()) return;
+        int scope = v6Scope(localV4);
+        if (scope <= 0) return;
+        try {
+            byte[] all = new byte[16];
+            all[0] = (byte) 0xFF;
+            all[1] = 0x02;
+            all[15] = 0x01;   // ff02::1 — TODOS LOS NODOS DEL ENLACE
+            InetAddress dst = Inet6Address.getByAddress(null, all, scope);
+            // HILO DEDICADO, NO LA POZA DEL BARRIDO v4 (QUE LO ENCOLARIA TRAS 254 PINGS): ASI NDP SE PUEBLA MIENTRAS CORRE EL BARRIDO
+            Thread t = new Thread(() -> IcmpEcho.probe(dst, 1, SWEEP_TIMEOUT), "nexus-v6-warm");
+            t.setDaemon(true);
+            t.start();
+        } catch (UnknownHostException e) {
+            LOGGER.debug(IT, "v6 neighbor solicitation failed", e);
+        }
+    }
+
+    // SCOPE ID (ipv6IfIndex) DE LA INTERFAZ DUEÑA DE localV4, PARA DIRIGIR LA SOLICITUD MULTICAST AL ENLACE CORRECTO
+    private static int v6Scope(String localV4) {
+        for (IphlpAdapter a: Iphlp.adapters()) {
+            for (IphlpUnicast u: a.unicastV4()) {
+                if (u.ip().equals(localV4)) return a.ipv6IfIndex();
+            }
+        }
+        return 0;
     }
 
     // ===================== BARRIDO PARALELO =====================
 
-    // POOL DE BARRIDO COMPARTIDO (NO SE APAGA): SONDA CADA IP CON IcmpEcho VIA Ping.rtt
+    // POOL DE BARRIDO COMPARTIDO (NO SE APAGA): SONDA CADA IP CON IcmpEcho.rtt
     private static List<String> pingAll(List<String> ips) {
         ExecutorService pool = ThreadTool.sweep();
         List<Future<String>> futures = new ArrayList<>(ips.size());
@@ -229,10 +277,10 @@ public final class Topology {
         return live;
     }
 
-    // ALCANCE POR ICMP NATIVO (Ping.rtt USA IcmpEcho); NO isReachable, QUE MIENTE CAYENDO A TCP
+    // ALCANCE POR ICMP NATIVO (IcmpEcho.rtt); NO isReachable, QUE MIENTE CAYENDO A TCP
     private static boolean reachable(String ip) {
         try {
-            return Ping.rtt(InetAddress.getByName(ip), SWEEP_TIMEOUT) >= 0;
+            return IcmpEcho.rtt(InetAddress.getByName(ip), SWEEP_TIMEOUT) >= 0;
         } catch (IOException e) {
             return false;
         }
@@ -253,56 +301,32 @@ public final class Topology {
     // ===================== DHCP SECUNDARIO / DOBLE NAT =====================
 
     // EMITE CADA POOL SECUNDARIO COMO UNA SUBRED SECONDARY_ROUTER POR LA MISMA VIA QUE LAS DEMAS (LA UI YA LA PINTA)
-    private static void emitSecondaryPools(String localV4, String gateway, Consumer<Subnet> onSubnet) {
+    private static void emitSecondaryPools(String localV4, String gateway, Consumer<TopologySubnet> onSubnet) {
         List<SecondaryPool> found = secondaryPools(localV4, gateway);
         if (found.isEmpty()) return;
         List<Iphlp.Neighbor> neigh = Iphlp.neighbors();
         Map<String, String[]> v6 = v6ByMac();
         for (SecondaryPool p: found) {
-            String blk = block24(p.routerIp());
-            List<Host> hosts = new ArrayList<>();
+            String blk = IpTools.block24(p.routerIp());
+            List<TopologyHost> hosts = new ArrayList<>();
             hosts.add(host(p.routerIp(), p.routerMac(), true, v6));
             for (Iphlp.Neighbor n: neigh) {
-                if (v4Int(n.ip()) >= 0 && block24(n.ip()).equals(blk) && !n.ip().equals(p.routerIp())) {
+                if (IpTools.v4Int(n.ip()) >= 0 && IpTools.block24(n.ip()).equals(blk) && !n.ip().equals(p.routerIp())) {
                     hosts.add(host(n.ip(), n.mac(), false, v6));
                 }
             }
-            onSubnet.accept(new Subnet(p.prefix(), "DHCP secundario · doble NAT", Kind.SECONDARY_ROUTER, false, hosts));
+            onSubnet.accept(new TopologySubnet(p.prefix(), "DHCP secundario · doble NAT", Kind.SECONDARY_ROUTER, false, hosts));
         }
     }
 
     // LONGITUD DE PREFIJO REAL DE LA SUBRED PRIMARIA (OnLinkPrefixLength DEL ADAPTADOR ACTIVO), 24 POR DEFECTO
     private static int primaryPrefixLen(String localV4) {
-        for (Iphlp.Adapter a: Iphlp.adapters()) {
-            for (Iphlp.Unicast u: a.unicastV4()) {
+        for (IphlpAdapter a: Iphlp.adapters()) {
+            for (IphlpUnicast u: a.unicastV4()) {
                 if (u.ip().equals(localV4)) return u.prefix() > 0 && u.prefix() <= 32 ? u.prefix() : 24;
             }
         }
         return 24;
-    }
-
-    // IPv4 PUNTEADA A ENTERO SIN SIGNO DE 32 BITS, O -1 SI NO ES UN LITERAL v4 VALIDO
-    private static long v4Int(String ip) {
-        String[] o = ip == null ? null : ip.split("\\.");
-        if (o == null || o.length != 4) return -1;
-        long v = 0;
-        for (String p: o) {
-            int x = parseOctet(p);
-            if (x < 0 || x > 255) return -1;
-            v = (v << 8) | x;
-        }
-        return v;
-    }
-
-    private static long maskOf(int prefix) {
-        if (prefix <= 0) return 0;
-        if (prefix >= 32) return 0xFFFFFFFFL;
-        return (0xFFFFFFFFL << (32 - prefix)) & 0xFFFFFFFFL;
-    }
-
-    private static String block24(String ip) {
-        String[] o = ip.split("\\.");
-        return o.length == 4 ? o[0] + "." + o[1] + "." + o[2] : ip;
     }
 
     private static String macOf(List<Iphlp.Neighbor> neigh, String ip) {
@@ -315,13 +339,5 @@ public final class Topology {
         if (live.contains(blk + ".1")) return blk + ".1";
         if (live.contains(blk + ".254")) return blk + ".254";
         return live.get(0);
-    }
-
-    private static int parseOctet(String s) {
-        try {
-            return Integer.parseInt(s.trim());
-        } catch (NumberFormatException e) {
-            return -1;
-        }
     }
 }

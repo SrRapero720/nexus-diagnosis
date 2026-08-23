@@ -1,7 +1,7 @@
 package com.nexus.diagnosis.ui;
 
 import com.nexus.diagnosis.config.Settings;
-import com.nexus.diagnosis.net.Family;
+import com.nexus.diagnosis.net.IpTools;
 import javafx.geometry.Insets;
 import javafx.geometry.Pos;
 import javafx.geometry.VPos;
@@ -20,9 +20,11 @@ import javafx.scene.layout.GridPane;
 import javafx.scene.layout.HBox;
 import javafx.scene.layout.Priority;
 import javafx.scene.layout.VBox;
+import javafx.util.StringConverter;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 
 import static com.nexus.diagnosis.ui.Fluent.I_ADD;
 import static com.nexus.diagnosis.ui.Fluent.I_BACK;
@@ -170,6 +172,14 @@ final class ConfigView {
     private VBox bwCard() {
         bwServerF = new ComboBox<>();
         bwServerF.getItems().addAll(Settings.BW_QRO, Settings.BW_DAL, Settings.BW_CUSTOM);
+        // LOS ITEMS SON CLAVES ESTABLES; EL CONVERSOR MUESTRA LA ETIQUETA HUMANA SIN PERSISTIRLA
+        bwServerF.setConverter(new StringConverter<>() {
+            @Override public String toString(String key) { return Settings.bwLabel(key); }
+            @Override public String fromString(String label) {
+                for (String key: bwServerF.getItems()) if (Settings.bwLabel(key).equals(label)) return key;
+                return Settings.BW_QRO;
+            }
+        });
         bwServerF.setValue(settings.bwServer);
         bwServerF.setMaxWidth(Double.MAX_VALUE);
 
@@ -226,7 +236,7 @@ final class ConfigView {
         });
         if (hostField != null) {
             Runnable adjust = () -> {
-                boolean v6only = Family.isV6Literal(hostField.getText());
+                boolean v6only = IpTools.isV6Literal(hostField.getText());
                 v4.setDisable(v6only);
                 if (v6only) v6.setSelected(true);
             };
@@ -312,7 +322,8 @@ final class ConfigView {
         settings.bwDurationSec = intOr(bwDurationF, settings.bwDurationSec);
         settings.bwFamily = selected(bwFamily, settings.bwFamily);
         settings.bwCustomHost = bwCustomHostF.getText().trim();
-        settings.bwCustomProtocol = selected(bwProto, settings.bwCustomProtocol);
+        // EL SEGMENTED MUESTRA "iPerf"/"HTTP" PERO SE PERSISTE LA CLAVE EN MAYUSCULAS ("IPERF"/"HTTP")
+        settings.bwCustomProtocol = selected(bwProto, settings.bwCustomProtocol).toUpperCase(Locale.ROOT);
 
         settings.dnsHostname = textOr(dnsHostnameF, settings.dnsHostname);
         settings.resolvers.clear();

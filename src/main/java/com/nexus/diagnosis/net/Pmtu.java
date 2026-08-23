@@ -8,6 +8,7 @@ import org.apache.logging.log4j.Marker;
 import org.apache.logging.log4j.MarkerManager;
 
 import static com.nexus.diagnosis.NexusDiagnosis.LOGGER;
+import com.nexus.diagnosis.win.IcmpEcho;
 
 /**
  * Descubrimiento del Path MTU por busqueda binaria de ecos ICMP con Don't-Fragment: encuentra el mayor
@@ -82,7 +83,7 @@ public final class Pmtu {
 
     // DESTINO DE MEDIDA: EL HOST DE TRAZA SI ES UN LITERAL v4 PUBLICO, SI NO 1.1.1.1 (UN NOMBRE NO SE ASUME PUBLICO)
     private static String publicTarget(String traceHost) {
-        if (traceHost != null && IpTool.isV4Literal(traceHost) && !IpTool.isPrivate(traceHost)) return traceHost;
+        if (traceHost != null && IpTools.isV4Literal(traceHost) && !IpTools.isPrivate(traceHost)) return traceHost;
         return FALLBACK;
     }
 }

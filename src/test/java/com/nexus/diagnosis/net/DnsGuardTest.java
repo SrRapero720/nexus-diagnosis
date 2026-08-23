@@ -3,6 +3,7 @@ package com.nexus.diagnosis.net;
 import java.util.List;
 import java.util.Map;
 
+import com.nexus.diagnosis.data.DnsHealth;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -20,16 +21,16 @@ class DnsGuardTest {
 
     @Test
     void dotHandshakeSucceeds() {
-        DnsGuard.Probe p = DnsGuard.probeDot(CF, 4000);
-        assumeFalse(p == DnsGuard.Probe.TIMEOUT, "1.1.1.1:853 unreachable (offline?)");
-        assertEquals(DnsGuard.Probe.SUPPORTED, p, "1.1.1.1 must speak DoT on :853");
+        DnsHealth.Probe p = DnsGuard.probeDot(CF, 4000);
+        assumeFalse(p == DnsHealth.Probe.TIMEOUT, "1.1.1.1:853 unreachable (offline?)");
+        assertEquals(DnsHealth.Probe.SUPPORTED, p, "1.1.1.1 must speak DoT on :853");
     }
 
     @Test
     void dohReturnsValidAnswer() {
-        DnsGuard.Probe p = DnsGuard.probeDoh(CF, 5000);
-        assumeFalse(p == DnsGuard.Probe.TIMEOUT || p == DnsGuard.Probe.UNKNOWN, "DoH to 1.1.1.1 unreachable (offline?)");
-        assertEquals(DnsGuard.Probe.SUPPORTED, p, "1.1.1.1 DoH must return a valid DNS answer");
+        DnsHealth.Probe p = DnsGuard.probeDoh(CF, 5000);
+        assumeFalse(p == DnsHealth.Probe.TIMEOUT || p == DnsHealth.Probe.UNKNOWN, "DoH to 1.1.1.1 unreachable (offline?)");
+        assertEquals(DnsHealth.Probe.SUPPORTED, p, "1.1.1.1 DoH must return a valid DNS answer");
     }
 
     @Test

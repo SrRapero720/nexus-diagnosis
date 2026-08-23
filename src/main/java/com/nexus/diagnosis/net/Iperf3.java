@@ -9,10 +9,12 @@ import java.net.Socket;
 import java.nio.charset.StandardCharsets;
 import java.util.concurrent.atomic.AtomicLong;
 
+import com.nexus.diagnosis.data.BandwidthResult;
 import org.apache.logging.log4j.Marker;
 import org.apache.logging.log4j.MarkerManager;
 
 import static com.nexus.diagnosis.NexusDiagnosis.LOGGER;
+import com.nexus.diagnosis.win.IcmpEcho;
 
 /**
  * Cliente iperf3 en Java puro sobre el protocolo de control estandar (JSON con prefijo de longitud sobre
@@ -42,18 +44,15 @@ public final class Iperf3 {
         void progress(boolean upload, double mbps);
     }
 
-    /** Resultado de la prueba: descarga, subida y jitter, todo medido en el cliente. */
-    public record Result(double dlMbps, double ulMbps, double jitterMs) {}
-
     private Iperf3() {}
 
     /**
      * Corre descarga y luego subida contra host:port repartiendo la duracion 60/40 y mide el rendimiento
      * en los sockets de datos del cliente. Lanza {@link IOException} si el handshake o la conexion fallan.
      */
-    public static Result run(String host, int port, int durationSec, boolean ipv6, Listener l) throws IOException {
+    public static BandwidthResult run(String host, int port, int durationSec, boolean ipv6, Listener l) throws IOException {
         // LITERAL IPv4 SIEMPRE POR v4; NOMBRE O v6 RESUELVEN A LA FAMILIA PEDIDA
-        InetAddress server = Family.isV4Literal(host) ? InetAddress.getByName(host) : Family.resolve(host, ipv6);
+        InetAddress server = IpTools.isV4Literal(host) ? InetAddress.getByName(host) : IpTools.resolve(host, ipv6);
         int dlSec = Math.max(2, (int) Math.round(durationSec * 0.6));
         int ulSec = Math.max(2, (int) Math.round(durationSec * 0.4));
         LOGGER.debug(IT, "iperf3 {}:{} dl={}s ul={}s v6={}", host, port, dlSec, ulSec, ipv6);
@@ -61,7 +60,7 @@ public final class Iperf3 {
         l.progress(false, 0);   // AGUJA A CERO (AZUL) EN EL HUECO ENTRE DESCARGA Y SUBIDA
         double ul = phase(server, port, ulSec, false, l);
         l.progress(true, 0);    // AGUJA A CERO (MORADO) AL TERMINAR LA SUBIDA
-        return new Result(dl, ul, jitter(server));
+        return new BandwidthResult(dl, ul, jitter(server), true, null);
     }
 
     // JITTER = DISPERSION (max-min)/2 DE ~8 RTT AL DESTINO; COMPARTIDO CON LA RUTA HTTP DE Bandwidth
@@ -70,7 +69,7 @@ public final class Iperf3 {
         double min = Double.MAX_VALUE, max = 0;
         int ok = 0;
         for (int i = 0; i < 8; i++) {
-            double r = Ping.rtt(target, 1000);
+            double r = IcmpEcho.rtt(target, 1000);
             if (r >= 0) {
                 ok++;
                 min = Math.min(min, r);
@@ -255,7 +254,7 @@ public final class Iperf3 {
                     long t = System.nanoTime();
                     if (t - lastTick >= TICK_NS) {
                         long b = bytes.get();
-                        l.progress(upload, NetTool.mbps(b - lastBytes, t - lastTick));
+                        l.progress(upload, Text.mbps(b - lastBytes, t - lastTick));
                         lastTick = t;
                         lastBytes = b;
                     }
@@ -268,7 +267,7 @@ public final class Iperf3 {
             finalBytes = bytes.get();
             stop = true;
             // NO SE CIERRAN LOS SOCKETS AQUI: phase ENVIA PRIMERO TEST_END Y LUEGO CIERRA, PARA NO METER RST EN reverse
-            return NetTool.mbps(finalBytes, elapsed);
+            return Text.mbps(finalBytes, elapsed);
         }
 
         // LEE (reverse) O ESCRIBE (forward) BLOQUES DE 128 KiB HASTA stop, EOF O CIERRE DEL SOCKET

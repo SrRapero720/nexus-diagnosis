@@ -8,6 +8,7 @@ import java.net.http.HttpClient;
 import java.net.http.HttpResponse;
 import java.time.Duration;
 
+import com.nexus.diagnosis.data.BandwidthResult;
 import org.apache.logging.log4j.Marker;
 import org.apache.logging.log4j.MarkerManager;
 
@@ -40,7 +41,7 @@ public final class Bandwidth {
     public static void run(Listener l, Target target, int durationSec, boolean ipv6) {
         try {
             if (target.mode() == Mode.IPERF) {
-                Iperf3.Result r = Iperf3.run(target.host(), target.port(), durationSec, ipv6,
+                BandwidthResult r = Iperf3.run(target.host(), target.port(), durationSec, ipv6,
                         (up, mbps) -> l.progress(up, mbps));
                 l.finished(r.dlMbps(), r.ulMbps(), r.jitterMs());
                 return;
@@ -48,12 +49,14 @@ public final class Bandwidth {
             // HTTP: 60% DEL PRESUPUESTO A DESCARGA; LA SUBIDA ARBITRARIA NO ES VIABLE -> ul=0
             long dlMs = Math.max(2000, Math.round(durationSec * 1000 * 0.6));
             String url = url(target.host());
-            // CLIENTE PROPIO (NO EL COMPARTIDO): localAddress FUERZA LA FAMILIA v4/v6 SIN ROMPER SNI/TLS
-            HttpClient c = HttpClient.newBuilder()
+            // CLIENTE PROPIO (NO EL COMPARTIDO): localAddress FUERZA LA FAMILIA v4/v6 SIN ROMPER SNI/TLS;
+            // SE CIERRA AL TERMINAR PARA NO FILTRAR SU SELECTOR/EXECUTOR EN CADA MEDICION
+            try (HttpClient c = HttpClient.newBuilder()
                     .connectTimeout(Duration.ofSeconds(6)).version(HttpClient.Version.HTTP_2)
-                    .localAddress(InetAddress.getByName(ipv6 ? "::" : "0.0.0.0")).build();
-            double dl = download(c, l, url, dlMs);
-            l.finished(dl, 0, jitter(URI.create(url).getHost(), ipv6));
+                    .localAddress(InetAddress.getByName(ipv6 ? "::" : "0.0.0.0")).build()) {
+                double dl = download(c, l, url, dlMs);
+                l.finished(dl, 0, jitter(URI.create(url).getHost(), ipv6));
+            }
         } catch (IOException e) {
             LOGGER.warn(IT, "bandwidth test failed", e);
             l.failed(e.getMessage());
@@ -71,7 +74,7 @@ public final class Bandwidth {
         long start = System.nanoTime(), lastTick = start, lastBytes = 0, bytes = 0;
         long deadline = System.currentTimeMillis() + budgetMs;
         while (System.currentTimeMillis() < deadline) {
-            HttpResponse<InputStream> resp = c.send(NetTool.request(url).GET().build(),
+            HttpResponse<InputStream> resp = c.send(Http.request(url).GET().build(),
                     HttpResponse.BodyHandlers.ofInputStream());
             try (InputStream in = resp.body()) {
                 byte[] buf = new byte[65536];
@@ -80,7 +83,7 @@ public final class Bandwidth {
                     bytes += n;
                     long t = System.nanoTime();
                     if (t - lastTick >= TICK_NS) {
-                        l.progress(false, NetTool.mbps(bytes - lastBytes, t - lastTick));
+                        l.progress(false, Text.mbps(bytes - lastBytes, t - lastTick));
                         lastTick = t;
                         lastBytes = bytes;
                     }
@@ -88,7 +91,7 @@ public final class Bandwidth {
                 }
             }
         }
-        return NetTool.mbps(bytes, System.nanoTime() - start);
+        return Text.mbps(bytes, System.nanoTime() - start);
     }
 
     // ANTEPONE http:// SI EL OBJETIVO NO TRAE ESQUEMA
@@ -100,7 +103,7 @@ public final class Bandwidth {
     private static double jitter(String host, boolean ipv6) {
         if (host == null) return 0;
         try {
-            InetAddress addr = Family.isV4Literal(host) ? InetAddress.getByName(host) : Family.resolve(host, ipv6);
+            InetAddress addr = IpTools.isV4Literal(host) ? InetAddress.getByName(host) : IpTools.resolve(host, ipv6);
             return Iperf3.jitter(addr);
         } catch (IOException e) {
             return 0;

@@ -12,10 +12,15 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 
+import com.nexus.diagnosis.data.IphlpAdapter;
+import com.nexus.diagnosis.data.WifiState;
 import org.apache.logging.log4j.Marker;
 import org.apache.logging.log4j.MarkerManager;
 
 import static com.nexus.diagnosis.NexusDiagnosis.LOGGER;
+import com.nexus.diagnosis.win.Iphlp;
+import com.nexus.diagnosis.win.NicHardware;
+import com.nexus.diagnosis.win.Wifi;
 
 /**
  * Hechos de red del equipo sin privilegios: IPs locales via NetworkInterface, y puerta de enlace, servidores
@@ -32,22 +37,22 @@ public final class SystemInfo {
     private SystemInfo() {}
 
     public record Facts(String hostName, String localV4, String localV6, String gatewayV4, String gatewayV6,
-                        List<String> dnsServers, List<DnsSource> dnsSources) {}
+                        List<String> dnsServers, List<DnsSource> dnsSources, String delegatedPrefixV6) {}
 
     /** Servidores DNS de un adaptador separados por familia, para el apilado vertical de la UI. */
     public record DnsSource(String adapter, List<String> v4, List<String> v6) {}
 
-    public record Device(String ip, String mac, String kind) {}
+    public record Device(String ip, String mac) {}
 
     /**
-     * Salud de hardware de un NIC (§9): sus hechos de adaptador, los contadores de GetIfTable2, los metadatos
-     * de hardware/driver y las tasas de error y descarte por segundo medidas entre dos lecturas de contadores.
+     * Salud de hardware de un NIC: sus hechos de adaptador, los contadores de GetIfTable2, los metadatos de
+     * hardware/driver y las tasas de error y descarte por segundo medidas entre dos lecturas de contadores.
      */
     public record NicHealth(AdapterFacts.Nic nic, Iphlp.IfStats stats, NicHardware.NicDevice device,
                             long inErrorsPerSec, long outErrorsPerSec, long inDiscardsPerSec, long outDiscardsPerSec) {}
 
-    /** Foto de hardware: salud del NIC activo (§9) y estado del radio Wi-Fi (§12). */
-    public record Hardware(NicHealth primary, Wifi.WifiState wifi) {}
+    /** Foto de hardware: salud del NIC activo y estado del radio Wi-Fi. */
+    public record Hardware(NicHealth primary, WifiState wifi) {}
 
     // IPs LOCALES (NetworkInterface) + GATEWAY/DNS (iphlpapi): RAPIDO Y OFFLINE-SAFE, SIN PROCESOS
     public static Facts facts() {
@@ -68,7 +73,7 @@ public final class SystemInfo {
                     if (a instanceof Inet4Address && a.isSiteLocalAddress()) {
                         cand4 = a.getHostAddress();
                     } else if (a instanceof Inet6Address) {
-                        String s = IpTool.stripZone(a.getHostAddress());
+                        String s = IpTools.stripZone(a.getHostAddress());
                         if (a.isLinkLocalAddress()) link6 = s;
                         else if (!a.isLoopbackAddress()) global6 = s;
                     }
@@ -84,26 +89,28 @@ public final class SystemInfo {
         }
 
         // PUERTA DE ENLACE Y DNS DEL ADAPTADOR ACTIVO SEGUN iphlpapi (SUSTITUYE A route print / ipconfig)
-        List<Iphlp.Adapter> adapters = Iphlp.adapters();
-        Iphlp.Adapter primary = primary(adapters);
+        List<IphlpAdapter> adapters = Iphlp.adapters();
+        IphlpAdapter primary = primary(adapters);
         String gwV4 = primary == null ? "" : primary.gatewayV4();
         String gwV6 = primary == null ? "" : primary.gatewayV6();
         List<DnsSource> sources = new ArrayList<>();
-        for (Iphlp.Adapter a: adapters) {
+        for (IphlpAdapter a: adapters) {
             if (a.up() && (!a.dnsV4().isEmpty() || !a.dnsV6().isEmpty())) {
                 sources.add(new DnsSource(a.friendly(), a.dnsV4(), a.dnsV6()));
             }
         }
         // VISTA PLANA PARA LOS CONSUMIDORES EXISTENTES: RESOLVERS DEL ADAPTADOR ACTIVO, v4 ANTES QUE v6
         List<String> flat = new ArrayList<>();
-        Iphlp.Adapter dnsOwner = primary != null && (!primary.dnsV4().isEmpty() || !primary.dnsV6().isEmpty())
+        IphlpAdapter dnsOwner = primary != null && (!primary.dnsV4().isEmpty() || !primary.dnsV6().isEmpty())
                 ? primary : firstWithDns(adapters);
         if (dnsOwner != null) {
             for (String d: dnsOwner.dnsV4()) if (!flat.contains(d) && flat.size() < DNS_FLAT_CAP) flat.add(d);
             for (String d: dnsOwner.dnsV6()) if (!flat.contains(d) && flat.size() < DNS_FLAT_CAP) flat.add(d);
         }
 
-        return new Facts(host, v4, v6, gwV4, gwV6, flat, sources);
+        // PREFIJO IPv6 DELEGADO POR EL ISP (PD) DEL ADAPTADOR ACTIVO, PARA QUE EL DASHBOARD LO LEA SIN RECALCULAR
+        String pd = primary == null ? "" : AdapterFacts.delegatedPrefix(primary.unicastV6());
+        return new Facts(host, v4, v6, gwV4, gwV6, flat, sources, pd);
     }
 
     // DIAGNOSTICO POR ADAPTADOR (ENLACE, MTU/METRICA POR FAMILIA, RUTAS, PREFIJOS) SIN CABLEAR UI TODAVIA
@@ -111,11 +118,11 @@ public final class SystemInfo {
         return AdapterFacts.capture();
     }
 
-    // FOTO DE HARDWARE (§9/§12): NIC ACTIVO (HECHOS + CONTADORES + DRIVER + TASA DE ERRORES) Y RADIO WIFI.
+    // FOTO DE HARDWARE: NIC ACTIVO (HECHOS + CONTADORES + DRIVER + TASA DE ERRORES) Y RADIO WIFI.
     // MUESTREA LOS CONTADORES DOS VECES CON UNA PAUSA DE ~1s: DEBE LLAMARSE FUERA DEL HILO DE JAVAFX
     public static Hardware hardware() {
         AdapterFacts.Nic primary = AdapterFacts.capture().primary();
-        Wifi.WifiState wifi = Wifi.capture();
+        WifiState wifi = Wifi.capture();
         if (primary == null) return new Hardware(null, wifi);
 
         // CORRELACION POR DESCRIPCION NDIS (COMUN A GetAdaptersAddresses Y GetIfTable2); DRIVER POR NOMBRE DE DISPOSITIVO
@@ -151,11 +158,11 @@ public final class SystemInfo {
         return delta <= 0 ? 0 : delta * 1000 / ERROR_SAMPLE_MS;
     }
 
-    // VECINOS DE LA LAN DESDE LA TABLA ARP/NDP (iphlpapi); PERMANENTE = ESTATICA, EL RESTO = DINAMICA
+    // VECINOS DE LA LAN DESDE LA TABLA ARP/NDP (iphlpapi): IP Y MAC RESUELTAS
     public static List<Device> devices() {
         List<Device> out = new ArrayList<>();
         for (Iphlp.Neighbor n: Iphlp.neighbors()) {
-            out.add(new Device(n.ip(), n.mac(), n.permanent() ? "ARP estática" : "ARP dinámica"));
+            out.add(new Device(n.ip(), n.mac()));
         }
         return out;
     }
@@ -197,9 +204,9 @@ public final class SystemInfo {
     // ===================== HELPERS =====================
 
     // ADAPTADOR ACTIVO: UP, NO LOOPBACK, CON PUERTA DE ENLACE v4 Y UNA IP; SI NINGUNO, EL PRIMERO CON IP
-    private static Iphlp.Adapter primary(List<Iphlp.Adapter> adapters) {
-        Iphlp.Adapter fallback = null;
-        for (Iphlp.Adapter a: adapters) {
+    private static IphlpAdapter primary(List<IphlpAdapter> adapters) {
+        IphlpAdapter fallback = null;
+        for (IphlpAdapter a: adapters) {
             if (!a.up() || a.ifType() == IF_TYPE_LOOPBACK) continue;
             boolean hasIp = !a.unicastV4().isEmpty();
             if (hasIp && a.gatewayV4() != null && !a.gatewayV4().isBlank()) return a;
@@ -208,8 +215,8 @@ public final class SystemInfo {
         return fallback;
     }
 
-    private static Iphlp.Adapter firstWithDns(List<Iphlp.Adapter> adapters) {
-        for (Iphlp.Adapter a: adapters) {
+    private static IphlpAdapter firstWithDns(List<IphlpAdapter> adapters) {
+        for (IphlpAdapter a: adapters) {
             if (a.up() && (!a.dnsV4().isEmpty() || !a.dnsV6().isEmpty())) return a;
         }
         return null;

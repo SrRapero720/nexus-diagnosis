@@ -1,5 +1,6 @@
 package com.nexus.diagnosis.net;
 
+import com.nexus.diagnosis.data.Asn;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertFalse;

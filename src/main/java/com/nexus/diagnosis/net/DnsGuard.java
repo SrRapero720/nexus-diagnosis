@@ -23,6 +23,7 @@ import java.util.concurrent.ThreadLocalRandom;
 import javax.net.ssl.SSLSocket;
 import javax.net.ssl.SSLSocketFactory;
 
+import com.nexus.diagnosis.data.DnsHealth;
 import org.xbill.DNS.DClass;
 import org.xbill.DNS.Message;
 import org.xbill.DNS.Name;
@@ -35,9 +36,9 @@ import org.xbill.DNS.Type;
 import com.nexus.diagnosis.config.Settings;
 
 /**
- * Deteccion de manipulacion DNS por resolver (DIAGNOSIS §4 y §4.4). Reune, sin lanzar procesos, las señales de
- * secuestro de NXDOMAIN, divergencia frente a baselines publicas, validacion DNSSEC (AD y enforcing), soporte de
- * DoT/DoH y sombreado por el fichero hosts. Produce datos (record {@link Health}); el pintado de pildoras es de X+1.
+ * Deteccion de manipulacion DNS por resolver. Reune, sin lanzar procesos, las señales de secuestro de NXDOMAIN,
+ * divergencia frente a baselines publicas, validacion DNSSEC (AD y enforcing), soporte de DoT/DoH y sombreado
+ * por el fichero hosts. Produce datos ({@link DnsHealth}); el pintado vive en la capa de reporte/UI.
  */
 public final class DnsGuard {
     private DnsGuard() {}
@@ -50,27 +51,15 @@ public final class DnsGuard {
     static final String BASE_8 = "8.8.8.8";
     private static final int DOT_PORT = 853;
 
-    /** Resultado de una sonda best-effort de transporte cifrado (DoT/DoH). */
-    public enum Probe { SUPPORTED, REFUSED, TIMEOUT, UNSUPPORTED, UNKNOWN }
-
-    /**
-     * Salud de un resolver: secuestro de NXDOMAIN, divergencia de respuesta frente a baselines, si valida DNSSEC
-     * (bandera AD) y si lo exige (SERVFAIL ante un dominio roto), soporte de DoT/DoH y si el hostname consultado
-     * esta sombreado por el fichero hosts. {@code stamp} es el instante de la medicion en epoch-millis.
-     */
-    public record Health(String name, String ip, boolean hijack, boolean divergent,
-                         boolean dnssecValidates, boolean dnssecEnforces,
-                         Probe dot, Probe doh, boolean hostsShadowed, long stamp) {}
-
     /**
      * Inspecciona una lista de resolvers en una ronda: resuelve las baselines del ancla y genera un unico nombre
      * aleatorio (comparabilidad), luego llama a {@link #inspect} por cada uno. Bloqueante; correr en un pool de fondo.
      */
-    public static List<Health> sweep(List<Settings.Resolver> resolvers, String hostname, boolean expensive, int timeoutMs) {
+    public static List<DnsHealth> sweep(List<Settings.Resolver> resolvers, String hostname, boolean expensive, int timeoutMs) {
         List<String> base1 = baseline(BASE_1, timeoutMs);
         List<String> base8 = baseline(BASE_8, timeoutMs);
         String rand = randomName("com");
-        List<Health> out = new ArrayList<>(resolvers.size());
+        List<DnsHealth> out = new ArrayList<>(resolvers.size());
         for (Settings.Resolver r: resolvers) out.add(inspect(r, hostname, rand, base1, base8, expensive, timeoutMs));
         return out;
     }
@@ -92,28 +81,28 @@ public final class DnsGuard {
      * (DNSSEC, DoT, DoH) solo cuando {@code expensive}. Las baselines del ancla se pasan ya resueltas para no
      * repetirlas por resolver. Bloqueante: llamar en un pool de fondo, nunca en el hilo de JavaFX.
      */
-    public static Health inspect(Settings.Resolver r, String hostname, String randomName,
-                                 List<String> base1, List<String> base8, boolean expensive, int timeoutMs) {
+    public static DnsHealth inspect(Settings.Resolver r, String hostname, String randomName,
+                                    List<String> base1, List<String> base8, boolean expensive, int timeoutMs) {
         long stamp = System.currentTimeMillis();
         SimpleResolver res;
         try {
             res = DnsCheck.resolver(r.ip(), timeoutMs);
         } catch (UnknownHostException e) {
-            return new Health(r.name(), r.ip(), false, false, false, false, Probe.UNKNOWN, Probe.UNKNOWN, false, stamp);
+            return new DnsHealth(r.name(), r.ip(), false, false, false, false, DnsHealth.Probe.UNKNOWN, DnsHealth.Probe.UNKNOWN, false, stamp);
         }
 
         // SECUESTRO NXDOMAIN: UN NOMBRE INEXISTENTE QUE RESUELVE A DATOS = REDIRECCION (BUSQUEDA/ANUNCIOS DEL ISP)
         DnsCheck.Result nx = DnsCheck.ask(res, randomName, Type.A, false);
         boolean hijack = nx.status() == DnsCheck.Status.OK && !nx.answers().isEmpty();
 
-        // DIVERGENCIA §4.4: EL SET DEL ANCLA DISJUNTO DE AMBAS BASELINES (NI IP NI /24 EN COMUN)
+        // DIVERGENCIA DEL ANCLA: EL SET DEL ANCLA DISJUNTO DE AMBAS BASELINES (NI IP NI /24 EN COMUN)
         DnsCheck.Result anchor = DnsCheck.ask(res, ANCHOR, Type.A, false);
         boolean divergent = divergent(anchor.answers(), base1, base8);
 
         boolean shadowed = hostsShadowed(hostname);
 
         boolean validates = false, enforces = false;
-        Probe dot = Probe.UNKNOWN, doh = Probe.UNKNOWN;
+        DnsHealth.Probe dot = DnsHealth.Probe.UNKNOWN, doh = DnsHealth.Probe.UNKNOWN;
         if (expensive) {
             // VALIDA: AD EN UN DOMINIO FIRMADO (BIT DO). EXIGE: CONSULTA PLANA A UN DOMINIO ROTO ->
             // SERVFAIL = EXIGE; UNA RESPUESTA = NO VALIDA DE PUNTA A PUNTA (O UN MIDDLEBOX LA INYECTA)
@@ -122,7 +111,7 @@ public final class DnsGuard {
             dot = probeDot(r.ip(), timeoutMs);
             doh = probeDoh(r.ip(), timeoutMs);
         }
-        return new Health(r.name(), r.ip(), hijack, divergent, validates, enforces, dot, doh, shadowed, stamp);
+        return new DnsHealth(r.name(), r.ip(), hijack, divergent, validates, enforces, dot, doh, shadowed, stamp);
     }
 
     // DIVERGENTE SOLO SI HUBO BASELINE CON DATOS Y EL SET NO SOLAPA NINGUNA (CONSERVADOR: CDN VARIA, SE COMPARA /24)
@@ -153,7 +142,7 @@ public final class DnsGuard {
     }
 
     // HANDSHAKE TLS CONTRA :853; EXITO = DoT SOPORTADO. NO DESACTIVA LA VALIDACION DEL CERTIFICADO
-    static Probe probeDot(String ip, int timeoutMs) {
+    static DnsHealth.Probe probeDot(String ip, int timeoutMs) {
         String host = unbracket(ip);
         SSLSocket sock = null;
         try {
@@ -161,21 +150,21 @@ public final class DnsGuard {
             sock.connect(new InetSocketAddress(host, DOT_PORT), timeoutMs);
             sock.setSoTimeout(timeoutMs);
             sock.startHandshake();
-            return Probe.SUPPORTED;
+            return DnsHealth.Probe.SUPPORTED;
         } catch (SocketTimeoutException e) {
-            return Probe.TIMEOUT;
+            return DnsHealth.Probe.TIMEOUT;
         } catch (ConnectException e) {
-            return Probe.REFUSED;
+            return DnsHealth.Probe.REFUSED;
         } catch (IOException e) {
             // TCP CONECTO PERO EL TLS NO CUAJO: NO ES UN DoT UTILIZABLE
-            return Probe.UNSUPPORTED;
+            return DnsHealth.Probe.UNSUPPORTED;
         } finally {
             if (sock != null) try { sock.close(); } catch (IOException ignored) {}
         }
     }
 
     // GET HTTPS A /dns-query CON LA CONSULTA EN base64url (RFC 8484); RESPUESTA DNS VALIDA = DoH SOPORTADO
-    static Probe probeDoh(String ip, int timeoutMs) {
+    static DnsHealth.Probe probeDoh(String ip, int timeoutMs) {
         try {
             String host = unbracket(ip);
             Message m = Message.newQuery(Record.newRecord(Name.fromString(ANCHOR, Name.root), Type.A, DClass.IN));
@@ -183,22 +172,22 @@ public final class DnsGuard {
             String dns = Base64.getUrlEncoder().withoutPadding().encodeToString(m.toWire());
             String authority = host.indexOf(':') >= 0 ? "[" + host + "]" : host;
             URI uri = URI.create("https://" + authority + "/dns-query?dns=" + dns);
-            HttpRequest req = NetTool.request(uri)
+            HttpRequest req = Http.request(uri)
                     .timeout(Duration.ofMillis(timeoutMs))
                     .header("accept", "application/dns-message")
                     .GET().build();
-            HttpResponse<byte[]> resp = NetTool.http().send(req, HttpResponse.BodyHandlers.ofByteArray());
-            if (resp.statusCode() != 200) return Probe.UNSUPPORTED;
+            HttpResponse<byte[]> resp = Http.http().send(req, HttpResponse.BodyHandlers.ofByteArray());
+            if (resp.statusCode() != 200) return DnsHealth.Probe.UNSUPPORTED;
             Message ans = new Message(resp.body());
             return ans.getRcode() == Rcode.NOERROR && !ans.getSection(Section.ANSWER).isEmpty()
-                    ? Probe.SUPPORTED : Probe.UNSUPPORTED;
+                    ? DnsHealth.Probe.SUPPORTED : DnsHealth.Probe.UNSUPPORTED;
         } catch (HttpTimeoutException e) {
-            return Probe.TIMEOUT;
+            return DnsHealth.Probe.TIMEOUT;
         } catch (IOException e) {
-            return Probe.UNSUPPORTED;
+            return DnsHealth.Probe.UNSUPPORTED;
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
-            return Probe.UNKNOWN;
+            return DnsHealth.Probe.UNKNOWN;
         }
     }
 

@@ -1,5 +1,6 @@
 package com.nexus.diagnosis.net;
 
+import com.nexus.diagnosis.TestShell;
 import java.net.InetAddress;
 import java.util.HashSet;
 import java.util.List;
@@ -37,7 +38,7 @@ class DnsCheckTest {
         assertEquals(DnsCheck.Status.OK, r.status(), "example.com A must resolve NOERROR");
 
         Set<String> engine = new HashSet<>(r.answers());
-        String ps = Shell.ps("(Resolve-DnsName -Server " + CF + " -Type A -Name example.com -DnsOnly -NoHostsFile"
+        String ps = TestShell.ps("(Resolve-DnsName -Server " + CF + " -Type A -Name example.com -DnsOnly -NoHostsFile"
                 + " | Where-Object {$_.Type -eq 'A'}).IPAddress");
         Set<String> truth = new HashSet<>();
         for (String line: ps.split("\\R")) {

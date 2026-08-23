@@ -15,40 +15,25 @@ import java.util.List;
 
 import com.nexus.diagnosis.NexusDiagnosis;
 import com.nexus.diagnosis.config.Settings;
-import com.nexus.diagnosis.net.AdapterFacts;
-import com.nexus.diagnosis.net.Asn;
-import com.nexus.diagnosis.net.Bufferbloat;
-import com.nexus.diagnosis.net.DeepDiagnosis;
-import com.nexus.diagnosis.net.DnsGuard;
-import com.nexus.diagnosis.net.DualStack;
-import com.nexus.diagnosis.net.Etw;
-import com.nexus.diagnosis.net.Eyeballs;
-import com.nexus.diagnosis.net.Interference;
-import com.nexus.diagnosis.net.Iphlp;
-import com.nexus.diagnosis.net.IpTool;
-import com.nexus.diagnosis.net.NetServices;
-import com.nexus.diagnosis.net.NetTool;
-import com.nexus.diagnosis.net.NicHardware;
-import com.nexus.diagnosis.net.Pmtu;
-import com.nexus.diagnosis.net.ProxyConfig;
-import com.nexus.diagnosis.net.RootStore;
-import com.nexus.diagnosis.net.SystemInfo;
-import com.nexus.diagnosis.net.TlsInspect;
-import com.nexus.diagnosis.net.Topology;
-import com.nexus.diagnosis.net.Traceroute;
-import com.nexus.diagnosis.net.Wfp;
-import com.nexus.diagnosis.net.Wifi;
+import com.nexus.diagnosis.data.*;
+import com.nexus.diagnosis.net.*;
 import com.nexus.diagnosis.report.DiagnosisReport.Adapter;
 import com.nexus.diagnosis.report.DiagnosisReport.Bandwidth;
 import com.nexus.diagnosis.report.DiagnosisReport.CgnatReason;
 import com.nexus.diagnosis.report.DiagnosisReport.Deep;
 import com.nexus.diagnosis.report.DiagnosisReport.DeepProvider;
+import com.nexus.diagnosis.report.DiagnosisReport.Dhcp;
+import com.nexus.diagnosis.report.DiagnosisReport.DhcpResponder;
 import com.nexus.diagnosis.report.DiagnosisReport.Dns;
 import com.nexus.diagnosis.report.DiagnosisReport.DnsResolver;
 import com.nexus.diagnosis.report.DiagnosisReport.EyeLeg;
 import com.nexus.diagnosis.report.DiagnosisReport.EyeRace;
 import com.nexus.diagnosis.report.DiagnosisReport.Hardware;
 import com.nexus.diagnosis.report.DiagnosisReport.Identity;
+import com.nexus.diagnosis.report.DiagnosisReport.Lan;
+import com.nexus.diagnosis.report.DiagnosisReport.LanAccess;
+import com.nexus.diagnosis.report.DiagnosisReport.LanConflict;
+import com.nexus.diagnosis.report.DiagnosisReport.LanTraffic;
 import com.nexus.diagnosis.report.DiagnosisReport.LocalConfig;
 import com.nexus.diagnosis.report.DiagnosisReport.LogExcerpt;
 import com.nexus.diagnosis.report.DiagnosisReport.Nic;
@@ -59,20 +44,23 @@ import com.nexus.diagnosis.report.DiagnosisReport.RootCert;
 import com.nexus.diagnosis.report.DiagnosisReport.Roots;
 import com.nexus.diagnosis.report.DiagnosisReport.Route;
 import com.nexus.diagnosis.report.DiagnosisReport.Service;
-import com.nexus.diagnosis.report.DiagnosisReport.TlsChain;
-import com.nexus.diagnosis.report.DiagnosisReport.TopologySubnet;
+import com.nexus.diagnosis.report.DiagnosisReport.TlsChainRow;
+import com.nexus.diagnosis.report.DiagnosisReport.SubnetNode;
 import com.nexus.diagnosis.report.DiagnosisReport.Trace;
 import com.nexus.diagnosis.report.DiagnosisReport.TraceHop;
-import com.nexus.diagnosis.report.DiagnosisReport.WifiScan;
-import com.nexus.diagnosis.ui.DnsPills;
-import com.nexus.diagnosis.ui.InterferencePills;
-import com.nexus.diagnosis.ui.PathPills;
+import com.nexus.diagnosis.report.DiagnosisReport.WifiAp;
+import com.nexus.diagnosis.win.Etw;
+import com.nexus.diagnosis.win.Iphlp;
+import com.nexus.diagnosis.win.NetServices;
+import com.nexus.diagnosis.win.NicHardware;
+import com.nexus.diagnosis.win.RootStore;
+import com.nexus.diagnosis.win.Wfp;
 
 /**
  * Arma un {@link DiagnosisReport} a partir del estado actual de la aplicacion (los handoffs ya copiados en un
  * {@link ReportInput}), fuera del hilo de JavaFX. Describe lo que YA se midio; nunca sondea ni bloquea. Cada
- * seccion ausente se marca como {@code null}. El texto humano sale de los mapeadores GUI-free (DnsPills,
- * PathPills, InterferencePills), los mismos que usa la UI, para que el PDF y la pantalla digan lo mismo.
+ * seccion ausente se marca como {@code null}. El texto humano sale de los mapeadores GUI-free (DnsVerdict,
+ * PathVerdict, InterferenceVerdict), los mismos que usa la UI, para que el PDF y la pantalla digan lo mismo.
  */
 public final class ReportCollector {
     // TOPE DEL EXTRACTO DE LOG: EL ULTIMO 64 KB DA CONTEXTO RECIENTE Y ACOTA EL TAMAÑO DEL REPORTE
@@ -85,7 +73,7 @@ public final class ReportCollector {
                 System.getProperty("os.name"), System.getProperty("os.arch"), Runtime.version().toString());
 
         // FOTO DE TOPOLOGIA: SE USA PARA LA SECCION Y PARA EL BARRIDO CGNAT DE LA IDENTIDAD
-        List<TopologySubnet> topoSubnets = in.topology() != null ? in.topology().snapshot() : List.of();
+        List<SubnetNode> topoSubnets = in.topology() != null ? in.topology().snapshot() : List.of();
 
         Identity identity = in.identityAt() > 0 ? identity(in, topoSubnets) : null;
         LocalConfig localConfig = in.adapters() != null ? localConfig(in) : null;
@@ -96,6 +84,7 @@ public final class ReportCollector {
         DiagnosisReport.Pmtu pmtu = in.pmtu() != null ? pmtu(in) : null;
         DiagnosisReport.DualStack dualStack = in.dualStack() != null ? dualStack(in) : null;
         Hardware hardware = in.hardware() != null ? hardware(in) : null;
+        Lan lan = in.lan() != null ? lan(in.lan()) : null;
         Dns dns = in.dnsHealth() != null && !in.dnsHealth().isEmpty() ? dns(in) : null;
         DiagnosisReport.Interference interference = in.interference() != null ? interference(in) : null;
         DiagnosisReport.Topology topology = !topoSubnets.isEmpty()
@@ -106,28 +95,28 @@ public final class ReportCollector {
         LogExcerpt log = logExcerpt(Path.of(dir, file + ".log"), in.now(), MAX_LOG_BYTES);
 
         return new DiagnosisReport(meta, identity, localConfig, ping, trace, bufferbloat, bandwidth, pmtu,
-                dualStack, hardware, dns, interference, topology, log);
+                dualStack, hardware, lan, dns, interference, topology, log);
     }
 
     // ===================== IDENTIDAD =====================
 
-    private static Identity identity(ReportInput in, List<TopologySubnet> topo) {
+    private static Identity identity(ReportInput in, List<SubnetNode> topo) {
         Asn pub = in.publicAsn(), egr = in.egressAsn();
         Integer asn = pub != null && pub.number() > 0 ? pub.number() : null;
         Integer egressAsn = egr != null && egr.number() > 0 ? egr.number() : null;
 
         // CRITERIOS CGNAT RECONSTRUIDOS DE LOS HECHOS RETENIDOS (LOS MISMOS PREDICADOS PUROS QUE USA LA APP)
-        EnumSet<Topology.CgnatCriterion> reasons = EnumSet.noneOf(Topology.CgnatCriterion.class);
-        if (IpTool.isCgnat(in.localV4())) reasons.add(Topology.CgnatCriterion.SHARED_RANGE);
-        for (TopologySubnet sub: topo) for (DiagnosisReport.TopologyDevice d: sub.devices()) {
-            if (IpTool.isCgnat(d.ip())) reasons.add(Topology.CgnatCriterion.SHARED_RANGE);
+        EnumSet<TopologyUpstream.CgnatCriterion> reasons = EnumSet.noneOf(TopologyUpstream.CgnatCriterion.class);
+        if (IpTools.isCgnat(in.localV4())) reasons.add(TopologyUpstream.CgnatCriterion.SHARED_RANGE);
+        for (SubnetNode sub: topo) for (DiagnosisReport.TopologyDevice d: sub.devices()) {
+            if (IpTools.isCgnat(d.ip())) reasons.add(TopologyUpstream.CgnatCriterion.SHARED_RANGE);
         }
-        if (in.privateLevels() >= 2) reasons.add(Topology.CgnatCriterion.PRIVATE_LAYERS);
-        if (Topology.cgnatByAsn(in.privateLevels(), egr, pub)) reasons.add(Topology.CgnatCriterion.SAME_ASN);
+        if (in.privateLevels() >= 2) reasons.add(TopologyUpstream.CgnatCriterion.PRIVATE_LAYERS);
+        if (Topology.cgnatByAsn(in.privateLevels(), egr, pub)) reasons.add(TopologyUpstream.CgnatCriterion.SAME_ASN);
 
         List<CgnatReason> cgnatReasons = new ArrayList<>();
-        for (Topology.CgnatCriterion c: Topology.CgnatCriterion.values()) {
-            if (reasons.contains(c)) cgnatReasons.add(new CgnatReason(c.name(), PathPills.cgnatCriterionText(c)));
+        for (TopologyUpstream.CgnatCriterion c: TopologyUpstream.CgnatCriterion.values()) {
+            if (reasons.contains(c)) cgnatReasons.add(new CgnatReason(c.name(), PathVerdict.cgnatCriterionText(c)));
         }
         // LA IP PUBLICA ES EL DATO QUE PIDE UNA MESA DE SOPORTE; EL ISP DE RDAP GANA AL NOMBRE DE AS DE CYMRU
         var id = in.publicIdentity();
@@ -152,7 +141,7 @@ public final class ReportCollector {
         List<Adapter> adapters = new ArrayList<>(snap.nics().size());
         for (AdapterFacts.Nic n: snap.nics()) adapters.add(adapter(n));
         List<Route> routes = new ArrayList<>(snap.routes().size());
-        for (Iphlp.Route r: snap.routes()) {
+        for (IphlpRoute r: snap.routes()) {
             routes.add(new Route(r.destPrefix(), r.prefixLen(), r.nextHop(), r.ifIndex(), r.metric(),
                     r.loopback(), r.isDefault()));
         }
@@ -165,9 +154,9 @@ public final class ReportCollector {
 
     private static Adapter adapter(AdapterFacts.Nic n) {
         List<String> ipv4 = new ArrayList<>();
-        for (Iphlp.Unicast u: n.unicastV4()) ipv4.add(u.ip() + "/" + u.prefix());
+        for (IphlpUnicast u: n.unicastV4()) ipv4.add(u.ip() + "/" + u.prefix());
         List<String> ipv6 = new ArrayList<>();
-        for (Iphlp.Unicast u: n.unicastV6()) ipv6.add(u.ip() + "/" + u.prefix());
+        for (IphlpUnicast u: n.unicastV6()) ipv6.add(u.ip() + "/" + u.prefix());
         return new Adapter(n.friendly(), n.description(), n.mac(), n.category().name(), n.up(), n.txSpeed(),
                 n.rxSpeed(), n.mtuV4(), n.mtuV6(), n.ipv4Metric(), n.ipv6Metric(), blankToNull(n.dhcpV4()),
                 blankToNull(n.dnsSuffix()), ipv4, ipv6, n.dnsV4(), n.dnsV6(), blankToNull(n.gatewayV4()),
@@ -193,18 +182,18 @@ public final class ReportCollector {
     }
 
     private static DiagnosisReport.Bufferbloat bufferbloat(ReportInput in) {
-        Bufferbloat.Result r = in.bloat();
-        return new DiagnosisReport.Bufferbloat(in.bloatAt(), r.grade(), PathPills.gradeState(r.grade()).name(),
+        BufferbloatResult r = in.bloat();
+        return new DiagnosisReport.Bufferbloat(in.bloatAt(), r.grade(), PathVerdict.gradeState(r.grade()).name(),
                 r.baselineMs(), r.downBloatMs(), r.upBloatMs(), r.p95Down(), r.p95Up(), r.upPresent());
     }
 
     private static Bandwidth bandwidth(ReportInput in) {
         BandwidthResult r = in.bandwidth();
         Settings st = in.settings();
-        String server = Settings.BW_CUSTOM.equals(st.bwServer) ? st.bwCustomHost : st.bwServer;
+        String server = Settings.BW_CUSTOM.equals(st.bwServer) ? st.bwCustomHost : Settings.bwLabel(st.bwServer);
         Double dl = r.ok() ? r.dlMbps() : null, ul = r.ok() ? r.ulMbps() : null, jit = r.ok() ? r.jitterMs() : null;
-        String dlRate = r.ok() ? NetTool.rateLine(r.dlMbps()) : null;
-        String ulRate = r.ok() ? NetTool.rateLine(r.ulMbps()) : null;
+        String dlRate = r.ok() ? Text.rateLine(r.dlMbps()) : null;
+        String ulRate = r.ok() ? Text.rateLine(r.ulMbps()) : null;
         return new Bandwidth(in.bandwidthAt(), server, st.bwFamily, r.ok(), blankToNull(r.reason()),
                 dl, ul, jit, dlRate, ulRate);
     }
@@ -214,12 +203,12 @@ public final class ReportCollector {
         AdapterFacts.Nic primary = in.adapters() != null ? in.adapters().primary() : null;
         int mtuV4 = primary != null ? primary.mtuV4() : 0, mtuV6 = primary != null ? primary.mtuV6() : 0;
         return new DiagnosisReport.Pmtu(in.pmtuAt(), pm.target(), pm.mtu(), pm.verdict(),
-                PathPills.pmtuText(pm.verdict()), PathPills.pmtuState(pm.verdict()).name(),
-                PathPills.pppoeHint(mtuV4, mtuV6, pm), mtuV4, mtuV6);
+                PathVerdict.pmtuText(pm.verdict()), PathVerdict.pmtuState(pm.verdict()).name(),
+                PathVerdict.pppoeHint(mtuV4, mtuV6, pm), mtuV4, mtuV6);
     }
 
     private static DiagnosisReport.DualStack dualStack(ReportInput in) {
-        DualStack.Assessment ds = in.dualStack();
+        Assessment ds = in.dualStack();
         Eyeballs.Report eye = in.eyeballs();
         Eyeballs.Verdict ev = ds.eye();
         List<EyeRace> races = new ArrayList<>();
@@ -227,9 +216,9 @@ public final class ReportCollector {
             races.add(new EyeRace(r.host(), leg(r.v4()), leg(r.v6())));
         }
         return new DiagnosisReport.DualStack(in.eyeAt(), ds.verdict().name(),
-                PathPills.dualStackText(ds.verdict()), PathPills.dualStackState(ds.verdict()).name(),
+                PathVerdict.dualStackText(ds.verdict()), PathVerdict.dualStackState(ds.verdict()).name(),
                 ds.hasGlobalV6(), ds.hasV6Gateway(), ds.hasV6Dns(), ds.v6Egress(),
-                ev != null ? ev.name() : null, PathPills.eyeText(ev), PathPills.eyeState(ev).name(),
+                ev != null ? ev.name() : null, PathVerdict.eyeText(ev), PathVerdict.eyeState(ev).name(),
                 eye != null ? eye.v4AvgMs() : -1, eye != null ? eye.v6AvgMs() : -1,
                 eye != null ? eye.v4Ok() : 0, eye != null ? eye.v6Ok() : 0, eye != null ? eye.v6Resolved() : 0,
                 races);
@@ -238,7 +227,7 @@ public final class ReportCollector {
     private static EyeLeg leg(Eyeballs.Leg l) {
         if (l == null) return null;
         return new EyeLeg(l.resolved(), l.addr(), l.connected(), l.connectMs(), l.tls(), l.tlsMs(), l.tlsStall(),
-                PathPills.legText(l), PathPills.legState(l).name());
+                PathVerdict.legText(l), PathVerdict.legState(l).name());
     }
 
     // ===================== HARDWARE =====================
@@ -246,7 +235,7 @@ public final class ReportCollector {
     private static Hardware hardware(ReportInput in) {
         SystemInfo.Hardware hw = in.hardware();
         Nic nic = hw.primary() != null ? nic(hw.primary()) : null;
-        Wifi.WifiState w = hw.wifi();
+        WifiState w = hw.wifi();
         DiagnosisReport.Wifi wifi = w != null ? wifi(w) : null;
         return new Hardware(in.hardwareAt(), nic, wifi);
     }
@@ -258,54 +247,120 @@ public final class ReportCollector {
         int media = s != null ? s.mediaConnectState() : -1;
         String date = d != null ? d.driverDate() : null;
         int year = Year.now().getValue();
-        String driverState = PathPills.driverState(date, year).name();
+        String driverState = PathVerdict.driverState(date, year).name();
         long inErr = s != null ? s.inErrors() : -1, outErr = s != null ? s.outErrors() : -1;
         long inDisc = s != null ? s.inDiscards() : -1, outDisc = s != null ? s.outDiscards() : -1;
-        String counterState = PathPills.counterState(nh.inErrorsPerSec(), nh.outErrorsPerSec(),
+        String counterState = PathVerdict.counterState(nh.inErrorsPerSec(), nh.outErrorsPerSec(),
                 nh.inDiscardsPerSec(), nh.outDiscardsPerSec(),
                 Math.max(0, inErr), Math.max(0, outErr), Math.max(0, inDisc), Math.max(0, outDisc)).name();
         return new Nic(n.description(), n.friendly(), n.category().name(), n.up(), n.txSpeed(), media,
-                PathPills.mediaState(media).name(), d != null ? d.driverProvider() : null,
-                d != null ? d.driverVersion() : null, date, PathPills.driverYear(date),
+                PathVerdict.mediaState(media).name(), d != null ? d.driverProvider() : null,
+                d != null ? d.driverVersion() : null, date, PathVerdict.driverYear(date),
                 "AMBER".equals(driverState), driverState, d != null ? d.problemCode() : -1,
                 d != null ? d.problemText() : null, inErr, outErr, inDisc, outDisc, nh.inErrorsPerSec(),
                 nh.outErrorsPerSec(), nh.inDiscardsPerSec(), nh.outDiscardsPerSec(), counterState);
     }
 
-    private static DiagnosisReport.Wifi wifi(Wifi.WifiState w) {
-        Wifi.WifiLink l = w.link();
+    private static DiagnosisReport.Wifi wifi(WifiState w) {
+        WifiLink l = w.link();
         int channel = l != null ? l.channel() : 0;
-        List<WifiScan> scan = new ArrayList<>(w.scan().size());
-        for (Wifi.WifiScan sc: w.scan()) scan.add(new WifiScan(sc.ssid(), sc.bssid(), sc.rssiDbm(), sc.channel(), sc.band()));
+        List<WifiAp> scan = new ArrayList<>(w.scan().size());
+        for (WifiScan sc: w.scan()) scan.add(new WifiAp(sc.ssid(), sc.bssid(), sc.rssiDbm(), sc.channel(), sc.band()));
         return new DiagnosisReport.Wifi(w.present(), w.connected(), l != null ? l.ssid() : null,
                 l != null ? l.bssid() : null, l != null ? l.phy() : null, l != null ? l.signalPct() : 0,
                 l != null ? l.rxKbps() : 0, l != null ? l.txKbps() : 0, l != null ? l.auth() : null,
                 l != null ? l.cipher() : null, channel, l != null ? l.band() : null, w.overlap24(),
-                PathPills.congestionState(w.overlap24()).name(), l != null ? w.coChannel(channel) : 0, scan);
+                PathVerdict.congestionState(w.overlap24()).name(), l != null ? w.coChannel(channel) : 0, scan);
+    }
+
+    // ===================== ANOMALIAS DE LA LAN =====================
+
+    private static Lan lan(LanAnomalies source) {
+        LanAnomalies.DhcpScan scan = source.dhcp();
+        List<DhcpResponder> responders = new ArrayList<>();
+        boolean configurationsDiffer = false;
+        LanAnomalies.Level dhcpLevel = LanAnomalies.Level.UNKNOWN;
+        if (scan != null) {
+            for (LanAnomalies.DhcpServer server: scan.servers()) {
+                responders.add(new DhcpResponder(server.serverId(), server.source(), server.offeredIp(),
+                        server.subnetMask(), server.gateway(), server.dns(), server.domain(), server.search(),
+                        server.wpad(), server.routes(), server.leaseSeconds()));
+            }
+            if (scan.attempted() && scan.error().isBlank()) {
+                if (scan.identityConflict()) {
+                    configurationsDiffer = true;
+                    dhcpLevel = LanAnomalies.Level.DANGER;
+                } else if (scan.servers().size() == 1) {
+                    dhcpLevel = LanAnomalies.Level.GOOD;
+                } else if (scan.servers().size() > 1) {
+                    configurationsDiffer = DhcpProbe.divergent(scan);
+                    dhcpLevel = configurationsDiffer ? LanAnomalies.Level.DANGER : LanAnomalies.Level.WARNING;
+                }
+            }
+        }
+        Dhcp dhcp = new Dhcp(scan == null ? 0 : scan.at(), scan != null && scan.attempted(),
+                scan == null ? "" : scan.error(), dhcpLevel.name(), configurationsDiffer,
+                scan != null && scan.identityConflict(), responders);
+
+        LanAnomalies.Level overall = dhcpLevel;
+        List<LanAccess> access = new ArrayList<>(source.access().size());
+        for (LanAnomalies.Access measured: source.access()) {
+            overall = worse(overall, measured.dhcpLevel());
+            overall = worse(overall, measured.gatewayLevel());
+            access.add(new LanAccess(measured.ifIndex(), measured.adapter(), measured.category(), measured.primary(),
+                    measured.dhcpEnabled(), measured.ipv4(), measured.dhcpServer(), measured.gateway(),
+                    measured.gatewayCheckedAt(), measured.dhcpLevel().name(), measured.dhcpReason(),
+                    measured.gatewayLevel().name(), measured.gatewayReason()));
+        }
+        List<LanTraffic> traffic = new ArrayList<>(source.traffic().size());
+        for (LanAnomalies.Traffic measured: source.traffic()) {
+            LanAnomalies.Level level = measured.level() == null ? LanAnomalies.Level.UNKNOWN : measured.level();
+            overall = worse(overall, level);
+            traffic.add(new LanTraffic(measured.ifIndex(), measured.adapter(), measured.sampleMs(),
+                    measured.inBroadcastBps(), measured.outBroadcastBps(), measured.inMulticastBps(),
+                    measured.outMulticastBps(), measured.inNonUnicastPps(), measured.outNonUnicastPps(),
+                    measured.nonUnicastPct(), measured.broadcastPct(), measured.broadcastPartPct(),
+                    level.name(), measured.reason()));
+        }
+        List<LanConflict> conflicts = new ArrayList<>(source.conflicts().size());
+        for (LanAnomalies.IpConflict conflict: source.conflicts()) {
+            conflicts.add(new LanConflict(conflict.ifIndex(), conflict.adapter(), conflict.ip(), conflict.macs(),
+                    conflict.level().name(), conflict.evidence()));
+        }
+        overall = worse(overall, source.conflictLevel());
+        return new Lan(source.at(), overall.name(), access, dhcp, traffic, source.conflictLevel().name(),
+                source.conflictReason(), conflicts);
+    }
+
+    private static LanAnomalies.Level worse(LanAnomalies.Level first, LanAnomalies.Level second) {
+        if (first == LanAnomalies.Level.DANGER || second == LanAnomalies.Level.DANGER) return LanAnomalies.Level.DANGER;
+        if (first == LanAnomalies.Level.WARNING || second == LanAnomalies.Level.WARNING) return LanAnomalies.Level.WARNING;
+        if (first == LanAnomalies.Level.UNKNOWN || second == LanAnomalies.Level.UNKNOWN) return LanAnomalies.Level.UNKNOWN;
+        return LanAnomalies.Level.GOOD;
     }
 
     // ===================== DNS =====================
 
     private static Dns dns(ReportInput in) {
-        List<DnsGuard.Health> hs = in.dnsHealth();
+        List<DnsHealth> hs = in.dnsHealth();
         long at = 0;
-        for (DnsGuard.Health h: hs) if (h.stamp() > at) at = h.stamp();
+        for (DnsHealth h: hs) if (h.stamp() > at) at = h.stamp();
         List<DnsResolver> resolvers = new ArrayList<>(hs.size());
-        for (DnsGuard.Health h: hs) {
+        for (DnsHealth h: hs) {
             resolvers.add(new DnsResolver(h.stamp(), h.name(), h.ip(), h.hijack(), h.divergent(),
                     h.dnssecValidates(), h.dnssecEnforces(), h.dot().name(), h.doh().name(), h.hostsShadowed(),
-                    DnsPills.doh(h).name(), DnsPills.dot(h).name(), DnsPills.dnssec(h).name(), DnsPills.leaks(h).name()));
+                    DnsVerdict.doh(h).name(), DnsVerdict.dot(h).name(), DnsVerdict.dnssec(h).name(), DnsVerdict.leaks(h).name()));
         }
         return new Dns(at, in.settings().dnsHostname, manipulation(hs),
-                DnsPills.aggregate(hs, DnsPills::doh).name(), DnsPills.aggregate(hs, DnsPills::dot).name(),
-                DnsPills.aggregate(hs, DnsPills::dnssec).name(), DnsPills.aggregate(hs, DnsPills::leaks).name(),
+                DnsVerdict.aggregate(hs, DnsVerdict::doh).name(), DnsVerdict.aggregate(hs, DnsVerdict::dot).name(),
+                DnsVerdict.aggregate(hs, DnsVerdict::dnssec).name(), DnsVerdict.aggregate(hs, DnsVerdict::leaks).name(),
                 resolvers);
     }
 
     // null SI NO HAY NI UN RESOLVER MEDIDO: EL REPORTE NO PUEDE AFIRMAR "SIN MANIPULACION" SOBRE UNA MUESTRA VACIA
-    private static Boolean manipulation(List<DnsGuard.Health> hs) {
+    private static Boolean manipulation(List<DnsHealth> hs) {
         if (hs == null || hs.isEmpty()) return null;
-        for (DnsGuard.Health h: hs) if (h.hijack() || h.divergent()) return Boolean.TRUE;
+        for (DnsHealth h: hs) if (h.hijack() || h.divergent()) return Boolean.TRUE;
         return Boolean.FALSE;
     }
 
@@ -324,9 +379,9 @@ public final class ReportCollector {
         Boolean dnsManip = manipulation(in.dnsHealth());
         boolean wifiPresent = in.hardware() != null && in.hardware().wifi() != null && in.hardware().wifi().present();
 
-        List<TlsChain> chains = new ArrayList<>();
-        if (tls != null) for (TlsInspect.Chain c: tls.chains()) {
-            chains.add(new TlsChain(c.host(), c.state().name(), InterferencePills.chainStateText(c), c.detail(),
+        List<TlsChainRow> chains = new ArrayList<>();
+        if (tls != null) for (TlsChain c: tls.chains()) {
+            chains.add(new TlsChainRow(c.host(), c.state().name(), InterferenceVerdict.chainStateText(c), c.detail(),
                     c.leafSubject(), c.leafIssuer(), c.leafIssuerOrg(), c.chainLen(), c.topSubject(),
                     c.topIssuer(), c.protocol(), c.cipher(), c.anchor()));
         }
@@ -337,21 +392,21 @@ public final class ReportCollector {
         }
         List<Service> services = new ArrayList<>();
         if (svcs != null) for (NetServices.Service s: svcs) {
-            services.add(new Service(s.name(), s.display(), InterferencePills.serviceStateText(s), s.running(),
-                    s.stopped(), s.automatic(), InterferencePills.serviceState(s).name()));
+            services.add(new Service(s.name(), s.display(), InterferenceVerdict.serviceStateText(s), s.running(),
+                    s.stopped(), s.automatic(), InterferenceVerdict.serviceState(s).name()));
         }
         Deep deep = in.deep() != null ? deep(in) : null;
 
         return new DiagnosisReport.Interference(in.interferenceAt(),
-                InterferencePills.headlineText(overall, dnsManip), InterferencePills.headlineState(overall, dnsManip).name(),
-                overall != null ? overall.name() : null, InterferencePills.tlsText(overall),
-                InterferencePills.tlsSeverityLabel(overall), tls != null ? tls.flaggedHosts() : List.of(), chains, roots,
-                InterferencePills.proxyState(px).name(), InterferencePills.proxyText(px),
-                InterferencePills.wpadState(px).name(), InterferencePills.wpadText(px),
+                InterferenceVerdict.headlineText(overall, dnsManip), InterferenceVerdict.headlineState(overall, dnsManip).name(),
+                overall != null ? overall.name() : null, InterferenceVerdict.tlsText(overall),
+                InterferenceVerdict.tlsSeverityLabel(overall), tls != null ? tls.flaggedHosts() : List.of(), chains, roots,
+                InterferenceVerdict.proxyState(px).name(), InterferenceVerdict.proxyText(px),
+                InterferenceVerdict.wpadState(px).name(), InterferenceVerdict.wpadText(px),
                 px != null && px.wpadResolves(), px != null ? blankToNull(px.pacProbe()) : null, proxies,
-                InterferencePills.serviceOverallState(svcs, wifiPresent).name(),
-                InterferencePills.serviceOverallText(svcs, wifiPresent), services,
-                InterferencePills.etwState(etw, proven).name(), InterferencePills.etwText(etw, proven),
+                InterferenceVerdict.serviceOverallState(svcs, wifiPresent).name(),
+                InterferenceVerdict.serviceOverallText(svcs, wifiPresent), services,
+                InterferenceVerdict.etwState(etw, proven).name(), InterferenceVerdict.etwText(etw, proven),
                 etw != null && etw.available(), etw != null ? etw.reason() : null, deep);
     }
 
@@ -363,15 +418,15 @@ public final class ReportCollector {
         Etw.Events ev = d.etwEvents();
         List<DeepProvider> providers = new ArrayList<>();
         if (fs != null) for (Wfp.ProviderBlock p: fs.providers()) providers.add(new DeepProvider(p.name(), p.blocking()));
-        return new Deep(in.deepAt(), d.state().name(), InterferencePills.deepText(d), d.wfpEngineOpened(), d.wfpCode(),
-                InterferencePills.filtersText(fs), InterferencePills.filtersState(fs).name(),
+        return new Deep(in.deepAt(), d.state().name(), InterferenceVerdict.deepText(d), d.wfpEngineOpened(), d.wfpCode(),
+                InterferenceVerdict.filtersText(fs), InterferenceVerdict.filtersState(fs).name(),
                 fs != null && fs.opened(), fs != null ? fs.total() : 0, fs != null ? fs.blocking() : 0,
                 fs != null && fs.capped(), providers,
-                InterferencePills.etwSampleText(es), InterferencePills.etwSampleState(es).name(),
+                InterferenceVerdict.etwSampleText(es), InterferenceVerdict.etwSampleState(es).name(),
                 es != null && es.started(), es != null && es.providerEnabled(),
                 es != null ? es.elapsedMs() : 0, es != null ? es.buffersWritten() : 0,
                 es != null ? es.eventsLost() : 0, es != null ? es.code() : 0,
-                InterferencePills.etwEventsText(ev), InterferencePills.etwEventsState(ev).name(),
+                InterferenceVerdict.etwEventsText(ev), InterferenceVerdict.etwEventsState(ev).name(),
                 ev != null && ev.started(), ev != null && ev.mapped(),
                 ev != null ? ev.eventsSeen() : 0, ev != null ? ev.retrans() : 0,
                 ev != null ? ev.rstIn() : 0, ev != null ? ev.rstOut() : 0, ev != null ? ev.connFail() : 0,
@@ -383,7 +438,7 @@ public final class ReportCollector {
         for (RootStore.RootCert c: a.suspicious()) {
             suspicious.add(new RootCert(c.store(), c.subject(), c.issuer(), c.thumbprint(), c.selfSigned(), c.expired()));
         }
-        return new Roots(InterferencePills.rootsOverall(a).name(), InterferencePills.rootsText(a), a.lmTotal(),
+        return new Roots(InterferenceVerdict.rootsOverall(a).name(), InterferenceVerdict.rootsText(a), a.lmTotal(),
                 a.cuTotal(), a.userInstalled().size(), a.outsideBaseline().size(), a.suspicious().size(),
                 a.expired(), suspicious);
     }

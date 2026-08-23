@@ -2,9 +2,11 @@ package com.nexus.diagnosis.net;
 
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
+import java.net.Inet4Address;
 import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
 import java.util.List;
+import java.util.Map;
 
 import org.apache.logging.log4j.Marker;
 import org.apache.logging.log4j.MarkerManager;
@@ -14,6 +16,9 @@ import com.nexus.diagnosis.net.HelperProtocol.Request;
 import com.nexus.diagnosis.net.HelperProtocol.Status;
 
 import static com.nexus.diagnosis.NexusDiagnosis.LOGGER;
+import com.nexus.diagnosis.win.Etw;
+import com.nexus.diagnosis.win.DhcpRaw;
+import com.nexus.diagnosis.win.Wfp;
 
 /**
  * Runtime del helper elevado (el mismo binario relanzado con {@code --helper=<id> --token=<secreto> --parent=<pid>}):
@@ -118,8 +123,9 @@ public final class Helper {
         }
     }
 
-    // SIRVE PETICIONES HASTA EOF (FIN DE SESION) O UNA VIOLACION DE PROTOCOLO; CADA OPCODE MAPEA A UNA LECTURA CERRADA
+    // SIRVE HASTA EOF; ConfigSession ARMA EL WATCHDOG EN EL HELPER Y NUNCA TOCA Peer FUERA DE SU HILO PROPIETARIO
     private static void serve(HelperPipe.Peer peer) {
+        ConfigSession configs = new ConfigSession();
         try {
             Request req;
             while ((req = HelperProtocol.readRequest(peer)) != null) {
@@ -140,6 +146,50 @@ public final class Helper {
                 } else if (op == Op.ETW_EVENTS) {
                     // SIEMPRE OK: EL PAYLOAD LLEVA started + codigo + HISTOGRAMA CRUDO DE IDS; EL PADRE LO INTERPRETA
                     HelperProtocol.writeResponse(peer, Status.OK, encodeEtwEvents(Etw.events()));
+                } else if (op == Op.DHCP_AUDIT) {
+                    Map<String, Object> body = Json.object(new String(req.payload(), StandardCharsets.UTF_8));
+                    String guid = body == null ? null : Json.str(body, "ifGuid");
+                    String ipv4 = body == null ? null : Json.str(body, "ipv4");
+                    if (!NetConfig.validGuid(guid) || !(IpTools.parseIp(ipv4) instanceof Inet4Address)) {
+                        HelperProtocol.writeResponse(peer, Status.BAD_REQUEST, bytes("adaptador DHCP invalido"));
+                    } else {
+                        HelperProtocol.writeResponse(peer, Status.OK, DhcpProbe.encode(DhcpRaw.audit(guid, ipv4)));
+                    }
+                } else if (op == Op.BEGIN_CONFIG) {
+                    NetConfig.Target target = NetConfig.decodeTarget(req.payload());
+                    if (configs.current() != null) {
+                        HelperProtocol.writeResponse(peer, Status.BAD_REQUEST, bytes("ya existe una transaccion"));
+                    } else {
+                        NetConfig.Begin begin = NetConfig.begin(target);
+                        if (begin.transaction() == null || !configs.begin(begin.transaction()))
+                            HelperProtocol.writeResponse(peer, Status.BAD_REQUEST, bytes(begin.reason()));
+                        else HelperProtocol.writeResponse(peer, Status.OK, bytes(begin.reason()));
+                    }
+                } else if (op == Op.SET_IPV4 || op == Op.SET_IPV6 || op == Op.SET_DNS
+                        || op == Op.SET_NAME || op == Op.ADAPTER_BOUNCE || op == Op.TO_DHCP) {
+                    NetConfig.Served s = NetConfig.handle(configs.current(), op, req.payload());
+                    HelperProtocol.writeResponse(peer, s.status(), s.payload());
+                } else if (op == Op.COMMIT_CONFIG || op == Op.REVERT_CONFIG) {
+                    NetConfig.Target target = NetConfig.decodeTarget(req.payload());
+                    NetConfig.ConfigTransaction transaction = configs.current();
+                    if (transaction == null || target == null || !transaction.target().equals(target)) {
+                        HelperProtocol.writeResponse(peer, Status.BAD_REQUEST, bytes("transaccion u objetivo ausente"));
+                    } else if (op == Op.COMMIT_CONFIG) {
+                        boolean ok = transaction.commit();
+                        HelperProtocol.writeResponse(peer, ok ? Status.OK : Status.ERROR, bytes(transaction.reason()));
+                        if (ok) configs.clear(transaction);
+                    } else {
+                        boolean ok = transaction.rollback("reversion solicitada por el padre");
+                        HelperProtocol.writeResponse(peer, ok ? Status.OK : Status.ERROR, bytes(transaction.reason()));
+                        if (ok) configs.clear(transaction);
+                    }
+                } else if (op == Op.RESTORE_CONFIG) {
+                    if (configs.current() != null) {
+                        HelperProtocol.writeResponse(peer, Status.BAD_REQUEST, bytes("hay una transaccion pendiente"));
+                    } else {
+                        NetConfig.Served restored = NetConfig.restore(NetConfig.decodeTarget(req.payload()));
+                        HelperProtocol.writeResponse(peer, restored.status(), restored.payload());
+                    }
                 } else {
                     // AUTH SOLO VALE EN EL SALUDO; REPETIRLO O CUALQUIER OPCODE DESCONOCIDO: ERROR, NUNCA UNA ACCION
                     Status st = op == Op.AUTH ? Status.BAD_REQUEST : Status.UNKNOWN_OP;
@@ -152,7 +202,59 @@ public final class Helper {
             LOGGER.warn(IT, "protocol violation, terminating session: {}", e.getMessage());
         } catch (IOException e) {
             LOGGER.info(IT, "helper channel closed: {}", e.getMessage());
+        } finally {
+            configs.close("fin o fallo de la tuberia");
         }
+    }
+
+    static final class ConfigSession {
+        private volatile NetConfig.ConfigTransaction current;
+        private volatile boolean closed;
+        private final Thread watchdog;
+
+        ConfigSession() {
+            watchdog = ThreadTool.daemon("nexus-config-watchdog").newThread(() -> {
+                while (!closed) {
+                    NetConfig.ConfigTransaction transaction = current;
+                    if (transaction != null && transaction.rollbackIfExpired())
+                        LOGGER.warn(IT, "configuration watchdog rolled back {}", transaction.target());
+                    try {
+                        Thread.sleep(100);
+                    } catch (InterruptedException e) {
+                        Thread.currentThread().interrupt();
+                        return;
+                    }
+                }
+            });
+            watchdog.start();
+        }
+
+        synchronized boolean begin(NetConfig.ConfigTransaction transaction) {
+            if (closed || current != null || transaction == null) return false;
+            current = transaction;
+            return true;
+        }
+
+        NetConfig.ConfigTransaction current() {
+            return current;
+        }
+
+        synchronized void clear(NetConfig.ConfigTransaction transaction) {
+            if (current == transaction) current = null;
+        }
+
+        synchronized void close(String reason) {
+            if (closed) return;
+            closed = true;
+            NetConfig.ConfigTransaction transaction = current;
+            if (transaction != null) transaction.rollback(reason);
+            current = null;
+            watchdog.interrupt();
+        }
+    }
+
+    private static byte[] bytes(String value) {
+        return (value == null ? "" : value).getBytes(StandardCharsets.UTF_8);
     }
 
     // PAYLOAD DE WFP_ENGINE_PROBE: opened(1) + code(4, BE). EL PADRE SIEMPRE RECIBE EL CODIGO WIN32 EXACTO

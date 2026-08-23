@@ -1,10 +1,12 @@
 package com.nexus.diagnosis.net;
 
+import com.nexus.diagnosis.data.IphlpAdapter;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
+import com.nexus.diagnosis.win.Iphlp;
 
 /**
  * Pruebas de la base OUI offline: comprueba que el recurso gz carga y que resuelve prefijos conocidos,
@@ -24,7 +26,7 @@ class OuiTest {
     void resolvesLocalAdapterVendor() {
         assumeTrue(Iphlp.available(), "iphlpapi binding unavailable");
         String mac = null;
-        for (Iphlp.Adapter a: Iphlp.adapters()) {
+        for (IphlpAdapter a: Iphlp.adapters()) {
             if (a.up() && a.mac() != null && a.mac().length() >= 8) {
                 mac = a.mac();
                 break;

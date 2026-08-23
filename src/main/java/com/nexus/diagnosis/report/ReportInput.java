@@ -3,18 +3,8 @@ package com.nexus.diagnosis.report;
 import java.util.List;
 
 import com.nexus.diagnosis.config.Settings;
-import com.nexus.diagnosis.net.AdapterFacts;
-import com.nexus.diagnosis.net.Asn;
-import com.nexus.diagnosis.net.Bufferbloat;
-import com.nexus.diagnosis.net.DeepDiagnosis;
-import com.nexus.diagnosis.net.DnsGuard;
-import com.nexus.diagnosis.net.DualStack;
-import com.nexus.diagnosis.net.Eyeballs;
-import com.nexus.diagnosis.net.IdentityProbe;
-import com.nexus.diagnosis.net.Interference;
-import com.nexus.diagnosis.net.Pmtu;
-import com.nexus.diagnosis.net.SystemInfo;
-import com.nexus.diagnosis.net.Traceroute;
+import com.nexus.diagnosis.data.*;
+import com.nexus.diagnosis.net.*;
 
 /**
  * Todos los resultados crudos que {@link ReportCollector} necesita para armar un {@link DiagnosisReport}, ya
@@ -28,13 +18,14 @@ public record ReportInput(long now, String host,
                           long identityAt,
                           AdapterFacts.Snapshot adapters, long adaptersAt,
                           Pmtu.PathMtu pmtu, long pmtuAt,
-                          Bufferbloat.Result bloat, long bloatAt,
-                          Eyeballs.Report eyeballs, DualStack.Assessment dualStack, long eyeAt,
+                          BufferbloatResult bloat, long bloatAt,
+                          Eyeballs.Report eyeballs, Assessment dualStack, long eyeAt,
                           PingStats ping, long pingAt,
                           List<Traceroute.Hop> trace, long traceAt,
                           BandwidthResult bandwidth, long bandwidthAt,
                           SystemInfo.Hardware hardware, long hardwareAt,
-                          List<DnsGuard.Health> dnsHealth,
+                          LanAnomalies lan,
+                          List<DnsHealth> dnsHealth,
                           Interference interference, long interferenceAt,
                           DeepDiagnosis.DeepResult deep, long deepAt,
                           LiveTopology topology, Settings settings) {}

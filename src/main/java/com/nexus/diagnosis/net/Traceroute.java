@@ -4,7 +4,6 @@ import java.io.IOException;
 import java.net.InetAddress;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Locale;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Future;
@@ -14,6 +13,7 @@ import org.apache.logging.log4j.Marker;
 import org.apache.logging.log4j.MarkerManager;
 
 import static com.nexus.diagnosis.NexusDiagnosis.LOGGER;
+import com.nexus.diagnosis.win.IcmpEcho;
 
 /**
  * Traceroute nativo por ICMP (iphlpapi) con el TTL forzado salto a salto por IP_OPTION_INFORMATION.
@@ -33,7 +33,7 @@ public final class Traceroute {
 
     public static void trace(String host, int maxHops, boolean resolveNames, boolean ipv6, Consumer<Hop> onHop) throws IOException, InterruptedException {
         if (!IcmpEcho.available()) throw new IOException("native ICMP (iphlpapi) is not available");
-        InetAddress dest = Family.resolve(host, ipv6);
+        InetAddress dest = IpTools.resolve(host, ipv6);
 
         // POOL DE BARRIDO COMPARTIDO (NO SE APAGA): TODAS LAS SONDAS EN VUELO, EL TIEMPO LO MARCA EL SALTO MAS LENTO
         // CON resolveNames EL PTR CORRE DENTRO DE LA MISMA TAREA: EL NOMBRE LLEGA EN PARALELO, NO SERIALIZA LA EMISION
@@ -62,15 +62,8 @@ public final class Traceroute {
                 continue;
             }
             IcmpEcho.Reply r = p.reply();
-            onHop.accept(new Hop(n, r.from().getHostAddress(), p.host(), true, fmtMs(r.ms())));
+            onHop.accept(new Hop(n, r.from().getHostAddress(), p.host(), true, Text.ms(r.ms())));
             if (r.reached()) break;
         }
-    }
-
-    // PRECISION SUB-ms EN LA LAN (nanoTime), ENTERO EN SALTOS LEJANOS DONDE LOS DECIMALES SOBRAN
-    private static String fmtMs(double ms) {
-        if (ms < 10) return String.format(Locale.US, "%.2f ms", ms);
-        if (ms < 100) return String.format(Locale.US, "%.1f ms", ms);
-        return Math.round(ms) + " ms";
     }
 }

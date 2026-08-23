@@ -23,7 +23,8 @@
     </Appenders>
 
     <Loggers>
-        <Logger name="NexusDiagnosis" level="debug"/>
+        <!-- LA VARIABLE NEXUS_LOG_LEVEL PERMITE ACTIVAR DEBUG EN TIEMPO DE EJECUCION -->
+        <Logger name="NexusDiagnosis" level="${env:NEXUS_LOG_LEVEL:-info}"/>
         <Root level="info">
             <AppenderRef ref="Console"/>
             <AppenderRef ref="File"/>

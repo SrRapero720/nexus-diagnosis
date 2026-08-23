@@ -10,6 +10,7 @@ import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 
+import com.nexus.diagnosis.data.DnsAggregate;
 import org.xbill.DNS.DClass;
 import org.xbill.DNS.ExtendedFlags;
 import org.xbill.DNS.Flags;
@@ -44,12 +45,6 @@ public final class DnsCheck {
             return status != Status.TIMEOUT && status != Status.ERROR;
         }
     }
-
-    /**
-     * Agregado de una comprobacion multi-tipo: cuantos respondieron, cuantos se pidieron y la suma de sus RTT,
-     * mas la latencia de una consulta con bit DO (DNSSEC), su bandera AD y si esa consulta cayo en SERVFAIL.
-     */
-    public record Aggregate(int ok, int total, double sumMs, double dnssecMs, boolean ad, boolean dnssecFail) {}
 
     /**
      * Construye un resolver dnsjava contra la IP dada en el puerto 53, con el timeout indicado.
@@ -123,12 +118,12 @@ public final class DnsCheck {
      * Comprueba varios tipos de registro contra un hostname por el resolver dado: suma los ms de los que
      * responden y cuenta ok/total. Ademas lanza una consulta con bit DO (primer tipo) para la latencia DNSSEC.
      */
-    public static Aggregate check(String resolverIp, String name, List<String> types, int timeoutMs) {
+    public static DnsAggregate check(String resolverIp, String name, List<String> types, int timeoutMs) {
         SimpleResolver res;
         try {
             res = resolver(resolverIp, timeoutMs);
         } catch (UnknownHostException e) {
-            return new Aggregate(0, types.size(), 0, -1, false, false);
+            return new DnsAggregate(0, types.size(), 0, -1, false, false);
         }
         int ok = 0, total = 0;
         double sumMs = 0;
@@ -143,7 +138,7 @@ public final class DnsCheck {
         // LATENCIA DNSSEC: UNA CONSULTA CON DO SOBRE EL PRIMER TIPO CONFIGURADO (A SI NO HAY NINGUNO)
         int firstType = types.isEmpty() ? Type.A : xtype(types.get(0));
         Result dnssec = ask(res, name, firstType, true);
-        return new Aggregate(ok, total, sumMs, dnssec.ok() ? dnssec.ms() : -1, dnssec.ad(),
+        return new DnsAggregate(ok, total, sumMs, dnssec.ok() ? dnssec.ms() : -1, dnssec.ad(),
                 dnssec.status() == Status.SERVFAIL);
     }
 

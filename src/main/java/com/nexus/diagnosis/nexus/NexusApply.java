@@ -1,0 +1,142 @@
+package com.nexus.diagnosis.nexus;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.UUID;
+import java.util.concurrent.CountDownLatch;
+import java.util.function.Supplier;
+
+import com.nexus.diagnosis.net.AdapterFacts;
+import com.nexus.diagnosis.net.HelperProtocol.Op;
+import com.nexus.diagnosis.net.NetConfig;
+import com.nexus.diagnosis.net.NetConfig.Apply;
+import com.nexus.diagnosis.net.NetConfig.ApplyResult;
+import com.nexus.diagnosis.net.NetConfig.BatchResult;
+import com.nexus.diagnosis.net.NetConfig.Target;
+import com.nexus.diagnosis.nexus.NexusTransport.ConfigResult;
+import com.nexus.diagnosis.nexus.NexusTransport.Configurator;
+import com.nexus.diagnosis.nexus.NexusTransport.Identity;
+import com.nexus.diagnosis.win.Iphlp;
+
+/** Traduce una asignacion Nexus a una transaccion privilegiada sobre el adaptador local. */
+final class NexusApply implements Configurator {
+    private final Supplier<Identity> identity;
+    private UUID appliedId;
+    private Target appliedTarget;
+
+    NexusApply(Supplier<Identity> identity) {
+        this.identity = identity;
+    }
+
+    @Override public synchronized ConfigResult apply(Assignment assignment, Runnable rehome, CountDownLatch rehomed) {
+        AdapterFacts.Nic nic = localNic();
+        if (nic == null || !NetConfig.validGuid(nic.guid()))
+            return new ConfigResult(false, false, "no se encontro el adaptador de la sesion Nexus");
+        Target target = new Target(nic.ifIndex(), nic.guid());
+        String preflight = conflict(target, nic, assignment.ipv4());
+        if (preflight != null) return new ConfigResult(false, false, preflight);
+        List<Apply> operations = new ArrayList<>(5);
+        operations.add(new Apply(Op.SET_IPV4, target.ifIndex(), target.ifGuid(), 4, assignment.ipv4(),
+                assignment.gatewayV4(), assignment.prefixLength(), NetConfig.LIFETIME_INFINITE,
+                NetConfig.LIFETIME_INFINITE, List.of(), ""));
+        operations.add(new Apply(Op.SET_IPV6, target.ifIndex(), target.ifGuid(), 6, assignment.ipv6LinkLocal(), "", 64,
+                NetConfig.LIFETIME_INFINITE, NetConfig.LIFETIME_INFINITE, List.of(), ""));
+        if (!assignment.ipv6Global().isBlank()) {
+            operations.add(new Apply(Op.SET_IPV6, target.ifIndex(), target.ifGuid(), 6, assignment.ipv6Global(), "", 64,
+                    NetConfig.LIFETIME_INFINITE, NetConfig.LIFETIME_INFINITE, List.of(), ""));
+        }
+        List<String> dns = new ArrayList<>(assignment.dnsV4());
+        dns.addAll(assignment.dnsV6());
+        if (!dns.isEmpty()) operations.add(new Apply(Op.SET_DNS, target.ifIndex(), target.ifGuid(), 0, "", "", 0,
+                0, 0, dns, ""));
+        String localName = System.getenv("COMPUTERNAME");
+        boolean rename = localName == null || !assignment.hostName().equalsIgnoreCase(localName);
+        if (rename) operations.add(new Apply(Op.SET_NAME, target.ifIndex(), target.ifGuid(), 0, "", "", 0,
+                0, 0, List.of(), assignment.hostName()));
+
+        BatchResult result = NetConfig.applyViaHelper(operations, rehome, rehomed);
+        if (result.committed()) {
+            appliedId = assignment.id();
+            appliedTarget = target;
+            return new ConfigResult(true, false, rename ? "nombre aplicado; requiere reinicio" : detail(result));
+        }
+        return new ConfigResult(false, result.reverted(), detail(result));
+    }
+
+    @Override public synchronized ConfigResult revert(Assignment assignment) {
+        Target target = assignment != null && assignment.id().equals(appliedId) ? appliedTarget : null;
+        if (target == null) target = currentTarget();
+        return restore(target);
+    }
+
+    synchronized ConfigResult restoreLatest() {
+        return restore(currentTarget());
+    }
+
+    private ConfigResult restore(Target target) {
+        if (target == null) return new ConfigResult(false, false, "no se encontro el adaptador de la instantanea");
+        BatchResult result = NetConfig.revertViaHelper(target);
+        if (result.reverted()) {
+            appliedId = null;
+            appliedTarget = null;
+            return new ConfigResult(true, true, detail(result));
+        }
+        return new ConfigResult(false, false, detail(result));
+    }
+
+    private Target currentTarget() {
+        AdapterFacts.Nic nic = localNic();
+        return nic == null || !NetConfig.validGuid(nic.guid()) ? null : new Target(nic.ifIndex(), nic.guid());
+    }
+
+    private AdapterFacts.Nic localNic() {
+        Identity current;
+        try {
+            current = identity == null ? null : identity.get();
+        } catch (RuntimeException e) {
+            return null;
+        }
+        if (current == null) return null;
+        AdapterFacts.Snapshot snapshot = AdapterFacts.capture();
+        for (AdapterFacts.Nic nic: snapshot.nics()) {
+            for (var address: nic.unicastV4()) if (address.ip().equals(current.ipv4())) return nic;
+        }
+        if (!current.mac().isBlank()) {
+            for (AdapterFacts.Nic nic: snapshot.nics()) if (current.mac().equalsIgnoreCase(nic.mac())) return nic;
+        }
+        return null;
+    }
+
+    // EL CLIENTE HACE LA DECISION AUTORITARIA JUSTO ANTES DEL UAC; LA OCUPACION DEL ORQUESTADOR ES SOLO INFORMATIVA
+    private static String conflict(Target target, AdapterFacts.Nic nic, String ipv4) {
+        boolean dad = false;
+        for (Iphlp.IfRow row: Iphlp.interfaces()) {
+            if (row.family() == 2 && row.ifIndex() == target.ifIndex()) {
+                dad = row.dadTransmits() > 0;
+                break;
+            }
+        }
+        if (!dad) return "DAD IPv4 esta deshabilitado; no es seguro aplicar la direccion";
+        boolean current = false;
+        for (var address: nic.unicastV4()) {
+            if (!ipv4.equals(address.ip())) continue;
+            if (address.duplicate()) return "Windows detecto que la IPv4 local esta duplicada";
+            current = true;
+            break;
+        }
+        Iphlp.NeighborResolution resolution = Iphlp.resolveNeighbor(target.ifIndex(), ipv4);
+        if (!resolution.checked() && !current)
+            return "no se pudo verificar por ARP si la IPv4 asignada esta libre (codigo " + resolution.code() + ')';
+        if (!resolution.mac().isBlank() && !resolution.mac().equalsIgnoreCase(nic.mac()))
+            return "IPv4 ocupada por " + resolution.mac() + "; no se abrio UAC";
+        return null;
+    }
+
+    private static String detail(BatchResult result) {
+        if (result.reason() != null && !result.reason().isBlank()) return result.reason();
+        for (ApplyResult operation: result.results()) {
+            if (!operation.ok() && operation.reason() != null && !operation.reason().isBlank()) return operation.reason();
+        }
+        return result.committed() ? "aplicada" : result.reverted() ? "revertida" : "operacion incompleta";
+    }
+}

@@ -11,12 +11,13 @@ import org.apache.logging.log4j.Marker;
 import org.apache.logging.log4j.MarkerManager;
 
 import static com.nexus.diagnosis.NexusDiagnosis.LOGGER;
+import com.nexus.diagnosis.win.Registry;
 
 /**
- * Configuracion de proxy del sistema (§5.8) leida solo del registro via {@link Registry}, sin lanzar procesos:
+ * Configuracion de proxy del sistema leida solo del registro via {@link Registry}, sin lanzar procesos:
  * el proxy per-user de WinINET, el proxy machine-wide de WinHTTP (blob binario reverse-engineered), el bit de
  * auto-deteccion WPAD (leido del blob DefaultConnectionSettings, no del valor suelto AutoDetect) y si el nombre
- * {@code wpad.<sufijo>} resuelve. Si hay una URL PAC la descarga con {@link NetTool} para reportar alcance y
+ * {@code wpad.<sufijo>} resuelve. Si hay una URL PAC la descarga con {@link Http} para reportar alcance y
  * tamano; NUNCA ejecuta el JavaScript del PAC.
  */
 public final class ProxyConfig {
@@ -107,9 +108,9 @@ public final class ProxyConfig {
     // DESCARGA EL PAC PARA REPORTAR ALCANCE Y TAMANO; NO EJECUTA SU JAVASCRIPT
     private static String probePac(String pacUrl) {
         try {
-            HttpRequest req = NetTool.request(pacUrl.trim())
+            HttpRequest req = Http.request(pacUrl.trim())
                     .timeout(Duration.ofSeconds(PAC_TIMEOUT_S)).GET().build();
-            HttpResponse<byte[]> resp = NetTool.http().send(req, HttpResponse.BodyHandlers.ofByteArray());
+            HttpResponse<byte[]> resp = Http.http().send(req, HttpResponse.BodyHandlers.ofByteArray());
             return "reachable: HTTP " + resp.statusCode() + ", " + resp.body().length + " bytes";
         } catch (Exception e) {
             return "unreachable: " + e.getClass().getSimpleName();

@@ -11,8 +11,11 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 
 import com.nexus.diagnosis.boot.NativeLibs;
+import com.nexus.diagnosis.boot.CrashReporter;
 import com.nexus.diagnosis.net.Helper;
+import com.nexus.diagnosis.net.NetConfig;
 import com.nexus.diagnosis.ui.DiagnosisApp;
+import com.nexus.diagnosis.win.DhcpRaw;
 import javafx.application.Application;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
@@ -22,7 +25,7 @@ import org.apache.logging.log4j.MarkerManager;
 /**
  * Punto de entrada de Nexus Diagnosis.
  * Vive fuera de {@link Application} para que JavaFX arranque desde el classpath sin modulos. El mismo binario
- * relanzado con {@code --helper=<id>} corre el helper elevado en vez de la GUI (privilege separation, §13).
+ * relanzado con {@code --helper=<id>} corre el helper elevado en vez de la GUI.
  */
 @SuppressWarnings("restricted")
 public final class NexusDiagnosis {
@@ -33,6 +36,10 @@ public final class NexusDiagnosis {
     }
 
     public static final String NAME = "Nexus Diagnosis";
+
+    // VERSION DE APP EN EJECUCION: FUENTE UNICA PARA EL HANDSHAKE DEL PLANO DE CONTROL NEXUS
+    // DEBE SEGUIR AL project.version DE gradle.properties (0.1.0-alpha.4)
+    public static final String VERSION = "0.1.0-alpha.4";
 
     // DESCRIPTOR FFM PURO — SEPARADO PARA QUE ForeignFeature LO LEA SIN DISPARAR CARGA DE DLL
     public static final class Desc {
@@ -46,6 +53,7 @@ public final class NexusDiagnosis {
     private NexusDiagnosis() {}
 
     public static void main(String[] args) {
+        CrashReporter.install();
         // FRONTERA DE ENTRADA DE UN PROCESO A PUNTO DE TENER DERECHOS DE ADMIN: SWITCH PRESENTE PERO INVALIDO -> RECHAZO Y SALIDA
         if (Helper.hasHelperSwitch(args)) {
             Helper.Switches sw = Helper.switches(args);
@@ -60,6 +68,8 @@ public final class NexusDiagnosis {
         LOGGER.info(IT, "{} starting - {} {} on {}", NAME, System.getProperty("os.name"), System.getProperty("os.arch"), Runtime.version());
         // AUTOEXTRAE LAS DLL EMBEBIDAS Y FIJA java.library.path ANTES DE QUE JAVAFX CARGUE PRISM/GLASS
         NativeLibs.prepare();
+        if (!NetConfig.available()) LOGGER.warn(IT, "privileged network configuration bindings are unavailable");
+        if (!DhcpRaw.available()) LOGGER.warn(IT, "raw DHCP audit bindings are unavailable");
         Application.launch(DiagnosisApp.class, args);
         LOGGER.info(IT, "{} stopped", NAME);
     }
@@ -69,9 +79,7 @@ public final class NexusDiagnosis {
      * hereda de {@code runas} y no es el de la aplicacion portable. No registra nada: corre antes que Log4j.
      */
     public static Path dataDir() {
-        String local = System.getenv("LOCALAPPDATA");
-        if (local == null || local.isBlank()) local = System.getProperty("user.home") + "\\AppData\\Local";
-        return Path.of(local, "NexusDiagnosis");
+        return CrashReporter.dataDir();
     }
 
     // DETECTA EL MODO HELPER POR LA LINEA DE COMANDOS (NO POR args, AUN NO DISPONIBLES) Y FIJA nexus.logdir/nexus.logfile.

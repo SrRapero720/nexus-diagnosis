@@ -1,5 +1,6 @@
 package com.nexus.diagnosis.net;
 
+import com.nexus.diagnosis.TestShell;
 import java.nio.charset.StandardCharsets;
 
 import org.junit.jupiter.api.Test;
@@ -8,6 +9,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
+import com.nexus.diagnosis.win.Registry;
 
 /**
  * Pruebas de la configuracion de proxy: el ProxyEnable de WinINET se cruza contra Get-ItemProperty, el parser
@@ -23,8 +25,8 @@ class ProxyConfigTest {
     void winInetProxyEnableMatchesRegistry() {
         assumeTrue(Registry.available(), "advapi32 registry binding unavailable");
         ProxyConfig.Proxy wininet = find(ProxyConfig.capture(), "WinINET");
-        String ps = Shell.ps("(Get-ItemProperty 'HKCU:\\" + INET + "').ProxyEnable").trim();
-        long v = Shell.firstLong(ps);
+        String ps = TestShell.ps("(Get-ItemProperty 'HKCU:\\" + INET + "').ProxyEnable").trim();
+        long v = TestShell.firstLong(ps);
         assumeTrue(v >= 0, "PowerShell reported no ProxyEnable value");
         assertEquals(v == 1, wininet.enabled(), "WinINET enabled must match HKCU ProxyEnable");
     }
@@ -35,7 +37,7 @@ class ProxyConfigTest {
         byte[] blob = Registry.bytes(Registry.HKLM, INET_CONN, "WinHttpSettings");
         assumeTrue(blob != null, "no WinHttpSettings value present");
         ProxyConfig.Proxy p = ProxyConfig.parseWinHttp(blob);
-        String netsh = Shell.ps("netsh winhttp show proxy").toLowerCase();
+        String netsh = TestShell.ps("netsh winhttp show proxy").toLowerCase();
         assumeTrue(!netsh.isBlank(), "netsh reported nothing");
         if (!p.enabled()) {
             // SIN PROXY: netsh DEBE INDICAR ACCESO DIRECTO (LOCALIZADO: "directo"/"direct")

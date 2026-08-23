@@ -1,5 +1,6 @@
 package com.nexus.diagnosis.net;
 
+import com.nexus.diagnosis.data.Assessment;
 import org.apache.logging.log4j.Marker;
 import org.apache.logging.log4j.MarkerManager;
 
@@ -19,27 +20,14 @@ public final class DualStack {
     /** Veredicto de doble pila del adaptador activo. */
     public enum Verdict { DUAL_OK, V6_BROKEN, V4_ONLY, V6_ONLY, V4_BROKEN }
 
-    /** Resultado con el veredicto, las señales que lo sostienen y el veredicto de Happy Eyeballs que lo alimenta. */
-    public record Assessment(Verdict verdict, boolean hasGlobalV6, boolean hasV6Gateway, boolean hasV6Dns,
-                             boolean v6Egress, Eyeballs.Verdict eye) {}
-
-    // DOBLE PILA A PARTIR DE UNA CARRERA DE Eyeballs: EL EGRESO v4/v6 SALE DE CONEXIONES REALES, NO DE UN FETCH HTTP
-    public static Assessment evaluate(Eyeballs.Report eye) {
-        return assess(SystemInfo.adapterFacts().primary(), eye);
-    }
-
-    // MAPEA EL REPORTE DE Eyeballs A LAS SEÑALES DE EGRESO: v4 = ALGUN connect v4 OK, v6 = ALGUN connect v6 OK
+    // MAPEA EL REPORTE DE Eyeballs A LAS SEÑALES DE EGRESO: v4 = ALGUN connect v4 OK, v6 = EGRESO v6 REAL DEL REPORTE
     public static Assessment assess(AdapterFacts.Nic primary, Eyeballs.Report eye) {
         boolean v4Egress = eye != null && eye.v4Ok() > 0;
         boolean v6Egress = eye != null && eye.v6Egress();
         return assess(primary, v4Egress, v6Egress, eye != null ? eye.verdict() : null);
     }
 
-    public static Assessment assess(AdapterFacts.Nic primary, boolean v4Egress, boolean v6Egress) {
-        return assess(primary, v4Egress, v6Egress, null);
-    }
-
-    public static Assessment assess(AdapterFacts.Nic primary, boolean v4Egress, boolean v6Egress, Eyeballs.Verdict eye) {
+    private static Assessment assess(AdapterFacts.Nic primary, boolean v4Egress, boolean v6Egress, Eyeballs.Verdict eye) {
         if (primary == null) return new Assessment(Verdict.V4_ONLY, false, false, false, v6Egress, eye);
         boolean hasGlobalV6 = primary.hasGlobalV6();
         boolean hasV6Gateway = primary.hasV6Gateway();

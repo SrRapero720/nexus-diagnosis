@@ -181,7 +181,7 @@
 /* NEUTRO: PILDORA O VALOR AUN NO SONDEADO (NUNCA VERDE) */
 .nx-neutral { -fx-text-fill: -nx-n500; }
 
-/* ===== RUTA Y ENLACE (SECCION X+1b) ===== */
+/* ===== RUTA Y ENLACE ===== */
 /* TITULO DE SECCION SOBRE EL GRID DE TARJETAS DE RUTA Y ENLACE */
 .nx-section-title { -fx-font-family: "Segoe UI Semibold"; -fx-font-size: 14.5px; -fx-text-fill: -nx-text; }
 /* VALOR DE UNA LINEA DE VEREDICTO: EL COLOR LO FIJA LA CLASE DE ESTADO (nx-good/warn/bad/neutral) */
@@ -240,3 +240,53 @@
 .scroll-bar .thumb:hover { -fx-background-color: -nx-n700; }
 .scroll-bar .track { -fx-background-color: transparent; }
 .scroll-bar .increment-button, .scroll-bar .decrement-button { -fx-opacity: 0; -fx-padding: 0; }
+
+/* ===== MODO NEXUS ===== */
+/* OVERLAY DEL SELECTOR DE ROL: VELO OSCURO CENTRADO SOBRE LA RAIZ */
+.nx-overlay { -fx-background-color: rgba(11,16,26,0.72); -fx-alignment: center; }
+
+/* INDICADOR VISUAL DE DESTINO DE ARRASTRE */
+.nx-card.nx-drag-over { -fx-border-color: -nx-accent; -fx-border-width: 2; }
+
+/* VISTAS UDP AUTORITARIAS: HEADER PROPIO Y CONTENIDO ESTABLE BAJO LA CABECERA EXTERIOR OCULTA */
+.nx-nexus-view { -fx-background-color: transparent; }
+.nx-nexus-header { -fx-background-color: -nx-title-2; }
+.nx-nexus-warning { -fx-font-size: 11px; -fx-text-fill: -nx-amber; }
+
+/* DISPOSITIVO ENLAZADO: LOS REFRESCOS CAMBIAN PROPIEDADES, NO RECONSTRUYEN SU NODO */
+.nx-nexus-device {
+    -fx-background-color: -nx-n900;
+    -fx-background-radius: 7;
+    -fx-border-color: -nx-n800;
+    -fx-border-radius: 7;
+    -fx-padding: 8 10 8 10;
+}
+.nx-nexus-device:offline { -fx-opacity: 0.55; }
+.nx-nexus-name, .nx-nexus-group-name {
+    -fx-font-family: "Segoe UI Semibold";
+    -fx-padding: 3 7 3 7;
+}
+.nx-nexus-group-name { -fx-pref-width: 210; }
+
+/* SLOT INDIVIDUAL: ES EL DESTINO DE DROP Y MARCA OCUPACION ARP AJENA SIN MOVER SUS HIJOS */
+.nx-nexus-slot {
+    -fx-background-color: -nx-surface;
+    -fx-background-radius: 7;
+    -fx-border-color: -nx-n800;
+    -fx-border-radius: 7;
+    -fx-padding: 9 11 9 11;
+}
+.nx-nexus-slot.nx-drag-over { -fx-border-color: -nx-accent; -fx-border-width: 2; }
+.nx-nexus-slot:external { -fx-border-color: -nx-amber; }
+.nx-nexus-occupied { -fx-font-size: 10.5px; -fx-font-weight: bold; -fx-text-fill: -nx-amber; }
+
+/* PANEL DEL CLIENTE: METRICAS FIJAS Y ESTADO STAGED/READY EXPLICITO */
+.nx-nexus-metric { -fx-min-width: 220; -fx-padding: 4 0 4 0; }
+.nx-nexus-phase {
+    -fx-font-family: "Segoe UI Semibold";
+    -fx-text-fill: -nx-accent-300;
+    -fx-padding: 6 8 6 8;
+    -fx-background-color: -nx-accent-900;
+    -fx-background-radius: 6;
+}
+.nx-nexus-view .nx-btn:disabled { -fx-opacity: 0.42; }

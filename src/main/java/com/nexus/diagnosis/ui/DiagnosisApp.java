@@ -1,6 +1,7 @@
 package com.nexus.diagnosis.ui;
 
-import com.nexus.diagnosis.bridge.WindowChrome;
+import com.nexus.diagnosis.win.WindowChrome;
+import com.nexus.diagnosis.boot.CrashReporter;
 import javafx.animation.PauseTransition;
 import javafx.application.Application;
 import javafx.application.Platform;
@@ -15,8 +16,9 @@ import javafx.util.Duration;
 import javax.imageio.ImageIO;
 import java.awt.image.BufferedImage;
 import java.io.File;
-import java.io.IOException;
 import java.net.URL;
+import java.nio.charset.StandardCharsets;
+import java.util.Base64;
 
 import org.apache.logging.log4j.Marker;
 import org.apache.logging.log4j.MarkerManager;
@@ -30,9 +32,11 @@ import static com.nexus.diagnosis.NexusDiagnosis.NAME;
 public final class DiagnosisApp extends Application {
     private static final Marker IT = MarkerManager.getMarker(DiagnosisApp.class.getSimpleName());
     private static final String THEME = "/ui/nexus.css";
+    private MainController controller;
 
     @Override
     public void start(Stage stage) {
+        CrashReporter.attach();
         // EL TEMA VIAJA DENTRO DEL ARTEFACTO: SI FALTA, EL EMPAQUETADO ESTA ROTO
         URL theme = DiagnosisApp.class.getResource(THEME);
         if (theme == null) {
@@ -40,12 +44,14 @@ public final class DiagnosisApp extends Application {
             throw new IllegalStateException("Missing bundled UI resource");
         }
 
-        MainController controller = new MainController();
+        controller = new MainController();
         StackPane root = controller.node();
-        // LA PALETA -nx-* SE INYECTA UNA VEZ EN LA RAIZ: TODA REGLA CSS RESUELVE ESOS COLORES BUSCABLES
-        root.setStyle(Fluent.tokens());
         // NEXUS_W/NEXUS_H PERMITEN DIMENSIONAR LA VENTANA PARA CAPTURAS DE VERIFICACION/SOPORTE
         Scene scene = new Scene(root, envDim("NEXUS_W", 1320), envDim("NEXUS_H", 860), Color.web(Fluent.BG_3));
+        // LA PALETA -nx-* VIAJA COMO HOJA data: ANTES DEL TEMA, NO INLINE: UN LOOKED-UP COLOR INLINE NO CONVIERTE A Paint
+        // EN UNA REGLA DE HOJA (EL -fx-background-color DEL .root TIRABA ClassCastException). ASI SON COLORES TIPADOS
+        String palette = ".root {" + Fluent.tokens() + "}";
+        scene.getStylesheets().add("data:text/css;base64," + Base64.getEncoder().encodeToString(palette.getBytes(StandardCharsets.UTF_8)));
         scene.getStylesheets().add(theme.toExternalForm());
 
         stage.setTitle(NAME);
@@ -58,6 +64,11 @@ public final class DiagnosisApp extends Application {
 
         applyDarkChrome(0);
         maybeSnapshot(scene);
+    }
+
+    @Override
+    public void stop() {
+        if (controller != null) controller.close();
     }
 
     // TINTA LA BARRA DE TITULO EN OSCURO; REINTENTA POR SI EL HWND AUN NO EXISTE JUSTO TRAS show()
@@ -95,7 +106,8 @@ public final class DiagnosisApp extends Application {
                     for (int x = 0; x < w; x++) out.setRGB(x, y, pr.getArgb(x, y));
                 ImageIO.write(out, "png", new File(target));
                 LOGGER.info(IT, "Scene snapshot written to {}", target);
-            } catch (IOException ex) {
+            } catch (Throwable ex) {
+                // EL .exe DE UN SOLO ARCHIVO NO EMBEBE LAS DLL DE AWT (SOLO ESTE HOOK LAS USA): DEGRADA SIN TUMBAR LA UI
                 LOGGER.error(IT, "Snapshot to {} failed", target, ex);
             }
             Platform.exit();

@@ -5,6 +5,7 @@ import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
+import com.nexus.diagnosis.win.IcmpEcho;
 
 /**
  * Prueba de humo del descubrimiento de Path MTU contra 1.1.1.1: el veredicto nunca es nulo y, cuando el

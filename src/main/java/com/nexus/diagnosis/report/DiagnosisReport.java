@@ -12,7 +12,7 @@ import java.util.List;
  */
 public record DiagnosisReport(ReportMeta meta, Identity identity, LocalConfig localConfig, Ping ping,
                               Trace trace, Bufferbloat bufferbloat, Bandwidth bandwidth, Pmtu pmtu,
-                              DualStack dualStack, Hardware hardware, Dns dns, Interference interference,
+                              DualStack dualStack, Hardware hardware, Lan lan, Dns dns, Interference interference,
                               Topology topology, LogExcerpt log) {
 
     /** Metadatos de generacion y entorno; siempre presente (el reporte siempre tiene instante y equipo). */
@@ -77,7 +77,7 @@ public record DiagnosisReport(ReportMeta meta, Identity identity, LocalConfig lo
     public record EyeLeg(boolean resolved, String addr, boolean connected, int connectMs, boolean tls,
                          int tlsMs, boolean tlsStall, String text, String state) {}
 
-    /** Hardware (§9/§12): salud del NIC activo (anulable) y estado del radio Wi-Fi. */
+    /** Hardware: salud del NIC activo (anulable) y estado del radio Wi-Fi. */
     public record Hardware(long at, Nic nic, Wifi wifi) {}
 
     /** Salud del NIC activo: enlace, medio, driver (con antiguedad), problema del nodo y contadores/tasas. */
@@ -91,10 +91,40 @@ public record DiagnosisReport(ReportMeta meta, Identity identity, LocalConfig lo
     /** Radio Wi-Fi: conexion actual (si la hay) y la congestion 2.4GHz derivada del escaneo. */
     public record Wifi(boolean present, boolean connected, String ssid, String bssid, String phy, int signalPct,
                        long rxKbps, long txKbps, String auth, String cipher, int channel, String band,
-                       int overlap24, String congestionState, int coChannel, List<WifiScan> scan) {}
+                       int overlap24, String congestionState, int coChannel, List<WifiAp> scan) {}
 
     /** Un BSS visible del escaneo Wi-Fi. */
-    public record WifiScan(String ssid, String bssid, int rssiDbm, int channel, String band) {}
+    public record WifiAp(String ssid, String bssid, int rssiDbm, int channel, String band) {}
+
+    /** Anomalias observadas en la LAN: respondedores DHCP, trafico non-unicast y conflictos de direcciones. */
+    public record Lan(long at, String level, List<LanAccess> access, Dhcp dhcp, List<LanTraffic> traffic,
+                      String conflictLevel, String conflictReason, List<LanConflict> conflicts) {}
+
+    /** Estado DHCP/IPv4 y alcance de la puerta de enlace de una interfaz Ethernet o Wi-Fi conectada. */
+    public record LanAccess(int ifIndex, String adapter, String category, boolean primary, boolean dhcpEnabled,
+                            String ipv4, String dhcpServer, String gateway, long gatewayCheckedAt,
+                            String dhcpLevel, String dhcpReason, String gatewayLevel, String gatewayReason) {}
+
+    /** Resultado del sondeo DHCP y si los respondedores anunciaron configuraciones de red diferentes. */
+    public record Dhcp(long at, boolean attempted, String error, String level, boolean configurationsDiffer,
+                       boolean identityConflict, List<DhcpResponder> responders) {}
+
+    /** Un servidor que respondio al DHCPINFORM con las opciones que pueden modificar la red. */
+    public record DhcpResponder(String serverId, String source, String offeredIp, String subnetMask,
+                                String gateway, List<String> dns, String domain, String search, String wpad,
+                                List<String> routes, long leaseSeconds) {}
+
+    /** Presion broadcast, multicast y non-unicast observada por interfaz durante una ventana corta. */
+    public record LanTraffic(int ifIndex, String adapter, long sampleMs,
+                             long inBroadcastBps, long outBroadcastBps,
+                             long inMulticastBps, long outMulticastBps,
+                             long inNonUnicastPps, long outNonUnicastPps,
+                             double nonUnicastPct, double broadcastPct, double broadcastPartPct,
+                             String level, String reason) {}
+
+    /** Una direccion asociada a DAD duplicado o a multiples MAC dentro de la misma interfaz. */
+    public record LanConflict(int ifIndex, String adapter, String ip, List<String> macs, String level,
+                              String evidence) {}
 
     /** Salud DNS por resolver, con los agregados del peor caso y si hubo manipulacion. */
     public record Dns(long at, String hostname, boolean manipulation, String dohAggregate, String dotAggregate,
@@ -106,16 +136,16 @@ public record DiagnosisReport(ReportMeta meta, Identity identity, LocalConfig lo
                               boolean hostsShadowed, String dohState, String dotState, String dnssecState,
                               String leaksState) {}
 
-    /** Interferencia (§5/§10/§11/§13): TLS, raices, proxy/WPAD, servicios, ETW y el diagnostico profundo. */
+    /** Interferencia: TLS, raices, proxy/WPAD, servicios, ETW y el diagnostico profundo. */
     public record Interference(long at, String headline, String headlineState, String tlsOverall, String tlsText,
-                               String tlsSeverity, List<String> flaggedHosts, List<TlsChain> chains, Roots roots,
+                               String tlsSeverity, List<String> flaggedHosts, List<TlsChainRow> chains, Roots roots,
                                String proxyState, String proxyText, String wpadState, String wpadText,
                                boolean wpadResolves, String pacProbe, List<Proxy> proxies, String serviceState,
                                String serviceText, List<Service> services, String etwState, String etwText,
                                boolean etwAvailable, String etwReason, Deep deep) {}
 
     /** Resultado por host de la inspeccion TLS: estado con su texto, detalle y campos de la cadena presentada. */
-    public record TlsChain(String host, String state, String stateText, String detail, String leafSubject,
+    public record TlsChainRow(String host, String state, String stateText, String detail, String leafSubject,
                            String leafIssuer, String leafIssuerOrg, int chainLen, String topSubject,
                            String topIssuer, String protocol, String cipher, String anchor) {}
 
@@ -136,10 +166,10 @@ public record DiagnosisReport(ReportMeta meta, Identity identity, LocalConfig lo
                           boolean automatic, String state) {}
 
     /**
-     * Diagnostico profundo (§13): el estado y texto del motor WFP, mas los hechos ricos del conjunto cerrado —el
-     * resumen de filtros de las capas ALE (totales, BLOCK, proveedores), la muestra ETW acotada (sesion, contadores)
-     * y el resumen del consumidor por evento (retransmisiones, RST entrante/saliente, fallos de conexion)— con su
-     * texto y estado de mapeador. Los campos ricos quedan neutros cuando no se midieron.
+     * Diagnostico profundo: el estado y texto del motor WFP, mas los hechos ricos del conjunto cerrado —el resumen
+     * de filtros de las capas ALE (totales, BLOCK, proveedores), la muestra ETW acotada (sesion, contadores) y el
+     * resumen del consumidor por evento (retransmisiones, RST entrante/saliente, fallos de conexion)— con su texto
+     * y estado de mapeador. Los campos ricos quedan neutros cuando no se midieron.
      */
     public record Deep(long at, String state, String text, boolean wfpEngineOpened, int wfpCode,
                        String filtersText, String filtersState, boolean filtersOpened, int filtersTotal,
@@ -154,14 +184,17 @@ public record DiagnosisReport(ReportMeta meta, Identity identity, LocalConfig lo
     public record DeepProvider(String name, int blocking) {}
 
     /** Topologia: subredes descubiertas con sus dispositivos ya enriquecidos (OUI + DNS inverso + tipo). */
-    public record Topology(long at, List<TopologySubnet> subnets) {}
+    public record Topology(long at, List<SubnetNode> subnets) {}
 
     /** Una subred del mapa: CIDR o etiqueta, icono y sus dispositivos. */
-    public record TopologySubnet(String cidr, String label, String glyph, List<TopologyDevice> devices) {}
+    public record SubnetNode(String cidr, String label, String glyph, List<TopologyDevice> devices) {}
 
-    /** Un dispositivo de la topologia con su enriquecimiento, su estado de conexion y sus IPv6 (NDP). */
+    /**
+     * Un dispositivo de la topologia con su enriquecimiento, su estado de conexion y sus IPv6 (NDP). {@code name}
+     * es el PTR (DNS inverso) y {@code hostname} el nombre anunciado en la LAN (NBNS/mDNS); anulables si faltan.
+     */
     public record TopologyDevice(String ip, String mac, boolean router, boolean online, String name,
-                                 String kindLabel, String vendor, String v6, String v6Local) {}
+                                 String kindLabel, String vendor, String v6, String v6Local, String hostname) {}
 
     /** Extracto acotado del fichero de log activo: la ruta, el tamaño total y el trozo final incluido. */
     public record LogExcerpt(long at, String path, long totalBytes, int includedBytes, boolean truncated,

@@ -2,20 +2,19 @@ package com.nexus.diagnosis.report;
 
 import java.io.ByteArrayOutputStream;
 import java.nio.charset.StandardCharsets;
-import java.time.Instant;
-import java.time.ZoneId;
-import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.zip.Deflater;
 
-import com.nexus.diagnosis.net.NetTool;
+import com.nexus.diagnosis.net.Text;
 import com.nexus.diagnosis.report.DiagnosisReport.Adapter;
 import com.nexus.diagnosis.report.DiagnosisReport.Bandwidth;
 import com.nexus.diagnosis.report.DiagnosisReport.Bufferbloat;
 import com.nexus.diagnosis.report.DiagnosisReport.CgnatReason;
 import com.nexus.diagnosis.report.DiagnosisReport.Deep;
 import com.nexus.diagnosis.report.DiagnosisReport.DeepProvider;
+import com.nexus.diagnosis.report.DiagnosisReport.Dhcp;
+import com.nexus.diagnosis.report.DiagnosisReport.DhcpResponder;
 import com.nexus.diagnosis.report.DiagnosisReport.Dns;
 import com.nexus.diagnosis.report.DiagnosisReport.DnsResolver;
 import com.nexus.diagnosis.report.DiagnosisReport.DualStack;
@@ -24,6 +23,10 @@ import com.nexus.diagnosis.report.DiagnosisReport.EyeRace;
 import com.nexus.diagnosis.report.DiagnosisReport.Hardware;
 import com.nexus.diagnosis.report.DiagnosisReport.Identity;
 import com.nexus.diagnosis.report.DiagnosisReport.Interference;
+import com.nexus.diagnosis.report.DiagnosisReport.Lan;
+import com.nexus.diagnosis.report.DiagnosisReport.LanAccess;
+import com.nexus.diagnosis.report.DiagnosisReport.LanConflict;
+import com.nexus.diagnosis.report.DiagnosisReport.LanTraffic;
 import com.nexus.diagnosis.report.DiagnosisReport.LocalConfig;
 import com.nexus.diagnosis.report.DiagnosisReport.LogExcerpt;
 import com.nexus.diagnosis.report.DiagnosisReport.Nic;
@@ -35,24 +38,23 @@ import com.nexus.diagnosis.report.DiagnosisReport.RootCert;
 import com.nexus.diagnosis.report.DiagnosisReport.Roots;
 import com.nexus.diagnosis.report.DiagnosisReport.Route;
 import com.nexus.diagnosis.report.DiagnosisReport.Service;
-import com.nexus.diagnosis.report.DiagnosisReport.TlsChain;
+import com.nexus.diagnosis.report.DiagnosisReport.TlsChainRow;
 import com.nexus.diagnosis.report.DiagnosisReport.Topology;
 import com.nexus.diagnosis.report.DiagnosisReport.TopologyDevice;
-import com.nexus.diagnosis.report.DiagnosisReport.TopologySubnet;
+import com.nexus.diagnosis.report.DiagnosisReport.SubnetNode;
 import com.nexus.diagnosis.report.DiagnosisReport.Trace;
 import com.nexus.diagnosis.report.DiagnosisReport.TraceHop;
 import com.nexus.diagnosis.report.DiagnosisReport.Wifi;
-import com.nexus.diagnosis.report.DiagnosisReport.WifiScan;
+import com.nexus.diagnosis.report.DiagnosisReport.WifiAp;
 
 /**
- * Segundo renderizador tras la costura {@link ReportRenderer}: un PDF 1.4 escrito a mano, sin librerias ni
- * reflexion (native-image limpio). Usa las base-14 Helvetica/Helvetica-Bold (mas Courier para el log) con
- * codificacion WinAnsi, maqueta A4 vertical de arriba abajo con saltos de pagina automaticos y comprime cada
- * flujo de contenido con Deflate. El texto sale de los campos {@code *Text}/{@code *State} del modelo tal cual;
- * nunca rederiva veredictos ni lee nodos de JavaFX. Honra ausente != vacio igual que el JSON: una seccion nula
- * se omite entera, una medida-pero-vacia aparece con su instante y una nota explicita.
+ * Renderizador PDF 1.4 escrito a mano, sin librerias ni reflexion (native-image limpio). Usa las base-14
+ * Helvetica/Helvetica-Bold (mas Courier para el log) con codificacion WinAnsi, maqueta A4 vertical de arriba
+ * abajo con saltos de pagina automaticos y comprime cada flujo de contenido con Deflate. El texto sale de los
+ * campos {@code *Text}/{@code *State} del modelo tal cual; nunca rederiva veredictos ni lee nodos de JavaFX.
+ * Una seccion nula se omite entera, una medida-pero-vacia aparece con su instante y una nota explicita.
  */
-public final class PdfReportRenderer implements ReportRenderer {
+public final class PdfReportRenderer {
 
     // ===================== GEOMETRIA A4 Y ESCALA =====================
     static final double PAGE_W = 595.28, PAGE_H = 841.89, MARGIN = 46;
@@ -68,8 +70,6 @@ public final class PdfReportRenderer implements ReportRenderer {
     static final double[] GREEN = {0.15, 0.53, 0.30}, RED = {0.77, 0.22, 0.18}, AMBER = {0.70, 0.50, 0.06};
     static final double[] RULE = {0.80, 0.82, 0.87};
 
-    private static final DateTimeFormatter STAMP = DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss");
-    private static final DateTimeFormatter HUMAN = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
 
     // NOTA UNICA DE SECCION MEDIDA-PERO-VACIA (LISTA PRESENTE PERO SIN FILAS)
     static final String EMPTY = "Medido sin resultados";
@@ -101,12 +101,13 @@ public final class PdfReportRenderer implements ReportRenderer {
     // INTERRUPTOR INTERNO: LAS PRUEBAS DESACTIVAN LA COMPRESION PARA LEER LAS CADENAS ESPAÑOLAS EN CRUDO
     PdfReportRenderer(boolean compress) { this.compress = compress; }
 
-    @Override
-    public Rendered render(DiagnosisReport r) {
+    /** Genera el PDF completo del reporte y devuelve sus bytes. */
+    public byte[] render(DiagnosisReport r) {
         Doc d = new Doc(compress);
         header(d, r.meta());
         if (r.identity() != null) identity(d, r.identity());
         if (r.localConfig() != null) localConfig(d, r.localConfig());
+        if (r.lan() != null) lan(d, r.lan());
         route(d, r);
         if (r.hardware() != null) hardware(d, r.hardware());
         if (r.dns() != null) dns(d, r.dns());
@@ -114,25 +115,24 @@ public final class PdfReportRenderer implements ReportRenderer {
         if (r.topology() != null) topology(d, r.topology());
         if (r.log() != null) log(d, r.log());
 
-        byte[] bytes = d.build();
-        return new Rendered(bytes, suggestedName(r.meta().at()), "application/pdf");
+        return d.build();
     }
 
     /** Nombre de fichero sugerido para un reporte generado en el instante dado (epoch-ms), en la zona local. */
     public static String suggestedName(long atMillis) {
-        return "nexus-diagnosis-report-" + STAMP.format(Instant.ofEpochMilli(atMillis).atZone(ZoneId.systemDefault())) + ".pdf";
+        return "nexus-diagnosis-report-" + Text.stamp(atMillis) + ".pdf";
     }
 
     // ===================== CABECERA DEL DOCUMENTO =====================
 
     private static void header(Doc d, ReportMeta m) {
         d.y -= leading(TITLE) * 0.8;
-        d.put(MARGIN, d.y, F2, TITLE, ACCENT, dash(m.app()));
+        d.put(MARGIN, d.y, F2, TITLE, ACCENT, Text.dash(m.app()));
         d.y -= leading(TITLE) * 0.72;
         d.put(MARGIN, d.y, F1, SUB, MUTED, "Reporte de diagnóstico de red");
         d.y -= leading(SUB);
-        d.para("Equipo: " + dash(m.host()) + "  ·  " + dash(m.os()) + "  ·  " + dash(m.arch())
-                + "  ·  Java " + dash(m.java()), F1, TBL, MUTED, 0);
+        d.para("Equipo: " + Text.dash(m.host()) + "  ·  " + Text.dash(m.os()) + "  ·  " + Text.dash(m.arch())
+                + "  ·  Java " + Text.dash(m.java()), F1, TBL, MUTED, 0);
         d.para("Generado: " + d.human(m.at()), F1, TBL, MUTED, 0);
         double ry = d.y - 2;
         d.rule(MARGIN, ry, PAGE_W - MARGIN, ry);
@@ -144,17 +144,17 @@ public final class PdfReportRenderer implements ReportRenderer {
     private static void identity(Doc d, Identity s) {
         d.heading1("Identidad");
         d.stamp(s.at());
-        String isp = dash(s.isp());
+        String isp = Text.dash(s.isp());
         if (s.asn() != null) isp += " · AS" + s.asn();
         d.field("ISP", isp, INK);
         d.field("Prefijo ASN", join(s.asnPrefix(), s.asnCountry(), " · "), INK);
-        d.field("IP pública v4", dash(s.publicV4()), INK);
+        d.field("IP pública v4", Text.dash(s.publicV4()), INK);
         if (s.publicV6() != null) d.field("IP pública v6", s.publicV6(), INK);
-        String egress = dash(s.egressIsp());
+        String egress = Text.dash(s.egressIsp());
         if (s.egressAsn() != null) egress += " · AS" + s.egressAsn();
         d.field("Egreso", egress, INK);
-        d.field("IP local v4", dash(s.localV4()), INK);
-        d.field("Puerta de enlace v4", dash(s.gatewayV4()), INK);
+        d.field("IP local v4", Text.dash(s.localV4()), INK);
+        d.field("Puerta de enlace v4", Text.dash(s.gatewayV4()), INK);
         d.field("Capas NAT privadas", Integer.toString(s.privateLevels()), INK);
         d.field("CGNAT (RFC 6598)", s.cgnat() ? "detectado" : "no detectado", s.cgnat() ? AMBER : GREEN);
         for (CgnatReason c: s.cgnatReasons()) d.bullet(c.text());
@@ -165,7 +165,7 @@ public final class PdfReportRenderer implements ReportRenderer {
     private static void localConfig(Doc d, LocalConfig s) {
         d.heading1("Configuración local");
         d.stamp(s.at());
-        d.field("Adaptador activo", dash(s.primaryAdapter()), INK);
+        d.field("Adaptador activo", Text.dash(s.primaryAdapter()), INK);
         d.field("Puerta de enlace", join(s.gatewayV4(), s.gatewayV6(), " · "), INK);
         d.field("MTU (v4 / v6)", s.mtuV4() + " / " + s.mtuV6(), INK);
         d.field("DNS", s.dnsServers().isEmpty() ? "—" : String.join(", ", s.dnsServers()), INK);
@@ -174,8 +174,8 @@ public final class PdfReportRenderer implements ReportRenderer {
         d.heading2("Adaptadores");
         List<String[]> rows = new ArrayList<>();
         for (Adapter a: s.adapters()) {
-            rows.add(new String[]{dash(a.friendly()), a.category(), a.up() ? "activo" : "inactivo",
-                    a.mtuV4() + " / " + a.mtuV6(), a.txSpeed() > 0 ? NetTool.rateLine(a.txSpeed() / 1e6) : "—"});
+            rows.add(new String[]{Text.dash(a.friendly()), a.category(), a.up() ? "activo" : "inactivo",
+                    a.mtuV4() + " / " + a.mtuV6(), a.txSpeed() > 0 ? Text.rateLine(a.txSpeed() / 1e6) : "—"});
         }
         d.table(new String[]{"Adaptador", "Categoría", "Estado", "MTU v4/v6", "Enlace"},
                 new double[]{0.34, 0.16, 0.14, 0.18, 0.18}, rows, "Sin adaptadores");
@@ -183,11 +183,104 @@ public final class PdfReportRenderer implements ReportRenderer {
         d.heading2("Rutas");
         List<String[]> rt = new ArrayList<>();
         for (Route r: s.routes()) {
-            rt.add(new String[]{r.destPrefix() + "/" + r.prefixLen(), dash(r.nextHop()),
+            rt.add(new String[]{r.destPrefix() + "/" + r.prefixLen(), Text.dash(r.nextHop()),
                     Long.toString(r.metric()), Integer.toString(r.ifIndex()), r.isDefault() ? "sí" : ""});
         }
         d.table(new String[]{"Destino", "Salto", "Métrica", "if", "Def"},
                 new double[]{0.34, 0.30, 0.14, 0.10, 0.12}, rt, "Sin rutas");
+    }
+
+    // ===================== ANOMALIAS DE LA LAN =====================
+
+    private static void lan(Doc d, Lan s) {
+        d.heading1("Anomalías de la LAN — Ethernet / WiFi");
+        d.stamp(s.at());
+        d.field("Estado agregado", levelWord(s.level()), stateColor(s.level()));
+
+        d.heading2("Asignación IPv4 y puerta de enlace");
+        List<String[]> access = new ArrayList<>();
+        for (LanAccess value: s.access()) {
+            String medium = ("WIFI".equals(value.category()) ? "WiFi" : "Ethernet")
+                    + (value.primary() ? " · ruta activa" : "");
+            access.add(new String[]{medium, Text.dash(value.adapter()), Text.dash(value.ipv4()),
+                    value.dhcpEnabled() ? "Automático" : "Estático", levelWord(value.dhcpLevel()),
+                    Text.dash(value.gateway()), levelWord(value.gatewayLevel()),
+                    Text.dash(value.dhcpReason()) + " · " + Text.dash(value.gatewayReason())});
+        }
+        d.table(new String[]{"Medio", "Interfaz", "IPv4", "Asignación", "DHCP", "Gateway", "Acceso", "Evidencia"},
+                new double[]{0.08, 0.12, 0.12, 0.09, 0.08, 0.12, 0.08, 0.31}, access,
+                "Sin interfaces Ethernet/WiFi conectadas");
+
+        d.heading2("Respondedores DHCP");
+        Dhcp dhcp = s.dhcp();
+        if (dhcp == null) {
+            d.para("Sondeo DHCP no medido", F1, BODY, MUTED, 0);
+        } else {
+            int count = dhcp.responders().size();
+            String result;
+            if (!dhcp.attempted()) result = "sondeo no ejecutado";
+            else if (dhcp.error() != null && !dhcp.error().isBlank()) result = "inconcluso · " + dhcp.error();
+            else if (count == 0) result = "0 respondedores · resultado inconcluso";
+            else if (count == 1) result = "1 respondedor observado";
+            else if (dhcp.configurationsDiffer()) result = count + " respondedores con configuraciones diferentes";
+            else result = count + " respondedores con configuración coincidente";
+            d.field("Resultado", result, stateColor(dhcp.level()));
+            if (dhcp.at() > 0) d.field("Auditoría DHCP", Text.human(dhcp.at()), MUTED);
+            if (dhcp.identityConflict()) d.field("Identidad DHCP",
+                    "un Server Identifier respondió con fingerprints incompatibles", RED);
+            List<String[]> rows = new ArrayList<>();
+            for (DhcpResponder server: dhcp.responders()) {
+                String network = join(server.subnetMask(), server.gateway(), " / ");
+                String options = join(join(server.domain(), server.wpad(), " / "),
+                        server.routes().isEmpty() ? "" : server.routes().size() + " ruta(s)", " / ");
+                rows.add(new String[]{Text.dash(server.serverId()), Text.dash(server.source()),
+                        Text.dash(server.offeredIp()), network,
+                        server.dns().isEmpty() ? "—" : String.join(", ", server.dns()),
+                        Text.dash(options)});
+            }
+            d.table(new String[]{"Servidor", "Origen", "Dirección", "Máscara / gateway", "DNS", "Opciones"},
+                    new double[]{0.15, 0.14, 0.14, 0.20, 0.19, 0.18}, rows,
+                    count == 0 ? "Sin respuesta DHCP · resultado inconcluso" : "");
+        }
+
+        d.heading2("Broadcast / non-unicast");
+        List<String[]> traffic = new ArrayList<>();
+        LanTraffic worst = null;
+        int worstRank = -1;
+        for (LanTraffic value: s.traffic()) {
+            int rank = switch (value.level() == null ? "UNKNOWN" : value.level()) {
+                case "DANGER" -> 3;
+                case "WARNING" -> 2;
+                case "UNKNOWN" -> 1;
+                default -> 0;
+            };
+            if (rank > worstRank) {
+                worst = value;
+                worstRank = rank;
+            }
+            String broadcast = "in " + bitRate(value.inBroadcastBps()) + " / out " + bitRate(value.outBroadcastBps());
+            String nonUnicast = "in " + value.inNonUnicastPps() + " / out " + value.outNonUnicastPps() + " pps";
+            String ratios = fmt(value.nonUnicastPct()) + "% non-uni · " + fmt(value.broadcastPct()) + "% bcast";
+            traffic.add(new String[]{Text.dash(value.adapter()), levelWord(value.level()), broadcast,
+                    nonUnicast, ratios, Text.dash(value.reason())});
+        }
+        if (worst != null) d.field("Peor muestra", Text.dash(worst.reason()), stateColor(worst.level()));
+        d.table(new String[]{"Interfaz", "Nivel", "Broadcast", "Non-unicast", "Proporción", "Dirección / evidencia"},
+                new double[]{0.15, 0.10, 0.18, 0.17, 0.17, 0.23}, traffic,
+                "Sin interfaces medidas · " + EMPTY);
+
+        d.heading2("Conflictos IP / DAD / ARP");
+        d.field("Estado", levelWord(s.conflictLevel()), stateColor(s.conflictLevel()));
+        d.field("Detalle", Text.dash(s.conflictReason()), stateColor(s.conflictLevel()));
+        List<String[]> conflicts = new ArrayList<>();
+        for (LanConflict conflict: s.conflicts()) {
+            conflicts.add(new String[]{Text.dash(conflict.adapter()), Text.dash(conflict.ip()),
+                    levelWord(conflict.level()),
+                    conflict.macs().isEmpty() ? "—" : String.join(", ", conflict.macs()),
+                    Text.dash(conflict.evidence())});
+        }
+        d.table(new String[]{"Interfaz", "IP", "Nivel", "MAC observadas", "Evidencia"},
+                new double[]{0.16, 0.16, 0.10, 0.25, 0.33}, conflicts, Text.dash(s.conflictReason()));
     }
 
     // ===================== RUTA Y ENLACE (SECCIONES PLANAS AGRUPADAS) =====================
@@ -207,7 +300,7 @@ public final class PdfReportRenderer implements ReportRenderer {
     private static void ping(Doc d, Ping s) {
         d.heading2("Ping");
         d.stamp(s.at());
-        d.field("Destino", dash(s.host()) + " (" + dash(s.family()) + ")", INK);
+        d.field("Destino", Text.dash(s.host()) + " (" + Text.dash(s.family()) + ")", INK);
         d.field("RTT últ / mín / prom / máx", s.last() + " / " + s.min() + " / " + s.avg() + " / " + s.max() + " ms", INK);
         d.field("Jitter", s.jitter() + " ms", INK);
         d.field("Pérdida", s.loss() + " %", s.loss() > 0 ? AMBER : GREEN);
@@ -216,14 +309,14 @@ public final class PdfReportRenderer implements ReportRenderer {
     private static void trace(Doc d, Trace s) {
         d.heading2("Traceroute");
         d.stamp(s.at());
-        d.field("Destino", dash(s.host()) + " (" + dash(s.family()) + ")", INK);
+        d.field("Destino", Text.dash(s.host()) + " (" + Text.dash(s.family()) + ")", INK);
         boolean anyHost = false;
         for (TraceHop h: s.hops()) if (h.host() != null && !h.host().isBlank()) anyHost = true;
         List<String[]> rows = new ArrayList<>();
         for (TraceHop h: s.hops()) {
-            String ip = h.ok() ? dash(h.ip()) : "· · ·";
-            String est = h.ok() ? "respondió " + dash(h.ms()) : "sin respuesta";
-            rows.add(anyHost ? new String[]{Integer.toString(h.n()), ip, dash(h.host()), est}
+            String ip = h.ok() ? Text.dash(h.ip()) : "· · ·";
+            String est = h.ok() ? "respondió " + Text.dash(h.ms()) : "sin respuesta";
+            rows.add(anyHost ? new String[]{Integer.toString(h.n()), ip, Text.dash(h.host()), est}
                     : new String[]{Integer.toString(h.n()), ip, est});
         }
         if (anyHost) {
@@ -238,7 +331,7 @@ public final class PdfReportRenderer implements ReportRenderer {
     private static void bufferbloat(Doc d, Bufferbloat s) {
         d.heading2("Bufferbloat");
         d.stamp(s.at());
-        d.field("Nota Waveform", dash(s.grade()), stateColor(s.gradeState()));
+        d.field("Nota Waveform", Text.dash(s.grade()), stateColor(s.gradeState()));
         d.field("Línea base", s.baselineMs() + " ms", INK);
         d.field("Hinchazón", "bajada " + s.downBloatMs() + " ms · subida " + s.upBloatMs() + " ms", INK);
         String p95 = "bajada " + s.p95Down() + " ms" + (s.upPresent() ? " · subida " + s.p95Up() + " ms" : "");
@@ -248,21 +341,21 @@ public final class PdfReportRenderer implements ReportRenderer {
     private static void bandwidth(Doc d, Bandwidth s) {
         d.heading2("Ancho de banda");
         d.stamp(s.at());
-        d.field("Servidor", dash(s.server()) + " (" + dash(s.family()) + ")", INK);
+        d.field("Servidor", Text.dash(s.server()) + " (" + Text.dash(s.family()) + ")", INK);
         if (s.ok()) {
-            d.field("Descarga", dash(s.dlRate()), GREEN);
-            d.field("Subida", dash(s.ulRate()), GREEN);
+            d.field("Descarga", Text.dash(s.dlRate()), GREEN);
+            d.field("Subida", Text.dash(s.ulRate()), GREEN);
             d.field("Jitter", s.jitterMs() != null ? Math.round(s.jitterMs()) + " ms" : "—", INK);
         } else {
             d.field("Estado", "error", RED);
-            d.field("Motivo", dash(s.reason()), RED);
+            d.field("Motivo", Text.dash(s.reason()), RED);
         }
     }
 
     private static void pmtu(Doc d, Pmtu s) {
         d.heading2("Path MTU");
         d.stamp(s.at());
-        String v = (s.mtu() > 0 ? s.mtu() + " · " : "") + dash(s.verdictText());
+        String v = (s.mtu() > 0 ? s.mtu() + " · " : "") + Text.dash(s.verdictText());
         d.field("Path MTU", v, stateColor(s.state()));
         d.field("MTU adaptador", "v4 " + s.mtuV4() + " · v6 " + s.mtuV6(), INK);
         if (s.pppoeHint() != null) d.field("PPPoE", s.pppoeHint(), AMBER);
@@ -271,15 +364,15 @@ public final class PdfReportRenderer implements ReportRenderer {
     private static void dualStack(Doc d, DualStack s) {
         d.heading2("Doble pila / IPv6");
         d.stamp(s.at());
-        d.field("Doble pila", dash(s.verdictText()), stateColor(s.state()));
-        d.field("Señales v6", "global " + sn(s.hasGlobalV6()) + " · gw " + sn(s.hasV6Gateway())
-                + " · dns " + sn(s.hasV6Dns()) + " · egreso " + sn(s.v6Egress()), INK);
-        d.field("IPv6 fino", dash(s.eyeText()), stateColor(s.eyeState()));
+        d.field("Doble pila", Text.dash(s.verdictText()), stateColor(s.state()));
+        d.field("Señales v6", "global " + (s.hasGlobalV6() ? "sí" : "no") + " · gw " + (s.hasV6Gateway() ? "sí" : "no")
+                + " · dns " + (s.hasV6Dns() ? "sí" : "no") + " · egreso " + (s.v6Egress() ? "sí" : "no"), INK);
+        d.field("IPv6 fino", Text.dash(s.eyeText()), stateColor(s.eyeState()));
         d.field("Tiempos", "v4 " + s.v4AvgMs() + " ms · v6 " + s.v6AvgMs() + " ms (v4Ok " + s.v4Ok()
                 + " · v6Ok " + s.v6Ok() + "/" + s.v6Resolved() + ")", INK);
         List<String[]> rows = new ArrayList<>();
-        for (EyeRace r: s.races()) rows.add(new String[]{dash(r.host()), legText(r.v4()), legText(r.v6())});
-        d.table(new String[]{"Ancla", "IPv4", "IPv6"}, new double[]{0.34, 0.33, 0.33}, rows,
+        for (EyeRace r: s.races()) rows.add(new String[]{Text.dash(r.host()), legText(r.v4()), legText(r.v6())});
+        d.table(new String[]{"Host", "IPv4", "IPv6"}, new double[]{0.34, 0.33, 0.33}, rows,
                 "Sin carreras registradas · " + EMPTY);
     }
 
@@ -297,13 +390,13 @@ public final class PdfReportRenderer implements ReportRenderer {
         if (n == null) {
             d.para("Sin datos del NIC activo", F1, BODY, MUTED, 0);
         } else {
-            d.field("NIC", dash(n.friendly() != null ? n.friendly() : n.description()), INK);
-            d.field("Categoría", dash(n.category()), INK);
-            d.field("Enlace", n.txSpeed() > 0 ? NetTool.rateLine(n.txSpeed() / 1e6) : "—", INK);
+            d.field("NIC", Text.dash(n.friendly() != null ? n.friendly() : n.description()), INK);
+            d.field("Categoría", Text.dash(n.category()), INK);
+            d.field("Enlace", n.txSpeed() > 0 ? Text.rateLine(n.txSpeed() / 1e6) : "—", INK);
             d.field("Medio", stateWord(n.mediaState()), stateColor(n.mediaState()));
             String drv = join(join(n.driverProvider(), n.driverVersion(), " "), n.driverDate(), " · ");
             d.field("Driver", drv, stateColor(n.driverState()));
-            if (n.problemCode() > 0) d.field("Problema", dash(n.problemText()) + " (código " + n.problemCode() + ")", RED);
+            if (n.problemCode() > 0) d.field("Problema", Text.dash(n.problemText()) + " (código " + n.problemCode() + ")", RED);
             d.field("Contadores", "errores in/out " + n.inErrors() + "/" + n.outErrors()
                     + " · descartes in/out " + n.inDiscards() + "/" + n.outDiscards(), stateColor(n.counterState()));
         }
@@ -315,15 +408,15 @@ public final class PdfReportRenderer implements ReportRenderer {
             return;
         }
         d.field("Conexión", w.connected()
-                ? dash(w.ssid()) + " · " + dash(w.phy()) + " · " + w.signalPct() + "%" : "no asociado", INK);
+                ? Text.dash(w.ssid()) + " · " + Text.dash(w.phy()) + " · " + w.signalPct() + "%" : "no asociado", INK);
         d.field("Enlace", "rx " + w.rxKbps() + " / tx " + w.txKbps() + " kbps", INK);
         d.field("Seguridad", join(w.auth(), w.cipher(), " "), INK);
-        d.field("Canal", w.channel() + " (" + dash(w.band()) + ")", INK);
+        d.field("Canal", w.channel() + " (" + Text.dash(w.band()) + ")", INK);
         d.field("Congestión 2.4 GHz", w.overlap24() + " AP fuera de 1/6/11", stateColor(w.congestionState()));
         List<String[]> scan = new ArrayList<>();
-        for (WifiScan sc: w.scan()) {
-            scan.add(new String[]{dash(sc.ssid()), dash(sc.bssid()), sc.rssiDbm() + " dBm",
-                    Integer.toString(sc.channel()), dash(sc.band())});
+        for (WifiAp sc: w.scan()) {
+            scan.add(new String[]{Text.dash(sc.ssid()), Text.dash(sc.bssid()), sc.rssiDbm() + " dBm",
+                    Integer.toString(sc.channel()), Text.dash(sc.band())});
         }
         d.table(new String[]{"SSID", "BSSID", "RSSI", "Canal", "Banda"},
                 new double[]{0.30, 0.30, 0.14, 0.12, 0.14}, scan, "Sin APs visibles");
@@ -334,16 +427,16 @@ public final class PdfReportRenderer implements ReportRenderer {
     private static void dns(Doc d, Dns s) {
         d.heading1("Salud de DNS");
         d.stamp(s.at());
-        d.field("Hostname comprobado", dash(s.hostname()), INK);
+        d.field("Hostname comprobado", Text.dash(s.hostname()), INK);
         d.field("Manipulación", s.manipulation() ? "detectada" : "no detectada", s.manipulation() ? RED : GREEN);
-        d.field("DoH (peor caso)", dash(s.dohAggregate()), stateColor(s.dohAggregate()));
-        d.field("DoT (peor caso)", dash(s.dotAggregate()), stateColor(s.dotAggregate()));
-        d.field("DNSSEC (peor caso)", dash(s.dnssecAggregate()), stateColor(s.dnssecAggregate()));
-        d.field("Fugas (peor caso)", dash(s.leaksAggregate()), stateColor(s.leaksAggregate()));
+        d.field("DoH (peor caso)", Text.dash(s.dohAggregate()), stateColor(s.dohAggregate()));
+        d.field("DoT (peor caso)", Text.dash(s.dotAggregate()), stateColor(s.dotAggregate()));
+        d.field("DNSSEC (peor caso)", Text.dash(s.dnssecAggregate()), stateColor(s.dnssecAggregate()));
+        d.field("Fugas (peor caso)", Text.dash(s.leaksAggregate()), stateColor(s.leaksAggregate()));
         List<String[]> rows = new ArrayList<>();
         for (DnsResolver r: s.resolvers()) {
-            rows.add(new String[]{dash(r.name()), dash(r.ip()), dash(r.doh()), dash(r.dot()),
-                    dash(r.dnssecState()), dash(r.leaksState())});
+            rows.add(new String[]{Text.dash(r.name()), Text.dash(r.ip()), Text.dash(r.doh()), Text.dash(r.dot()),
+                    Text.dash(r.dnssecState()), Text.dash(r.leaksState())});
         }
         d.table(new String[]{"Servidor", "IP", "DoH", "DoT", "DNSSEC", "Fugas"},
                 new double[]{0.22, 0.20, 0.14, 0.14, 0.15, 0.15}, rows, "Sin resolvers · " + EMPTY);
@@ -354,17 +447,17 @@ public final class PdfReportRenderer implements ReportRenderer {
     private static void interference(Doc d, Interference s) {
         d.heading1("Interferencia");
         d.stamp(s.at());
-        d.field("Titular", dash(s.headline()), stateColor(s.headlineState()));
+        d.field("Titular", Text.dash(s.headline()), stateColor(s.headlineState()));
 
         d.heading2("Interceptación TLS");
-        d.field("Veredicto", dash(s.tlsText()), INK);
+        d.field("Veredicto", Text.dash(s.tlsText()), INK);
         if (s.tlsSeverity() != null) d.field("Severidad", s.tlsSeverity(), INK);
         if (s.flaggedHosts() != null && !s.flaggedHosts().isEmpty())
             d.field("Hosts marcados", String.join(", ", s.flaggedHosts()), AMBER);
         List<String[]> chains = new ArrayList<>();
-        for (TlsChain c: s.chains()) {
-            String issuer = c.leafIssuerOrg() != null && !c.leafIssuerOrg().isBlank() ? c.leafIssuerOrg() : dash(c.leafIssuer());
-            chains.add(new String[]{dash(c.host()), dash(c.stateText()), issuer, dash(c.protocol())});
+        for (TlsChainRow c: s.chains()) {
+            String issuer = c.leafIssuerOrg() != null && !c.leafIssuerOrg().isBlank() ? c.leafIssuerOrg() : Text.dash(c.leafIssuer());
+            chains.add(new String[]{Text.dash(c.host()), Text.dash(c.stateText()), issuer, Text.dash(c.protocol())});
         }
         d.table(new String[]{"Host", "Estado", "Emisor hoja", "Protocolo"},
                 new double[]{0.26, 0.30, 0.26, 0.18}, chains, "Sin cadenas TLS · " + EMPTY);
@@ -372,14 +465,14 @@ public final class PdfReportRenderer implements ReportRenderer {
         if (s.roots() != null) {
             Roots ro = s.roots();
             d.heading2("Almacén de raíces");
-            d.field("Veredicto", dash(ro.text()), stateColor(ro.overall()));
+            d.field("Veredicto", Text.dash(ro.text()), stateColor(ro.overall()));
             d.field("Fuera del baseline", Integer.toString(ro.outsideBaseline()), INK);
             d.field("Caducadas", Integer.toString(ro.expired()), INK);
             d.field("Instaladas por usuario", Integer.toString(ro.userInstalled()), ro.userInstalled() > 0 ? RED : GREEN);
             d.field("Sospechosas", Integer.toString(ro.suspicious()), ro.suspicious() > 0 ? RED : GREEN);
             List<String[]> certs = new ArrayList<>();
             for (RootCert c: ro.suspiciousCerts()) {
-                certs.add(new String[]{dash(c.store()), dash(c.subject()), dash(c.issuer()),
+                certs.add(new String[]{Text.dash(c.store()), Text.dash(c.subject()), Text.dash(c.issuer()),
                         c.expired() ? "sí" : "no"});
             }
             if (!certs.isEmpty()) d.table(new String[]{"Tienda", "Sujeto", "Emisor", "Caducado"},
@@ -387,36 +480,36 @@ public final class PdfReportRenderer implements ReportRenderer {
         }
 
         d.heading2("Proxy / PAC / WPAD");
-        d.field("Proxy", dash(s.proxyText()), stateColor(s.proxyState()));
-        d.field("WPAD", dash(s.wpadText()), stateColor(s.wpadState()));
+        d.field("Proxy", Text.dash(s.proxyText()), stateColor(s.proxyState()));
+        d.field("WPAD", Text.dash(s.wpadText()), stateColor(s.wpadState()));
         if (s.pacProbe() != null) d.field("PAC", s.pacProbe(), INK);
         List<String[]> px = new ArrayList<>();
         for (Proxy p: s.proxies()) {
-            px.add(new String[]{dash(p.source()), p.enabled() ? "sí" : "no", dash(p.server()), dash(p.pacUrl())});
+            px.add(new String[]{Text.dash(p.source()), p.enabled() ? "sí" : "no", Text.dash(p.server()), Text.dash(p.pacUrl())});
         }
         if (!px.isEmpty()) d.table(new String[]{"Origen", "Activo", "Servidor", "PAC"},
                 new double[]{0.18, 0.12, 0.35, 0.35}, px, "");
 
         d.heading2("Servicios de red");
-        d.field("Veredicto", dash(s.serviceText()), stateColor(s.serviceState()));
+        d.field("Veredicto", Text.dash(s.serviceText()), stateColor(s.serviceState()));
         List<String[]> svc = new ArrayList<>();
-        for (Service v: s.services()) svc.add(new String[]{dash(v.name()), dash(v.display()), dash(v.stateText())});
+        for (Service v: s.services()) svc.add(new String[]{Text.dash(v.name()), Text.dash(v.display()), Text.dash(v.stateText())});
         d.table(new String[]{"Servicio", "Descripción", "Estado"},
                 new double[]{0.22, 0.44, 0.34}, svc, "Sin servicios · " + EMPTY);
 
         d.heading2("ETW / diagnóstico profundo");
-        d.field("ETW (capacidad)", dash(s.etwText()), stateColor(s.etwState()));
+        d.field("ETW (capacidad)", Text.dash(s.etwText()), stateColor(s.etwState()));
         if (s.etwReason() != null) d.field("Detalle ETW", s.etwReason(), MUTED);
         if (s.deep() != null) {
             Deep dp = s.deep();
-            d.field("Motor WFP", dash(dp.text()), deepColor(dp.state()));
-            d.field("Filtros WFP (ALE)", dash(dp.filtersText()), stateColor(dp.filtersState()));
+            d.field("Motor WFP", Text.dash(dp.text()), deepColor(dp.state()));
+            d.field("Filtros WFP (ALE)", Text.dash(dp.filtersText()), stateColor(dp.filtersState()));
             List<String[]> fp = new ArrayList<>();
-            for (DeepProvider p: dp.filterProviders()) fp.add(new String[]{dash(p.name()), String.valueOf(p.blocking())});
+            for (DeepProvider p: dp.filterProviders()) fp.add(new String[]{Text.dash(p.name()), String.valueOf(p.blocking())});
             if (!fp.isEmpty()) d.table(new String[]{"Proveedor con filtros BLOCK en capas ALE", "BLOCK"},
                     new double[]{0.8, 0.2}, fp, "");
-            d.field("Muestra ETW", dash(dp.etwText()), stateColor(dp.etwState()));
-            d.field("Eventos ETW", dash(dp.etwEventsText()), stateColor(dp.etwEventsState()));
+            d.field("Muestra ETW", Text.dash(dp.etwText()), stateColor(dp.etwState()));
+            d.field("Eventos ETW", Text.dash(dp.etwEventsText()), stateColor(dp.etwEventsState()));
         }
     }
 
@@ -429,14 +522,14 @@ public final class PdfReportRenderer implements ReportRenderer {
             d.para(EMPTY, F1, BODY, MUTED, 0);
             return;
         }
-        for (TopologySubnet sub: s.subnets()) {
-            d.heading2(dash(sub.label()) + "  ·  " + dash(sub.cidr()));
+        for (SubnetNode sub: s.subnets()) {
+            d.heading2(Text.dash(sub.label()) + "  ·  " + Text.dash(sub.cidr()));
             List<String[]> rows = new ArrayList<>();
             for (TopologyDevice dev: sub.devices()) {
                 String v6 = dev.v6() != null ? dev.v6() : "—";
                 if (dev.v6Local() != null) v6 += " / " + dev.v6Local();
-                rows.add(new String[]{dash(dev.name()), dash(dev.kindLabel()), dash(dev.vendor()), dash(dev.ip()),
-                        v6, dash(dev.mac()), dev.online() ? "En línea" : "Desconectado"});
+                rows.add(new String[]{Text.dash(dev.name()), Text.dash(dev.kindLabel()), Text.dash(dev.vendor()), Text.dash(dev.ip()),
+                        v6, Text.dash(dev.mac()), dev.online() ? "En línea" : "Desconectado"});
             }
             d.table(new String[]{"Dispositivo", "Tipo", "Fabricante", "IPv4", "IPv6 (pública/local)", "MAC", "Estado"},
                     new double[]{0.17, 0.11, 0.14, 0.14, 0.20, 0.13, 0.11}, rows, "Sin dispositivos · " + EMPTY);
@@ -448,7 +541,7 @@ public final class PdfReportRenderer implements ReportRenderer {
     private static void log(Doc d, LogExcerpt s) {
         d.heading1("Registro");
         d.stamp(s.at());
-        d.para("Cola del registro activo: " + dash(s.path()) + " · " + s.includedBytes() + " de " + s.totalBytes()
+        d.para("Cola del registro activo: " + Text.dash(s.path()) + " · " + s.includedBytes() + " de " + s.totalBytes()
                 + " bytes" + (s.truncated() ? " (truncado)" : ""), F1, TBL, MUTED, 0);
         String[] lines = s.text() == null ? new String[0] : s.text().split("\n", -1);
         int from = Math.max(0, lines.length - LOG_MAX_LINES);
@@ -468,11 +561,25 @@ public final class PdfReportRenderer implements ReportRenderer {
         if (st == null) return INK;
         return switch (st) {
             case "GOOD" -> GREEN;
-            case "BAD" -> RED;
-            case "AMBER" -> AMBER;
-            case "NEUTRAL" -> MUTED;
+            case "BAD", "DANGER" -> RED;
+            case "AMBER", "WARNING" -> AMBER;
+            case "NEUTRAL", "UNKNOWN" -> MUTED;
             default -> INK;
         };
+    }
+
+    private static String levelWord(String level) {
+        if (level == null) return "inconcluso";
+        return switch (level) {
+            case "GOOD" -> "normal";
+            case "WARNING" -> "advertencia";
+            case "DANGER" -> "peligro";
+            default -> "inconcluso";
+        };
+    }
+
+    private static String bitRate(long bps) {
+        return Text.rateLine(Math.max(0, bps) / 1_000_000.0);
     }
 
     private static double[] deepColor(String st) {
@@ -494,9 +601,6 @@ public final class PdfReportRenderer implements ReportRenderer {
         };
     }
 
-    private static String dash(String s) { return s == null || s.isBlank() ? "—" : s; }
-
-    private static String sn(boolean b) { return b ? "sí" : "no"; }
 
     private static String join(String a, String b, String sep) {
         boolean ba = a == null || a.isBlank(), bb = b == null || b.isBlank();
@@ -506,7 +610,7 @@ public final class PdfReportRenderer implements ReportRenderer {
         return a + sep + b;
     }
 
-    static double leading(double size) { return size * 1.3; }
+    static double leading(double size) { return size * 1.4; }
 
     // ===================== FORMATO DE NUMERO PDF (PUNTO FIJO, SIN LOCALE) =====================
 
@@ -541,7 +645,7 @@ public final class PdfReportRenderer implements ReportRenderer {
         }
 
         String human(long at) {
-            return HUMAN.format(Instant.ofEpochMilli(at).atZone(ZoneId.systemDefault()));
+            return Text.human(at);
         }
 
         // BAJA EL CURSOR SIN DIBUJAR (HUECOS PEQUEÑOS); LOS DIBUJOS REALES SE PROTEGEN CON ensure
@@ -574,12 +678,12 @@ public final class PdfReportRenderer implements ReportRenderer {
         }
 
         void heading2(String t) {
-            space(7);
+            space(9);
             double lead = leading(H2);
             ensure(lead + 4);
             y -= lead * 0.8;
             put(MARGIN, y, F2, H2, INK, t);
-            y -= 6;
+            y -= 8;
         }
 
         // "medido: <fecha>" BAJO UN ENCABEZADO; NADA SI LA SECCION NO TIENE INSTANTE
@@ -629,7 +733,7 @@ public final class PdfReportRenderer implements ReportRenderer {
         // TABLA CON AJUSTE POR CELDA Y CABECERA REPETIDA EN CADA SALTO DE PAGINA; LISTA VACIA -> NOTA
         void table(String[] headers, double[] fr, List<String[]> rows, String emptyNote) {
             double lead = leading(TBL);
-            double pad = 3;
+            double pad = 5;
             double[] colX = new double[headers.length];
             double[] colW = new double[headers.length];
             double cx = MARGIN;

@@ -18,6 +18,8 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
+import com.nexus.diagnosis.win.Etw;
+import com.nexus.diagnosis.win.Wfp;
 
 /**
  * Prueba del transporte entre DOS procesos SIN elevar (las pruebas si pueden lanzar procesos): la autenticacion
@@ -79,14 +81,14 @@ class HelperPipeTest {
                 assertNotNull(wfp, "helper must answer the WFP probe");
                 assertEquals(5, wfp.payload().length, "WFP payload is opened(1)+code(4)");
 
-                // X7b: RESUMEN DE FILTROS ALE — PAYLOAD VARIABLE, DECODE ESTRICTO DEL PADRE HACE ROUND-TRIP
+                // RESUMEN DE FILTROS ALE: PAYLOAD VARIABLE, DECODE ESTRICTO DEL PADRE HACE ROUND-TRIP
                 HelperProtocol.writeRequest(peer, Op.WFP_FILTER_SUMMARY, null);
                 Response fs = HelperProtocol.readResponse(peer);
                 assertNotNull(fs, "helper must answer the WFP filter summary");
                 Wfp.FilterSummary filters = DeepDiagnosis.decodeFilters(fs.payload());
                 assertNotNull(filters, "the filter summary payload must decode");
 
-                // X7b: MUESTRA ETW ACOTADA — PAYLOAD FIJO DE 26 BYTES; SIN ELEVAR StartTraceW DENIEGA (started=false)
+                // MUESTRA ETW ACOTADA: PAYLOAD FIJO DE 26 BYTES; SIN ELEVAR StartTraceW DENIEGA (started=false)
                 HelperProtocol.writeRequest(peer, Op.ETW_SAMPLE, null);
                 Response es = HelperProtocol.readResponse(peer);
                 assertNotNull(es, "helper must answer the ETW sample");
@@ -94,7 +96,7 @@ class HelperPipeTest {
                 Etw.Sample sample = DeepDiagnosis.decodeEtw(es.payload());
                 assertNotNull(sample, "the ETW sample payload must decode");
 
-                // X8: RESUMEN DE EVENTOS ETW POR EL CANAL REAL — DISPATCH DEL HELPER + DECODE ESTRICTO HACEN ROUND-TRIP
+                // RESUMEN DE EVENTOS ETW POR EL CANAL REAL: DISPATCH DEL HELPER + DECODE ESTRICTO HACEN ROUND-TRIP
                 HelperProtocol.writeRequest(peer, Op.ETW_EVENTS, null);
                 Response ev = HelperProtocol.readResponse(peer);
                 assertNotNull(ev, "helper must answer the ETW events");

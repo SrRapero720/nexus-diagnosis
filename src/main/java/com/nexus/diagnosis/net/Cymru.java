@@ -6,6 +6,7 @@ import java.net.UnknownHostException;
 import java.util.ArrayList;
 import java.util.List;
 
+import com.nexus.diagnosis.data.Asn;
 import org.apache.logging.log4j.Marker;
 import org.apache.logging.log4j.MarkerManager;
 
@@ -25,7 +26,7 @@ import static com.nexus.diagnosis.NexusDiagnosis.LOGGER;
  * Mapeo IP→ASN por las zonas DNS de Team Cymru: {@code origin.asn.cymru.com} (v4, octetos invertidos) y
  * {@code origin6.asn.cymru.com} (v6, nibbles invertidos) dan el numero de AS, el prefijo y el pais; una
  * segunda consulta a {@code AS<n>.asn.cymru.com} da el nombre del operador. Consulta siempre a un resolver
- * publico explicito (1.1.1.1), porque la ruta :53 del ISP de esta maquina esta intervenida (hallazgo X2).
+ * publico explicito (1.1.1.1), porque la ruta :53 del ISP de esta maquina esta intervenida.
  */
 public final class Cymru {
     private static final Marker IT = MarkerManager.getMarker(Cymru.class.getSimpleName());
@@ -36,7 +37,7 @@ public final class Cymru {
 
     /** Busca el ASN de una IP publica (v4 o v6); null si es privada, invalida o Cymru no responde. */
     public static Asn lookup(String ip) {
-        if (ip == null || ip.isBlank() || IpTool.isPrivate(ip)) return null;
+        if (ip == null || ip.isBlank() || IpTools.isPrivate(ip)) return null;
         String name = originName(ip);
         if (name == null) return null;
         List<String> txt = txt(name);
@@ -57,11 +58,11 @@ public final class Cymru {
      */
     public static String originName(String ip) {
         String s = strip(ip);
-        if (IpTool.isV4Literal(s)) {
+        if (IpTools.isV4Literal(s)) {
             String[] o = s.split("\\.");
             return o[3] + "." + o[2] + "." + o[1] + "." + o[0] + ".origin.asn.cymru.com";
         }
-        if (!IpTool.isV6Literal(s)) return null;
+        if (!IpTools.isV6Literal(s)) return null;
         byte[] b;
         try {
             b = InetAddress.getByName(s).getAddress();

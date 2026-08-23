@@ -4,13 +4,16 @@ import java.io.IOException;
 import java.net.InetSocketAddress;
 import java.net.Socket;
 import java.security.KeyStore;
+import java.security.MessageDigest;
 import java.security.cert.CertPath;
 import java.security.cert.CertPathValidator;
+import java.security.cert.Certificate;
 import java.security.cert.CertificateFactory;
 import java.security.cert.PKIXCertPathValidatorResult;
 import java.security.cert.PKIXParameters;
 import java.security.cert.TrustAnchor;
 import java.security.cert.X509Certificate;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Enumeration;
@@ -32,13 +35,16 @@ import javax.net.ssl.TrustManager;
 import javax.net.ssl.TrustManagerFactory;
 import javax.net.ssl.X509TrustManager;
 
+import com.nexus.diagnosis.data.TlsChain;
+import com.nexus.diagnosis.data.TlsEvidence;
 import org.apache.logging.log4j.Marker;
 import org.apache.logging.log4j.MarkerManager;
 
 import static com.nexus.diagnosis.NexusDiagnosis.LOGGER;
+import com.nexus.diagnosis.win.RootStore;
 
 /**
- * Deteccion de interceptacion TLS (§5) contra las anclas de {@link Eyeballs}, sin privilegios. Por cada host,
+ * Deteccion de interceptacion TLS contra las anclas de {@link Eyeballs}, sin privilegios. Por cada host,
  * en :443, hace tres handshakes: uno de captura (confia en todo) que registra la cadena presentada aunque las
  * validaciones rechacen, uno contra cacerts (bundle del JDK) y uno contra la tienda de Windows. Cruzando los
  * dos resultados de validacion con la auditoria de raices ({@link RootStore.Audit}) distingue una raiz de
@@ -110,25 +116,8 @@ public final class TlsInspect {
     /** Estado de interceptacion por host, evaluado en el orden del clasificador. */
     public enum State { CLEAN, ANCHOR_GAP, DISTRUSTED_BY_WINDOWS, INTERCEPTED, UNTRUSTED_INTERCEPTOR, UNREACHABLE }
 
-    /**
-     * Evidencia bruta de un host lista para clasificar: estados de las tres pruebas, campos de la cadena
-     * presentada para mostrar y el ancla recuperada por PKIX (sujeto/O/SPKI/NotBefore) de la pasada validante.
-     * Es un tipo plano de primitivas para que {@link #classify} sea pura y probable sin red ni certificados.
-     */
-    public record Evidence(String host, boolean tcpConnected, boolean captureHandshake, boolean handshakeKilled,
-                           boolean windowsAvailable, boolean cacertsOk, boolean windowsOk,
-                           String leafSubject, String leafIssuer, String leafIssuerOrg, int chainLen,
-                           String topSubject, String topIssuer, Instant notBefore, Instant notAfter,
-                           String protocol, String cipher, String anchorSubject, String anchorOrg,
-                           String anchorSpki, Instant anchorNotBefore, boolean anchorInCacerts) {}
-
-    /** Resultado por host: estado, detalle con el criterio que disparo, campos de la cadena y ancla recuperada. */
-    public record Chain(String host, State state, String detail, String leafSubject, String leafIssuer,
-                        String leafIssuerOrg, int chainLen, String topSubject, String topIssuer,
-                        Instant notBefore, Instant notAfter, String protocol, String cipher, String anchor) {}
-
     /** Veredicto global: peor estado por precedencia, con los hosts que lo determinaron y los conteos. */
-    public record Verdict(List<Chain> chains, State overall, List<String> flaggedHosts) {
+    public record Verdict(List<TlsChain> chains, State overall, List<String> flaggedHosts) {
         public long count(State s) {
             return chains.stream().filter(c -> c.state() == s).count();
         }
@@ -146,21 +135,21 @@ public final class TlsInspect {
     public static Verdict inspect(RootStore.Audit roots) {
         String[] hosts = Eyeballs.ANCHORS;
         long deadline = System.nanoTime() + BUDGET_NS;
-        List<Future<Chain>> futs = new ArrayList<>(hosts.length);
+        List<Future<TlsChain>> futs = new ArrayList<>(hosts.length);
         for (String host: hosts) futs.add(ThreadTool.sweep().submit(() -> classify(probe(host), roots)));
 
-        List<Chain> chains = new ArrayList<>(hosts.length);
+        List<TlsChain> chains = new ArrayList<>(hosts.length);
         for (int i = 0; i < hosts.length; i++) {
             try {
                 long ms = Math.max(0, (deadline - System.nanoTime()) / 1_000_000);
                 chains.add(futs.get(i).get(ms, TimeUnit.MILLISECONDS));
             } catch (TimeoutException | ExecutionException e) {
                 futs.get(i).cancel(true);
-                chains.add(new Chain(hosts[i], State.UNREACHABLE, "probe timed out", "", "", "", 0, "", "",
+                chains.add(new TlsChain(hosts[i], State.UNREACHABLE, "probe timed out", "", "", "", 0, "", "",
                         null, null, "", "", ""));
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
-                chains.add(new Chain(hosts[i], State.UNREACHABLE, "interrupted", "", "", "", 0, "", "",
+                chains.add(new TlsChain(hosts[i], State.UNREACHABLE, "interrupted", "", "", "", 0, "", "",
                         null, null, "", "", ""));
             }
         }
@@ -170,7 +159,7 @@ public final class TlsInspect {
     // ===================== CLASIFICADOR PURO =====================
 
     // DECISION PURA A PARTIR DE LA EVIDENCIA Y LA AUDITORIA; AISLADA PARA PROBARLA CON CADENAS SINTETICAS
-    static Chain classify(Evidence e, RootStore.Audit roots) {
+    static TlsChain classify(TlsEvidence e, RootStore.Audit roots) {
         State state;
         String detail;
         // 1) LA CAPTURA FALLA: INALCANZABLE. SE DISTINGUE TCP CAIDO DE HANDSHAKE ABORTADO (FIRMA DE BLOQUEO)
@@ -199,7 +188,7 @@ public final class TlsInspect {
                 List<String> fired = new ArrayList<>();
                 if (RootStore.matchesInspector(e.anchorSubject()) || RootStore.matchesInspector(e.anchorOrg())) fired.add("vendor-name");
                 if (roots != null && roots.userInstalledSpki(e.anchorSpki())) fired.add("user-installed root");
-                if (e.anchorNotBefore() != null && e.anchorNotBefore().isAfter(Instant.now().minus(java.time.Duration.ofDays(RECENT_DAYS)))) fired.add("recent NotBefore");
+                if (e.anchorNotBefore() != null && e.anchorNotBefore().isAfter(Instant.now().minus(Duration.ofDays(RECENT_DAYS)))) fired.add("recent NotBefore");
                 if (!fired.isEmpty()) {
                     // 4b) ANCLA NO PUBLICA CON SENAL DE INTERCEPTACION: SE INFORMA CON EL ANCLA Y LOS CRITERIOS
                     state = State.INTERCEPTED;
@@ -215,22 +204,22 @@ public final class TlsInspect {
             state = State.UNTRUSTED_INTERCEPTOR;
             detail = "chain rejected by both cacerts and Windows — captured issuer: " + e.leafIssuer();
         }
-        return new Chain(e.host(), state, detail, e.leafSubject(), e.leafIssuer(), e.leafIssuerOrg(),
+        return new TlsChain(e.host(), state, detail, e.leafSubject(), e.leafIssuer(), e.leafIssuerOrg(),
                 e.chainLen(), e.topSubject(), e.topIssuer(), e.notBefore(), e.notAfter(),
                 e.protocol(), e.cipher(), anchorName(e));
     }
 
     // AGREGA EL VEREDICTO GLOBAL: PEOR ESTADO POR PRECEDENCIA; UNREACHABLE SOLO CUENTA SI TODOS LO SON
-    static Verdict verdict(List<Chain> chains) {
+    static Verdict verdict(List<TlsChain> chains) {
         boolean allUnreachable = true;
         State worst = State.CLEAN;
-        for (Chain c: chains) {
+        for (TlsChain c: chains) {
             if (c.state() != State.UNREACHABLE) allUnreachable = false;
             if (c.state() != State.UNREACHABLE && rank(c.state()) > rank(worst)) worst = c.state();
         }
         State overall = allUnreachable ? State.UNREACHABLE : worst;
         List<String> flagged = new ArrayList<>();
-        for (Chain c: chains) if (c.state() == overall && overall != State.CLEAN) flagged.add(c.host());
+        for (TlsChain c: chains) if (c.state() == overall && overall != State.CLEAN) flagged.add(c.host());
         return new Verdict(chains, overall, flagged);
     }
 
@@ -246,7 +235,7 @@ public final class TlsInspect {
         };
     }
 
-    private static String anchorName(Evidence e) {
+    private static String anchorName(TlsEvidence e) {
         if (e.anchorSubject() == null || e.anchorSubject().isBlank()) return "(unknown)";
         String cn = RootStore.cn(e.anchorSubject());
         return cn.isBlank() ? e.anchorSubject() : cn;
@@ -255,7 +244,7 @@ public final class TlsInspect {
     // ===================== RECOLECCION DE EVIDENCIA (RED) =====================
 
     // TRES HANDSHAKES A UN HOST: CAPTURA + cacerts + WINDOWS; ARMA LA EVIDENCIA CON EL ANCLA RECUPERADA POR PKIX
-    private static Evidence probe(String host) {
+    private static TlsEvidence probe(String host) {
         boolean tcp = false, captureHs = false, killed = false;
         X509Certificate[] presented = null;
         String protocol = "", cipher = "";
@@ -291,7 +280,7 @@ public final class TlsInspect {
         }
 
         if (!tcp || !captureHs || presented == null || presented.length == 0) {
-            return new Evidence(host, tcp, captureHs, killed, WINDOWS_AVAILABLE, false, false,
+            return new TlsEvidence(host, tcp, captureHs, killed, WINDOWS_AVAILABLE, false, false,
                     "", "", "", 0, "", "", null, null, protocol, cipher, "", "", "", null, false);
         }
 
@@ -308,7 +297,7 @@ public final class TlsInspect {
         String anchorSpki = anchor == null ? "" : spki(anchor);
         boolean anchorInCacerts = anchor != null
                 && (CACERTS_SUBJECTS.contains(anchorSubject) || CACERTS_SPKI.contains(anchorSpki));
-        return new Evidence(host, true, true, false, WINDOWS_AVAILABLE, cacertsOk, windowsOk,
+        return new TlsEvidence(host, true, true, false, WINDOWS_AVAILABLE, cacertsOk, windowsOk,
                 leaf.getSubjectX500Principal().getName(), leaf.getIssuerX500Principal().getName(),
                 RootStore.org(leaf.getIssuerX500Principal().getName()), presented.length,
                 top.getSubjectX500Principal().getName(), top.getIssuerX500Principal().getName(),
@@ -420,7 +409,7 @@ public final class TlsInspect {
     // SHA-256 DEL SubjectPublicKeyInfo (SPKI): CLAVE ESTABLE ANTE RENOMBRADOS DEL DN
     private static String spki(byte[] encoded) {
         try {
-            byte[] d = java.security.MessageDigest.getInstance("SHA-256").digest(encoded);
+            byte[] d = MessageDigest.getInstance("SHA-256").digest(encoded);
             StringBuilder sb = new StringBuilder(d.length * 2);
             for (byte x: d) {
                 sb.append(Character.forDigit((x >> 4) & 0xF, 16));
@@ -432,9 +421,9 @@ public final class TlsInspect {
         }
     }
 
-    private static X509Certificate[] toX509(java.security.cert.Certificate[] certs) {
+    private static X509Certificate[] toX509(Certificate[] certs) {
         List<X509Certificate> out = new ArrayList<>(certs.length);
-        for (java.security.cert.Certificate c: certs) if (c instanceof X509Certificate x) out.add(x);
+        for (Certificate c: certs) if (c instanceof X509Certificate x) out.add(x);
         return out.toArray(new X509Certificate[0]);
     }
 

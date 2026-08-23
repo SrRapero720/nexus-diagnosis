@@ -2,12 +2,8 @@ package com.nexus.diagnosis.net;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
-import java.security.GeneralSecurityException;
 import java.security.MessageDigest;
 import java.security.SecureRandom;
-
-import javax.crypto.Mac;
-import javax.crypto.spec.SecretKeySpec;
 
 /**
  * Framing binario cerrado del canal parent-helper: peticiones y respuestas con prefijo de longitud, sin
@@ -20,15 +16,22 @@ import javax.crypto.spec.SecretKeySpec;
 public final class HelperProtocol {
     // MAGIC + VERSION DAN UN GUARDA BARATO DE VERSION Y DE DESINCRONIZACION AL INICIO DE CADA TRAMA
     private static final int MAGIC = 0x4E, VERSION = 1, HEADER = 5;
-    // COTAS DURAS DE PAYLOAD: LA PETICION SOLO LLEVA EL TOKEN AUTH; LA RESPUESTA DEJA MARGEN PARA X7b
-    public static final int MAX_REQUEST_PAYLOAD = 256;
-    public static final int MAX_RESPONSE_PAYLOAD = 4096;
+    // COTAS DURAS DE PAYLOAD: LA PETICION LLEVA EL TOKEN AUTH O LA CONFIG SET_* (JSON CON LISTA DE DNS); LA
+    // RESPUESTA DEJA MARGEN PARA LOS RESUMENES. AMBAS SIGUEN RECHAZADAS ANTES DE ASIGNAR NINGUN ARRAY
+    public static final int MAX_REQUEST_PAYLOAD = 1024;
+    public static final int MAX_RESPONSE_PAYLOAD = 32 * 1024;
 
     private HelperProtocol() {}
 
-    /** Operaciones del conjunto cerrado; el entero es el que viaja en la trama. AUTH es el reto del saludo inicial. */
+    /**
+     * Operaciones del conjunto cerrado; el entero es el que viaja en la trama. AUTH es el reto del saludo inicial.
+     * Del 3 al 6 y el 17 son lecturas del diagnostico profundo; del 7 al 12 son escrituras de configuracion.
+     * Del 13 al 16 delimitan una transaccion elevada cuyo helper conserva el rollback hasta COMMIT o expiracion.
+     */
     public enum Op {
-        AUTH(1), PING(2), WFP_ENGINE_PROBE(3), WFP_FILTER_SUMMARY(4), ETW_SAMPLE(5), ETW_EVENTS(6);
+        AUTH(1), PING(2), WFP_ENGINE_PROBE(3), WFP_FILTER_SUMMARY(4), ETW_SAMPLE(5), ETW_EVENTS(6),
+        SET_IPV4(7), SET_IPV6(8), SET_DNS(9), SET_NAME(10), ADAPTER_BOUNCE(11), TO_DHCP(12),
+        BEGIN_CONFIG(13), COMMIT_CONFIG(14), REVERT_CONFIG(15), RESTORE_CONFIG(16), DHCP_AUDIT(17);
 
         private final int code;
 
@@ -121,7 +124,6 @@ public final class HelperProtocol {
 
     // RETO DE 128 BITS Y PRUEBA HMAC-SHA256 DE 256 BITS
     public static final int CHALLENGE_BYTES = 16, MAC_BYTES = 32;
-    private static final String HMAC = "HmacSHA256";
 
     /**
      * Lado del helper: reta al servidor y verifica su prueba. El nombre de la tuberia es enumerable por cualquier
@@ -159,15 +161,9 @@ public final class HelperProtocol {
         return true;
     }
 
-    // HMAC-SHA256(token, reto); null SI EL ALGORITMO NO ESTA (NUNCA EN UN JDK ESTANDAR)
+    // HMAC-SHA256(token, reto) VIA LA RUTINA COMPARTIDA; null SI EL ALGORITMO NO ESTA (NUNCA EN UN JDK ESTANDAR)
     private static byte[] mac(String token, byte[] challenge) {
-        try {
-            Mac m = Mac.getInstance(HMAC);
-            m.init(new SecretKeySpec(token.getBytes(StandardCharsets.US_ASCII), HMAC));
-            return m.doFinal(challenge);
-        } catch (GeneralSecurityException e) {
-            return null;
-        }
+        return Hmac.sha256(token.getBytes(StandardCharsets.US_ASCII), challenge);
     }
 
     // ===================== INTERNO =====================

@@ -48,7 +48,7 @@ public final class Rdap {
         String url = "https://rdap.org/ip/" + ip;
         try {
             for (int hop = 0; hop < MAX_REDIRECTS; hop++) {
-                HttpResponse<String> r = NetTool.http().send(NetTool.request(url)
+                HttpResponse<String> r = Http.http().send(Http.request(url)
                         .timeout(Duration.ofSeconds(4)).header("Accept", "application/rdap+json").GET().build(),
                         HttpResponse.BodyHandlers.ofString());
                 int sc = r.statusCode();

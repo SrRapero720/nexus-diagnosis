@@ -4,5 +4,14 @@
     "methods": [
       { "name": "notifySettingsChanged", "parameterTypes": [] }
     ]
+  },
+  {
+    "name": "com.sun.glass.ui.win.WinDnDClipboard",
+    "methods": [
+      { "name": "getInstance", "parameterTypes": [] },
+      { "name": "getDragButton", "parameterTypes": [] },
+      { "name": "setDragButton", "parameterTypes": ["int"] },
+      { "name": "setSourceSupportedActions", "parameterTypes": ["int"] }
+    ]
   }
 ]
