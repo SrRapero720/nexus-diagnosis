@@ -43,24 +43,23 @@ public final class Iperf3 {
     public interface Listener {
         void phase(boolean upload);
         void progress(boolean upload, double mbps);
+        void settle(boolean upload, boolean nextPhase);
     }
 
     private Iperf3() {}
 
     /**
-     * Corre descarga y luego subida contra host:port repartiendo la duracion 60/40 y mide el rendimiento
+     * Corre descarga y luego subida contra host:port con ventanas iguales y mide el rendimiento
      * en los sockets de datos del cliente. Lanza {@link IOException} si el handshake o la conexion fallan.
      */
     public static BandwidthResult run(String host, int port, int durationSec, boolean ipv6, Listener l) throws IOException {
         // LITERAL IPv4 SIEMPRE POR v4; NOMBRE O v6 RESUELVEN A LA FAMILIA PEDIDA
         InetAddress server = IpTools.isV4Literal(host) ? InetAddress.getByName(host) : IpTools.resolve(host, ipv6);
-        int dlSec = Math.max(2, (int) Math.round(durationSec * 0.6));
-        int ulSec = Math.max(2, (int) Math.round(durationSec * 0.4));
+        int dlSec = Math.max(2, (int) Math.round(durationSec / 2.0));
+        int ulSec = dlSec;
         LOGGER.debug(IT, "iperf3 {}:{} dl={}s ul={}s v6={}", host, port, dlSec, ulSec, ipv6);
-        l.phase(false);
-        double dl = phase(server, port, dlSec, true, l);
-        l.phase(true);
-        double ul = phase(server, port, ulSec, false, l);
+        double dl = phase(server, port, dlSec, true, true, l);
+        double ul = phase(server, port, ulSec, false, false, l);
         return new BandwidthResult(dl, ul, jitter(server), true, null);
     }
 
@@ -81,7 +80,8 @@ public final class Iperf3 {
     }
 
     // UNA SESION iperf3 COMPLETA: HANDSHAKE, TRANSFERENCIA MEDIDA Y CIERRE ORDENADO. reverse=true DESCARGA
-    private static double phase(InetAddress server, int port, int phaseSec, boolean reverse, Listener l) throws IOException {
+    private static double phase(InetAddress server, int port, int phaseSec, boolean reverse, boolean nextPhase,
+                                Listener l) throws IOException {
         byte[] cookie = cookie();
         Socket ctrl = connect(server, port, cookie, reverse, CTRL_TIMEOUT_MS);
         Socket[] data = new Socket[PARALLEL];
@@ -115,10 +115,15 @@ public final class Iperf3 {
             }
 
             // TRANSFERENCIA PARALELA MEDIDA EN LOS SOCKETS DE DATOS DEL CLIENTE
+            boolean upload = !reverse;
+            // PUBLICA LA FASE SOLO DESPUES DEL HANDSHAKE: EL TIEMPO VISIBLE COINCIDE CON LA CARGA REAL
+            l.phase(upload);
             Transfer xfer = new Transfer(data, reverse);
             mbps = xfer.run(phaseSec, l);
             long total = xfer.total();
             LOGGER.debug(IT, "iperf3 phase reverse={} {} Mbps ({} bytes)", reverse, mbps, total);
+            // LA DESCARGA ESPERA EL RETORNO VISUAL A CERO; AL FINAL SOLO LO INICIA MIENTRAS SE CALCULA EL JITTER
+            l.settle(upload, nextPhase);
 
             // CIERRE ORDENADO: TEST_END Y DRENAJE DE RESULTADOS (NO CONFIABLES) SIN BLOQUEAR
             cout.write(TEST_END);

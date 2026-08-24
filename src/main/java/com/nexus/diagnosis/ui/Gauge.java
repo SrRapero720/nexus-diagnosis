@@ -38,6 +38,7 @@ final class Gauge extends Pane {
     private double target;      // VALOR OBJETIVO FIJADO POR setValue
     private boolean upload;
     private DoubleConsumer onValue;
+    private Runnable onSettled;
     // ANIMA LA AGUJA A ~60fps CON EASING EXPONENCIAL: SUAVIZA ENTRE LOS TICKS DE ~250 ms
     private final AnimationTimer anim = new AnimationTimer() {
         @Override
@@ -48,6 +49,9 @@ final class Gauge extends Pane {
                 redraw();
                 emit();
                 stop();
+                Runnable settled = onSettled;
+                onSettled = null;
+                if (settled != null) settled.run();
                 return;
             }
             value += diff * 0.16;
@@ -63,7 +67,15 @@ final class Gauge extends Pane {
     void setValue(double mbps, boolean upload) {
         this.target = mbps;
         this.upload = upload;
+        onSettled = null;
         anim.start();   // IDEMPOTENTE SI YA CORRE
+    }
+
+    void transitionToZero(boolean upload, Runnable onComplete) {
+        target = 0;
+        this.upload = upload;
+        onSettled = onComplete;
+        anim.start();
     }
 
     void setPhase(boolean upload) {

@@ -1258,6 +1258,14 @@ final class DashboardView {
         bwSub.setText(phaseSub);
     }
 
+    void transitionBandwidthToZero(boolean upload, boolean nextPhase, Runnable onComplete) {
+        bwCenterNum.pseudoClassStateChanged(UPLOAD, upload);
+        gauge.transitionToZero(upload, onComplete);
+        bwCenterLabel.setText(nextPhase ? "PREPARANDO" : "FINALIZANDO");
+        bwPingLine.setText("");
+        bwSub.setText(nextPhase ? "Preparando subida…" : "Finalizando…");
+    }
+
     // NUMERO DESTACADO CENTRAL SEGUN EL VALOR ANIMADO DE LA AGUJA (Mbps / Gbps); EL COLOR LO FIJA :upload
     private void renderBwValue(double v) {
         String num, unit;

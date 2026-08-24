@@ -27,7 +27,7 @@ public final class Bufferbloat {
     public static final int BASELINE_MS = 3000;
 
     /** Fase de la prueba que etiqueta cada muestra de latencia. */
-    public enum Phase { IDLE, DOWNLOAD, UPLOAD, DONE }
+    public enum Phase { IDLE, DOWNLOAD, TRANSITION, UPLOAD, DONE }
 
     private final InetAddress anchor;
     private final boolean disabled;

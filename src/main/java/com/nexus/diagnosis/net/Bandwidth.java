@@ -27,6 +27,7 @@ public final class Bandwidth {
     public interface Listener {
         void phase(boolean upload);
         void progress(boolean upload, double mbps);
+        void settle(boolean upload, boolean nextPhase);
         void finished(double dlMbps, double ulMbps, double jitterMs);
         void failed(String reason);
     }
@@ -45,6 +46,7 @@ public final class Bandwidth {
                 BandwidthResult r = Iperf3.run(target.host(), target.port(), durationSec, ipv6, new Iperf3.Listener() {
                     @Override public void phase(boolean upload) { l.phase(upload); }
                     @Override public void progress(boolean upload, double mbps) { l.progress(upload, mbps); }
+                    @Override public void settle(boolean upload, boolean nextPhase) { l.settle(upload, nextPhase); }
                 });
                 l.finished(r.dlMbps(), r.ulMbps(), r.jitterMs());
                 return;
@@ -52,13 +54,14 @@ public final class Bandwidth {
             // HTTP: 60% DEL PRESUPUESTO A DESCARGA; LA SUBIDA ARBITRARIA NO ES VIABLE -> ul=0
             long dlMs = Math.max(2000, Math.round(durationSec * 1000 * 0.6));
             String url = url(target.host());
-            l.phase(false);
             // CLIENTE PROPIO (NO EL COMPARTIDO): localAddress FUERZA LA FAMILIA v4/v6 SIN ROMPER SNI/TLS;
             // SE CIERRA AL TERMINAR PARA NO FILTRAR SU SELECTOR/EXECUTOR EN CADA MEDICION
             try (HttpClient c = HttpClient.newBuilder()
                     .connectTimeout(Duration.ofSeconds(6)).version(HttpClient.Version.HTTP_2)
                     .localAddress(InetAddress.getByName(ipv6 ? "::" : "0.0.0.0")).build()) {
+                l.phase(false);
                 double dl = download(c, l, url, dlMs);
+                l.settle(false, false);
                 l.finished(dl, 0, jitter(URI.create(url).getHost(), ipv6));
             }
         } catch (IOException e) {

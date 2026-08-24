@@ -84,6 +84,7 @@ public final class MainController {
     private static final long ENRICH_BATCH_TIMEOUT_MS = 45_000;
     // EL INVENTARIO SE REFRESCA CADA 15 s; OUI/PTR/NBNS SON MAS CAROS Y SOLO SE REPITEN CUANDO CADUCA SU IDENTIDAD
     private static final long DEVICE_ENRICH_TTL_MS = 10 * 60_000L;
+    private static final long GAUGE_SETTLE_TIMEOUT_MS = 2_000L;
     // ARP ACTIVO ES BARATO, PERO NO DEBE GENERAR UNA SOLICITUD POR INTERFAZ CADA SEGUNDO
     private static final long GATEWAY_CHECK_INTERVAL_MS = 5_000;
     private static final long ADAPTER_UI_REFRESH_MS = 5_000;
@@ -1054,6 +1055,22 @@ public final class MainController {
             }
 
             @Override
+            public void settle(boolean upload, boolean nextPhase) {
+                bloat.phase(Bufferbloat.Phase.TRANSITION);
+                if (!nextPhase) {
+                    Platform.runLater(() -> dashboard.transitionBandwidthToZero(upload, false, null));
+                    return;
+                }
+                CountDownLatch settled = new CountDownLatch(1);
+                Platform.runLater(() -> dashboard.transitionBandwidthToZero(upload, true, settled::countDown));
+                try {
+                    settled.await(GAUGE_SETTLE_TIMEOUT_MS, TimeUnit.MILLISECONDS);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                }
+            }
+
+            @Override
             public void finished(double dl, double ul, double jitter) {
                 BufferbloatResult r = bloat.finish();
                 lastBloat = r;
@@ -1064,9 +1081,9 @@ public final class MainController {
                 LOGGER.info(IT, "Bufferbloat {} baseline={}ms downBloat={}ms upBloat={}ms p95Down={}ms p95Up={}ms upload={}",
                         r.grade(), r.baselineMs(), r.downBloatMs(), r.upBloatMs(), r.p95Down(), r.p95Up(), r.upPresent());
                 Platform.runLater(() -> {
-                    // CONSERVA EN EL VELOCIMETRO EL PROMEDIO DE LA ULTIMA FASE EN VEZ DE BORRARLO CON UN CERO ENCOLADO
+                    // LA AGUJA YA VUELVE A CERO AL CERRAR LA FASE; LOS PROMEDIOS PERMANECEN EN LA FILA DE RESULTADOS
                     boolean showUpload = ul > 0;
-                    dashboard.updateBandwidth(showUpload ? ul : dl, showUpload, "COMPLETADO", "", "Completado");
+                    dashboard.updateBandwidth(0, showUpload, "COMPLETADO", "", "Completado");
                     dashboard.setBandwidthResults(Text.rateLine(dl), Text.rateLine(ul), Math.round(jitter) + " ms");
                     // BUFFERBLOAT: REPOSO, p95 Y VEREDICTO VIVEN AHORA EN LA FILA DE STATS DEL ANCHO DE BANDA
                     dashboard.updateBufferbloat(r);
