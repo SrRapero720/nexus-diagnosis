@@ -1,18 +1,16 @@
 package com.nexus.diagnosis.net;
 
-import java.net.Inet4Address;
 import java.net.Inet6Address;
 import java.net.InetAddress;
-import java.net.InterfaceAddress;
-import java.net.NetworkInterface;
 import java.util.ArrayList;
-import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 
 import com.nexus.diagnosis.data.IphlpAdapter;
+import com.nexus.diagnosis.data.IphlpRoute;
+import com.nexus.diagnosis.data.IphlpUnicast;
 import com.nexus.diagnosis.data.WifiState;
 import org.apache.logging.log4j.Marker;
 import org.apache.logging.log4j.MarkerManager;
@@ -29,7 +27,6 @@ import com.nexus.diagnosis.win.Wifi;
  */
 public final class SystemInfo {
     private static final Marker IT = MarkerManager.getMarker(SystemInfo.class.getSimpleName());
-    private static final int IF_TYPE_LOOPBACK = 24;
     private static final int DNS_FLAT_CAP = 6;
     // VENTANA DE MUESTREO DE LA TASA DE ERRORES/DESCARTES: DOS LECTURAS DE CONTADORES SEPARADAS POR ESTA PAUSA
     private static final long ERROR_SAMPLE_MS = 1000;
@@ -63,34 +60,30 @@ public final class SystemInfo {
             LOGGER.debug(IT, "hostname lookup failed", e);
         }
 
-        String v4 = "", v6 = "";
-        try {
-            for (NetworkInterface ni: Collections.list(NetworkInterface.getNetworkInterfaces())) {
-                if (!ni.isUp() || ni.isLoopback() || ni.isVirtual()) continue;
-                String cand4 = null, global6 = null, link6 = null;
-                for (InterfaceAddress ia: ni.getInterfaceAddresses()) {
-                    InetAddress a = ia.getAddress();
-                    if (a instanceof Inet4Address && a.isSiteLocalAddress()) {
-                        cand4 = a.getHostAddress();
-                    } else if (a instanceof Inet6Address) {
-                        String s = IpTools.stripZone(a.getHostAddress());
-                        if (a.isLinkLocalAddress()) link6 = s;
-                        else if (!a.isLoopbackAddress()) global6 = s;
-                    }
-                }
-                if (cand4 != null) {
-                    v4 = cand4;
-                    v6 = global6 != null ? global6 : (link6 != null ? link6 : "");
+        // IP, PUERTA Y DNS DEL MISMO NIC FISICO ACTIVO SEGUN LA RUTA /0; NO MEZCLA LA PRIMERA INTERFAZ JAVA CON OTRO GATEWAY
+        List<IphlpAdapter> adapters = Iphlp.adapters();
+        List<IphlpRoute> routes = Iphlp.routes();
+        int primaryIndex = AdapterFacts.primaryIfIndex(adapters, routes);
+        IphlpAdapter primary = null;
+        for (IphlpAdapter adapter: adapters) if (adapter.ifIndex() == primaryIndex) {
+            primary = adapter;
+            break;
+        }
+        String v4 = "", v6 = "", linkV6 = "";
+        if (primary != null) {
+            for (IphlpUnicast address: primary.unicastV4()) if (IpTools.isPrivate(address.ip())) {
+                v4 = address.ip();
+                break;
+            }
+            for (IphlpUnicast address: primary.unicastV6()) {
+                if (IpTools.isGlobalV6(address.ip())) {
+                    v6 = address.ip();
                     break;
                 }
+                if (address.ip().regionMatches(true, 0, "fe80:", 0, 5)) linkV6 = address.ip();
             }
-        } catch (Exception e) {
-            LOGGER.debug(IT, "interface enumeration failed", e);
+            if (v6.isBlank()) v6 = linkV6;
         }
-
-        // PUERTA DE ENLACE Y DNS DEL ADAPTADOR ACTIVO SEGUN iphlpapi (SUSTITUYE A route print / ipconfig)
-        List<IphlpAdapter> adapters = Iphlp.adapters();
-        IphlpAdapter primary = primary(adapters);
         String gwV4 = primary == null ? "" : primary.gatewayV4();
         String gwV6 = primary == null ? "" : primary.gatewayV6();
         List<DnsSource> sources = new ArrayList<>();
@@ -202,18 +195,6 @@ public final class SystemInfo {
     }
 
     // ===================== HELPERS =====================
-
-    // ADAPTADOR ACTIVO: UP, NO LOOPBACK, CON PUERTA DE ENLACE v4 Y UNA IP; SI NINGUNO, EL PRIMERO CON IP
-    private static IphlpAdapter primary(List<IphlpAdapter> adapters) {
-        IphlpAdapter fallback = null;
-        for (IphlpAdapter a: adapters) {
-            if (!a.up() || a.ifType() == IF_TYPE_LOOPBACK) continue;
-            boolean hasIp = !a.unicastV4().isEmpty();
-            if (hasIp && a.gatewayV4() != null && !a.gatewayV4().isBlank()) return a;
-            if (fallback == null && hasIp) fallback = a;
-        }
-        return fallback;
-    }
 
     private static IphlpAdapter firstWithDns(List<IphlpAdapter> adapters) {
         for (IphlpAdapter a: adapters) {

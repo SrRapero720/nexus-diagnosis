@@ -25,6 +25,7 @@ public final class Bandwidth {
 
     /** Recibe el progreso instantaneo y el resultado; el controlador lo lleva al hilo FX. */
     public interface Listener {
+        void phase(boolean upload);
         void progress(boolean upload, double mbps);
         void finished(double dlMbps, double ulMbps, double jitterMs);
         void failed(String reason);
@@ -41,14 +42,17 @@ public final class Bandwidth {
     public static void run(Listener l, Target target, int durationSec, boolean ipv6) {
         try {
             if (target.mode() == Mode.IPERF) {
-                BandwidthResult r = Iperf3.run(target.host(), target.port(), durationSec, ipv6,
-                        (up, mbps) -> l.progress(up, mbps));
+                BandwidthResult r = Iperf3.run(target.host(), target.port(), durationSec, ipv6, new Iperf3.Listener() {
+                    @Override public void phase(boolean upload) { l.phase(upload); }
+                    @Override public void progress(boolean upload, double mbps) { l.progress(upload, mbps); }
+                });
                 l.finished(r.dlMbps(), r.ulMbps(), r.jitterMs());
                 return;
             }
             // HTTP: 60% DEL PRESUPUESTO A DESCARGA; LA SUBIDA ARBITRARIA NO ES VIABLE -> ul=0
             long dlMs = Math.max(2000, Math.round(durationSec * 1000 * 0.6));
             String url = url(target.host());
+            l.phase(false);
             // CLIENTE PROPIO (NO EL COMPARTIDO): localAddress FUERZA LA FAMILIA v4/v6 SIN ROMPER SNI/TLS;
             // SE CIERRA AL TERMINAR PARA NO FILTRAR SU SELECTOR/EXECUTOR EN CADA MEDICION
             try (HttpClient c = HttpClient.newBuilder()

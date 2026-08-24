@@ -7,9 +7,12 @@ import com.nexus.diagnosis.report.State;
 import com.nexus.diagnosis.win.Iphlp;
 import com.nexus.diagnosis.win.NicHardware;
 import javafx.geometry.Pos;
+import javafx.geometry.Insets;
 import javafx.scene.Node;
 import javafx.scene.control.Label;
+import javafx.scene.control.ScrollPane;
 import javafx.scene.control.Tooltip;
+import javafx.scene.layout.FlowPane;
 import javafx.scene.layout.GridPane;
 import javafx.scene.layout.HBox;
 import javafx.scene.layout.Priority;
@@ -28,58 +31,43 @@ import static com.nexus.diagnosis.ui.Fluent.*;
  */
 final class PathView {
 
-    // COLUMNAS DE LA TABLA DE SEÑALES v6 (UN CHECKMARK POR SEÑAL)
-    private static final Col[] V6_SIGNAL_COLS = {
-        new Col("Global", 0, Pos.CENTER, true),
-        new Col("Gateway", 0, Pos.CENTER, true),
-        new Col("DNS", 0, Pos.CENTER, true),
-        new Col("Egreso", 0, Pos.CENTER, true),
-    };
-
     // TABLA DE CONEXION POR FAMILIA DE HAPPY EYEBALLS: UN ANCLA POR FILA CON SUS PIERNAS v4/v6
     private static final Col[] EYE_COLS = {
             new Col("Host", 0, Pos.CENTER_LEFT, true),
-            new Col("IPv4", 140, Pos.CENTER_LEFT, false),
-            new Col("IPv6", 170, Pos.CENTER_LEFT, false)
-    };
-
-    // COLUMNAS DE LA TABLA DE ADAPTADORES (UNA FILA POR NIC, CON ESTADO ACTIVO/CAIDO)
-    private static final Col[] ADAPTER_COLS = {
-        new Col("Adaptador", 170, Pos.CENTER_LEFT, false),
-        new Col("Estado", 60, Pos.CENTER_LEFT, false),
-        new Col("IPv4", 116, Pos.CENTER_LEFT, false),
-        new Col("IPv6", 150, Pos.CENTER_LEFT, false),
-        new Col("MTU", 74, Pos.CENTER_LEFT, false),
-        new Col("Gateway", 116, Pos.CENTER_LEFT, false),
-        new Col("DNS", 116, Pos.CENTER_LEFT, false),
-        new Col("Driver", 150, Pos.CENTER_LEFT, false),
-        new Col("Contadores", 0, Pos.CENTER_LEFT, true),
+            new Col("IPv4", 0, Pos.CENTER_LEFT, true),
+            new Col("IPv6", 0, Pos.CENTER_LEFT, true)
     };
 
     private final VBox root;
+    private final DashboardView.NoticeSink notices;
     private GridPane pathGrid;
-    private int pathBucket = -1;
+    private int pathBucket = -1, adapterCols = 4;
     private VBox cardDual, cardAdapters, cardWifi, cardLan;
     // LINEAS DE VEREDICTO CONMUTABLES (GLIFO + VALOR CON COLOR DE ESTADO) DE CADA TARJETA
-    private VLine dualV, eyeV, pmtuV, wifiV, lanAccessDhcpV, lanGatewayV, lanDhcpV, lanTrafficV, lanConflictV;
-    private Label dualWhen, lanWhen;
-    private VBox dualSignals;
-    private Label wifiSub, wifiCongest, wifiWhen, routeConflict, deviceProblem, adaptersWhen;
-    private VBox eyeTable, adaptersTable, routeList, wifiHistogram, lanAccessRows, lanDhcpRows, lanTrafficRows,
-            lanConflictRows;
+    private VLine dualV, dualGlobalV, dualGatewayV, dualDnsV, dualEgressV, eyeV, pmtuV, wifiV, lanConflictV;
+    private FlowPane dualSignals;
+    private Label wifiSub, wifiCongest, routeConflict, deviceProblem;
+    private VBox eyeTable, adaptersTable, wifiHistogram, lanConflictRows;
     // ESTADO DE LA TABLA DE ADAPTADORES: SE RECONSTRUYE CUANDO LLEGAN LOS ADAPTADORES, LOS DRIVERS O LOS CONTADORES
     private AdapterFacts.Snapshot lastSnap;
     private List<Iphlp.IfStats> lastIfStats;
     private List<NicHardware.NicDevice> lastDevices;
     private SystemInfo.NicHealth lastHealth;
-    private int lastYear;
+    private LanAnomalies lastLan;
+    private State lanAccessState = State.NEUTRAL, lanGatewayState = State.NEUTRAL,
+            lanDhcpState = State.NEUTRAL, lanTrafficState = State.NEUTRAL;
+    private String lanDhcpText = "Sin medir", lanDhcpTip = "Auditoría DHCP sin medir";
+    private State pmtuState = State.NEUTRAL, routesState = State.NEUTRAL, nicState = State.NEUTRAL;
 
-    PathView() {
+    PathView(DashboardView.NoticeSink notices) {
+        this.notices = notices;
         cardDual = dualCard();
         cardAdapters = adaptersCard();
         cardWifi = wifiCard();
         cardLan = lanCard();
-        for (VBox c: new VBox[]{cardDual, cardAdapters, cardWifi, cardLan}) {
+        for (VBox c: new VBox[]{cardDual, cardAdapters, cardWifi}) {
+            boxState(c, State.NEUTRAL);
+            c.setMinWidth(0);
             c.setMaxWidth(Double.MAX_VALUE);
             c.setMaxHeight(Double.MAX_VALUE);
         }
@@ -88,55 +76,72 @@ final class PathView {
         pathGrid.setVgap(14);
         reflow(1300);
 
-        HBox title = new HBox(9, icon(I_ROUTE, 17, ACCENT_300), styled("Ruta y enlace", "nx-section-title"));
+        HBox title = new HBox(9, icon(I_ROUTE, 17, ACCENT_300), styled("Conexión y ruta", "nx-section-title"));
         title.setAlignment(Pos.CENTER_LEFT);
         root = new VBox(12, title, pathGrid);
     }
 
     Node node() { return root; }
+    VBox conflictsNode() { return cardLan; }
 
-    // 2 COLUMNAS EN ANCHO (PAREJAS LADO A LADO), 1 APILADA EN ESTRECHO; CACHEA EL BUCKET COMO reflowMosaic
+    // EL INVENTARIO FUSIONADO ABRE LA SECCION; CONFLICTOS YA VIVEN EN LA FRANJA DE INFORMACION GENERAL
     void reflow(double width) {
         if (pathGrid == null) return;
-        int cols = width >= 760 ? 2 : 1;
+        int nextAdapterCols = width >= 1120 ? 4 : (width >= 540 ? 2 : 1);
+        if (adapterCols != nextAdapterCols) {
+            adapterCols = nextAdapterCols;
+            if (lastSnap != null) rebuildAdapterTable();
+        }
+        int cols = width >= 1120 ? 4 : (width >= 760 ? 2 : 1);
         if (cols == pathBucket) return;
         pathBucket = cols;
         applyGridColumns(pathGrid, cols);
-        if (cols == 2) {
-            // WIFI/DOBLE PILA ARRIBA; ANOMALIAS Y LA TABLA ANCHA DE ADAPTADORES OCUPAN FILAS COMPLETAS
-            pathGrid.add(cardWifi, 0, 0);
-            pathGrid.add(cardDual, 1, 0);
-            pathGrid.add(cardLan, 0, 1, 2, 1);
-            pathGrid.add(cardAdapters, 0, 2, 2, 1);
+        if (cols == 4) {
+            pathGrid.add(cardAdapters, 0, 0, 4, 1);
+            pathGrid.add(cardWifi, 0, 1, 2, 1);
+            pathGrid.add(cardDual, 2, 1, 2, 1);
+        } else if (cols == 2) {
+            pathGrid.add(cardAdapters, 0, 0, 2, 1);
+            pathGrid.add(cardWifi, 0, 1);
+            pathGrid.add(cardDual, 1, 1);
         } else {
-            VBox[] stack = {cardWifi, cardDual, cardAdapters, cardLan};
+            VBox[] stack = {cardAdapters, cardWifi, cardDual};
             for (int i = 0; i < stack.length; i++) pathGrid.add(stack[i], 0, i);
         }
     }
 
     // ---- TARJETAS ----
 
-    // CELDA DE CHECKMARK: null = SIN MEDIR (NEUTRAL), true = PRESENTE (VERDE), false = AUSENTE (ROJO)
-    private Label checkCell(Boolean ok) {
-        Label g = glyph(ok == null ? I_MORE : ok ? I_CHECK_C : I_X_C, 15);
-        g.getStyleClass().add(ok == null ? "nx-neutral" : ok ? "nx-good" : "nx-bad");
-        return g;
-    }
-
-    private HBox signalRow(Boolean g, Boolean gw, Boolean dns, Boolean eg) {
-        return columnRow(false, V6_SIGNAL_COLS, checkCell(g), checkCell(gw), checkCell(dns), checkCell(eg));
+    // BADGE IPv6: null = SIN MEDIR, true = PRESENTE, false = AUSENTE
+    private void setSignal(VLine line, String label, Boolean ok) {
+        State state = ok == null ? State.NEUTRAL : ok ? State.GOOD : State.BAD;
+        setV(line, state, label, label + ": " + (ok == null ? "Sin medir" : ok ? "Disponible" : "No disponible"));
     }
 
     private VBox dualCard() {
         dualV = vline();
+        dualGlobalV = vline();
+        dualGatewayV = vline();
+        dualDnsV = vline();
+        dualEgressV = vline();
         eyeV = vline();
-        dualSignals = new VBox(2, headerRow(V6_SIGNAL_COLS), signalRow(null, null, null, null));
-        dualWhen = styled("", "nx-micro");
+        dualSignals = new FlowPane(6, 6, styled("IPv6:", "nx-sub"), dualV.pill().node, dualGlobalV.pill().node,
+                dualGatewayV.pill().node, dualDnsV.pill().node, dualEgressV.pill().node);
+        dualSignals.setAlignment(Pos.CENTER_LEFT);
+        setSignal(dualGlobalV, "Global", null);
+        setSignal(dualGatewayV, "Gateway", null);
+        setSignal(dualDnsV, "DNS", null);
+        setSignal(dualEgressV, "Egreso", null);
         eyeTable = new VBox();
         eyeTable.getChildren().setAll(hint("Sin datos de Happy Eyeballs"));
-        VBox body = new VBox(6, metric("Doble pila", dualV.pill().node),
-                styled("Señales v6", "nx-sub"), dualSignals,
-                metric("IPv6 fino", eyeV.pill().node), new VBox(headerRow(EYE_COLS), eyeTable), dualWhen);
+        VBox eyeBlock = new VBox(headerRow(EYE_COLS), eyeTable);
+        ScrollPane eyeScroll = new ScrollPane(eyeBlock);
+        eyeScroll.setFitToWidth(true);
+        eyeScroll.setFitToHeight(true);
+        eyeScroll.setVbarPolicy(ScrollPane.ScrollBarPolicy.NEVER);
+        eyeScroll.setHbarPolicy(ScrollPane.ScrollBarPolicy.NEVER);
+        eyeScroll.getStyleClass().add("nx-inline-scroll");
+        VBox body = new VBox(8, dualSignals, metric("Conexión", eyeV.pill().node), eyeScroll);
         return card(12, head(I_GLOBE, "Doble pila / IPv6", styled("Veredicto y conexión por familia", "nx-sub"), null), body);
     }
 
@@ -145,7 +150,7 @@ final class PathView {
         return v == null || v.isEmpty() || v.equals("—") ? colored("—", SCALE_TAG, N500) : copyCell(v, SCALE_TAG, N300);
     }
 
-    // BLOQUE FUSIONADO (1x2): PATH MTU + NIC ACTIVO + TABLA DE ADAPTADORES + RUTAS POR DEFECTO + DRIVERS FISICOS
+    // BLOQUE FUSIONADO: NIC ACTIVOS + ESTADO DE CONEXION + RUTA, MTU, DNS, DHCP, TRAFICO Y CONTADORES
     private VBox adaptersCard() {
         pmtuV = vline();
         routeConflict = styled("", "nx-banner");
@@ -156,15 +161,11 @@ final class PathView {
         deviceProblem.setManaged(false);
         adaptersTable = new VBox(2);
         adaptersTable.getChildren().setAll(hint("Sin inventario de adaptadores"));
-        routeList = new VBox(2);
-        routeList.getChildren().setAll(hint("Sin rutas por defecto"));
-        adaptersWhen = styled("", "nx-micro");
 
         VBox body = new VBox(10, metric("Firma del enlace", pmtuV.pill().node), routeConflict, deviceProblem,
-                new VBox(2, headerRow(ADAPTER_COLS), adaptersTable),
-                styled("Rutas por defecto", "nx-sub"), routeList, adaptersWhen);
-        return card(12, head(I_NETWORK, "Adaptadores, rutas y MTU",
-                styled("Por adaptador: estado, IP, MTU, driver y contadores · firma del enlace", "nx-sub"), null), body);
+                adaptersTable);
+        return card(12, head(I_NETWORK, "Conexión, adaptadores y MTU",
+                styled("Solo interfaces activas · ruta y diagnóstico LAN por adaptador", "nx-sub"), null), body);
     }
 
     private VBox wifiCard() {
@@ -172,160 +173,100 @@ final class PathView {
         wifiSub = styled("radio — sin datos", "nx-sub");
         wifiCongest = styled("", "nx-sub");
         wifiHistogram = new VBox(3);
-        wifiWhen = styled("", "nx-micro");
         VBox body = new VBox(6, wifiV.pill().node, wifiSub,
-                styled("Ocupación por canal (2.4/5 GHz)", "nx-sub"), wifiHistogram, wifiCongest, wifiWhen);
-        return card(12, head(I_WIFI, "WiFi — radio y congestión", styled("Enlace y APs visibles", "nx-sub"), null), body);
+                styled("Ocupación por canal (2.4/5 GHz)", "nx-sub"), wifiHistogram, wifiCongest);
+        return card(12, head(I_WIFI, "Wi-Fi", styled("Radio, enlace y congestión", "nx-sub"), null), body);
     }
 
     private VBox lanCard() {
-        lanAccessDhcpV = vline();
-        lanGatewayV = vline();
-        lanDhcpV = vline();
-        lanTrafficV = vline();
         lanConflictV = vline();
-        lanAccessRows = new VBox(2, hint("Acceso Ethernet/WiFi sin medir"));
-        lanDhcpRows = new VBox(2, hint("Sondeo DHCP sin medir"));
-        lanTrafficRows = new VBox(2, hint("Tráfico broadcast/non-unicast sin medir"));
         lanConflictRows = new VBox(2, hint("Conflictos IP sin medir"));
-        lanWhen = styled("", "nx-micro");
-        VBox body = new VBox(10,
-                metric("Asignación IPv4 / DHCP", lanAccessDhcpV.pill().node),
-                metric("Puerta de enlace", lanGatewayV.pill().node), lanAccessRows,
-                metric("Respondedores DHCP", lanDhcpV.pill().node), lanDhcpRows,
-                metric("Broadcast / non-unicast", lanTrafficV.pill().node), lanTrafficRows,
-                metric("Conflictos IP / DAD / ARP", lanConflictV.pill().node), lanConflictRows, lanWhen);
-        return card(12, head(I_WARN, "Estado Ethernet / WiFi",
-                styled("Acceso Ethernet/WiFi, DHCP, tráfico y direcciones duplicadas", "nx-sub"), null), body);
+        HBox header = new HBox(7, icon(I_WARN, 15, ACCENT_300), styled("CONFLICTOS IP / DAD / ARP", "nx-kicker"));
+        header.setAlignment(Pos.CENTER_LEFT);
+        VBox pane = new VBox(8, header, lanConflictV.pill().node, lanConflictRows);
+        pane.setPadding(new Insets(13, 16, 13, 16));
+        pane.setMinWidth(0);
+        pane.setMaxWidth(Double.MAX_VALUE);
+        return pane;
     }
 
     // ---- ACTUALIZACIONES ----
 
-    // ACTUALIZA LOS TRES RESULTADOS Y SUS LISTAS RETENIDAS; LA TARJETA Y EL GRID NO SE RECONSTRUYEN
+    // FUSIONA LAS SEÑALES DE CONEXION EN LA FILA DEL ADAPTADOR; SOLO LOS CONFLICTOS CONSERVAN TARJETA PROPIA
     void updateLan(LanAnomalies lan) {
+        lastLan = lan;
         if (lan == null) {
-            setV(lanAccessDhcpV, State.NEUTRAL, "sin medir", "Asignación IPv4/DHCP sin medir");
-            setV(lanGatewayV, State.NEUTRAL, "sin medir", "Puerta de enlace sin medir");
-            setV(lanDhcpV, State.NEUTRAL, "sin medir", "Sondeo DHCP sin medir");
-            setV(lanTrafficV, State.NEUTRAL, "sin medir", "Tráfico broadcast/non-unicast sin medir");
-            setV(lanConflictV, State.NEUTRAL, "sin medir", "Conflictos IP sin medir");
-            lanAccessRows.getChildren().setAll(hint("Acceso Ethernet/WiFi sin medir"));
-            lanDhcpRows.getChildren().setAll(hint("Sondeo DHCP sin medir"));
-            lanTrafficRows.getChildren().setAll(hint("Tráfico broadcast/non-unicast sin medir"));
+            lanAccessState = State.NEUTRAL;
+            lanGatewayState = State.NEUTRAL;
+            lanDhcpState = State.NEUTRAL;
+            lanTrafficState = State.NEUTRAL;
+            lanDhcpText = "Sin medir";
+            lanDhcpTip = "Auditoría DHCP sin medir";
+            setV(lanConflictV, State.NEUTRAL, "Sin medir", "Conflictos IP sin medir");
             lanConflictRows.getChildren().setAll(hint("Conflictos IP sin medir"));
-            lanWhen.setText("");
+            notice("connection-ipv4", "Asignación IPv4", State.NEUTRAL, false, cardAdapters, null);
+            notice("connection-gateway", "Puerta de enlace", State.NEUTRAL, false, cardAdapters, null);
+            notice("connection-dhcp", "Respondedores DHCP", State.NEUTRAL, false, cardAdapters, null);
+            notice("connection-traffic", "Tráfico LAN", State.NEUTRAL, false, cardAdapters, null);
+            notice("connection-conflicts", "Conflictos IP", State.NEUTRAL, false, cardLan, null);
+            rebuildAdapterTable();
+            updateAdaptersState();
             return;
         }
 
         LanAnomalies.Access worstDhcp = null, worstGateway = null;
-        List<Node> accessRows = new ArrayList<>();
         for (LanAnomalies.Access access: lan.access()) {
             if (worstDhcp == null || levelRank(access.dhcpLevel()) > levelRank(worstDhcp.dhcpLevel()))
                 worstDhcp = access;
             if (worstGateway == null || levelRank(access.gatewayLevel()) > levelRank(worstGateway.gatewayLevel()))
                 worstGateway = access;
-            LanAnomalies.Level rowLevel = levelRank(access.dhcpLevel()) >= levelRank(access.gatewayLevel())
-                    ? access.dhcpLevel() : access.gatewayLevel();
-            String medium = ("WIFI".equals(access.category()) ? "WiFi" : "Ethernet")
-                    + (access.primary() ? " · ruta activa" : "");
-            String address = access.ipv4().isBlank() ? "sin IPv4" : access.ipv4();
-            String gateway = access.gateway().isBlank() ? "sin gateway" : "gateway " + access.gateway();
-            accessRows.add(new VBox(1,
-                    colored(medium + " · " + Text.dash(access.adapter()) + " · " + address + " · " + gateway,
-                            SCALE_TAG, levelColor(rowLevel)),
-                    colored("DHCP: " + Text.dash(access.dhcpReason()), SCALE_MICRO,
-                            levelColor(access.dhcpLevel())),
-                    colored("Gateway: " + Text.dash(access.gatewayReason()), SCALE_MICRO,
-                            levelColor(access.gatewayLevel()))));
         }
-        if (worstDhcp == null) {
-            setV(lanAccessDhcpV, State.NEUTRAL, "sin enlace activo", "No hay Ethernet o WiFi conectado");
-            setV(lanGatewayV, State.NEUTRAL, "sin enlace activo", "No hay Ethernet o WiFi conectado");
-            accessRows.add(hint("No hay interfaces Ethernet/WiFi conectadas"));
-        } else {
-            setV(lanAccessDhcpV, levelState(worstDhcp.dhcpLevel()), accessText(worstDhcp.dhcpLevel(), true),
-                    worstDhcp.adapter() + " · " + Text.dash(worstDhcp.dhcpReason()));
-            setV(lanGatewayV, levelState(worstGateway.gatewayLevel()), accessText(worstGateway.gatewayLevel(), false),
-                    worstGateway.adapter() + " · " + Text.dash(worstGateway.gatewayReason()));
-        }
-        lanAccessRows.getChildren().setAll(accessRows);
+        lanAccessState = worstDhcp == null ? State.NEUTRAL : levelState(worstDhcp.dhcpLevel());
+        lanGatewayState = worstGateway == null ? State.NEUTRAL : levelState(worstGateway.gatewayLevel());
+        notice("connection-ipv4", "Asignación IPv4", lanAccessState,
+                worstDhcp != null && worstDhcp.dhcpLevel() != LanAnomalies.Level.UNKNOWN, cardAdapters, null);
+        notice("connection-gateway", "Puerta de enlace", lanGatewayState,
+                worstGateway != null && worstGateway.gatewayLevel() != LanAnomalies.Level.UNKNOWN, cardAdapters, null);
 
         LanAnomalies.DhcpScan dhcp = lan.dhcp();
-        List<Node> dhcpRows = new ArrayList<>();
         int responders = dhcp == null ? 0 : dhcp.servers().size();
         boolean configurationsDiffer = DhcpProbe.divergent(dhcp);
-        State dhcpState;
-        String dhcpText;
-        String dhcpDetail;
         if (dhcp == null || !dhcp.attempted()) {
-            dhcpState = State.NEUTRAL;
-            dhcpText = "sin medir";
-            dhcpDetail = "Ejecuta Diagnóstico profundo para auditar respondedores DHCP";
+            lanDhcpState = State.NEUTRAL;
+            lanDhcpText = "Sin medir";
+            lanDhcpTip = "Ejecuta Diagnóstico profundo para auditar respondedores DHCP";
         } else if (!dhcp.error().isBlank()) {
-            dhcpState = State.NEUTRAL;
-            dhcpText = "inconcluso";
-            dhcpDetail = dhcp.error();
+            lanDhcpState = State.NEUTRAL;
+            lanDhcpText = "Inconcluso";
+            lanDhcpTip = dhcp.error();
         } else if (responders == 0) {
-            dhcpState = State.NEUTRAL;
-            dhcpText = "0 respondedores · inconcluso";
-            dhcpDetail = "No se recibió respuesta DHCP; la ausencia de respuesta no prueba que no exista otro servidor";
+            lanDhcpState = State.NEUTRAL;
+            lanDhcpText = "Sin respuesta";
+            lanDhcpTip = "La ausencia de respuesta no prueba que no exista otro servidor";
         } else if (dhcp.identityConflict()) {
-            dhcpState = State.BAD;
-            dhcpText = "identidad DHCP inconsistente";
-            dhcpDetail = "Un mismo Server Identifier respondió con configuraciones incompatibles";
+            lanDhcpState = State.BAD;
+            lanDhcpText = "Identidad inconsistente";
+            lanDhcpTip = "Un Server Identifier respondió con configuraciones incompatibles";
         } else if (responders == 1) {
-            dhcpState = State.GOOD;
-            dhcpText = "1 respondedor observado";
-            dhcpDetail = "Una configuración DHCP observada";
+            lanDhcpState = State.GOOD;
+            lanDhcpText = "1 respondedor";
+            lanDhcpTip = "Una configuración DHCP observada";
         } else {
-            dhcpState = configurationsDiffer ? State.BAD : State.AMBER;
-            dhcpText = responders + " respondedores · "
-                    + (configurationsDiffer ? "configuraciones diferentes" : "configuración coincidente");
-            dhcpDetail = configurationsDiffer ? "Máscara, gateway, DNS, dominio, rutas o WPAD difieren entre respuestas"
+            lanDhcpState = configurationsDiffer ? State.BAD : State.AMBER;
+            lanDhcpText = responders + " respondedores";
+            lanDhcpTip = configurationsDiffer ? "Máscara, gateway, DNS, dominio, rutas o WPAD difieren entre respuestas"
                     : "Múltiples servidores anunciaron la misma configuración de red";
         }
-        if (dhcp != null && dhcp.at() > 0) dhcpDetail += " · " + Text.measuredAt(dhcp.at());
-        setV(lanDhcpV, dhcpState, dhcpText, dhcpDetail);
-        if (dhcp != null) for (LanAnomalies.DhcpServer server: dhcp.servers()) {
-            String network = Text.dash(server.subnetMask()) + " · gw " + Text.dash(server.gateway());
-            String dns = server.dns().isEmpty() ? "—" : String.join(" / ", server.dns());
-            String address = server.offeredIp() == null || server.offeredIp().isBlank()
-                    ? "respuesta a DHCPINFORM" : "oferta " + server.offeredIp();
-            String options = (!server.domain().isBlank() ? "dominio " + server.domain() + " · " : "")
-                    + (!server.wpad().isBlank() ? "WPAD " + server.wpad() + " · " : "")
-                    + (!server.routes().isEmpty() ? server.routes().size() + " ruta(s) classless" : "");
-            VBox row = new VBox(1,
-                    colored(Text.dash(server.serverId()) + " · origen " + Text.dash(server.source()), SCALE_TAG, TEXT),
-                    colored(address + " · " + network + " · DNS " + dns,
-                            SCALE_MICRO, N500));
-            if (!options.isBlank()) row.getChildren().add(colored(options, SCALE_MICRO, N500));
-            dhcpRows.add(row);
-        }
-        if (dhcpRows.isEmpty()) dhcpRows.add(hint(dhcpDetail));
-        lanDhcpRows.getChildren().setAll(dhcpRows);
+        notice("connection-dhcp", "Respondedores DHCP", lanDhcpState, dhcp != null && dhcp.attempted(),
+                cardAdapters, null);
 
         LanAnomalies.Traffic worst = null;
-        List<Node> trafficRows = new ArrayList<>();
         for (LanAnomalies.Traffic traffic: lan.traffic()) {
             if (worst == null || levelRank(traffic.level()) > levelRank(worst.level())) worst = traffic;
-            String broadcast = "broadcast in/out " + bitRate(traffic.inBroadcastBps()) + " / "
-                    + bitRate(traffic.outBroadcastBps());
-            String packets = "non-unicast in/out " + traffic.inNonUnicastPps() + " / "
-                    + traffic.outNonUnicastPps() + " pps";
-            trafficRows.add(new VBox(1,
-                    colored(Text.dash(traffic.adapter()) + " · " + levelText(traffic.level()), SCALE_TAG,
-                            levelColor(traffic.level())),
-                    colored(broadcast + " · " + packets, SCALE_MICRO, N400),
-                    colored(Text.dash(traffic.reason()), SCALE_MICRO, N500)));
         }
-        if (worst == null) {
-            setV(lanTrafficV, State.NEUTRAL, "sin interfaces medidas", "Se requiere una ventana de contadores");
-            trafficRows.add(hint("Sin interfaces medidas"));
-        } else {
-            setV(lanTrafficV, levelState(worst.level()), levelText(worst.level()),
-                    Text.dash(worst.reason()) + " · muestra " + worst.sampleMs() + " ms");
-        }
-        lanTrafficRows.getChildren().setAll(trafficRows);
+        lanTrafficState = worst == null ? State.NEUTRAL : levelState(worst.level());
+        notice("connection-traffic", "Tráfico LAN", lanTrafficState,
+                worst != null && worst.level() != LanAnomalies.Level.UNKNOWN, cardAdapters, null);
 
         List<Node> conflictRows = new ArrayList<>();
         for (LanAnomalies.IpConflict conflict: lan.conflicts()) {
@@ -336,89 +277,114 @@ final class PathView {
                     colored(macs + " · " + Text.dash(conflict.evidence()), SCALE_MICRO, N400)));
         }
         String conflictText = switch (lan.conflictLevel()) {
-            case GOOD -> "sin evidencia observada";
-            case WARNING -> "indicio de conflicto";
+            case GOOD -> "No detectados";
+            case WARNING -> "Indicio detectado";
             case DANGER -> lan.conflicts().size() + (lan.conflicts().size() == 1
                     ? " conflicto crítico" : " conflictos críticos");
-            case UNKNOWN -> "sin medir";
+            case UNKNOWN -> "Sin medir";
         };
         setV(lanConflictV, levelState(lan.conflictLevel()), conflictText, Text.dash(lan.conflictReason()));
         if (conflictRows.isEmpty()) conflictRows.add(hint(Text.dash(lan.conflictReason())));
         lanConflictRows.getChildren().setAll(conflictRows);
-        lanWhen.setText(Text.measuredAt(lan.at()));
+        notice("connection-conflicts", "Conflictos IP", levelState(lan.conflictLevel()),
+                lan.conflictLevel() != LanAnomalies.Level.UNKNOWN, cardLan, null);
+        rebuildAdapterTable();
+        updateAdaptersState();
     }
 
     // DOBLE PILA (VEREDICTO GRUESO) + Eyeballs (VEREDICTO FINO ACCIONABLE) + TABLA POR ANCLA
     void updateDualStack(Assessment ds, Eyeballs.Report eye, long stamp) {
         if (ds == null) {
-            setV(dualV, State.NEUTRAL, "sin medir", "Doble pila sin medir");
-            setV(eyeV, State.NEUTRAL, "sin medir", "Happy Eyeballs sin medir");
-            dualSignals.getChildren().set(1, signalRow(null, null, null, null));
+            setV(dualV, State.NEUTRAL, "Sin medir", "Doble pila sin medir");
+            setSignal(dualGlobalV, "Global", null);
+            setSignal(dualGatewayV, "Gateway", null);
+            setSignal(dualDnsV, "DNS", null);
+            setSignal(dualEgressV, "Egreso", null);
+            setV(eyeV, State.NEUTRAL, "Sin medir", "Happy Eyeballs sin medir");
             eyeTable.getChildren().setAll(hint("Sin datos de Happy Eyeballs"));
-            dualWhen.setText("");
+            boxState(cardDual, State.NEUTRAL);
+            notice("dual-stack", "Doble pila", State.NEUTRAL, false, cardDual, null);
             return;
         }
-        setV(dualV, PathVerdict.dualStackState(ds.verdict()), PathVerdict.dualStackText(ds.verdict()),
+        State dualState = PathVerdict.dualStackState(ds.verdict());
+        setV(dualV, dualState, dualText(ds.verdict()),
                 "globalV6=" + ds.hasGlobalV6() + " · v6Gw=" + ds.hasV6Gateway() + " · v6Dns=" + ds.hasV6Dns() + " · v6Egress=" + ds.v6Egress());
-        dualSignals.getChildren().set(1, signalRow(ds.hasGlobalV6(), ds.hasV6Gateway(), ds.hasV6Dns(), ds.v6Egress()));
+        setSignal(dualGlobalV, "Global", ds.hasGlobalV6());
+        setSignal(dualGatewayV, "Gateway", ds.hasV6Gateway());
+        setSignal(dualDnsV, "DNS", ds.hasV6Dns());
+        setSignal(dualEgressV, "Egreso", ds.v6Egress());
         Eyeballs.Verdict ev = ds.eye();
-        setV(eyeV, PathVerdict.eyeState(ev), PathVerdict.eyeText(ev),
+        State eyeState = PathVerdict.eyeState(ev);
+        setV(eyeV, eyeState, eyeText(ev),
                 eye != null ? "v4 " + Text.msOrDash(eye.v4AvgMs()) + " · v6 " + Text.msOrDash(eye.v6AvgMs()) + " (v4Ok " + eye.v4Ok()
                         + " · v6Ok " + eye.v6Ok() + "/" + eye.v6Resolved() + ")" : "Sin reporte de Eyeballs");
         List<Node> rows = new ArrayList<>();
         if (eye != null && !eye.races().isEmpty()) for (Eyeballs.Race race: eye.races()) rows.add(eyeRow(race));
         if (rows.isEmpty()) rows.add(hint("Sin carreras registradas"));
         eyeTable.getChildren().setAll(rows);
-        dualWhen.setText(Text.measuredAt(stamp));
+        State overall = worse(dualState, eyeState);
+        boxState(cardDual, overall);
+        notice("dual-stack", "Doble pila", overall, true, cardDual, null);
     }
 
     private HBox eyeRow(Eyeballs.Race race) {
-        return columnRow(true, EYE_COLS, colored(race.host(), SCALE_LABEL, TEXT), legCell(race.v4()), legCell(race.v6()));
+        Label host = colored(race.host(), SCALE_LABEL, TEXT);
+        Tooltip.install(host, new Tooltip(race.host()));
+        return columnRow(true, EYE_COLS, host, legCell(race.v4()), legCell(race.v6()));
     }
 
     // CELDA DE PIERNA (RECONSTRUIDA, NO CONMUTADA): GLIFO DE FORMA + TEXTO, AMBOS CON COLOR DE ESTADO
     private HBox legCell(Eyeballs.Leg l) {
         State st = PathVerdict.legState(l);
+        String detail = PathVerdict.legText(l);
         Label g = glyph(stateGlyph(st), 15);
         g.getStyleClass().add(stateClass(st));
-        Label t = styled(PathVerdict.legText(l), "nx-cell");
+        String compact = l == null || !l.resolved() ? "—" : l.connected() ? l.connectMs() + " ms" : "Sin conexión";
+        Label t = styled(compact, "nx-cell");
         t.getStyleClass().add(stateClass(st));
         HBox h = new HBox(5, g, t);
         h.setAlignment(Pos.CENTER_LEFT);
+        h.setAccessibleText(detail);
+        Tooltip.install(h, new Tooltip(detail));
         return h;
     }
 
     // PMTU: null = SIN MEDIR; UNKNOWN = NO DISPONIBLE (OFFLINE/SIN ICMP); RESTO = MEDIDO CON NARRATIVA PPPoE SI APLICA
     void updatePmtu(Pmtu.PathMtu pm, int mtuV4, int mtuV6, long stamp) {
         if (pm == null) {
-            setV(pmtuV, State.NEUTRAL, "sin medir", "Firma del enlace sin medir");
+            setV(pmtuV, State.NEUTRAL, "Sin medir", "Firma del enlace sin medir");
+            pmtuState = State.NEUTRAL;
+            updateAdaptersState();
+            notice("pmtu", "MTU de ruta", State.NEUTRAL, false, cardAdapters, null);
             return;
         }
         boolean measured = !Pmtu.UNKNOWN.equals(pm.verdict());
         // FIRMA = VEREDICTO DE LA MTU DE RUTA (limpia/reducida/agujero negro) + LA MTU MEDIDA; EL ADAPTADOR VA EN LA TABLA
-        String val = measured ? PathVerdict.pmtuText(pm.verdict()) + " · MTU " + pm.mtu() : "no disponible (offline / sin ICMP)";
-        setV(pmtuV, PathVerdict.pmtuState(pm.verdict()), val, "Hacia " + pm.target() + " · MTU de ruta " + pm.mtu()
+        String val = measured ? pmtuText(pm) : "No disponible";
+        State state = PathVerdict.pmtuState(pm.verdict());
+        pmtuState = state;
+        setV(pmtuV, state, val, "Hacia " + pm.target() + " · " + PathVerdict.pmtuText(pm.verdict()) + " · MTU " + pm.mtu()
                 + " · adaptador v4 " + mtu(mtuV4) + " / v6 " + mtu(mtuV6));
-        adaptersWhen.setText(Text.measuredAt(stamp));
+        updateAdaptersState();
+        notice("pmtu", "MTU de ruta", state, measured, cardAdapters, null);
     }
 
     // ALMACENA LOS DRIVERS, LA SALUD DEL NIC PRIMARIO (TASAS DE ERROR) Y EL AÑO, Y RECONSTRUYE LA TABLA
     void updateNic(SystemInfo.NicHealth primary, List<NicHardware.NicDevice> devices, int year, long stamp) {
         lastHealth = primary;
         lastDevices = devices;
-        lastYear = year;
         rebuildAdapterTable();
-        adaptersWhen.setText(Text.measuredAt(stamp));
     }
 
     // WIFI: CONEXION ACTUAL O RADIO PRESENTE SIN ASOCIACION, MAS HISTOGRAMA POR CANAL
     void updateWifi(WifiState w, long stamp) {
         if (w == null || !w.present()) {
-            setV(wifiV, State.NEUTRAL, w == null ? "sin datos" : "sin radio WiFi", "No hay interfaz WLAN presente");
-            wifiSub.setText(w == null ? "radio — sin datos" : "sin adaptador WiFi en el equipo");
+            setV(wifiV, State.NEUTRAL, w == null ? "Sin datos" : "No disponible", "No hay interfaz WLAN presente");
+            wifiSub.setText(w == null ? "Radio sin datos" : "Sin adaptador Wi-Fi");
             wifiCongest.setText("");
             wifiHistogram.getChildren().setAll(hint("Sin escaneo"));
-            wifiWhen.setText("");
+            boxState(cardWifi, State.NEUTRAL);
+            notice("wifi", "Wi-Fi", State.NEUTRAL, w != null, cardWifi, null);
             return;
         }
         int cur = -1;
@@ -429,9 +395,9 @@ final class PathView {
                     "BSSID " + l.bssid() + " · " + l.auth() + "/" + l.cipher() + " · canal " + l.channel() + " " + l.band());
             wifiSub.setText("rx " + l.rxKbps() + " / tx " + l.txKbps() + " kbps · " + l.auth() + " " + l.cipher());
         } else {
-            setV(wifiV, State.NEUTRAL, "radio encendido, sin asociar",
+            setV(wifiV, State.NEUTRAL, "Sin asociar",
                     "Interfaz WLAN presente pero no conectada · " + w.scan().size() + " APs visibles");
-            wifiSub.setText("no asociado · " + w.scan().size() + " APs visibles");
+            wifiSub.setText(w.scan().size() + " APs visibles");
         }
         List<Node> bars = new ArrayList<>();
         int maxN = 1;
@@ -440,10 +406,13 @@ final class PathView {
         if (bars.isEmpty()) bars.add(hint("Sin APs visibles"));
         wifiHistogram.getChildren().setAll(bars);
         int overlap = w.overlap24();
-        wifiCongest.setText(overlap > 0 ? overlap + " AP(s) en 2.4 GHz fuera de 1/6/11 (solape)" : "2.4 GHz sin solape (1/6/11)");
+        wifiCongest.setText(overlap > 0 ? "Solape 2.4 GHz: " + overlap + " AP" + (overlap == 1 ? "" : "s")
+                : "2.4 GHz: Sin solape");
         wifiCongest.getStyleClass().removeAll("nx-good", "nx-warn", "nx-bad");
-        wifiCongest.getStyleClass().add(stateClass(PathVerdict.congestionState(overlap)));
-        wifiWhen.setText(Text.measuredAt(stamp));
+        State congestion = w.connected() ? PathVerdict.congestionState(overlap) : State.NEUTRAL;
+        wifiCongest.getStyleClass().add(stateClass(congestion));
+        boxState(cardWifi, congestion);
+        notice("wifi", "Congestión Wi-Fi", congestion, true, cardWifi, null);
     }
 
     private HBox channelBar(int channel, int count, int maxN, boolean current) {
@@ -460,7 +429,7 @@ final class PathView {
         return h;
     }
 
-    // ADAPTADORES, DRIVERS FISICOS + RUTAS POR DEFECTO Y AVISO DE CONFLICTO MULTI-GATEWAY
+    // ADAPTADORES ACTIVOS + RUTAS POR DEFECTO Y AVISO DE CONFLICTO MULTI-GATEWAY
     void updateRoutes(AdapterFacts.Snapshot snap, List<Iphlp.IfStats> ifStats, long stamp) {
         lastSnap = snap;
         lastIfStats = ifStats;
@@ -470,47 +439,47 @@ final class PathView {
             deviceProblem.setVisible(false);
             deviceProblem.setManaged(false);
             adaptersTable.getChildren().setAll(hint("Sin inventario de adaptadores"));
-            routeList.getChildren().setAll(hint("Sin rutas por defecto"));
+            routesState = State.NEUTRAL;
+            updateAdaptersState();
+            notice("routes", "Rutas por defecto", State.NEUTRAL, false, cardAdapters, null);
             return;
         }
         boolean conflict = snap.defaultRouteConflictV4();
         routeConflict.setText(conflict ? "Conflicto: varias rutas por defecto IPv4 con distinto salto (multi-gateway)" : "");
         routeConflict.setVisible(conflict);
         routeConflict.setManaged(conflict);
-        List<Node> routes = new ArrayList<>();
-        for (IphlpRoute r: snap.defaultRoutes()) routes.add(routeRow(r));
-        if (routes.isEmpty()) routes.add(hint("Sin rutas por defecto"));
-        routeList.getChildren().setAll(routes);
+        boolean hasDefault = !snap.defaultRoutes().isEmpty();
+        routesState = conflict || !hasDefault ? State.BAD : State.GOOD;
+        updateAdaptersState();
+        notice("routes", "Ruta por defecto", routesState, true, cardAdapters, null);
         rebuildAdapterTable();
-        adaptersWhen.setText(Text.measuredAt(stamp));
     }
 
-    // CRUZA CADA NIC CON DRIVER/CONTADORES Y ANEXA LOS DRIVERS FISICOS QUE NO TIENEN ADAPTADOR BINDEADO
+    // CRUZA SOLO CADA NIC ONLINE CON HARDWARE Y CONTADORES; LOS DESHABILITADOS O SIN ENLACE NO SATURAN LA TABLA
     private void rebuildAdapterTable() {
         if (lastSnap == null) return;
         List<Node> rows = new ArrayList<>();
         List<NicHardware.NicDevice> bound = new ArrayList<>();
         for (AdapterFacts.Nic n: lastSnap.nics()) {
             if (n.category() == AdapterFacts.Category.LOOPBACK) continue;
+            Iphlp.IfStats stats = matchStats(n.ifIndex());
+            if (!n.up() || stats != null && stats.mediaConnectState() == 2) continue;
             NicHardware.NicDevice dev = matchDevice(n);
             if (dev != null && !bound.contains(dev)) bound.add(dev);
-            rows.add(adapterRow(n, dev, matchStats(n.ifIndex())));
-        }
-        if (lastDevices != null) for (NicHardware.NicDevice dev: lastDevices) {
-            if (dev != null && PathVerdict.physicalBus(dev.busType()) && !bound.contains(dev)) {
-                rows.add(orphanDriverRow(dev));
-                bound.add(dev);
-            }
+            rows.add(adapterRow(n, dev, stats));
         }
         NicHardware.NicDevice problem = null;
         for (NicHardware.NicDevice dev: bound) {
             if (!dev.healthy()) { problem = dev; break; }
         }
         boolean hasProblem = problem != null;
+        nicState = hasProblem ? State.BAD : State.GOOD;
         deviceProblem.setText(hasProblem ? "Problema del dispositivo: " + problem.problemText()
                 + " (código " + problem.problemCode() + ")" : "");
         deviceProblem.setVisible(hasProblem);
         deviceProblem.setManaged(hasProblem);
+        updateAdaptersState();
+        notice("nic", "Adaptador de red", nicState, true, cardAdapters, null);
         if (rows.isEmpty()) rows.add(hint("Sin adaptadores"));
         adaptersTable.getChildren().setAll(rows);
     }
@@ -529,19 +498,15 @@ final class PathView {
         return null;
     }
 
-    private HBox adapterRow(AdapterFacts.Nic n, NicHardware.NicDevice dev, Iphlp.IfStats st) {
+    private GridPane adapterRow(AdapterFacts.Nic n, NicHardware.NicDevice dev, Iphlp.IfStats st) {
         int media = st != null ? st.mediaConnectState() : -1;
-        State mediaState = PathVerdict.mediaState(media);
-        String mediaText = switch (media) {
-            case 1 -> "conectado";
-            case 2 -> "desconectado";
-            default -> "desconocido";
-        };
+        State mediaState = media == 2 ? State.BAD : n.up() ? State.GOOD : PathVerdict.mediaState(media);
+        String mediaText = media == 1 ? "Conectado" : n.up() ? "Activo" : "Desconectado";
         String bus = dev != null && !dev.busType().isBlank() ? dev.busType() : "—";
         String link = n.txSpeed() > 0 ? Text.rateLine(n.txSpeed() / 1e6) : "—";
-        VBox nameCol = new VBox(1, colored(n.friendly(), SCALE_TAG, mediaState == State.BAD ? N500 : TEXT),
+        VBox nameCol = new VBox(1, colored(n.friendly(), SCALE_TAG, TEXT),
                 colored("bus " + bus + " · " + link, SCALE_MICRO, N500));
-        HBox name = new HBox(6, icon(categoryGlyph(n.category()), 13, mediaState == State.GOOD ? ACCENT_300 : N500), nameCol);
+        HBox name = new HBox(6, icon(categoryGlyph(n.category()), 13, ACCENT_300), nameCol);
         name.setAlignment(Pos.CENTER_LEFT);
         String ipv4 = n.unicastV4().isEmpty() ? "—" : n.unicastV4().get(0).ip();
         // PREFERIR LA GUA/ULA SOBRE LA LINK-LOCAL fe80 EN LA COLUMNA IPv6
@@ -551,36 +516,101 @@ final class PathView {
             if (!u.ip().regionMatches(true, 0, "fe80", 0, 4)) { ipv6 = u.ip(); break; }
         }
         boolean mtuDiff = n.mtuV4() > 0 && n.mtuV6() > 0 && n.mtuV4() != n.mtuV6();
-        String dns = n.dnsV4().isEmpty() ? "—" : n.dnsV4().get(0);
-        return columnRow(true, ADAPTER_COLS, name, styled(mediaText, stateClass(mediaState)),
-                addrCell(ipv4), addrCell(ipv6),
-                colored(mtu(n.mtuV4()) + "/" + mtu(n.mtuV6()), SCALE_TAG, mtuDiff ? AMBER : N400),
-                addrCell(n.gatewayV4()), addrCell(dns), driverCell(dev),
-                countersCell(st, lastHealth != null && lastHealth.nic() != null && lastHealth.nic().ifIndex() == n.ifIndex() ? lastHealth : null));
+        LanAnomalies.Access access = accessFor(n.ifIndex());
+        State assignmentState = access == null ? State.NEUTRAL : levelState(access.dhcpLevel());
+        VBox assignment = new VBox(3, addrCell(ipv4), stateBadge(assignmentState,
+                access == null ? "Sin medir" : access.dhcpEnabled() ? "Automática" : "Estática",
+                access == null ? "Asignación IPv4 sin medir" : Text.dash(access.dhcpReason())
+                        + (access.dhcpServer().isBlank() ? "" : " · DHCP " + access.dhcpServer())));
+        VBox routes = routesFor(n.ifIndex(), access);
+        VBox dns = new VBox(2);
+        if (!n.dnsV4().isEmpty()) dns.getChildren().add(copyCell(String.join(" / ", n.dnsV4()), SCALE_TAG, N300));
+        if (!n.dnsV6().isEmpty()) dns.getChildren().add(copyCell(String.join(" / ", n.dnsV6()), SCALE_MICRO, N500));
+        if (dns.getChildren().isEmpty()) dns.getChildren().add(colored("—", SCALE_TAG, N500));
+        SystemInfo.NicHealth health = lastHealth != null && lastHealth.nic() != null
+                && lastHealth.nic().ifIndex() == n.ifIndex() ? lastHealth : null;
+        VBox lan = lanCell(n.ifIndex(), access != null && access.primary());
+        lan.getChildren().add(countersCell(st, health));
+        return adapterPanel(
+                adapterMetric("Adaptador", name),
+                adapterMetric("Estado", stateBadge(mediaState, mediaText, "Enlace: " + mediaText)),
+                adapterMetric("IPv4 / asignación", assignment),
+                adapterMetric("IPv6", addrCell(ipv6)),
+                adapterMetric("MTU", colored(mtu(n.mtuV4()) + " / " + mtu(n.mtuV6()), SCALE_VALUE,
+                        mtuDiff ? AMBER : N300)),
+                adapterMetric("Ruta por defecto", routes),
+                adapterMetric("DNS activos", dns),
+                adapterMetric("DHCP / LAN / contadores", lan));
     }
 
-    // DRIVER FISICO SIN ADAPTADOR IPHLPAPI BINDEADO: CONSERVA VISIBLES LOS NIC DESHABILITADOS EN EL ADMINISTRADOR
-    private HBox orphanDriverRow(NicHardware.NicDevice dev) {
-        String bus = dev.busType() == null || dev.busType().isBlank() ? "—" : dev.busType();
-        VBox nameCol = new VBox(1, colored(dev.friendly(), SCALE_TAG, N500),
-                colored("bus " + bus + " · sin adaptador enlazado", SCALE_MICRO, N500));
-        HBox name = new HBox(6, icon(I_NETWORK, 13, N500), nameCol);
-        name.setAlignment(Pos.CENTER_LEFT);
-        return columnRow(true, ADAPTER_COLS, name, styled("sin adaptador", "nx-neutral"),
-                addrCell("—"), addrCell("—"), colored("—/—", SCALE_TAG, N500),
-                addrCell("—"), addrCell("—"), driverCell(dev), colored("—", SCALE_TAG, N500));
+    private VBox adapterMetric(String title, Node value) {
+        VBox tile = new VBox(6, styled(title, "nx-table-head"), value);
+        tile.getStyleClass().add("nx-adapter-metric");
+        tile.setMinWidth(0);
+        tile.setMaxSize(Double.MAX_VALUE, Double.MAX_VALUE);
+        GridPane.setHgrow(tile, Priority.ALWAYS);
+        GridPane.setVgrow(tile, Priority.ALWAYS);
+        return tile;
     }
 
-    // CELDA DE DRIVER: PROVEEDOR/VERSION + ESTADO (DESACTUALIZADO EN AMBAR, PROBLEMA CM_PROB_* EN ROJO); "—" SIN CASAR
-    private Node driverCell(NicHardware.NicDevice dev) {
-        if (dev == null) return colored("—", SCALE_TAG, N500);
-        State state = PathVerdict.driverState(dev.driverDate(), lastYear);
-        String sub = !dev.healthy() ? "problema · código " + dev.problemCode()
-                : state == State.AMBER ? "desactualizado · " + dev.driverDate()
-                : state == State.GOOD ? "vigente · " + dev.driverDate() : "fecha desconocida";
-        String color = !dev.healthy() ? RED : state == State.AMBER ? AMBER : state == State.GOOD ? GREEN : N500;
-        return new VBox(1, colored(dev.driverProvider() + " " + dev.driverVersion(), SCALE_TAG, N300),
-                colored(sub, SCALE_MICRO, color));
+    private GridPane adapterPanel(Node... metrics) {
+        GridPane panel = new GridPane();
+        panel.setHgap(8);
+        panel.setVgap(8);
+        panel.getStyleClass().add("nx-adapter-panel");
+        reflowAdapterPanel(panel, metrics, adapterCols);
+        return panel;
+    }
+
+    private void reflowAdapterPanel(GridPane panel, Node[] metrics, int cols) {
+        applyGridColumns(panel, cols);
+        for (int i = 0; i < metrics.length; i++) panel.add(metrics[i], i % cols, i / cols);
+        int rows = (metrics.length + cols - 1) / cols;
+        panel.setMinHeight(rows * 84 + Math.max(0, rows - 1) * 8 + 16);
+    }
+
+    private Node stateBadge(State state, String text, String tip) {
+        VLine line = vline();
+        setV(line, state, text, tip);
+        return line.pill().node;
+    }
+
+    private LanAnomalies.Access accessFor(int ifIndex) {
+        if (lastLan == null) return null;
+        for (LanAnomalies.Access access: lastLan.access()) if (access.ifIndex() == ifIndex) return access;
+        return null;
+    }
+
+    private VBox routesFor(int ifIndex, LanAnomalies.Access access) {
+        VBox box = new VBox(3);
+        if (lastSnap != null) for (IphlpRoute route: lastSnap.defaultRoutes()) {
+            if (route.ifIndex() != ifIndex) continue;
+            String family = route.destPrefix().indexOf(':') < 0 ? "IPv4" : "IPv6";
+            String next = route.nextHop() == null || route.nextHop().isBlank() ? "on-link" : route.nextHop();
+            box.getChildren().add(copyCell(family + " → " + next + " · m" + route.metric(), SCALE_TAG, N300));
+        }
+        if (access != null) box.getChildren().add(stateBadge(levelState(access.gatewayLevel()),
+                accessText(access.gatewayLevel(), false), Text.dash(access.gatewayReason())));
+        if (box.getChildren().isEmpty()) box.getChildren().add(colored("—", SCALE_TAG, N500));
+        return box;
+    }
+
+    private VBox lanCell(int ifIndex, boolean primary) {
+        VBox box = new VBox(3);
+        if (primary) box.getChildren().add(stateBadge(lanDhcpState, lanDhcpText, lanDhcpTip));
+        LanAnomalies.Traffic measured = null;
+        if (lastLan != null) for (LanAnomalies.Traffic traffic: lastLan.traffic()) {
+            if (traffic.ifIndex() == ifIndex) { measured = traffic; break; }
+        }
+        if (measured != null) {
+            String detail = "Broadcast in/out " + bitRate(measured.inBroadcastBps()) + " / "
+                    + bitRate(measured.outBroadcastBps()) + " · non-unicast " + measured.inNonUnicastPps() + " / "
+                    + measured.outNonUnicastPps() + " pps · " + Text.dash(measured.reason());
+            box.getChildren().add(stateBadge(levelState(measured.level()), levelText(measured.level()), detail));
+        } else if (!primary) {
+            box.getChildren().add(colored("—", SCALE_TAG, N500));
+        }
+        return box;
     }
 
     // CELDA DE CONTADORES: ERRORES/DESCARTES in/out DEL ifIndex CON EL MISMO VEREDICTO QUE EL PDF (PathVerdict.counterState):
@@ -591,17 +621,10 @@ final class PathView {
                 ? PathVerdict.counterState(h.inErrorsPerSec(), h.outErrorsPerSec(), h.inDiscardsPerSec(), h.outDiscardsPerSec(),
                         st.inErrors(), st.outErrors(), st.inDiscards(), st.outDiscards())
                 : PathVerdict.counterState(0, 0, 0, 0, st.inErrors(), st.outErrors(), st.inDiscards(), st.outDiscards());
-        return colored("err " + st.inErrors() + "/" + st.outErrors() + " · desc " + st.inDiscards() + "/" + st.outDiscards(),
-                SCALE_TAG, s == State.BAD ? RED : s == State.AMBER ? AMBER : N400);
-    }
-
-    private HBox routeRow(IphlpRoute r) {
-        String dst = r.destPrefix().indexOf(':') < 0 ? "0.0.0.0/0" : "::/0";
-        String next = r.nextHop() == null || r.nextHop().isBlank() ? "on-link" : r.nextHop();
-        HBox row = new HBox(8, icon(I_ROUTE, 12, N500),
-                colored(dst + " → " + next + " · métrica " + r.metric() + " · if " + r.ifIndex(), SCALE_TAG, N400));
-        row.setAlignment(Pos.CENTER_LEFT);
-        return row;
+        String counters = "err " + st.inErrors() + "/" + st.outErrors() + " · desc " + st.inDiscards() + "/" + st.outDiscards();
+        HBox cell = new HBox(6, statusIcon(s, "Contadores: " + counters), colored(counters, SCALE_TAG, N400));
+        cell.setAlignment(Pos.CENTER_LEFT);
+        return cell;
     }
 
     private static int levelRank(LanAnomalies.Level level) {
@@ -625,12 +648,12 @@ final class PathView {
     }
 
     private static String levelText(LanAnomalies.Level level) {
-        if (level == null) return "inconcluso";
+        if (level == null) return "Inconcluso";
         return switch (level) {
-            case GOOD -> "tráfico normal";
-            case WARNING -> "tráfico elevado";
-            case DANGER -> "tormenta detectada";
-            case UNKNOWN -> "muestra inconclusa";
+            case GOOD -> "Normal";
+            case WARNING -> "Elevado";
+            case DANGER -> "Tormenta detectada";
+            case UNKNOWN -> "Inconcluso";
         };
     }
 
@@ -645,12 +668,64 @@ final class PathView {
     }
 
     private static String accessText(LanAnomalies.Level level, boolean dhcp) {
-        if (level == null) return "inconcluso";
+        if (level == null) return "Inconcluso";
         return switch (level) {
-            case GOOD -> dhcp ? "configuración válida" : "acceso disponible";
-            case WARNING -> dhcp ? "configuración incompleta" : "alcance incierto";
-            case DANGER -> dhcp ? "sin configuración DHCP" : "sin acceso al gateway";
-            case UNKNOWN -> "inconcluso";
+            case GOOD -> dhcp ? "Correcta" : "Disponible";
+            case WARNING -> dhcp ? "Incompleta" : "Alcance incierto";
+            case DANGER -> dhcp ? "Sin configuración" : "Sin acceso";
+            case UNKNOWN -> "Inconcluso";
+        };
+    }
+
+    private void notice(String id, String title, State state, boolean measured, Node target, Runnable reveal) {
+        notices.update(id, title, state, measured, target, reveal);
+    }
+
+    private void updateAdaptersState() {
+        boxState(cardAdapters, worst(pmtuState, routesState, nicState, lanAccessState, lanGatewayState,
+                lanDhcpState, lanTrafficState));
+    }
+
+    private static State worse(State first, State second) {
+        if (first == State.BAD || second == State.BAD) return State.BAD;
+        if (first == State.AMBER || second == State.AMBER) return State.AMBER;
+        if (first == State.NEUTRAL || second == State.NEUTRAL) return State.NEUTRAL;
+        return State.GOOD;
+    }
+
+    private static State worst(State... states) {
+        State result = states.length == 0 ? State.NEUTRAL : State.GOOD;
+        for (State state: states) result = worse(result, state);
+        return result;
+    }
+
+    private static String dualText(DualStack.Verdict verdict) {
+        return switch (verdict) {
+            case DUAL_OK -> "Perfecta";
+            case V6_BROKEN -> "IPv6 con fallas";
+            case V4_ONLY -> "Solo IPv4";
+            case V6_ONLY -> "Solo IPv6";
+            case V4_BROKEN -> "IPv4 con fallas";
+        };
+    }
+
+    private static String eyeText(Eyeballs.Verdict verdict) {
+        return switch (verdict) {
+            case V6_OK -> "IPv6 perfecta";
+            case V6_SLOW -> "IPv6 lenta";
+            case V6_CONNECT_FAIL -> "IPv6 sin conexión";
+            case V6_TLS_STALL -> "TLS atascado en IPv6";
+            case V4_FAIL -> "IPv4 sin salida";
+            case NO_V6 -> "Sin IPv6 global";
+        };
+    }
+
+    private static String pmtuText(Pmtu.PathMtu mtu) {
+        return switch (mtu.verdict()) {
+            case Pmtu.CLEAN -> "MTU " + mtu.mtu() + " · Perfecta";
+            case Pmtu.REDUCED -> "MTU " + mtu.mtu() + " · Reducida";
+            case Pmtu.BLACK_HOLE -> "MTU " + mtu.mtu() + " · Agujero negro";
+            default -> "No disponible";
         };
     }
 

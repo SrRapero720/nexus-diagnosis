@@ -66,6 +66,11 @@ final class Gauge extends Pane {
         anim.start();   // IDEMPOTENTE SI YA CORRE
     }
 
+    void setPhase(boolean upload) {
+        this.upload = upload;
+        redraw();
+    }
+
     // DEVOLUCION LLAMADA EN CADA FOTOGRAMA CON EL VALOR ANIMADO (PARA EL NUMERO DESTACADO)
     void setOnValue(DoubleConsumer c) {
         this.onValue = c;

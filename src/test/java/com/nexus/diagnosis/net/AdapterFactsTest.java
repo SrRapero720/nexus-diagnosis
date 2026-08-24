@@ -84,4 +84,22 @@ class AdapterFactsTest {
         assertTrue(routes.size() >= psCount * 0.6 && routes.size() <= psCount * 1.4,
                 "route count " + routes.size() + " must be near Get-NetRoute count " + psCount);
     }
+
+    @Test
+    void primaryRouteIgnoresAStaleRouteOnDisconnectedWifi() {
+        List<IphlpAdapter> adapters = List.of(
+                adapter(22, 6, 1, 15, "192.168.1.2", "192.168.1.1"),
+                adapter(20, 71, 2, 35, "10.117.102.173", "10.117.96.1"));
+        List<IphlpRoute> routes = List.of(
+                new IphlpRoute("0.0.0.0", 0, "10.117.96.1", 20, 0, false),
+                new IphlpRoute("0.0.0.0", 0, "192.168.1.1", 22, 256, false));
+
+        assertEquals(22, AdapterFacts.primaryIfIndex(adapters, routes));
+    }
+
+    private static IphlpAdapter adapter(int ifIndex, int ifType, int operStatus, int metric, String ip, String gateway) {
+        return new IphlpAdapter("NIC " + ifIndex, "NIC " + ifIndex, "AA:BB:CC:DD:EE:FF", "{" + ifIndex + "}",
+                ifIndex, ifIndex, 1500, ifType, operStatus, 1_000_000_000L, 1_000_000_000L, metric, metric,
+                List.of(new IphlpUnicast(ip, 24, 4)), List.of(), List.of(), List.of(), gateway, "", true, gateway, "");
+    }
 }

@@ -57,7 +57,6 @@ import static com.nexus.diagnosis.ui.Fluent.I_ROUTE;
 import static com.nexus.diagnosis.ui.Fluent.I_SAVE;
 import static com.nexus.diagnosis.ui.Fluent.I_SETTING;
 import static com.nexus.diagnosis.ui.Fluent.I_SHIELD;
-import static com.nexus.diagnosis.ui.Fluent.I_STREAM;
 import static com.nexus.diagnosis.ui.Fluent.N300;
 import static com.nexus.diagnosis.ui.Fluent.N600;
 import static com.nexus.diagnosis.ui.Fluent.TEXT;
@@ -83,11 +82,15 @@ public final class MainController {
     private static final Marker IT = MarkerManager.getMarker(MainController.class.getSimpleName());
     // PLAZO DEL LOTE DE ENRIQUECIMIENTO: LO QUE NO RESOLVIO A TIEMPO ENTRA EN EL SIGUIENTE BARRIDO, NO CUELGA EL LOTE
     private static final long ENRICH_BATCH_TIMEOUT_MS = 45_000;
+    // EL INVENTARIO SE REFRESCA CADA 15 s; OUI/PTR/NBNS SON MAS CAROS Y SOLO SE REPITEN CUANDO CADUCA SU IDENTIDAD
+    private static final long DEVICE_ENRICH_TTL_MS = 10 * 60_000L;
     // ARP ACTIVO ES BARATO, PERO NO DEBE GENERAR UNA SOLICITUD POR INTERFAZ CADA SEGUNDO
     private static final long GATEWAY_CHECK_INTERVAL_MS = 5_000;
+    private static final long ADAPTER_UI_REFRESH_MS = 5_000;
     // ANCLAS SILENCIOSAS DE LA CADENA ASCENDENTE: REVELAN LOS PRIMEROS SALTOS DEL ISP POR FAMILIA (EL DESTINO NO IMPORTA)
     private static final String TOPO_V4_ANCHOR = "1.1.1.1";
-    private static final String TOPO_V6_ANCHOR = "2606:4700:4700::1111";
+    // EL INVENTARIO LOCAL RESPONDE EN SEGUNDOS; LA TRAZA ASCENDENTE ES MAS CARA Y SOLO SE RENUEVA CADA DOS MINUTOS
+    private static final long TOPO_LOCAL_REFRESH_MS = 15_000L, TOPO_UPSTREAM_REFRESH_MS = 2 * 60_000L;
 
     private final StackPane root = new StackPane();
 
@@ -135,7 +138,7 @@ public final class MainController {
     private volatile BufferbloatResult lastBloat;
     private volatile Eyeballs.Report lastEyeballs;
     private volatile Assessment lastDualStack;
-    // ULTIMA FOTO DE HARDWARE; wifiTask REFRESCA EL ESCANEO SOLO SI EL NIC ACTIVO ES INALAMBRICO
+    // ULTIMA FOTO DE HARDWARE; wifiTask REFRESCA LA RADIO INDEPENDIENTEMENTE DE LA RUTA PRIMARIA
     private volatile SystemInfo.Hardware lastHardware;
     private volatile ScheduledFuture<?> wifiTask;
     private volatile boolean hardwareInFlight;
@@ -150,17 +153,18 @@ public final class MainController {
     private volatile boolean gatewayCheckInFlight;
     private volatile ScheduledFuture<?> lanTask;
     private volatile boolean lanInFlight;
-    // SELLOS DE MEDICION (epoch-ms) DE LOS HANDOFFS DE UN SOLO DISPARO: LAS TARJETAS MUESTRAN "medido a las hh:mm"
+    // SELLOS DE MEDICION (epoch-ms) DE LOS HANDOFFS DE UN SOLO DISPARO PARA EL REPORTE Y LA FRESCURA INTERNA
     private volatile long lastBloatAt, lastEyeAt, lastPmtuAt, lastHardwareAt, lastAdaptersAt;
     // ULTIMA FOTO DE INTERFERENCIA: TLS, PROXY, SERVICIOS Y ETW SE LEEN DE UNA VEZ
     private volatile Interference lastInterference;
-    // SELLO DE MEDICION DE LA INTERFERENCIA (epoch-ms): LA TARJETA MUESTRA "medido a las hh:mm"
+    // SELLO DE MEDICION DE LA INTERFERENCIA PARA EL REPORTE
     private volatile long lastInterferenceAt;
     // ULTIMO DIAGNOSTICO PROFUNDO: DATOS ELEVADOS O UN ESTADO HONESTO CUANDO NO SE MIDIO
     private volatile DeepDiagnosis.DeepResult lastDeepDiagnosis;
     // ULTIMA SALUD DNS POR RESOLVER Y CONTADOR DE CICLO DE LAS SONDAS CARAS
     private final Map<String, DnsHealth> health = new ConcurrentHashMap<>();
     private volatile int dnsCycle;
+    private final Map<String, Long> deviceEnrichedAt = new ConcurrentHashMap<>();
     // HANDOFFS DEL REPORTE: LAS SERIES VIVAS SE PUBLICAN COMO RECORDS INMUTABLES Y LA TOPOLOGIA SE RETIENE
     // EN EL MODELO; EL REPORTE LOS LEE SIN RASPAR LA UI NI TOCAR pingWindow/traceHops DESDE OTRO HILO
     private volatile PingStats lastPing;
@@ -168,6 +172,8 @@ public final class MainController {
     private volatile BandwidthResult lastBandwidth;
     private volatile long lastPingAt, lastTraceAt, lastBandwidthAt, lastIdentityAt, lastDeepDiagnosisAt;
     private final LiveTopology topology = new LiveTopology();
+    private volatile List<TopologySubnet> upstreamSubnets = List.of();
+    private volatile long lastTopologyUpstreamAt;
     private volatile String factsHost;
 
     MainController() {
@@ -413,7 +419,10 @@ public final class MainController {
             factsHost = f.hostName();
             lastIdentityAt = System.currentTimeMillis();
             Platform.runLater(() -> {
-                dashboard.updateFacts(f.gatewayV4(), f.gatewayV6(), f.dnsServers(), f.localV4(), f.localV6(), f.delegatedPrefixV6());
+                List<String> dnsV4 = f.dnsServers().stream().filter(ip -> ip.indexOf(':') < 0).toList();
+                List<String> dnsV6 = f.dnsServers().stream().filter(ip -> ip.indexOf(':') >= 0).toList();
+                dashboard.updateFacts(f.gatewayV4(), f.gatewayV6(), f.localV4(), f.localV6(), dnsV4, dnsV6,
+                        f.delegatedPrefixV6());
                 // IP LOCAL EN 100.64/10 YA IMPLICA CGNAT (CRITERIO a); LA TOPOLOGIA LO CONFIRMA POR LA RUTA ASCENDENTE
                 if (IpTools.isCgnat(f.localV4())) dashboard.setCgnat(TopologyUpstream.CgnatCriterion.SHARED_RANGE);
             });
@@ -500,8 +509,8 @@ public final class MainController {
             boolean wifi = Wifi.capture().present();
             Platform.runLater(() -> dashboard.itf().updateInterference(snap, wifi, itAt));
         });
-        // ESCANEO WIFI EN LA CADENCIA DE 60s; EL TICK NO HACE NADA SI EL NIC ACTIVO NO ES INALAMBRICO
-        if (wifiTask == null) wifiTask = scheduler.scheduleAtFixedRate(this::wifiTick, 60_000, 60_000, TimeUnit.MILLISECONDS);
+        // LA CONEXION WLAN CAMBIA FUERA DE LA RUTA PRIMARIA: SE PUBLICA CADA 5s AUN SI ETHERNET TOMA EL DEFAULT
+        if (wifiTask == null) wifiTask = scheduler.scheduleWithFixedDelay(this::wifiTick, 3_000, 5_000, TimeUnit.MILLISECONDS);
         if (lanTask == null) lanTask = scheduler.scheduleAtFixedRate(this::lanTick, 200, 1_000, TimeUnit.MILLISECONDS);
         restartDns();
         restartPing();
@@ -514,14 +523,25 @@ public final class MainController {
         pool.submit(() -> {
             try {
                 AdapterFacts.Snapshot adapters = AdapterFacts.capture();
+                List<Iphlp.IfStats> stats = Iphlp.ifStats();
                 long now = System.currentTimeMillis();
                 refreshGatewayChecks(adapters, now);
                 Iphlp.NeighborSnapshot neighbors = Iphlp.neighborSnapshot();
-                LanAnomalies result = lanMonitor.sample(adapters, Iphlp.ifStats(), Iphlp.interfaces(),
+                LanAnomalies result = lanMonitor.sample(adapters, stats, Iphlp.interfaces(),
                         neighbors.ok() ? neighbors.neighbors() : null, lastGatewayChecks,
                         System.nanoTime(), now);
                 lastLan = result;
-                Platform.runLater(() -> dashboard.path().updateLan(result));
+                boolean publishAdapters = now - lastAdaptersAt >= ADAPTER_UI_REFRESH_MS;
+                if (publishAdapters) {
+                    lastAdapters = adapters;
+                    lastAdaptersAt = now;
+                    AdapterFacts.Nic primary = adapters == null ? null : adapters.primary();
+                    if (primary != null) factsLocalMac = primary.mac();
+                }
+                Platform.runLater(() -> {
+                    if (publishAdapters) dashboard.path().updateRoutes(adapters, stats, now);
+                    dashboard.path().updateLan(result);
+                });
             } finally {
                 lanInFlight = false;
             }
@@ -553,20 +573,18 @@ public final class MainController {
         });
     }
 
-    // REFRESCO WIFI: SOLO CUANDO EL NIC ACTIVO ES INALAMBRICO Y NO MIDE EL ANCHO DE BANDA; TODO EL TRABAJO VA AL POOL
+    // REFRESCO WIFI INDEPENDIENTE DEL ADAPTADOR PRIMARIO: PUBLICA TAMBIEN LA DESCONEXION PARA NO RETENER SSID/SENAL VIEJOS
     private void wifiTick() {
-        if (bandwidthRunning || hardwareInFlight || nexusMode) return;
+        if (hardwareInFlight || nexusMode) return;
         hardwareInFlight = true;
         pool.submit(() -> {
             try {
-                AdapterFacts.Nic primary = AdapterFacts.capture().primary();
-                if (primary == null || primary.category() != AdapterFacts.Category.WIFI) return;
-                SystemInfo.Hardware hw = SystemInfo.hardware();
-                lastHardware = hw;
+                WifiState wifi = Wifi.capture();
+                SystemInfo.Hardware previous = lastHardware;
+                lastHardware = new SystemInfo.Hardware(previous == null ? null : previous.primary(), wifi);
                 lastHardwareAt = System.currentTimeMillis();
-                logHardware(hw);
                 long hwAt = lastHardwareAt;
-                Platform.runLater(() -> dashboard.path().updateWifi(hw.wifi(), hwAt));
+                Platform.runLater(() -> dashboard.path().updateWifi(wifi, hwAt));
             } finally {
                 hardwareInFlight = false;
             }
@@ -638,28 +656,97 @@ public final class MainController {
     // PINTA EL RESULTADO SIN INFERIR: ESTADO + CODIGO OBSERVADO. DECLINED/UNAVAILABLE NO SON ERRORES; FAILED SI LO ES
     private void showDeepResult(DeepDiagnosis.DeepResult r) {
         deepBtn.setDisable(false);
-        deepResult.setText("");   // LAS PILDORAS Y deepWhen YA CUENTAN EL RESULTADO; LA ETIQUETA SOLO VIVE DURANTE LA CORRIDA
+        deepResult.setText("");   // LAS PILDORAS YA CUENTAN EL RESULTADO; LA ETIQUETA SOLO VIVE DURANTE LA CORRIDA
         dashboard.itf().updateDeepDiagnosis(r);
     }
 
-    // DESCUBRIMIENTO DE TOPOLOGIA CADA 60s (BARRIDO DEL /24); SE SALTA MIENTRAS MIDE EL ANCHO DE BANDA
+    // DESCUBRIMIENTO LOCAL CADA 15s; fixed-delay EVITA SOLAPAR UN BARRIDO LENTO CON EL SIGUIENTE
     private void startDiscovery() {
         if (discoveryScheduled) return;
         discoveryScheduled = true;
-        scheduler.scheduleAtFixedRate(this::discoverTick, 0, 60_000, TimeUnit.MILLISECONDS);
+        scheduler.scheduleWithFixedDelay(this::discoverTick, 0, TOPO_LOCAL_REFRESH_MS, TimeUnit.MILLISECONDS);
     }
 
     private void discoverTick() {
-        String local = factsLocalV4, gw = factsGatewayV4;
-        if (bandwidthRunning || discovering || nexusMode || local == null || local.isBlank()) return;
+        if (bandwidthRunning || discovering || nexusMode) return;
         discovering = true;
         pool.submit(() -> {
             try {
-                Topology.discover(local, gw, this::addSubnet);
+                boolean changed = refreshTopologyFacts(SystemInfo.facts());
+                String local = factsLocalV4, gateway = factsGatewayV4;
+                List<TopologySubnet> round = new ArrayList<>();
+                Topology.discoverAll(round::add);
+
+                long now = System.currentTimeMillis();
+                boolean refreshUpstream = changed || lastTopologyUpstreamAt == 0
+                        || now - lastTopologyUpstreamAt >= TOPO_UPSTREAM_REFRESH_MS;
+                if (refreshUpstream && !tracing && local != null && !local.isBlank()) {
+                    List<String> hops = new ArrayList<>();
+                    traceSilent(TOPO_V4_ANCHOR, false, hops);
+                    if (!hops.isEmpty()) {
+                        List<TopologySubnet> current = new ArrayList<>();
+                        TopologyUpstream up = Topology.emitUpstream(local, gateway, hops, current::add);
+                        upstreamSubnets = List.copyOf(current);
+                        lastTopologyUpstreamAt = now;
+                        recordUpstream(up);
+                    }
+                }
+                round.addAll(upstreamSubnets);
+                publishTopologyRound(round);
             } finally {
                 discovering = false;
             }
         });
+    }
+
+    // ACTUALIZA EL ORIGEN DEL RESCAN: LA IP/GATEWAY INICIAL QUEDABA CONGELADA Y SEGUIA BARRENDO LA RED ANTERIOR
+    private boolean refreshTopologyFacts(SystemInfo.Facts facts) {
+        AdapterFacts.Snapshot adapters = AdapterFacts.capture();
+        AdapterFacts.Nic primary = adapters == null ? null : adapters.primary();
+        String local = primary == null ? facts.localV4() : primaryLocalV4(primary);
+        String gateway = primary == null ? facts.gatewayV4() : primary.gatewayV4();
+        if (local == null || local.isBlank()) local = facts.localV4();
+        if (gateway == null || gateway.isBlank()) gateway = facts.gatewayV4();
+        boolean changed = !same(factsLocalV4, local) || !same(factsGatewayV4, gateway);
+        factsLocalV4 = local;
+        factsGatewayV4 = gateway;
+        factsLocalMac = primary == null ? factsLocalMac : primary.mac();
+        factsHost = facts.hostName();
+        if (!changed) return false;
+        upstreamSubnets = List.of();
+        lastTopologyUpstreamAt = 0;
+        Platform.runLater(() -> {
+            List<String> dnsV4 = facts.dnsServers().stream().filter(ip -> ip.indexOf(':') < 0).toList();
+            List<String> dnsV6 = facts.dnsServers().stream().filter(ip -> ip.indexOf(':') >= 0).toList();
+            dashboard.updateFacts(facts.gatewayV4(), facts.gatewayV6(), facts.localV4(), facts.localV6(), dnsV4, dnsV6,
+                    facts.delegatedPrefixV6());
+            if (IpTools.isCgnat(facts.localV4())) dashboard.setCgnat(TopologyUpstream.CgnatCriterion.SHARED_RANGE);
+        });
+        return true;
+    }
+
+    private static String primaryLocalV4(AdapterFacts.Nic nic) {
+        for (IphlpUnicast address: nic.unicastV4())
+            if (IpTools.isPrivate(address.ip()) && !IpTools.isCgnat(address.ip())) return address.ip();
+        return "";
+    }
+
+    private static boolean same(String a, String b) {
+        return a == null ? b == null : a.equals(b);
+    }
+
+    // PUBLICA Y RECONCILIA LA MISMA FOTO COMPLETA: NO SE ELIMINA UNA RAMA ANTES DE HABER PUBLICADO TODA LA RONDA NUEVA
+    private void publishTopologyRound(List<TopologySubnet> round) {
+        Set<String> seen = new HashSet<>();
+        for (TopologySubnet subnet: round) {
+            addSubnet(subnet);
+            seen.add(topologyCidr(subnet));
+        }
+        Set<String> snapshot = Set.copyOf(seen);
+        topology.reconcile(snapshot);
+        long expiredBefore = System.currentTimeMillis() - DEVICE_ENRICH_TTL_MS;
+        deviceEnrichedAt.entrySet().removeIf(entry -> entry.getValue() < expiredBefore);
+        Platform.runLater(() -> dashboard.reconcileSubnets(snapshot));
     }
 
     // (RE)PROGRAMA LA COMPROBACION DNS: AHORA MISMO Y LUEGO CADA MINUTO
@@ -777,16 +864,18 @@ public final class MainController {
             max = Math.max(max, v);
             last = v;
         }
-        if (good < 2) return;
+        if (total < 2) return;
 
         double[] series = new double[good];
         int k = 0;
         for (double v: pingWindow) if (v >= 0) series[k++] = v;
 
-        int avg = (int) Math.round(sum / good);
-        int jitter = (int) Math.round((max - min) / 2);
+        int avg = good == 0 ? 0 : (int) Math.round(sum / good);
+        int jitter = good < 2 ? 0 : (int) Math.round((max - min) / 2);
         int loss = (int) Math.round(100.0 * (total - good) / total);
-        int lastMs = (int) Math.round(last), minMs = (int) Math.round(min), maxMs = (int) Math.round(max);
+        int lastMs = good == 0 ? 0 : (int) Math.round(last);
+        int minMs = good == 0 ? 0 : (int) Math.round(min);
+        int maxMs = good == 0 ? 0 : (int) Math.round(max);
         // PUBLICA UNA FOTO INMUTABLE PARA EL REPORTE (series ES NUEVO CADA MUESTREO, NO ALIAS DE pingWindow)
         lastPing = new PingStats(lastMs, minMs, avg, maxMs, jitter, loss, series);
         lastPingAt = System.currentTimeMillis();
@@ -833,8 +922,8 @@ public final class MainController {
         });
     }
 
-    // ALIMENTA LA CADENA ASCENDENTE: LA TRAZA v4 DEL USUARIO SI SIRVE (IPv4 A DESTINO PUBLICO) O UNA v4 SILENCIOSA, Y
-    // SIEMPRE UNA v6 SILENCIOSA PARA QUE CADA NODO LLEVE SU IPv6. SIN v6 EN EL EQUIPO LA TRAZA v6 SALE VACIA (NODOS "—")
+    // ALIMENTA LA CADENA ASCENDENTE: LA TRAZA v4 DEL USUARIO SI SIRVE (IPv4 A DESTINO PUBLICO) O UNA v4 SILENCIOSA.
+    // YA NO SE DIBUJA LA SALIDA PUBLICA, ASI QUE UNA SEGUNDA TRAZA v6 NO APORTA NODOS A LA TOPOLOGIA LOCAL.
     private void feedTopology(List<String> ips) {
         boolean ipv6 = "IPv6".equalsIgnoreCase(settings.traceFamily);
         boolean privateV4 = IpTools.isV4Literal(settings.traceHost) && IpTools.isPrivate(settings.traceHost);
@@ -846,9 +935,7 @@ public final class MainController {
                 v4 = new ArrayList<>();
                 traceSilent(TOPO_V4_ANCHOR, false, v4);
             }
-            List<String> v6 = new ArrayList<>();
-            traceSilent(TOPO_V6_ANCHOR, true, v6);
-            emitUpstream(v4, v6);
+            emitUpstream(v4);
         });
     }
 
@@ -865,8 +952,17 @@ public final class MainController {
         }
     }
 
-    private void emitUpstream(List<String> hopIps, List<String> hopV6) {
-        TopologyUpstream up = Topology.emitUpstream(factsGatewayV4, hopIps, hopV6, this::addSubnet);
+    private void emitUpstream(List<String> hopIps) {
+        List<TopologySubnet> current = new ArrayList<>();
+        TopologyUpstream up = Topology.emitUpstream(factsLocalV4, factsGatewayV4, hopIps, current::add);
+        upstreamSubnets = List.copyOf(current);
+        lastTopologyUpstreamAt = System.currentTimeMillis();
+        recordUpstream(up);
+        for (TopologySubnet subnet: current) addSubnet(subnet);
+    }
+
+    // RESULTADO DE LA TRAZA, COMPARTIDO POR EL CLICK MANUAL Y EL REFRESCO PERIODICO DE LA TOPOLOGIA
+    private void recordUpstream(TopologyUpstream up) {
         egressAsn = up.egressAsn();
         privateLevels = up.privateLevels();
         lastIdentityAt = System.currentTimeMillis();
@@ -941,6 +1037,13 @@ public final class MainController {
         }
         Bandwidth.run(new Bandwidth.Listener() {
             @Override
+            public void phase(boolean upload) {
+                bloat.phase(upload ? Bufferbloat.Phase.UPLOAD : Bufferbloat.Phase.DOWNLOAD);
+                Platform.runLater(() -> dashboard.updateBandwidthPhase(upload,
+                        upload ? "SUBIDA" : "DESCARGA", upload ? "Midiendo subida…" : "Midiendo descarga…"));
+            }
+
+            @Override
             public void progress(boolean upload, double mbps) {
                 bloat.phase(upload ? Bufferbloat.Phase.UPLOAD : Bufferbloat.Phase.DOWNLOAD);
                 // LATENCIA BAJO CARGA EN VIVO: LA ULTIMA MUESTRA DEL MUESTREADOR DE BUFFERBLOAT (VACIO SIN ICMP)
@@ -961,8 +1064,9 @@ public final class MainController {
                 LOGGER.info(IT, "Bufferbloat {} baseline={}ms downBloat={}ms upBloat={}ms p95Down={}ms p95Up={}ms upload={}",
                         r.grade(), r.baselineMs(), r.downBloatMs(), r.upBloatMs(), r.p95Down(), r.p95Up(), r.upPresent());
                 Platform.runLater(() -> {
-                    // LA AGUJA BAJA A CERO Y ABAJO SE MUESTRAN LAS VELOCIDADES RESULTANTES
-                    dashboard.updateBandwidth(0, false, "COMPLETADO", "", "Completado");
+                    // CONSERVA EN EL VELOCIMETRO EL PROMEDIO DE LA ULTIMA FASE EN VEZ DE BORRARLO CON UN CERO ENCOLADO
+                    boolean showUpload = ul > 0;
+                    dashboard.updateBandwidth(showUpload ? ul : dl, showUpload, "COMPLETADO", "", "Completado");
                     dashboard.setBandwidthResults(Text.rateLine(dl), Text.rateLine(ul), Math.round(jitter) + " ms");
                     // BUFFERBLOAT: REPOSO, p95 Y VEREDICTO VIVEN AHORA EN LA FILA DE STATS DEL ANCHO DE BANDA
                     dashboard.updateBufferbloat(r);
@@ -1020,12 +1124,12 @@ public final class MainController {
     // CADA SUBRED DESCUBIERTA SE INSERTA/ACTUALIZA (upsert, DIFF EN RESCAN); LUEGO OUI + DNS INVERSO REFRESCAN CADA FILA
     private void addSubnet(TopologySubnet s) {
         List<DashboardView.DeviceRow> rows = new ArrayList<>();
-        for (TopologyHost h: s.hosts()) rows.add(hostRow(h));
+        for (TopologyHost h: s.hosts()) rows.add(hostRow(h, h.router() ? s.label() : null));
         // LA RUTA ASCENDENTE NO TIENE CIDR REAL: SE MUESTRA LA ETIQUETA (LOS SALTOS CGNAT YA VIENEN NUMERADOS DE emitUpstream)
         String label = s.label();
-        String cidr = s.cidr() == null || s.cidr().isBlank() ? label : s.cidr();
+        String cidr = topologyCidr(s);
         String glyph = subnetGlyph(s.kind());
-        Platform.runLater(() -> dashboard.upsertSubnet(cidr, label, glyph, rows));
+        Platform.runLater(() -> dashboard.upsertSubnet(cidr, label, glyph, s.kind(), s.layout(), s.order(), rows));
         // RETENCION DEL MODELO: MISMAS SEMILLAS QUE ALIMENTAN LA UI, PARA QUE EL REPORTE NO RASPE EL DASHBOARD
         List<TopoSeed> seeds = new ArrayList<>(s.hosts().size());
         for (TopologyHost h: s.hosts()) {
@@ -1033,14 +1137,28 @@ public final class MainController {
             seeds.add(new TopoSeed(h.ip(), mac, h.router(), DeviceKind.classify(null, null, h.router()).label(),
                     h.v6(), h.v6Local()));
         }
-        topology.upsert(cidr, label, glyph, seeds);
+        topology.upsert(cidr, label, glyph, s.kind(), s.layout(), s.order(), seeds);
         // EL BADGE CGNAT LO ENRUTA emitUpstream CON SU CRITERIO (a/b); AQUI NO SE FIJA UN BOOLEANO SIN MOTIVO
 
         // FABRICANTE (OUI) Y NOMBRE (DNS INVERSO) POR FILA: SOLO LOS CAMPOS RESUELTOS; LA FUSION VIVE EN updateDeviceRows.
         // EL LOTE SE PUBLICA EN UN SOLO runLater (COMO LAS PILDORAS DNS): 500 DISPOSITIVOS ERAN 500 SALTOS AL HILO FX
-        List<DashboardView.DeviceFacts> batch = Collections.synchronizedList(new ArrayList<>(s.hosts().size()));
-        CountDownLatch pending = new CountDownLatch(s.hosts().size());
+        List<TopologyHost> due = new ArrayList<>();
+        long enrichAt = System.currentTimeMillis();
         for (TopologyHost h: s.hosts()) {
+            String key = cidr + '|' + h.ip() + '|' + (h.mac() == null ? "" : h.mac());
+            Long previous = deviceEnrichedAt.putIfAbsent(key, enrichAt);
+            if (previous == null) {
+                due.add(h);
+            } else if (enrichAt - previous >= DEVICE_ENRICH_TTL_MS
+                    && deviceEnrichedAt.replace(key, previous, enrichAt)) {
+                due.add(h);
+            }
+        }
+        if (due.isEmpty()) return;
+
+        List<DashboardView.DeviceFacts> batch = Collections.synchronizedList(new ArrayList<>(due.size()));
+        CountDownLatch pending = new CountDownLatch(due.size());
+        for (TopologyHost h: due) {
             enrich.submit(() -> {
                 try {
                     String vendor = h.mac() == null || h.mac().isBlank() ? null : Oui.vendor(h.mac());
@@ -1049,10 +1167,12 @@ public final class MainController {
                     String announced = LanName.of(h.ip());
                     if (vendor == null && host == null && announced.isEmpty()) return;
                     DeviceKind kind = DeviceKind.classify(vendor, host, h.router());
-                    String name = host != null ? host : h.ip();
+                    String name = h.router() && s.label() != null && !s.label().isBlank() ? s.label()
+                            : host != null ? host : h.ip();
                     // MISMA FUSION QUE LA UI, RETENIDA EN EL MODELO PARA EL REPORTE
-                    topology.enrich(cidr, h.ip(), name, kind.label(), vendor, announced);
-                    batch.add(new DashboardView.DeviceFacts(h.ip(), Fluent.glyphFor(kind),
+                    String mac = h.mac() == null ? "" : h.mac();
+                    topology.enrich(cidr, h.ip(), mac, name, kind.label(), vendor, announced);
+                    batch.add(new DashboardView.DeviceFacts(h.ip(), mac, Fluent.glyphFor(kind),
                             h.router() ? ACCENT_300 : N300, name, kind.label(), vendor != null ? vendor : "—", announced));
                 } finally {
                     pending.countDown();
@@ -1071,28 +1191,32 @@ public final class MainController {
         });
     }
 
-    private DashboardView.DeviceRow hostRow(TopologyHost h) {
+    private static String topologyCidr(TopologySubnet subnet) {
+        return subnet.cidr() == null || subnet.cidr().isBlank() ? subnet.label() : subnet.cidr();
+    }
+
+    private DashboardView.DeviceRow hostRow(TopologyHost h, String routerName) {
         // EL PROPIO EQUIPO QUE ESCANEA NO TIENE ENTRADA ARP DE SI MISMO: SE RELLENA CON SUS DATOS (MAC ACTIVO, NOMBRE, OUI)
         boolean self = h.ip().equals(factsLocalV4);
         String hmac = h.mac() == null || h.mac().isBlank() ? "" : h.mac();
         if (self && hmac.isEmpty() && factsLocalMac != null) hmac = factsLocalMac;
-        String vendor = self && !hmac.isBlank() ? Oui.vendor(hmac) : null;
-        String name = self && factsHost != null && !factsHost.isBlank() ? factsHost : h.ip();
+        String vendor = !hmac.isBlank() ? Oui.vendor(hmac) : null;
+        String name = routerName != null && !routerName.isBlank() ? routerName
+                : self && factsHost != null && !factsHost.isBlank() ? factsHost : h.ip();
         String hostname = self && factsHost != null ? factsHost : "";
         DeviceKind kind = DeviceKind.classify(vendor, self ? name : null, h.router());
         String v6 = h.v6().isBlank() ? "—" : h.v6();
         String v6Local = h.v6Local().isBlank() ? "—" : h.v6Local();
         return new DashboardView.DeviceRow(Fluent.glyphFor(kind), h.router() ? ACCENT_300 : N300, name, kind.label(),
                 vendor == null || vendor.isBlank() ? "—" : vendor, h.ip(), v6, v6Local,
-                hmac.isBlank() ? "—" : hmac, "En línea", GREEN, hostname);
+                hmac.isBlank() ? "—" : hmac, "Conectado", GREEN, hostname);
     }
 
     private static String subnetGlyph(Topology.Kind kind) {
         return switch (kind) {
             case PRIMARY_DHCP -> I_NETWORK;
             case SECONDARY_ROUTER, UPSTREAM_ROUTER -> I_ROUTE;
-            case ONT -> I_STREAM;
-            case ONT_EGRESS -> I_GLOBE;
+            case ONT -> I_NETWORK;
         };
     }
 

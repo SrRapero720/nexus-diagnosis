@@ -15,6 +15,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
+import com.nexus.diagnosis.net.AdapterFacts;
 import com.nexus.diagnosis.net.NetConfig;
 
 /**
@@ -51,9 +52,12 @@ class IphlpTest {
     @Test
     void gatewayV4MatchesRoutePrint() {
         assumeTrue(Iphlp.available(), "iphlpapi binding unavailable");
-        String iphlpGw = primaryGatewayV4();
-        assumeTrue(iphlpGw != null, "no adapter with an IPv4 gateway");
-        String psGw = ps("(Get-NetRoute -DestinationPrefix '0.0.0.0/0' | Sort-Object RouteMetric | Select-Object -First 1).NextHop").trim();
+        AdapterFacts.Nic primary = AdapterFacts.capture().primary();
+        assumeTrue(primary != null && primary.gatewayV4() != null && !primary.gatewayV4().isBlank(),
+                "no active adapter with an IPv4 gateway");
+        String iphlpGw = primary.gatewayV4();
+        String psGw = ps("(Get-NetRoute -DestinationPrefix '0.0.0.0/0' -InterfaceIndex " + primary.ifIndex()
+                + " | Sort-Object RouteMetric | Select-Object -First 1).NextHop").trim();
         assumeTrue(!psGw.isBlank(), "PowerShell reported no default route");
         assertEquals(psGw, iphlpGw, "Iphlp default gateway must match Get-NetRoute NextHop");
     }
@@ -161,13 +165,6 @@ class IphlpTest {
     private static IphlpAdapter activeAdapter() {
         for (IphlpAdapter a: Iphlp.adapters()) {
             if (a.up() && a.gatewayV4() != null && !a.gatewayV4().isBlank() && !a.unicastV4().isEmpty()) return a;
-        }
-        return null;
-    }
-
-    private static String primaryGatewayV4() {
-        for (IphlpAdapter a: Iphlp.adapters()) {
-            if (a.up() && a.gatewayV4() != null && !a.gatewayV4().isBlank()) return a.gatewayV4();
         }
         return null;
     }

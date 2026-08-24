@@ -41,6 +41,7 @@ public final class Iperf3 {
 
     /** Recibe el rendimiento instantaneo de la fase en curso (upload indica descarga/subida). */
     public interface Listener {
+        void phase(boolean upload);
         void progress(boolean upload, double mbps);
     }
 
@@ -56,10 +57,10 @@ public final class Iperf3 {
         int dlSec = Math.max(2, (int) Math.round(durationSec * 0.6));
         int ulSec = Math.max(2, (int) Math.round(durationSec * 0.4));
         LOGGER.debug(IT, "iperf3 {}:{} dl={}s ul={}s v6={}", host, port, dlSec, ulSec, ipv6);
+        l.phase(false);
         double dl = phase(server, port, dlSec, true, l);
-        l.progress(false, 0);   // AGUJA A CERO (AZUL) EN EL HUECO ENTRE DESCARGA Y SUBIDA
+        l.phase(true);
         double ul = phase(server, port, ulSec, false, l);
-        l.progress(true, 0);    // AGUJA A CERO (MORADO) AL TERMINAR LA SUBIDA
         return new BandwidthResult(dl, ul, jitter(server), true, null);
     }
 

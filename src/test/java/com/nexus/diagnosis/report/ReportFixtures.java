@@ -101,10 +101,11 @@ final class ReportFixtures {
         DeepDiagnosis.DeepResult deep = new DeepDiagnosis.DeepResult(DeepDiagnosis.State.OK, true, 0);
 
         LiveTopology topo = new LiveTopology();
-        topo.upsert("192.168.1.0/24", "DHCP primario", "glyph", List.of(
+        topo.upsert("192.168.1.0/24", "Router", "glyph", Topology.Kind.PRIMARY_DHCP, Topology.Layout.CHAIN, 0, List.of(
                 new TopoSeed("192.168.1.1", "AA:BB:CC:DD:EE:FF", true, "Router", "", "fe80::1"),
                 new TopoSeed("192.168.1.10", "CC:DD:EE:FF:00:11", false, "Dispositivo", "2806:2f0:71c0::10", "fe80::10")));
-        topo.enrich("192.168.1.0/24", "192.168.1.10", "my-laptop", "Portátil", "Dell", "MY-LAPTOP");
+        topo.enrich("192.168.1.0/24", "192.168.1.10", "CC:DD:EE:FF:00:11",
+                "my-laptop", "Portátil", "Dell", "MY-LAPTOP");
 
         // IDENTIDAD PUBLICA SINTETICA: EL ISP DE RDAP DEBE GANARLE AL NOMBRE DE AS AL ARMAR LA SECCION
         IdentityProbe.Identity pubId = new IdentityProbe.Identity("187.191.7.29", "2806:2f0:71c0::1",

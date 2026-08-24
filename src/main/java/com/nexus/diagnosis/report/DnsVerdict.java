@@ -19,22 +19,21 @@ public final class DnsVerdict {
 
     public static State dot(DnsHealth h) { return fromProbe(h.dot()); }
 
-    // SUPPORTED=OK; REFUSED/UNSUPPORTED=NEGATIVO; TIMEOUT=AMBAR (SILENCIO, EVIDENCIA DEBIL); UNKNOWN=NEUTRO
+    // LA AUSENCIA DE DNS CIFRADO ES UNA ADVERTENCIA DE PRIVACIDAD, NO UNA FALLA DE RESOLUCION
     static State fromProbe(Probe p) {
         return switch (p) {
             case SUPPORTED -> State.GOOD;
-            case REFUSED, UNSUPPORTED -> State.BAD;
-            case TIMEOUT -> State.AMBER;
+            case REFUSED, UNSUPPORTED, TIMEOUT -> State.AMBER;
             case UNKNOWN -> State.NEUTRAL;
         };
     }
 
-    // VERDE SOLO SI VALIDA Y EXIGE; AMBAR SI SOLO UNA; ROJO SI NINGUNA (LATITUD: SIN DNSSEC = DEBILIDAD REAL)
+    // DNSSEC AUSENTE O PARCIAL ES ADVERTENCIA; EL ROJO SE RESERVA PARA UN RESOLVER INUTILIZABLE
     public static State dnssec(DnsHealth h) {
         if (!probed(h)) return State.NEUTRAL;
         if (h.dnssecValidates() && h.dnssecEnforces()) return State.GOOD;
         if (h.dnssecValidates() || h.dnssecEnforces()) return State.AMBER;
-        return State.BAD;
+        return State.AMBER;
     }
 
     // FUGAS: SECUESTRO/DIVERGENCIA = MANIPULACION (ROJO); SOMBREADO POR hosts = CONFIG LOCAL (AMBAR); LIMPIO = VERDE
@@ -72,9 +71,4 @@ public final class DnsVerdict {
         };
     }
 
-    public static long latestStamp(List<DnsHealth> hs) {
-        long max = 0;
-        for (DnsHealth h: hs) if (h.stamp() > max) max = h.stamp();
-        return max;
-    }
 }

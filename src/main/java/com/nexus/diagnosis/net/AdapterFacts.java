@@ -77,7 +77,6 @@ public final class AdapterFacts {
         List<Iphlp.IfRow> ifRows = Iphlp.interfaces();
 
         List<Nic> nics = new ArrayList<>(adapters.size());
-        Nic primary = null, fallback = null;
         for (IphlpAdapter a: adapters) {
             int mtuV4 = mtuFor(ifRows, AF_INET, a.ifIndex(), a.mtu());
             int mtuV6 = mtuFor(ifRows, AF_INET6, a.ipv6IfIndex(), a.mtu());
@@ -86,14 +85,50 @@ public final class AdapterFacts {
                     a.dhcpV4Enabled(), a.dhcpV4(), a.dnsSuffix(),
                     a.unicastV4(), a.unicastV6(), a.dnsV4(), a.dnsV6(), a.gatewayV4(), a.gatewayV6());
             nics.add(nic);
-            // ADAPTADOR ACTIVO: UP, NO LOOPBACK, CON IP v4 Y PUERTA DE ENLACE v4; SI NINGUNO, EL PRIMERO CON IP v4
-            if (primary == null && nic.up() && nic.category() != Category.LOOPBACK) {
-                boolean hasIp = !a.unicastV4().isEmpty();
-                if (hasIp && a.gatewayV4() != null && !a.gatewayV4().isBlank()) primary = nic;
-                else if (fallback == null && hasIp) fallback = nic;
+        }
+        int primaryIndex = primaryIfIndex(adapters, routes);
+        Nic primary = null;
+        for (Nic nic: nics) if (nic.ifIndex() == primaryIndex) {
+            primary = nic;
+            break;
+        }
+        return new Snapshot(nics, primary, routes);
+    }
+
+    // EL NIC FISICO ACTIVO LO DECIDE LA RUTA /0 EFECTIVA, NO EL ORDEN DE GetAdaptersAddresses; IGNORA MEDIOS DESCONECTADOS
+    static int primaryIfIndex(List<IphlpAdapter> adapters, List<IphlpRoute> routes) {
+        if (adapters == null || adapters.isEmpty()) return -1;
+        IphlpAdapter best = null;
+        long bestMetric = Long.MAX_VALUE;
+        if (routes != null) for (IphlpRoute route: routes) {
+            if (!route.isDefault() || route.destPrefix().indexOf(':') >= 0 || route.loopback()) continue;
+            for (IphlpAdapter adapter: adapters) {
+                if (adapter.ifIndex() != route.ifIndex() || !adapter.up()
+                        || adapter.ifType() != IF_ETHERNET && adapter.ifType() != IF_WIFI
+                        || adapter.unicastV4().isEmpty()) continue;
+                long metric = route.metric() + Math.max(0, adapter.ipv4Metric());
+                if (metric < bestMetric || metric == bestMetric && (best == null || adapter.ifIndex() < best.ifIndex())) {
+                    best = adapter;
+                    bestMetric = metric;
+                }
             }
         }
-        return new Snapshot(nics, primary != null ? primary : fallback, routes);
+        if (best != null) return best.ifIndex();
+        // SIN /0 UTIL, CONSERVA UN NIC FISICO CON GATEWAY; LUEGO UNO CON IP PARA REDES AISLADAS SIN INTERNET
+        for (IphlpAdapter adapter: adapters)
+            if (adapter.up() && (adapter.ifType() == IF_ETHERNET || adapter.ifType() == IF_WIFI)
+                    && !adapter.unicastV4().isEmpty() && adapter.gatewayV4() != null && !adapter.gatewayV4().isBlank())
+                return adapter.ifIndex();
+        for (IphlpAdapter adapter: adapters)
+            if (adapter.up() && (adapter.ifType() == IF_ETHERNET || adapter.ifType() == IF_WIFI)
+                    && !adapter.unicastV4().isEmpty()) return adapter.ifIndex();
+        // EQUIPOS VIRTUALES PUEDEN NO EXPONER UN IF FISICO: SOLO EN ESE CASO ADMITE OTRO MEDIO NO LOOPBACK
+        for (IphlpAdapter adapter: adapters)
+            if (adapter.up() && adapter.ifType() != IF_LOOPBACK && !adapter.unicastV4().isEmpty()
+                    && adapter.gatewayV4() != null && !adapter.gatewayV4().isBlank()) return adapter.ifIndex();
+        for (IphlpAdapter adapter: adapters)
+            if (adapter.up() && adapter.ifType() != IF_LOOPBACK && !adapter.unicastV4().isEmpty()) return adapter.ifIndex();
+        return -1;
     }
 
     // MTU DE LA INTERFAZ PARA UNA FAMILIA; SI GetIpInterfaceTable NO LA REPORTA, CAE A LA MTU DE GAA

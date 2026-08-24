@@ -52,7 +52,7 @@ import com.nexus.diagnosis.report.DiagnosisReport.WifiAp;
  * Helvetica/Helvetica-Bold (mas Courier para el log) con codificacion WinAnsi, maqueta A4 vertical de arriba
  * abajo con saltos de pagina automaticos y comprime cada flujo de contenido con Deflate. El texto sale de los
  * campos {@code *Text}/{@code *State} del modelo tal cual; nunca rederiva veredictos ni lee nodos de JavaFX.
- * Una seccion nula se omite entera, una medida-pero-vacia aparece con su instante y una nota explicita.
+ * Una seccion nula se omite entera y una medida-pero-vacia aparece con una nota explicita.
  */
 public final class PdfReportRenderer {
 
@@ -60,6 +60,7 @@ public final class PdfReportRenderer {
     static final double PAGE_W = 595.28, PAGE_H = 841.89, MARGIN = 46;
     static final double CONTENT_W = PAGE_W - 2 * MARGIN;
     static final double BOTTOM = 44, FOOTER_Y = 26, INDENT = 12;
+    static final double FIELD_GAP = 7, FIELD_BOTTOM = 2;
     static final double TITLE = 20, SUB = 10, H1 = 13.5, H2 = 11, BODY = 9.3, TBL = 8.6, FOOT = 8, LOG = 7.6;
 
     // FLUJOS Helvetica/Helvetica-Bold/Courier: LOS TRES SON base-14, NO SE EMPAQUETA NINGUN BINARIO
@@ -143,7 +144,6 @@ public final class PdfReportRenderer {
 
     private static void identity(Doc d, Identity s) {
         d.heading1("Identidad");
-        d.stamp(s.at());
         String isp = Text.dash(s.isp());
         if (s.asn() != null) isp += " · AS" + s.asn();
         d.field("ISP", isp, INK);
@@ -164,7 +164,6 @@ public final class PdfReportRenderer {
 
     private static void localConfig(Doc d, LocalConfig s) {
         d.heading1("Configuración local");
-        d.stamp(s.at());
         d.field("Adaptador activo", Text.dash(s.primaryAdapter()), INK);
         d.field("Puerta de enlace", join(s.gatewayV4(), s.gatewayV6(), " · "), INK);
         d.field("MTU (v4 / v6)", s.mtuV4() + " / " + s.mtuV6(), INK);
@@ -194,7 +193,6 @@ public final class PdfReportRenderer {
 
     private static void lan(Doc d, Lan s) {
         d.heading1("Anomalías de la LAN — Ethernet / WiFi");
-        d.stamp(s.at());
         d.field("Estado agregado", levelWord(s.level()), stateColor(s.level()));
 
         d.heading2("Asignación IPv4 y puerta de enlace");
@@ -203,13 +201,20 @@ public final class PdfReportRenderer {
             String medium = ("WIFI".equals(value.category()) ? "WiFi" : "Ethernet")
                     + (value.primary() ? " · ruta activa" : "");
             access.add(new String[]{medium, Text.dash(value.adapter()), Text.dash(value.ipv4()),
-                    value.dhcpEnabled() ? "Automático" : "Estático", levelWord(value.dhcpLevel()),
-                    Text.dash(value.gateway()), levelWord(value.gatewayLevel()),
-                    Text.dash(value.dhcpReason()) + " · " + Text.dash(value.gatewayReason())});
+                    value.dhcpEnabled() ? "Automático" : "Estático", Text.dash(value.gateway()),
+                    levelWord(value.dhcpLevel()) + " / " + levelWord(value.gatewayLevel())});
         }
-        d.table(new String[]{"Medio", "Interfaz", "IPv4", "Asignación", "DHCP", "Gateway", "Acceso", "Evidencia"},
-                new double[]{0.08, 0.12, 0.12, 0.09, 0.08, 0.12, 0.08, 0.31}, access,
+        d.table(new String[]{"Medio", "Interfaz", "IPv4", "Asignación", "Gateway", "DHCP / acceso"},
+                new double[]{0.12, 0.20, 0.16, 0.16, 0.18, 0.18}, access,
                 "Sin interfaces Ethernet/WiFi conectadas");
+        for (LanAccess value: s.access()) {
+            String level = "DANGER".equals(value.dhcpLevel()) || "DANGER".equals(value.gatewayLevel()) ? "DANGER"
+                    : "WARNING".equals(value.dhcpLevel()) || "WARNING".equals(value.gatewayLevel()) ? "WARNING"
+                    : "UNKNOWN".equals(value.dhcpLevel()) || "UNKNOWN".equals(value.gatewayLevel()) ? "UNKNOWN" : "GOOD";
+            d.field(Text.dash(value.adapter()),
+                    "DHCP: " + Text.dash(value.dhcpReason()) + " · Gateway: " + Text.dash(value.gatewayReason()),
+                    stateColor(level));
+        }
 
         d.heading2("Respondedores DHCP");
         Dhcp dhcp = s.dhcp();
@@ -299,7 +304,6 @@ public final class PdfReportRenderer {
 
     private static void ping(Doc d, Ping s) {
         d.heading2("Ping");
-        d.stamp(s.at());
         d.field("Destino", Text.dash(s.host()) + " (" + Text.dash(s.family()) + ")", INK);
         d.field("RTT últ / mín / prom / máx", s.last() + " / " + s.min() + " / " + s.avg() + " / " + s.max() + " ms", INK);
         d.field("Jitter", s.jitter() + " ms", INK);
@@ -308,7 +312,6 @@ public final class PdfReportRenderer {
 
     private static void trace(Doc d, Trace s) {
         d.heading2("Traceroute");
-        d.stamp(s.at());
         d.field("Destino", Text.dash(s.host()) + " (" + Text.dash(s.family()) + ")", INK);
         boolean anyHost = false;
         for (TraceHop h: s.hops()) if (h.host() != null && !h.host().isBlank()) anyHost = true;
@@ -330,7 +333,6 @@ public final class PdfReportRenderer {
 
     private static void bufferbloat(Doc d, Bufferbloat s) {
         d.heading2("Bufferbloat");
-        d.stamp(s.at());
         d.field("Nota Waveform", Text.dash(s.grade()), stateColor(s.gradeState()));
         d.field("Línea base", s.baselineMs() + " ms", INK);
         d.field("Hinchazón", "bajada " + s.downBloatMs() + " ms · subida " + s.upBloatMs() + " ms", INK);
@@ -340,7 +342,6 @@ public final class PdfReportRenderer {
 
     private static void bandwidth(Doc d, Bandwidth s) {
         d.heading2("Ancho de banda");
-        d.stamp(s.at());
         d.field("Servidor", Text.dash(s.server()) + " (" + Text.dash(s.family()) + ")", INK);
         if (s.ok()) {
             d.field("Descarga", Text.dash(s.dlRate()), GREEN);
@@ -354,7 +355,6 @@ public final class PdfReportRenderer {
 
     private static void pmtu(Doc d, Pmtu s) {
         d.heading2("Path MTU");
-        d.stamp(s.at());
         String v = (s.mtu() > 0 ? s.mtu() + " · " : "") + Text.dash(s.verdictText());
         d.field("Path MTU", v, stateColor(s.state()));
         d.field("MTU adaptador", "v4 " + s.mtuV4() + " · v6 " + s.mtuV6(), INK);
@@ -363,7 +363,6 @@ public final class PdfReportRenderer {
 
     private static void dualStack(Doc d, DualStack s) {
         d.heading2("Doble pila / IPv6");
-        d.stamp(s.at());
         d.field("Doble pila", Text.dash(s.verdictText()), stateColor(s.state()));
         d.field("Señales v6", "global " + (s.hasGlobalV6() ? "sí" : "no") + " · gw " + (s.hasV6Gateway() ? "sí" : "no")
                 + " · dns " + (s.hasV6Dns() ? "sí" : "no") + " · egreso " + (s.v6Egress() ? "sí" : "no"), INK);
@@ -384,7 +383,6 @@ public final class PdfReportRenderer {
 
     private static void hardware(Doc d, Hardware s) {
         d.heading1("Hardware");
-        d.stamp(s.at());
         Nic n = s.nic();
         d.heading2("NIC — hardware y driver");
         if (n == null) {
@@ -426,7 +424,6 @@ public final class PdfReportRenderer {
 
     private static void dns(Doc d, Dns s) {
         d.heading1("Salud de DNS");
-        d.stamp(s.at());
         d.field("Hostname comprobado", Text.dash(s.hostname()), INK);
         d.field("Manipulación", s.manipulation() ? "detectada" : "no detectada", s.manipulation() ? RED : GREEN);
         d.field("DoH (peor caso)", Text.dash(s.dohAggregate()), stateColor(s.dohAggregate()));
@@ -446,7 +443,6 @@ public final class PdfReportRenderer {
 
     private static void interference(Doc d, Interference s) {
         d.heading1("Interferencia");
-        d.stamp(s.at());
         d.field("Titular", Text.dash(s.headline()), stateColor(s.headlineState()));
 
         d.heading2("Interceptación TLS");
@@ -517,7 +513,6 @@ public final class PdfReportRenderer {
 
     private static void topology(Doc d, Topology s) {
         d.heading1("Dispositivos en la red local");
-        d.stamp(s.at());
         if (s.subnets().isEmpty()) {
             d.para(EMPTY, F1, BODY, MUTED, 0);
             return;
@@ -528,11 +523,13 @@ public final class PdfReportRenderer {
             for (TopologyDevice dev: sub.devices()) {
                 String v6 = dev.v6() != null ? dev.v6() : "—";
                 if (dev.v6Local() != null) v6 += " / " + dev.v6Local();
-                rows.add(new String[]{Text.dash(dev.name()), Text.dash(dev.kindLabel()), Text.dash(dev.vendor()), Text.dash(dev.ip()),
-                        v6, Text.dash(dev.mac()), dev.online() ? "En línea" : "Desconectado"});
+                String identity = Text.dash(dev.name()) + " · " + Text.dash(dev.kindLabel());
+                if (dev.vendor() != null && !dev.vendor().isBlank()) identity += " · " + dev.vendor();
+                rows.add(new String[]{identity, Text.dash(dev.ip()), v6, Text.dash(dev.mac()),
+                        dev.online() ? "Conectado" : "Desconectado"});
             }
-            d.table(new String[]{"Dispositivo", "Tipo", "Fabricante", "IPv4", "IPv6 (pública/local)", "MAC", "Estado"},
-                    new double[]{0.17, 0.11, 0.14, 0.14, 0.20, 0.13, 0.11}, rows, "Sin dispositivos · " + EMPTY);
+            d.table(new String[]{"Dispositivo", "IPv4", "IPv6 (pública/local)", "MAC", "Estado"},
+                    new double[]{0.28, 0.17, 0.23, 0.19, 0.13}, rows, "Sin dispositivos · " + EMPTY);
         }
     }
 
@@ -540,7 +537,6 @@ public final class PdfReportRenderer {
 
     private static void log(Doc d, LogExcerpt s) {
         d.heading1("Registro");
-        d.stamp(s.at());
         d.para("Cola del registro activo: " + Text.dash(s.path()) + " · " + s.includedBytes() + " de " + s.totalBytes()
                 + " bytes" + (s.truncated() ? " (truncado)" : ""), F1, TBL, MUTED, 0);
         String[] lines = s.text() == null ? new String[0] : s.text().split("\n", -1);
@@ -680,16 +676,10 @@ public final class PdfReportRenderer {
         void heading2(String t) {
             space(9);
             double lead = leading(H2);
-            ensure(lead + 4);
+            ensure(lead + 72);
             y -= lead * 0.8;
             put(MARGIN, y, F2, H2, INK, t);
             y -= 8;
-        }
-
-        // "medido: <fecha>" BAJO UN ENCABEZADO; NADA SI LA SECCION NO TIENE INSTANTE
-        void stamp(long at) {
-            if (at <= 0) return;
-            para("medido: " + human(at), F1, TBL, MUTED, 0);
         }
 
         void para(String s, String font, double size, double[] color, double indent) {
@@ -711,14 +701,15 @@ public final class PdfReportRenderer {
             String v = value == null || value.isBlank() ? "—" : value;
             double lead = leading(BODY);
             String lab = label + ":";
-            double lw = textWidth(lab + " ", F2, BODY);
-            double x2 = MARGIN + lw;
+            double lw = textWidth(lab, F2, BODY);
+            double x2 = MARGIN + lw + FIELD_GAP;
             double avail = PAGE_W - MARGIN - x2;
             if (avail < 90) {
                 ensure(lead);
                 put(MARGIN, y, F2, BODY, MUTED, lab);
                 y -= lead;
                 para(v, F1, BODY, valColor, INDENT);
+                y -= FIELD_BOTTOM;
                 return;
             }
             List<String> lines = wrap(v, F1, BODY, avail);
@@ -728,12 +719,13 @@ public final class PdfReportRenderer {
                 put(x2, y, F1, BODY, valColor, lines.get(i));
                 y -= lead;
             }
+            y -= FIELD_BOTTOM;
         }
 
         // TABLA CON AJUSTE POR CELDA Y CABECERA REPETIDA EN CADA SALTO DE PAGINA; LISTA VACIA -> NOTA
         void table(String[] headers, double[] fr, List<String[]> rows, String emptyNote) {
             double lead = leading(TBL);
-            double pad = 5;
+            double padX = 5, padY = 4;
             double[] colX = new double[headers.length];
             double[] colW = new double[headers.length];
             double cx = MARGIN;
@@ -742,7 +734,7 @@ public final class PdfReportRenderer {
                 colW[i] = fr[i] * CONTENT_W;
                 cx += colW[i];
             }
-            tableHeader(headers, colX, colW, lead, pad);
+            tableHeader(headers, colX, colW, lead, padX, padY);
             if (rows.isEmpty()) {
                 if (emptyNote != null && !emptyNote.isEmpty()) para(emptyNote, F1, TBL, MUTED, 0);
                 return;
@@ -752,41 +744,49 @@ public final class PdfReportRenderer {
                 int maxLines = 1;
                 for (int i = 0; i < headers.length; i++) {
                     String txt = i < row.length && row[i] != null ? row[i] : "";
-                    List<String> wl = wrap(txt, F1, TBL, colW[i] - 2 * pad);
+                    List<String> wl = wrap(txt, F1, TBL, colW[i] - 2 * padX);
                     cells.add(wl);
                     maxLines = Math.max(maxLines, wl.size());
                 }
-                double rowH = maxLines * lead + pad;
+                double rowH = maxLines * lead + 2 * padY;
                 if (y - rowH < BOTTOM) {
                     newPage();
-                    tableHeader(headers, colX, colW, lead, pad);
+                    tableHeader(headers, colX, colW, lead, padX, padY);
                 }
-                double top = y;
+                double top = y - padY;
                 for (int i = 0; i < headers.length; i++) {
                     double yy = top;
                     for (String ln: cells.get(i)) {
-                        put(colX[i] + pad, yy, F1, TBL, INK, ln);
+                        put(colX[i] + padX, yy, F1, TBL, INK, ln);
                         yy -= lead;
                     }
                 }
-                y = top - rowH;
+                y -= rowH;
             }
         }
 
-        private void tableHeader(String[] headers, double[] colX, double[] colW, double lead, double pad) {
-            ensure(lead + 6);
-            double top = y;
+        private void tableHeader(String[] headers, double[] colX, double[] colW, double lead, double padX,
+                                 double padY) {
+            List<List<String>> lines = new ArrayList<>(headers.length);
+            int maxLines = 1;
             for (int i = 0; i < headers.length; i++) {
-                for (String ln: wrap(headers[i], F2, TBL, colW[i] - 2 * pad)) {
-                    put(colX[i] + pad, top, F2, TBL, MUTED, ln);
-                    top -= lead;
-                }
-                top = y;
+                List<String> wrapped = wrap(headers[i], F2, TBL, colW[i] - 2 * padX);
+                lines.add(wrapped);
+                maxLines = Math.max(maxLines, wrapped.size());
             }
-            y -= lead;
-            double ry = y + lead * 0.2;
+            double height = maxLines * lead + 2 * padY;
+            ensure(height);
+            double top = y - padY;
+            for (int i = 0; i < headers.length; i++) {
+                double yy = top;
+                for (String ln: lines.get(i)) {
+                    put(colX[i] + padX, yy, F2, TBL, MUTED, ln);
+                    yy -= lead;
+                }
+            }
+            y -= height;
+            double ry = y + padY * 0.5;
             rule(MARGIN, ry, PAGE_W - MARGIN, ry);
-            y -= 3;
         }
 
         // ENSAMBLA EL PDF 1.4: CABECERA, OBJETOS NUMERADOS, ARBOL DE PAGINAS, FUENTES, XREF Y TRAILER
@@ -888,7 +888,8 @@ public final class PdfReportRenderer {
         boolean mono = F3.equals(font);
         int sum = 0;
         for (int b: toWinAnsi(s)) sum += mono ? 600 : W[b];
-        return sum / 1000.0 * size;
+        double width = sum / 1000.0 * size;
+        return F2.equals(font) ? width * 1.04 : width;
     }
 
     // AJUSTE DE LINEA A UN ANCHO: PARTE POR PALABRAS Y, SI UNA PALABRA NO CABE, LA PARTE POR CARACTERES

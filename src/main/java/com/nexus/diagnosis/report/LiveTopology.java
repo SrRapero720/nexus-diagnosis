@@ -1,12 +1,14 @@
 package com.nexus.diagnosis.report;
 
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 
+import com.nexus.diagnosis.net.Topology;
 import com.nexus.diagnosis.report.DiagnosisReport.TopologyDevice;
 import com.nexus.diagnosis.report.DiagnosisReport.SubnetNode;
 
@@ -24,6 +26,8 @@ public final class LiveTopology {
 
     // UN DISPOSITIVO QUE LLEVA ESTE TIEMPO SIN RESPONDER SE OLVIDA: SI NO, UNA RED CON DHCP ROTATIVO CRECE SIN FRENO
     private static final long OFFLINE_TTL_MS = 30 * 60_000L;
+    // UNA RONDA TRANSITORIA SIN RUTA/ARP NO RETIRA SU RED; DOS RONDAS COMPLETAS AUSENTE SI SON EVIDENCIA DE QUE DESAPARECIO
+    private static final int SUBNET_MISSES = 2;
 
     // ESTADO MUTABLE POR DISPOSITIVO: LOS HILOS DE POOL/ENRIQUECIMIENTO ESCRIBEN, EL HILO DEL REPORTE LEE
     private static final class Dev {
@@ -45,22 +49,39 @@ public final class LiveTopology {
     private static final class Sub {
         volatile String label = "";
         volatile String glyph = "";
+        volatile Topology.Kind kind = Topology.Kind.PRIMARY_DHCP;
+        volatile Topology.Layout layout = Topology.Layout.CHAIN;
+        volatile int order;
         final Map<String, Dev> devices = new ConcurrentHashMap<>();
     }
 
     private final Map<String, Sub> subnets = new ConcurrentHashMap<>();
+    private final Map<String, Integer> subnetMisses = new ConcurrentHashMap<>();
     private volatile long updatedAt;
 
     // UPSERT DE UNA SUBRED (addSubnet): CONSERVA EL ENRIQUECIMIENTO PREVIO Y MARCA OFFLINE LOS AUSENTES DEL RESCAN
-    public void upsert(String cidr, String label, String glyph, List<TopoSeed> seeds) {
+    public void upsert(String cidr, String label, String glyph, Topology.Kind kind, Topology.Layout layout, int order,
+                       List<TopoSeed> seeds) {
         Sub s = subnets.computeIfAbsent(cidr, k -> new Sub());
         s.label = label;
         s.glyph = glyph;
+        s.kind = kind;
+        s.layout = layout;
+        s.order = order;
         Set<String> live = new HashSet<>();
         for (TopoSeed seed: seeds) {
             live.add(seed.ip());
             Dev d = s.devices.computeIfAbsent(seed.ip(), Dev::new);
-            d.mac = seed.mac() == null ? "" : seed.mac();
+            String mac = seed.mac() == null ? "" : seed.mac();
+            if (!d.mac.isEmpty() && !mac.isEmpty() && !d.mac.equalsIgnoreCase(mac)) {
+                d.name = seed.ip();
+                d.kindLabel = seed.baseKind();
+                d.vendor = null;
+                d.hostname = "";
+                d.v6 = "";
+                d.v6Local = "";
+            }
+            d.mac = mac;
             d.router = seed.router();
             d.online = true;
             d.offlineSince = 0;
@@ -86,16 +107,38 @@ public final class LiveTopology {
     }
 
     // ENRIQUECIMIENTO (fin del enrich): SOLO ACTUALIZA LOS CAMPOS RESUELTOS DE UN DISPOSITIVO YA SEMBRADO
-    public void enrich(String cidr, String ip, String name, String kindLabel, String vendor, String hostname) {
+    public void enrich(String cidr, String ip, String expectedMac, String name, String kindLabel, String vendor,
+                       String hostname) {
         Sub s = subnets.get(cidr);
         if (s == null) return;
         Dev d = s.devices.get(ip);
         if (d == null) return;
+        boolean currentMac = d.mac != null && !d.mac.isEmpty();
+        boolean sourceMac = expectedMac != null && !expectedMac.isEmpty();
+        if (currentMac != sourceMac || currentMac && !d.mac.equalsIgnoreCase(expectedMac)) return;
         if (name != null) d.name = name;
         if (kindLabel != null) d.kindLabel = kindLabel;
         if (vendor != null) d.vendor = vendor;
         // ESPEJO DEL ADOPTA-SIN-BORRAR DEL upsert: UN RESCAN QUE NO REANUNCIA EL NOMBRE NO LO BORRA
         if (hostname != null && !hostname.isEmpty()) d.hostname = hostname;
+        updatedAt = System.currentTimeMillis();
+    }
+
+    /** Reconcilia una ronda completa de topologia: una red ausente dos rondas seguidas deja de pertenecer al reporte. */
+    public void reconcile(Set<String> seenCidrs) {
+        Set<String> seen = seenCidrs == null ? Set.of() : Set.copyOf(seenCidrs);
+        for (String cidr: subnets.keySet()) {
+            if (seen.contains(cidr)) {
+                subnetMisses.remove(cidr);
+                continue;
+            }
+            int misses = subnetMisses.merge(cidr, 1, Integer::sum);
+            if (misses >= SUBNET_MISSES) {
+                subnets.remove(cidr);
+                subnetMisses.remove(cidr);
+            }
+        }
+        subnetMisses.keySet().retainAll(subnets.keySet());
         updatedAt = System.currentTimeMillis();
     }
 
@@ -105,8 +148,12 @@ public final class LiveTopology {
 
     // FOTO INMUTABLE PARA EL REPORTE: RECORRE EL MAPA CONCURRENTE (CONSISTENTE EN LO DEBIL) Y CONGELA CADA FILA
     public List<SubnetNode> snapshot() {
-        List<SubnetNode> out = new ArrayList<>(subnets.size());
-        for (Map.Entry<String, Sub> e: subnets.entrySet()) {
+        List<Map.Entry<String, Sub>> entries = new ArrayList<>(subnets.entrySet());
+        entries.sort(Comparator.comparingInt((Map.Entry<String, Sub> e) -> topologyOrder(e.getValue()))
+                .thenComparingInt(e -> e.getValue().order)
+                .thenComparing(Map.Entry::getKey));
+        List<SubnetNode> out = new ArrayList<>(entries.size());
+        for (Map.Entry<String, Sub> e: entries) {
             Sub s = e.getValue();
             List<TopologyDevice> devs = new ArrayList<>(s.devices.size());
             for (Dev d: s.devices.values()) {
@@ -117,5 +164,16 @@ public final class LiveTopology {
             out.add(new SubnetNode(e.getKey(), s.label, s.glyph, devs));
         }
         return out;
+    }
+
+    // EL REPORTE NO TIENE UN LIENZO DE RAMAS: PRIMARIO, DHCP SECUNDARIOS Y DESPUES LA RUTA AL ONT ES EL ORDEN MAS LEGIBLE
+    private static int topologyOrder(Sub s) {
+        if (s.layout == Topology.Layout.BRANCH) return 1;
+        return switch (s.kind) {
+            case PRIMARY_DHCP -> 0;
+            case SECONDARY_ROUTER -> 1;
+            case UPSTREAM_ROUTER -> 2;
+            case ONT -> 3;
+        };
     }
 }

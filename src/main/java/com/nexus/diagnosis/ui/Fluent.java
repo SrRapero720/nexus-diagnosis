@@ -10,6 +10,7 @@ import javafx.geometry.Insets;
 import javafx.geometry.Pos;
 import javafx.scene.Node;
 import javafx.scene.control.Label;
+import javafx.scene.control.ScrollPane;
 import javafx.scene.control.TextField;
 import javafx.scene.control.Tooltip;
 import javafx.scene.input.Clipboard;
@@ -42,48 +43,54 @@ public final class Fluent {
     static final String ICON_FONT = iconFamily();
 
     // ESCALA TIPOGRAFICA (ARGUMENTOS Java DE TAMANO): LOS MISMOS NUMEROS VIVEN EN LAS CLASES nx-* DE nexus.css
-    public static final double SCALE_VALUE = 13;   // VALORES PRINCIPALES: NOMBRES, IPs, UNIDADES
-    static final double SCALE_LABEL = 12;   // VALORES SECUNDARIOS Y ETIQUETAS
-    public static final double SCALE_TAG = 11;     // TAGS, PIES DE ESTADISTICA Y PILDORAS DE TEXTO
-    static final double SCALE_MICRO = 10.5; // NOTAS DIMINUTAS (LECTURA CENTRAL DEL VELOCIMETRO, SUBTEXTO MONO)
+    public static final double SCALE_VALUE = 15;   // VALORES PRINCIPALES: NOMBRES, IPs, UNIDADES
+    static final double SCALE_LABEL = 13.5;   // VALORES SECUNDARIOS Y ETIQUETAS
+    public static final double SCALE_TAG = 12.5;     // TAGS, PIES DE ESTADISTICA Y PILDORAS DE TEXTO
+    static final double SCALE_MICRO = 11.5; // NOTAS DIMINUTAS (LECTURA CENTRAL DEL VELOCIMETRO, SUBTEXTO MONO)
 
     // ===================== PALETA (FUENTE UNICA) =====================
     // BASE
-    static final String BG = "#161826";
-    static final String SURFACE = "#232532";
-    static final String CARD = "#222431";
-    public static final String TEXT = "#e9e9ed";
+    static final String BG = "#0f141c";
+    static final String SURFACE = "#17202b";
+    static final String CARD = "#18212c";
+    public static final String TEXT = "#f3f6fa";
     // RAMPA NEUTRA
-    static final String N100 = "#f3f5fe";
-    static final String N300 = "#cfd3e5";
-    public static final String N400 = "#b2b6ca";
-    public static final String N500 = "#9397ab";
-    static final String N600 = "#75798c";
-    static final String N700 = "#595d6c";
-    static final String N800 = "#3f424d";
-    static final String N900 = "#292b31";
+    static final String N100 = "#e8eef5";
+    static final String N300 = "#c5d0dc";
+    public static final String N400 = "#9eacba";
+    public static final String N500 = "#7d8b99";
+    static final String N600 = "#62707e";
+    static final String N700 = "#46525e";
+    static final String N800 = "#2d3843";
+    static final String N900 = "#202a34";
     // ACENTO AZUL FLUENT
-    static final String ACCENT = "#3a96dd";
-    static final String ACCENT_200 = "#a9daf9";
-    public static final String ACCENT_300 = "#7cc4f1";
-    static final String ACCENT_400 = "#58aee8";
-    static final String ACCENT_600 = "#2a6fb0";
-    static final String ACCENT_700 = "#21567f";
-    static final String ACCENT_800 = "#1a4160";
-    static final String ACCENT_900 = "#152f45";
+    static final String ACCENT = "#4f9fdf";
+    static final String ACCENT_200 = "#b7ddf7";
+    public static final String ACCENT_300 = "#7fc1ed";
+    static final String ACCENT_400 = "#62afe5";
+    static final String ACCENT_600 = "#347bb3";
+    static final String ACCENT_700 = "#285f89";
+    static final String ACCENT_800 = "#204866";
+    static final String ACCENT_900 = "#173247";
     // SEMANTICOS FUERA DE LA RAMPA
-    static final String GREEN = "#7fd39a";
-    static final String AMBER = "#e0c47f";
-    public static final String RED = "#e0857f";
+    static final String GREEN = "#66c98c";
+    static final String AMBER = "#d9a441";
+    public static final String RED = "#e06c75";
+    static final String GOOD_SURFACE = "#18272a";
+    static final String WARN_SURFACE = "#2c2518";
+    static final String BAD_SURFACE = "#2d1d23";
+    static final String GOOD_BORDER = "#315f47";
+    static final String WARN_BORDER = "#735824";
+    static final String BAD_BORDER = "#79343e";
     static final String PURPLE = "#a78bfa";
     // SUPERFICIES DECORATIVAS DE UN SOLO USO (GRADIENTES, RELLENOS Y PILDORAS)
-    static final String BG_1 = "#1a2230";
-    static final String BG_2 = "#141824";
-    static final String BG_3 = "#12151f";
-    static final String TITLE_1 = "#232634";
-    static final String TITLE_2 = "#1a1e29";
-    static final String BTN = "#262a38";
-    static final String RULE = "#2b2d3a";
+    static final String BG_1 = "#12202b";
+    static final String BG_2 = "#0e171f";
+    static final String BG_3 = "#0b1118";
+    static final String TITLE_1 = "#192430";
+    static final String TITLE_2 = "#121b25";
+    static final String BTN = "#202c38";
+    static final String RULE = "#26323d";
     public static final String INK = "#0b1a26";
     static final String TAB_ACTIVE = "#1c2b3a";
     static final String TAB_IDLE = "#20222e";
@@ -152,6 +159,8 @@ public final class Fluent {
         tok(b, "accent-300", ACCENT_300); tok(b, "accent-400", ACCENT_400); tok(b, "accent-600", ACCENT_600);
         tok(b, "accent-700", ACCENT_700); tok(b, "accent-800", ACCENT_800); tok(b, "accent-900", ACCENT_900);
         tok(b, "green", GREEN); tok(b, "amber", AMBER); tok(b, "red", RED); tok(b, "purple", PURPLE);
+        tok(b, "good-surface", GOOD_SURFACE); tok(b, "warn-surface", WARN_SURFACE); tok(b, "bad-surface", BAD_SURFACE);
+        tok(b, "good-border", GOOD_BORDER); tok(b, "warn-border", WARN_BORDER); tok(b, "bad-border", BAD_BORDER);
         tok(b, "bg-1", BG_1); tok(b, "bg-2", BG_2); tok(b, "bg-3", BG_3);
         tok(b, "title-1", TITLE_1); tok(b, "title-2", TITLE_2);
         tok(b, "btn", BTN); tok(b, "rule", RULE); tok(b, "ink", INK);
@@ -272,6 +281,20 @@ public final class Fluent {
         return r;
     }
 
+    // SCROLL HORIZONTAL LOCAL PARA TABLAS ANCHAS: EVITA QUE UNA COLUMNA FIJA ENSANCHE TODO EL DASHBOARD
+    static ScrollPane tableScroll(Node content) {
+        ScrollPane scroll = new ScrollPane(content);
+        scroll.setMinWidth(0);
+        scroll.setMaxWidth(Double.MAX_VALUE);
+        scroll.setFitToWidth(true);
+        scroll.setFitToHeight(true);
+        scroll.setVbarPolicy(ScrollPane.ScrollBarPolicy.NEVER);
+        scroll.setHbarPolicy(ScrollPane.ScrollBarPolicy.AS_NEEDED);
+        scroll.getStyleClass().add("nx-inline-scroll");
+        if (content instanceof Region region) region.setMaxWidth(Double.MAX_VALUE);
+        return scroll;
+    }
+
     // ===================== INFRAESTRUCTURA COMPARTIDA DE VISTAS =====================
 
     // COLUMNA DE TABLA: TITULO DE ENCABEZADO, ANCHO BASE, ALINEACION Y SI ABSORBE EL SOBRANTE
@@ -288,12 +311,15 @@ public final class Fluent {
             this.node = node;
             this.glyph = glyph;
             this.tinted = tinted;
+            glyph.getStyleClass().add("nx-status-glyph");
             Tooltip.install(node, tip);
         }
 
         void set(State st, String tipText) {
             glyph.setText(stateGlyph(st));
             String cls = stateClass(st);
+            node.getStyleClass().removeAll("nx-state-good", "nx-state-warn", "nx-state-bad", "nx-state-neutral");
+            node.getStyleClass().add(stateSurfaceClass(st));
             for (Label l: tinted) {
                 l.getStyleClass().removeAll("nx-good", "nx-bad", "nx-warn", "nx-neutral");
                 l.getStyleClass().add(cls);
@@ -323,11 +349,50 @@ public final class Fluent {
         };
     }
 
+    static String stateSurfaceClass(State state) {
+        return switch (state) {
+            case GOOD -> "nx-state-good";
+            case BAD -> "nx-state-bad";
+            case AMBER -> "nx-state-warn";
+            case NEUTRAL -> "nx-state-neutral";
+        };
+    }
+
+    static void boxState(Region box, State state) {
+        box.getStyleClass().removeAll("nx-box-good", "nx-box-warn", "nx-box-bad", "nx-box-neutral");
+        box.getStyleClass().add(switch (state) {
+            case GOOD -> "nx-box-good";
+            case BAD -> "nx-box-bad";
+            case AMBER -> "nx-box-warn";
+            case NEUTRAL -> "nx-box-neutral";
+        });
+    }
+
+    static void badgeState(Region badge, State state) {
+        if (!badge.getStyleClass().contains("nx-state-badge")) badge.getStyleClass().add("nx-state-badge");
+        badge.getStyleClass().removeAll("nx-state-good", "nx-state-warn", "nx-state-bad", "nx-state-neutral");
+        badge.getStyleClass().add(stateSurfaceClass(state));
+        if (badge instanceof Label label) {
+            label.getStyleClass().removeAll("nx-good", "nx-warn", "nx-bad", "nx-neutral");
+            label.getStyleClass().add(stateClass(state));
+        }
+    }
+
+    static Label statusIcon(State state, String message) {
+        Label icon = glyph(stateGlyph(state), 16);
+        icon.getStyleClass().addAll("nx-status-glyph", stateClass(state), stateSurfaceClass(state));
+        Tooltip.install(icon, new Tooltip(message));
+        icon.setAccessibleText(message);
+        return icon;
+    }
+
     static VLine vline() {
         Label g = glyph(stateGlyph(State.NEUTRAL), 16);
         Label v = styled("—", "nx-verdict-val");
         HBox box = new HBox(6, g, v);
         box.setAlignment(Pos.CENTER_LEFT);
+        box.setMaxWidth(Region.USE_PREF_SIZE);
+        box.getStyleClass().add("nx-state-badge");
         StatePill p = new StatePill(box, g, g, v);
         p.set(State.NEUTRAL, "Sin medir");
         return new VLine(p, v);
@@ -385,7 +450,12 @@ public final class Fluent {
             cell.setAlignment(c.align());
             if (c.grow()) {
                 HBox.setHgrow(cell, Priority.ALWAYS);
-                if (c.width() > 0) cell.setMinWidth(c.width());
+                cell.setMinWidth(c.width());
+                cell.setPrefWidth(c.width());
+                if (cells[i] instanceof Region region) {
+                    region.setMinWidth(0);
+                    region.setMaxWidth(Double.MAX_VALUE);
+                }
             } else {
                 cell.setMinWidth(c.width());
                 cell.setPrefWidth(c.width());
