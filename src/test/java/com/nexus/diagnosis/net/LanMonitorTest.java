@@ -9,6 +9,7 @@ import com.nexus.diagnosis.data.LanAnomalies.DhcpScan;
 import com.nexus.diagnosis.data.LanAnomalies.DhcpServer;
 import com.nexus.diagnosis.data.LanAnomalies.Level;
 import com.nexus.diagnosis.win.Iphlp;
+import com.nexus.diagnosis.win.Tcpip4199;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -203,6 +204,33 @@ class LanMonitorTest {
         assertEquals(Level.UNKNOWN, expired.traffic().getFirst().level());
         assertEquals(Level.GOOD, expired.conflictLevel());
         assertTrue(expired.conflicts().isEmpty());
+    }
+
+    @Test
+    void tcpip4199IsDangerForPreferredIpv4AndWarningWhileTentative() {
+        LanMonitor monitor = new LanMonitor();
+        AdapterFacts.Snapshot preferred = snapshot(nic(IF1, false));
+        List<Tcpip4199.Observation> event = List.of(new Tcpip4199.Observation(IF1, "Ethernet " + IF1,
+                "192.168.1." + IF1, "66:77:88:99:AA:BB", 4, 99));
+        LanAnomalies danger = monitor.sample(preferred, List.of(stats(IF1, 0, 0, 0, 0, 0)), dad(IF1, 1), List.of(),
+                List.of(), event, 0, 0);
+        assertEquals(Level.DANGER, danger.conflictLevel());
+        assertTrue(danger.conflictReason().contains("Tcpip 4199"));
+        assertEquals(2, danger.conflicts().getFirst().macs().size());
+
+        LanMonitor tentativeMonitor = new LanMonitor();
+        List<Tcpip4199.Observation> tentative = List.of(new Tcpip4199.Observation(IF1, "Ethernet " + IF1,
+                "192.168.1." + IF1, "66:77:88:99:AA:BB", 1, 100));
+        LanAnomalies warning = tentativeMonitor.sample(preferred, List.of(stats(IF1, 0, 0, 0, 0, 0)), dad(IF1, 1),
+                List.of(), List.of(), tentative, 0, 0);
+        assertEquals(Level.WARNING, warning.conflictLevel());
+
+        LanAnomalies retained = monitor.sample(preferred, List.of(stats(IF1, 10, 10, 0, 0, 0)), dad(IF1, 1),
+                List.of(), List.of(), List.of(), SECOND, 59_999);
+        assertEquals(Level.DANGER, retained.conflictLevel());
+        LanAnomalies expired = monitor.sample(preferred, List.of(stats(IF1, 20, 20, 0, 0, 0)), dad(IF1, 1),
+                List.of(), List.of(), List.of(), 2 * SECOND, 60_001);
+        assertEquals(Level.GOOD, expired.conflictLevel());
     }
 
     @Test

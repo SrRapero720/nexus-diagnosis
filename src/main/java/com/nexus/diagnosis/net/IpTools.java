@@ -110,6 +110,18 @@ public final class IpTools {
         return v;
     }
 
+    /** Ordena literales IPv4 por sus 32 bits; valores no IPv4 quedan al final con desempate textual. */
+    public static int compareV4(String first, String second) {
+        if (first == null) return second == null ? 0 : 1;
+        if (second == null) return -1;
+        long a = v4Int(first), b = v4Int(second);
+        if (a >= 0 && b >= 0) return Long.compare(a, b);
+        if (a >= 0) return -1;
+        if (b >= 0) return 1;
+        int insensitive = first.compareToIgnoreCase(second);
+        return insensitive != 0 ? insensitive : first.compareTo(second);
+    }
+
     // MASCARA DE 32 BITS DE UN PREFIJO CIDR (0..32)
     public static long maskOf(int prefix) {
         if (prefix <= 0) return 0;

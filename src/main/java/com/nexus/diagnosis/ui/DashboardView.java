@@ -779,12 +779,15 @@ final class DashboardView {
         // QUITA EL PLACEHOLDER INICIAL EN EL PRIMER UPSERT REAL
         if (subnets.size() == 1 && PLACEHOLDER_CIDR.equals(subnets.get(0).cidr())) subnets = new ArrayList<>();
         String selected = selectedSubnet < subnets.size() ? subnets.get(selectedSubnet).cidr() : null;
+        List<DeviceRow> ordered = new ArrayList<>(rows);
+        ordered.sort((first, second) -> IpTools.compareV4(first.ipv4(), second.ipv4()));
         int idx = indexOfCidr(cidr);
         if (idx < 0) {
-            subnets.add(new Subnet(cidr, label, glyph, kind, layout, order, new ArrayList<>(rows)));
+            subnets.add(new Subnet(cidr, label, glyph, kind, layout, order, ordered));
         } else {
             Subnet old = subnets.get(idx);
-            subnets.set(idx, new Subnet(cidr, label, glyph, kind, layout, order, mergeRows(cidr, old.devices(), rows)));
+            subnets.set(idx, new Subnet(cidr, label, glyph, kind, layout, order,
+                    mergeRows(cidr, old.devices(), ordered)));
         }
         subnets.sort(Comparator.comparingInt((Subnet subnet) -> subnet.layout() == Topology.Layout.CHAIN ? 0 : 1)
                 .thenComparingInt(Subnet::order).thenComparing(Subnet::cidr));
@@ -870,6 +873,7 @@ final class DashboardView {
             }
         }
         for (DeviceRow r: incoming) if (!kept.contains(r.ipv4())) merged.add(r);
+        merged.sort((first, second) -> IpTools.compareV4(first.ipv4(), second.ipv4()));
         return merged;
     }
 

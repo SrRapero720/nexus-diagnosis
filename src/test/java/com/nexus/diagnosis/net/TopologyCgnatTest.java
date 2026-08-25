@@ -130,6 +130,17 @@ class TopologyCgnatTest {
     }
 
     @Test
+    void observedDevicesAreUniqueAndNumericallyOrdered() {
+        Topology.OnLink active = new Topology.OnLink(12, "192.168.1.20", 24);
+        List<String> observed = Topology.observedIps(List.of("192.168.1.100", "192.168.1.2"), List.of(
+                new Iphlp.Neighbor(12, "192.168.1.20", "AA:BB:CC:DD:EE:20", 5),
+                new Iphlp.Neighbor(12, "192.168.1.3", "AA:BB:CC:DD:EE:03", 5),
+                new Iphlp.Neighbor(12, "192.168.1.2", "AA:BB:CC:DD:EE:02", 5)), active);
+
+        assertEquals(List.of("192.168.1.2", "192.168.1.3", "192.168.1.20", "192.168.1.100"), observed);
+    }
+
+    @Test
     void discoversEachPhysicalOnLinkNetworkAndPrioritizesDefaultRoute() {
         List<Topology.LocalNetwork> networks = Topology.localNetworks(List.of(
                 adapter(12, 6, "Ethernet", "192.168.1.20", "192.168.1.1"),

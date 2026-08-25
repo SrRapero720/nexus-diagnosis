@@ -52,4 +52,16 @@ class LiveTopologyTest {
         assertEquals("192.168.1.20", device.name());
         assertEquals("AA:BB:CC:DD:EE:02", device.mac());
     }
+
+    @Test
+    void devicesAreSnapshottedInNumericIpv4Order() {
+        LiveTopology topology = new LiveTopology();
+        topology.upsert("192.168.1.0/24", "Router", "", Topology.Kind.PRIMARY_DHCP, Topology.Layout.CHAIN, 0,
+                List.of(new LiveTopology.TopoSeed("192.168.1.100", "", false, "Dispositivo", "", ""),
+                        new LiveTopology.TopoSeed("192.168.1.3", "", false, "Dispositivo", "", ""),
+                        new LiveTopology.TopoSeed("192.168.1.20", "", false, "Dispositivo", "", "")));
+
+        assertEquals(List.of("192.168.1.3", "192.168.1.20", "192.168.1.100"),
+                topology.snapshot().getFirst().devices().stream().map(DiagnosisReport.TopologyDevice::ip).toList());
+    }
 }

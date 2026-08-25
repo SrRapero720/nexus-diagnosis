@@ -146,6 +146,12 @@ public final class ForeignFeature implements Feature {
         RuntimeForeignAccess.registerForUpcall(Etw.Desc.EVENT_RECORD_CB);
         RuntimeForeignAccess.registerForUpcall(Etw.Desc.BUFFER_CB);
 
+        // TCPIP4199 (WEVTAPI): CONSULTA INCREMENTAL DEL REGISTRO SYSTEM SIN PROCESOS AUXILIARES.
+        RuntimeForeignAccess.registerForDowncall(Tcpip4199.Desc.QUERY);
+        RuntimeForeignAccess.registerForDowncall(Tcpip4199.Desc.NEXT);
+        RuntimeForeignAccess.registerForDowncall(Tcpip4199.Desc.RENDER);
+        RuntimeForeignAccess.registerForDowncall(Tcpip4199.Desc.CLOSE);
+
         // --- Wifi (wlanapi) ---
         RuntimeForeignAccess.registerForDowncall(Wifi.Desc.OPEN);
         RuntimeForeignAccess.registerForDowncall(Wifi.Desc.ENUM);

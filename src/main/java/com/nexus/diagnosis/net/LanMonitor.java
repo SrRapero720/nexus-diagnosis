@@ -22,6 +22,7 @@ import com.nexus.diagnosis.data.LanAnomalies.IpConflict;
 import com.nexus.diagnosis.data.LanAnomalies.Level;
 import com.nexus.diagnosis.data.LanAnomalies.Traffic;
 import com.nexus.diagnosis.win.Iphlp;
+import com.nexus.diagnosis.win.Tcpip4199;
 
 /**
  * Monitor stateful de presión broadcast/non-unicast y conflictos de direcciones de la LAN.
@@ -65,6 +66,14 @@ public final class LanMonitor {
     public synchronized LanAnomalies sample(AdapterFacts.Snapshot adapters, List<Iphlp.IfStats> stats,
                                             List<Iphlp.IfRow> ifRows, List<Iphlp.Neighbor> neighbors,
                                             List<GatewayCheck> gatewayChecks, long nowNanos, long nowMillis) {
+        return sample(adapters, stats, ifRows, neighbors, gatewayChecks, List.of(), nowNanos, nowMillis);
+    }
+
+    /** Incorpora el evento nativo Tcpip 4199 ya correlacionado contra la IPv4 y NIC locales actuales. */
+    public synchronized LanAnomalies sample(AdapterFacts.Snapshot adapters, List<Iphlp.IfStats> stats,
+                                            List<Iphlp.IfRow> ifRows, List<Iphlp.Neighbor> neighbors,
+                                            List<GatewayCheck> gatewayChecks, List<Tcpip4199.Observation> tcpip4199,
+                                            long nowNanos, long nowMillis) {
         Map<Integer, AdapterFacts.Nic> nics = physicalNics(adapters);
         if (!monitoredIfs.equals(nics.keySet())) {
             monitoredIfs = Set.copyOf(nics.keySet());
@@ -77,6 +86,7 @@ public final class LanMonitor {
 
         observeDad(nics, nowMillis);
         observeNeighbors(neighbors, nics, nowMillis);
+        observeTcpip4199(tcpip4199, nics, nowMillis);
         expireConflicts(nowMillis);
 
         // EL ESTADO DE TRAFICO SOLO SIGUE NICS FISICOS PRESENTES; UN ifIndex RECICLADO NO HEREDA SU VENTANA.
@@ -105,7 +115,8 @@ public final class LanMonitor {
             found.add(new IpConflict(key.ifIndex(), conflict.adapter, key.ip(), macs,
                     conflict.level(), conflict.evidence()));
         }
-        found.sort(Comparator.comparingInt(IpConflict::ifIndex).thenComparing(IpConflict::ip));
+        found.sort(Comparator.comparingInt(IpConflict::ifIndex)
+                .thenComparing(IpConflict::ip, IpTools::compareV4));
         Level conflictLevel = Level.GOOD;
         String conflictReason = "Sin evidencia de direcciones duplicadas en la ventana observada";
         Map<Integer, Iphlp.IfRow> dadRows = new HashMap<>();
@@ -320,6 +331,33 @@ public final class LanMonitor {
 
         arp.entrySet().removeIf(entry -> !current.containsKey(entry.getKey())
                 && elapsedMillis(nowMillis, entry.getValue().seenMillis) >= CONFLICT_TTL_MS);
+    }
+
+    private void observeTcpip4199(List<Tcpip4199.Observation> events, Map<Integer, AdapterFacts.Nic> nics,
+                                  long nowMillis) {
+        if (events == null) return;
+        for (Tcpip4199.Observation event: events) {
+            if (event == null || !nics.containsKey(event.ifIndex()) || event.ip() == null || event.ip().isBlank()) continue;
+            AdapterFacts.Nic nic = nics.get(event.ifIndex());
+            boolean local = false;
+            if (nic.unicastV4() != null) for (IphlpUnicast address: nic.unicastV4()) {
+                if (address != null && event.ip().equals(address.ip())) {
+                    local = true;
+                    break;
+                }
+            }
+            if (!local) continue;
+            NeighborKey key = new NeighborKey(event.ifIndex(), event.ip());
+            ConflictState conflict = conflicts.computeIfAbsent(key, ignored -> new ConflictState());
+            conflict.system4199 = true;
+            conflict.systemAcquiring = event.dadState() == 1;
+            conflict.adapter = adapterName(nic, null);
+            String localMac = normalizeMac(nic.mac());
+            if (!localMac.isBlank()) conflict.macs.add(localMac);
+            String foreign = normalizeMac(event.foreignMac());
+            if (!foreign.isBlank()) conflict.macs.add(foreign);
+            conflict.untilMillis = expiry(nowMillis);
+        }
     }
 
     private static String adapterName(AdapterFacts.Nic nic, int ifIndex) {
@@ -569,13 +607,21 @@ public final class LanMonitor {
         private String adapter = "";
         private long untilMillis;
         private int transitions;
-        private boolean dad, arp, multiple;
+        private boolean dad, arp, multiple, system4199, systemAcquiring;
 
         private Level level() {
-            return dad || multiple || transitions >= 2 ? Level.DANGER : Level.WARNING;
+            if (dad || multiple || transitions >= 2) return Level.DANGER;
+            if (system4199) return systemAcquiring ? Level.WARNING : Level.DANGER;
+            return Level.WARNING;
         }
 
         private String evidence() {
+            if (system4199 && (dad || multiple || transitions >= 2)) return "Windows Tcpip 4199 confirmó el conflicto; "
+                    + (dad ? "DAD también marcó la dirección duplicada" : multiple
+                    ? "ARP/NDP expuso varias MAC simultáneas" : "ARP/NDP alternó repetidamente entre MAC");
+            if (system4199) return systemAcquiring
+                    ? "Windows Tcpip 4199 detectó conflicto durante adquisición de la IPv4 local"
+                    : "Windows Tcpip 4199 confirmó una MAC extranjera usando la IPv4 local";
             if (dad && arp) return "DAD de Windows y múltiples MAC observadas por ARP/NDP";
             if (dad) return "DAD de Windows marcó la dirección como duplicada";
             if (multiple) return "ARP/NDP expuso varias MAC simultáneas para la misma IP e interfaz";

@@ -300,6 +300,7 @@ public final class Topology {
         if (gatewayLocal && !hasGw) {
             hosts.add(0, host(gateway, arp.getOrDefault(gateway, ""), true, v6));
         }
+        hosts.sort((first, second) -> IpTools.compareV4(first.ip(), second.ip()));
         return hosts;
     }
 
@@ -309,7 +310,9 @@ public final class Topology {
         if (live != null) ips.addAll(live);
         if (neighbors != null) for (Iphlp.Neighbor neighbor: neighbors)
             if (localScanNeighbor(neighbor, active)) ips.add(neighbor.ip());
-        return List.copyOf(ips);
+        List<String> ordered = new ArrayList<>(ips);
+        ordered.sort(IpTools::compareV4);
+        return List.copyOf(ordered);
     }
 
     private static boolean localScanNeighbor(Iphlp.Neighbor neighbor, OnLink active) {
@@ -551,7 +554,7 @@ public final class Topology {
         if (found.isEmpty()) return branchOrder;
         List<Iphlp.Neighbor> neigh = Iphlp.neighbors();
         Map<String, String[]> v6 = v6ByMac();
-        found.sort((a, b) -> a.routerIp().compareTo(b.routerIp()));
+        found.sort((a, b) -> IpTools.compareV4(a.routerIp(), b.routerIp()));
         for (SecondaryPool p: found) {
             if (!emitted.add(p.prefix())) continue;
             String blk = IpTools.block24(p.routerIp());
@@ -562,6 +565,7 @@ public final class Topology {
                     hosts.add(host(n.ip(), n.mac(), false, v6));
                 }
             }
+            hosts.sort((first, second) -> IpTools.compareV4(first.ip(), second.ip()));
             String label = routerLabel("Router (DHCP " + (branchOrder + 1) + ")", p.routerIp(), p.routerMac(), false);
             onSubnet.accept(new TopologySubnet(p.prefix(), label, Kind.SECONDARY_ROUTER,
                     Layout.BRANCH, branchOrder++, hosts));

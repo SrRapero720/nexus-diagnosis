@@ -72,6 +72,7 @@ import com.nexus.diagnosis.win.Iphlp;
 import com.nexus.diagnosis.win.NetServices;
 import com.nexus.diagnosis.win.NicHardware;
 import com.nexus.diagnosis.win.RootStore;
+import com.nexus.diagnosis.win.Tcpip4199;
 import com.nexus.diagnosis.win.Wifi;
 
 /**
@@ -148,6 +149,8 @@ public final class MainController {
     private volatile AdapterFacts.Snapshot lastAdapters;
     // MONITOR RODANTE DE LA LAN: CINCO INTERVALOS POR NIC + DAD/ARP; DHCP SE ACTUALIZA DESDE EL HELPER ELEVADO
     private final LanMonitor lanMonitor = new LanMonitor();
+    // EVENTO SYSTEM/TCPIP 4199: LA INSTANCIA CONSERVA LA MARCA DE AGUA Y NUNCA IMPORTA HISTORIAL.
+    private final Tcpip4199 tcpip4199 = new Tcpip4199();
     private volatile LanAnomalies lastLan;
     private volatile List<LanMonitor.GatewayCheck> lastGatewayChecks = List.of();
     private volatile long lastGatewayCheckAt;
@@ -530,8 +533,10 @@ public final class MainController {
                 long now = System.currentTimeMillis();
                 refreshGatewayChecks(adapters, now);
                 Iphlp.NeighborSnapshot neighbors = Iphlp.neighborSnapshot();
+                Tcpip4199.Poll tcpipEvents = tcpip4199.poll();
                 LanAnomalies result = lanMonitor.sample(adapters, stats, Iphlp.interfaces(),
                         neighbors.ok() ? neighbors.neighbors() : null, lastGatewayChecks,
+                        Tcpip4199.relevant(tcpipEvents.events(), adapters),
                         System.nanoTime(), now);
                 lastLan = result;
                 boolean publishAdapters = now - lastAdaptersAt >= ADAPTER_UI_REFRESH_MS;

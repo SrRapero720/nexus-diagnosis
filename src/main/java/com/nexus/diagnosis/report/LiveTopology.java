@@ -8,6 +8,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 
+import com.nexus.diagnosis.net.IpTools;
 import com.nexus.diagnosis.net.Topology;
 import com.nexus.diagnosis.report.DiagnosisReport.TopologyDevice;
 import com.nexus.diagnosis.report.DiagnosisReport.SubnetNode;
@@ -161,6 +162,7 @@ public final class LiveTopology {
                         d.v6.isEmpty() ? null : d.v6, d.v6Local.isEmpty() ? null : d.v6Local,
                         d.hostname.isEmpty() ? null : d.hostname));
             }
+            devs.sort((first, second) -> IpTools.compareV4(first.ip(), second.ip()));
             out.add(new SubnetNode(e.getKey(), s.label, s.glyph, devs));
         }
         return out;
