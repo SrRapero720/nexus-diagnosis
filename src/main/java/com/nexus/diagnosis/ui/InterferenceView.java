@@ -176,15 +176,6 @@ final class InterferenceView {
 
     // ---- ACTUALIZACIONES ----
 
-    // AVISO AGREGADO PARA ESTADO GENERAL: SE ACTUALIZA EN LA CADENCIA DNS; NULO MIENTRAS NO HAYA BARRIDO
-    void updateInterferenceHeadline(TlsInspect.State tlsOverall, Boolean dnsManipulation) {
-        State st = InterferenceVerdict.headlineState(tlsOverall, dnsManipulation);
-        boxState(cardTls, st);
-        notices.update("interference", "Interferencia de red", st,
-                tlsOverall != null && dnsManipulation != null,
-                cardTls, null);
-    }
-
     // FOTO COMPLETA DE INTERFERENCIA: TLS, RAICES, PROXY, SERVICIOS, ETW. UN SOLO runLater PARA TODO
     void updateInterference(Interference it, boolean wifiPresent, long stamp) {
         if (it == null) return;
@@ -200,6 +191,7 @@ final class InterferenceView {
             setV(tlsV, State.NEUTRAL, "sin datos", "Inspección TLS sin datos");
             tlsChains.getChildren().setAll(hint("Sin datos de inspección TLS"));
             boxState(cardTls, State.NEUTRAL);
+            notices.update("tls", "Interceptación TLS", State.NEUTRAL, false, cardTls, null);
             return;
         }
         State state = InterferenceVerdict.tlsState(v.overall());
@@ -211,6 +203,7 @@ final class InterferenceView {
         if (rows.isEmpty()) rows.add(hint("Sin cadenas registradas"));
         tlsChains.getChildren().setAll(rows);
         boxState(cardTls, state);
+        notices.update("tls", "Interceptación TLS", state, true, cardTls, null);
     }
 
     private HBox tlsChainRow(TlsChain c) {

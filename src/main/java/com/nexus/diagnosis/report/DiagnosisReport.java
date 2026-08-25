@@ -138,7 +138,7 @@ public record DiagnosisReport(ReportMeta meta, Identity identity, LocalConfig lo
                               String leaksState) {}
 
     /** Interferencia: TLS, raices, proxy/WPAD, servicios, ETW y el diagnostico profundo. */
-    public record Interference(long at, String headline, String headlineState, String tlsOverall, String tlsText,
+    public record Interference(long at, String tlsOverall, String tlsText,
                                String tlsSeverity, List<String> flaggedHosts, List<TlsChainRow> chains, Roots roots,
                                String proxyState, String proxyText, String wpadState, String wpadText,
                                boolean wpadResolves, String pacProbe, List<Proxy> proxies, String serviceState,

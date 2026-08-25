@@ -38,8 +38,8 @@ public final class DnsVerdict {
 
     // FUGAS: SECUESTRO/DIVERGENCIA = MANIPULACION (ROJO); SOMBREADO POR hosts = CONFIG LOCAL (AMBAR); LIMPIO = VERDE
     public static State leaks(DnsHealth h) {
-        if (h.hijack() || h.divergent() || h.dns53Intercepted()) return State.BAD;
-        if (h.dns53Untrusted() || h.hostsShadowed()) return State.AMBER;
+        if (h.hijack() || h.divergent()) return State.BAD;
+        if (h.dns53Intercepted() || h.dns53Untrusted() || h.hostsShadowed()) return State.AMBER;
         return State.GOOD;
     }
 

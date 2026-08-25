@@ -121,7 +121,7 @@ final class DashboardView {
             new Fluent.Col("DoH", 46, Pos.CENTER, false),
             new Fluent.Col("DoT", 46, Pos.CENTER, false),
             new Fluent.Col("DNSSEC", 64, Pos.CENTER, false),
-            new Fluent.Col("Fugas", 52, Pos.CENTER, false),
+            new Fluent.Col("Canal", 52, Pos.CENTER, false),
             new Fluent.Col("Estado", 58, Pos.CENTER, false)
     };
 
@@ -1156,7 +1156,7 @@ final class DashboardView {
             p.doh().set(DnsVerdict.doh(h), "DoH: " + probeText(h.doh()));
             p.dot().set(DnsVerdict.dot(h), "DoT: " + probeText(h.dot()));
             p.dnssec().set(DnsVerdict.dnssec(h), "DNSSEC: " + dnssecText(h));
-            p.leaks().set(DnsVerdict.leaks(h), "Fugas: " + leaksText(h));
+            p.leaks().set(DnsVerdict.leaks(h), "Canal DNS: " + channelText(h));
         }
         refreshDnsOverview();
     }
@@ -1197,14 +1197,14 @@ final class DashboardView {
         };
     }
 
-    private static String leaksText(DnsHealth h) {
+    private static String channelText(DnsHealth h) {
         List<String> f = new ArrayList<>();
         if (h.hijack()) f.add("Redirección NXDOMAIN del ISP");
-        if (h.divergent()) f.add("DNS/53 interceptado");
-        if (h.dns53Intercepted() && !h.divergent()) f.add("DNS/53 interceptado");
-        if (h.dns53Untrusted() && !h.dns53Intercepted()) f.add("Canal DNS/53 alterado · resolver no atribuible");
+        if (h.divergent()) f.add("Respuesta divergente");
+        if (h.dns53Intercepted()) f.add("DNS/53 redirigido por la red o el ISP");
+        if (h.dns53Untrusted() && !h.dns53Intercepted()) f.add("Canal DNS/53 no atribuible");
         if (h.hostsShadowed()) f.add("Sombreado por hosts");
-        return f.isEmpty() ? "sin fugas" : String.join(" · ", f);
+        return f.isEmpty() ? "directo" : String.join(" · ", f);
     }
 
     void setPingTarget(String host) {

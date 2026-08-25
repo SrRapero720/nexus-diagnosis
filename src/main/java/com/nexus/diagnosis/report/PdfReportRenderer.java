@@ -444,7 +444,6 @@ public final class PdfReportRenderer {
 
     private static void interference(Doc d, Interference s) {
         d.heading1("Interferencia");
-        d.field("Titular", Text.dash(s.headline()), stateColor(s.headlineState()));
 
         d.heading2("Interceptación TLS");
         d.field("Veredicto", Text.dash(s.tlsText()), INK);

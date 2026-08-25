@@ -19,7 +19,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
  * Prueba pura (sin GUI) del mapeo de interferencia: verifica la calibracion de cada estado a su severidad correcta,
- * las tres fases del ciclo de vida (sin medir, medido, fallido) y el titular agregado que cruza TLS con DNS.
+ * y las tres fases del ciclo de vida: sin medir, medido y fallido.
  */
 class InterferenceVerdictTest {
 
@@ -327,53 +327,6 @@ class InterferenceVerdictTest {
     @Test
     void deepNullIsNeutral() {
         assertEquals(State.NEUTRAL, InterferenceVerdict.deepState(null));
-    }
-
-    // ===================== TITULAR AGREGADO =====================
-
-    @Test
-    void headlineCleanTlsWithDnsManipulation() {
-        // ESTA MAQUINA: TLS LIMPIO PERO DNS MANIPULADO
-        State s = InterferenceVerdict.headlineState(TlsInspect.State.CLEAN, true);
-        assertEquals(State.BAD, s, "DNS manipulation must dominate clean TLS in headline");
-    }
-
-    @Test
-    void headlineBothClean() {
-        assertEquals(State.GOOD, InterferenceVerdict.headlineState(TlsInspect.State.CLEAN, false));
-    }
-
-    @Test
-    void headlineTlsInterceptedDominates() {
-        assertEquals(State.BAD, InterferenceVerdict.headlineState(TlsInspect.State.INTERCEPTED, false));
-    }
-
-    @Test
-    void headlineTextShowsBoth() {
-        String text = InterferenceVerdict.headlineText(TlsInspect.State.CLEAN, true);
-        // DEBE MOSTRAR AMBOS: TLS LIMPIO Y MANIPULACION DNS
-        assertEquals(true, text.contains("Sin interceptación"), "headline should state TLS clean");
-        assertEquals(true, text.contains("Manipulación DNS"), "headline should state DNS manipulation");
-    }
-
-    @Test
-    void headlineNullTlsIsNeutral() {
-        assertEquals(State.NEUTRAL, InterferenceVerdict.headlineState(null, false));
-    }
-
-    @Test
-    void headlineUnmeasuredDnsIsNeverGreen() {
-        // ANTES DEL PRIMER BARRIDO DE RESOLVERS NO SE PUEDE AFIRMAR "SIN MANIPULACION": SERIA UN VERDE MENTIROSO
-        assertEquals(State.NEUTRAL, InterferenceVerdict.headlineState(TlsInspect.State.CLEAN, null));
-        String text = InterferenceVerdict.headlineText(TlsInspect.State.CLEAN, null);
-        assertTrue(text.contains("DNS sin medir"), "an unmeasured DNS must say so: " + text);
-        assertFalse(text.contains("sin manipulación"), "it must not claim a clean DNS it never measured");
-    }
-
-    @Test
-    void headlineUnmeasuredDnsStillLosesToInterceptedTls() {
-        // UN VEREDICTO TLS REAL SIGUE MANDANDO SOBRE UN DNS SIN MEDIR
-        assertEquals(State.BAD, InterferenceVerdict.headlineState(TlsInspect.State.INTERCEPTED, null));
     }
 
     // ===================== CICLO DE VIDA (SIN MEDIR) =====================

@@ -284,22 +284,4 @@ public final class InterferenceVerdict {
                 + " retransm · RST " + e.rstIn() + " ent/" + e.rstOut() + " sal · " + e.connFail() + " fallos de conexión";
     }
 
-    // ===================== TITULAR AGREGADO (T3) =====================
-
-    // PEOR-DE(TLS, MANIPULACION DNS) COMO TITULAR DE LA SECCION "INTERFERENCIA"
-    // dnsManipulation: true SI ALGUN RESOLVER TIENE hijack O divergent; null SI AUN NO SE MIDIO
-    public static State headlineState(TlsInspect.State tlsOverall, Boolean dnsManipulation) {
-        State tls = tlsState(tlsOverall);
-        // "SIN MEDIR" NO ES "LIMPIO": UN TITULAR EN VERDE ANTES DEL PRIMER BARRIDO SERIA UNA AFIRMACION FALSA
-        State dns = dnsManipulation == null ? State.NEUTRAL : dnsManipulation ? State.BAD : State.GOOD;
-        return DnsVerdict.severity(tls) > DnsVerdict.severity(dns) ? tls : dns;
-    }
-
-    public static String headlineText(TlsInspect.State tlsOverall, Boolean dnsManipulation) {
-        String tlsPart = tlsOverall == null ? "TLS sin medir" : tlsText(tlsOverall);
-        String dnsPart = dnsManipulation == null ? "DNS sin medir"
-                : dnsManipulation ? "Manipulación DNS detectada — ver Salud de DNS" : "DNS sin manipulación detectada";
-        return tlsPart + " · " + dnsPart;
-    }
-
 }

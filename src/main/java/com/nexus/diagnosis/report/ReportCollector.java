@@ -361,8 +361,7 @@ public final class ReportCollector {
     // null SI NO HAY NI UN RESOLVER MEDIDO: EL REPORTE NO PUEDE AFIRMAR "SIN MANIPULACION" SOBRE UNA MUESTRA VACIA
     private static Boolean manipulation(List<DnsHealth> hs) {
         if (hs == null || hs.isEmpty()) return null;
-        for (DnsHealth h: hs)
-            if (h.hijack() || h.divergent() || h.dns53Intercepted() || h.dns53Untrusted()) return Boolean.TRUE;
+        for (DnsHealth h: hs) if (h.hijack() || h.divergent()) return Boolean.TRUE;
         return Boolean.FALSE;
     }
 
@@ -378,7 +377,6 @@ public final class ReportCollector {
         // LA MUESTRA DEL HELPER (SI ARRANCO) DEMUESTRA LA CAPACIDAD: EL REPORTE PINTA LO MISMO QUE LA UI
         Etw.Sample proven = in.deep() != null ? in.deep().etw() : null;
         TlsInspect.State overall = tls != null ? tls.overall() : null;
-        Boolean dnsManip = manipulation(in.dnsHealth());
         boolean wifiPresent = in.hardware() != null && in.hardware().wifi() != null && in.hardware().wifi().present();
 
         List<TlsChainRow> chains = new ArrayList<>();
@@ -398,9 +396,7 @@ public final class ReportCollector {
                     s.stopped(), s.automatic(), InterferenceVerdict.serviceState(s).name()));
         }
         Deep deep = in.deep() != null ? deep(in) : null;
-
         return new DiagnosisReport.Interference(in.interferenceAt(),
-                InterferenceVerdict.headlineText(overall, dnsManip), InterferenceVerdict.headlineState(overall, dnsManip).name(),
                 overall != null ? overall.name() : null, InterferenceVerdict.tlsText(overall),
                 InterferenceVerdict.tlsSeverityLabel(overall), tls != null ? tls.flaggedHosts() : List.of(), chains, roots,
                 InterferenceVerdict.proxyState(px).name(), InterferenceVerdict.proxyText(px),

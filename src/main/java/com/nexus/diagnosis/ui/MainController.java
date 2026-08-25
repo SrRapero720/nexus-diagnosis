@@ -820,17 +820,9 @@ public final class MainController {
             }
         }
         // PILDORAS EN UN SOLO runLater CON TODO EL LOTE (COALESCED); LA VISTA LO EMPAREJA POR IP DE RESOLVER
-        // EL TITULAR DE INTERFERENCIA SE ACTUALIZA EN LA CADENCIA DNS, NO CONGELADO EN EL DISPARO UNICO
-        // NULO MIENTRAS EL BARRIDO NO DEVUELVA NADA: EL TITULAR NO PUEDE AFIRMAR "SIN MANIPULACION" SIN HABER MEDIDO
-        Boolean dnsManipulation = null;
-        for (DnsHealth h: batch) dnsManipulation = Boolean.TRUE.equals(dnsManipulation) || h.hijack()
-                || h.divergent() || h.dns53Intercepted() || h.dns53Untrusted();
-        Interference it = lastInterference;
-        Boolean dnsFlag = dnsManipulation;
         Platform.runLater(() -> {
             if (generation != dnsGeneration) return;
             dashboard.updateDnsHealth(batch);
-            dashboard.itf().updateInterferenceHeadline(it != null ? it.tls().overall() : null, dnsFlag);
         });
     }
 
