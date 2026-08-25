@@ -132,6 +132,7 @@ public record DiagnosisReport(ReportMeta meta, Identity identity, LocalConfig lo
 
     /** Salud de un resolver: secuestro, divergencia, DNSSEC, DoT/DoH y sombreado por hosts, con sus estados. */
     public record DnsResolver(long at, String name, String ip, boolean hijack, boolean divergent,
+                              boolean dns53Intercepted, boolean dns53Untrusted,
                               boolean dnssecValidates, boolean dnssecEnforces, String dot, String doh,
                               boolean hostsShadowed, String dohState, String dotState, String dnssecState,
                               String leaksState) {}

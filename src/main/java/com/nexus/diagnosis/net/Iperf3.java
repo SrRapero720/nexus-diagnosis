@@ -89,9 +89,7 @@ public final class Iperf3 {
         try {
             InputStream cin = ctrl.getInputStream();
             OutputStream cout = ctrl.getOutputStream();
-            String params = "{\"tcp\":true,\"omit\":0,\"time\":" + phaseSec
-                    + ",\"num\":0,\"blockcount\":0,\"parallel\":" + PARALLEL + ",\"len\":" + BLOCK
-                    + ",\"pacing_timer\":1000,\"client_version\":\"3.16\",\"reverse\":" + reverse + "}";
+            String params = parameters(phaseSec, reverse);
 
             // HANDSHAKE: NEGOCIA PARAMS, ABRE LOS STREAMS DE DATOS Y ESPERA A TEST_RUNNING
             boolean running = false;
@@ -192,6 +190,14 @@ public final class Iperf3 {
         }
         c[COOKIE - 1] = 0;
         return c;
+    }
+
+    // IPERF3 3.16 TRATA LA PRESENCIA DE reverse COMO ACTIVACION: EN SUBIDA LA CLAVE DEBE AUSENTARSE
+    static String parameters(int phaseSec, boolean reverse) {
+        return "{\"tcp\":true,\"omit\":0,\"time\":" + phaseSec
+                + ",\"num\":0,\"blockcount\":0,\"parallel\":" + PARALLEL + ",\"len\":" + BLOCK
+                + ",\"pacing_timer\":1000,\"client_version\":\"3.16\""
+                + (reverse ? ",\"reverse\":true" : "") + "}";
     }
 
     private static void sendBlob(OutputStream out, String json) throws IOException {

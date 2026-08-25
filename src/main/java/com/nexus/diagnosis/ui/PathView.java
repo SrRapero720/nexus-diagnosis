@@ -711,7 +711,7 @@ final class PathView {
 
     private static String eyeText(Eyeballs.Verdict verdict) {
         return switch (verdict) {
-            case V6_OK -> "IPv6 perfecta";
+            case V6_OK -> "Óptima";
             case V6_SLOW -> "IPv6 lenta";
             case V6_CONNECT_FAIL -> "IPv6 sin conexión";
             case V6_TLS_STALL -> "TLS atascado en IPv6";

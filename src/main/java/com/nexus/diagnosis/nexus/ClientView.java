@@ -1,6 +1,7 @@
 package com.nexus.diagnosis.nexus;
 
 import java.io.IOException;
+import java.util.List;
 
 import javafx.application.Platform;
 import javafx.geometry.Insets;
@@ -91,19 +92,48 @@ public final class ClientView implements AutoCloseable {
         root.getStyleClass().add("nx-nexus-view");
         root.setFocusTraversable(true);
         HBox header = header();
-        VBox state = card(12, sectionHead(I_NETWORK, "Estado de conexión"), connection, connectionDetail);
+        VBox state = card(8, sectionHead(I_NETWORK, "Estado de conexión"), connection, connectionDetail);
+        state.getStyleClass().add("nx-nexus-hero");
         VBox endpoints = card(12, sectionHead(I_DEVICES, "Extremos Nexus"), endpointGrid());
+        endpoints.getStyleClass().add("nx-nexus-section");
         restore.setGraphic(icon(I_REFRESH, 13, TEXT));
         restore.getStyleClass().add("nx-btn");
         restore.setOnAction(e -> restoreLatest());
         VBox assignment = card(12, sectionHead(I_GLOBE, "Configuración asignada"), phase, assignmentGrid(), restore);
-        VBox body = new VBox(16, state, endpoints, assignment);
+        assignment.getStyleClass().add("nx-nexus-section");
+        phase.getStyleClass().add("nx-state-neutral");
+
+        GridPane body = new GridPane();
+        body.setHgap(16);
+        body.setVgap(16);
         body.setPadding(new Insets(20));
+        reflowBody(body, state, endpoints, assignment, 0);
         ScrollPane scroll = new ScrollPane(body);
         scroll.setFitToWidth(true);
         scroll.getStyleClass().add("nx-edge-scroll");
+        scroll.viewportBoundsProperty().addListener((property, oldBounds, bounds) ->
+                reflowBody(body, state, endpoints, assignment, bounds.getWidth()));
         VBox.setVgrow(scroll, Priority.ALWAYS);
         root.getChildren().addAll(header, scroll);
+    }
+
+    private static void reflowBody(GridPane body, Node state, Node endpoints, Node assignment, double width) {
+        body.getChildren().clear();
+        body.getColumnConstraints().clear();
+        int columns = width >= 840 ? 2 : 1;
+        for (int index = 0; index < columns; index++) {
+            ColumnConstraints column = new ColumnConstraints();
+            column.setPercentWidth(100.0 / columns);
+            column.setHgrow(Priority.ALWAYS);
+            body.getColumnConstraints().add(column);
+        }
+        body.add(state, 0, 0, columns, 1);
+        body.add(endpoints, 0, 1);
+        body.add(assignment, columns == 2 ? 1 : 0, columns == 2 ? 1 : 2);
+        for (Node section: List.of(state, endpoints, assignment)) {
+            GridPane.setHgrow(section, Priority.ALWAYS);
+            section.setManaged(true);
+        }
     }
 
     private HBox header() {
@@ -115,7 +145,7 @@ public final class ClientView implements AutoCloseable {
             onExit.run();
         });
         VBox title = new VBox(3, styled("Modo Nexus · Cliente", "nx-card-title-lg"),
-                styled("Control autoritario en LAN de confianza · sin autenticación", "nx-nexus-warning"));
+                styled("Recibe una asignación preparada por el orquestador de la LAN", "nx-sub"));
         HBox h = new HBox(14, iconChip(I_GLOBE), title, hgrow(), leave);
         h.setAlignment(Pos.CENTER_LEFT);
         h.setPadding(new Insets(14, 20, 14, 20));
@@ -250,29 +280,40 @@ public final class ClientView implements AutoCloseable {
         switch (state) {
             case STAGED -> {
                 phase.setText("Asignación recibida · esperando orden");
+                phaseState("nx-state-neutral");
                 if (current != null) current.state("staged");
             }
             case APPLYING -> {
                 phase.setText("Aplicando configuración · confirma la elevación de Windows");
+                phaseState("nx-state-warn");
                 if (current != null) current.state("applying");
             }
             case APPLIED -> {
                 phase.setText("Configuración aplicada" + suffix(detail));
+                phaseState("nx-state-good");
                 if (current != null) current.state("applied");
             }
             case REVERTING -> {
                 phase.setText("Restaurando configuración anterior");
+                phaseState("nx-state-warn");
                 if (current != null) current.state("reverting");
             }
             case REVERTED -> {
                 phase.setText("Configuración anterior restaurada" + suffix(detail));
+                phaseState("nx-state-good");
                 if (current != null) current.state("reverted");
             }
             case FAILED -> {
                 phase.setText("No se pudo aplicar la configuración" + suffix(detail));
+                phaseState("nx-state-bad");
                 if (current != null) current.state("failed");
             }
         }
+    }
+
+    private void phaseState(String value) {
+        phase.getStyleClass().removeAll("nx-state-neutral", "nx-state-good", "nx-state-warn", "nx-state-bad");
+        phase.getStyleClass().add(value);
     }
 
     private static String suffix(String detail) {
@@ -283,6 +324,7 @@ public final class ClientView implements AutoCloseable {
         root.requestFocus();
         restore.setDisable(true);
         phase.setText("Restaurando la última configuración firmada…");
+        phaseState("nx-state-warn");
         ThreadTool.daemon("nexus-client-local-restore").newThread(() -> {
             ConfigResult result = nexusApply.restoreLatest();
             Platform.runLater(() -> {
@@ -290,6 +332,7 @@ public final class ClientView implements AutoCloseable {
                 restore.setDisable(false);
                 phase.setText(result.ok() ? "Configuración anterior restaurada" + suffix(result.detail())
                         : "No se pudo restaurar" + suffix(result.detail()));
+                phaseState(result.ok() ? "nx-state-good" : "nx-state-bad");
             });
         }).start();
     }
@@ -304,6 +347,12 @@ public final class ClientView implements AutoCloseable {
         Label label = styled(key, "nx-kicker");
         VBox box = new VBox(4, label, value);
         box.getStyleClass().add("nx-nexus-metric");
+        box.setMinWidth(0);
+        box.setMaxWidth(Double.MAX_VALUE);
+        if (value instanceof Label text) {
+            text.setWrapText(true);
+            text.setMaxWidth(Double.MAX_VALUE);
+        }
         return box;
     }
 

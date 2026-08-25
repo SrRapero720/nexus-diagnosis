@@ -165,6 +165,9 @@ public final class MainController {
     // ULTIMA SALUD DNS POR RESOLVER Y CONTADOR DE CICLO DE LAS SONDAS CARAS
     private final Map<String, DnsHealth> health = new ConcurrentHashMap<>();
     private volatile int dnsCycle;
+    private volatile boolean dnsGuardInFlight;
+    private volatile boolean dnsGuardPending;
+    private volatile long dnsGeneration;
     private final Map<String, Long> deviceEnrichedAt = new ConcurrentHashMap<>();
     // HANDOFFS DEL REPORTE: LAS SERIES VIVAS SE PUBLICAN COMO RECORDS INMUTABLES Y LA TOPOLOGIA SE RETIENE
     // EN EL MODELO; EL REPORTE LOS LEE SIN RASPAR LA UI NI TOCAR pingWindow/traceHops DESDE OTRO HILO
@@ -204,7 +207,6 @@ public final class MainController {
             runBandwidth();
         } else {
             dashboard.updateBandwidth(0, false, "EN ESPERA", "", bwWaitingSub());
-            dashboard.setBandwidthNote(Settings.BW_ATTRIBUTION);
             onBandwidthDone();
         }
 
@@ -753,6 +755,9 @@ public final class MainController {
     // (RE)PROGRAMA LA COMPROBACION DNS: AHORA MISMO Y LUEGO CADA MINUTO
     private void restartDns() {
         if (dnsTask != null) dnsTask.cancel(false);
+        dnsGeneration++;
+        dnsCycle = 0;
+        if (dnsGuardInFlight) dnsGuardPending = true;
         dnsTask = scheduler.scheduleAtFixedRate(this::sampleResolvers, 200, 60_000, TimeUnit.MILLISECONDS);
     }
 
@@ -778,36 +783,52 @@ public final class MainController {
             });
         }
         // LAS SONDAS CARAS DNSSEC/DoT/DoH CORREN SOLO CADA 5 CICLOS Y AL ARRANCAR
+        if (dnsGuardInFlight) return;
+        dnsGuardInFlight = true;
+        dnsGuardPending = false;
         boolean expensive = dnsCycle++ % 5 == 0;
-        pool.submit(() -> guardSweep(host, timeout, resolvers, expensive));
+        long generation = dnsGeneration;
+        pool.submit(() -> {
+            try {
+                guardSweep(host, timeout, resolvers, expensive, generation);
+            } finally {
+                dnsGuardInFlight = false;
+                if (dnsGuardPending && !scheduler.isShutdown()) scheduler.execute(this::sampleResolvers);
+            }
+        });
     }
 
     // INSPECCIONA CADA RESOLVER, CONSERVA LAS SEÑALES CARAS ENTRE CICLOS BARATOS Y LOGUEA SOLO CUANDO ALGO CAMBIA
-    private void guardSweep(String host, int timeout, List<Settings.Resolver> resolvers, boolean expensive) {
+    private void guardSweep(String host, int timeout, List<Settings.Resolver> resolvers, boolean expensive, long generation) {
         if (bandwidthRunning || nexusMode) return;
+        List<DnsHealth> measured = DnsGuard.sweep(resolvers, host, expensive, timeout);
+        if (generation != dnsGeneration) return;
         List<DnsHealth> batch = new ArrayList<>(resolvers.size());
-        for (DnsHealth cur: DnsGuard.sweep(resolvers, host, expensive, timeout)) {
+        for (DnsHealth cur: measured) {
             DnsHealth prev = health.get(cur.ip());
-            // EN CICLO BARATO NO SE MIDEN DNSSEC/DoT/DoH: SE ARRASTRAN LOS ULTIMOS VALORES CONOCIDOS
+            // EN CICLO BARATO NO SE MIDEN DNSSEC/INTERCEPCION/DoT/DoH: SE ARRASTRAN LOS ULTIMOS VALORES CONOCIDOS
             DnsHealth h = expensive || prev == null ? cur
-                    : new DnsHealth(cur.name(), cur.ip(), cur.hijack(), cur.divergent(),
-                            prev.dnssecValidates(), prev.dnssecEnforces(), prev.dot(), prev.doh(), cur.hostsShadowed(), cur.stamp());
+                    : new DnsHealth(cur.name(), cur.ip(), cur.hijack(), cur.divergent(), prev.dns53Intercepted(),
+                            prev.dns53Untrusted(), prev.dnssecValidates(), prev.dnssecEnforces(), prev.dnssecProbed(),
+                            prev.dot(), prev.doh(), cur.hostsShadowed(), cur.stamp());
             health.put(cur.ip(), h);
             batch.add(h);
             if (guardChanged(prev, h)) {
-                LOGGER.info(IT, "DNS guard {} [{}]: hijack={} divergent={} dnssec(valid={} enforce={}) dot={} doh={} hosts={}",
-                        h.name(), h.ip(), h.hijack(), h.divergent(), h.dnssecValidates(), h.dnssecEnforces(),
-                        h.dot(), h.doh(), h.hostsShadowed());
+                LOGGER.info(IT, "DNS guard {} [{}]: hijack={} divergent={} dns53(intercepted={} untrusted={}) dnssec(probed={} valid={} enforce={}) dot={} doh={} hosts={}",
+                        h.name(), h.ip(), h.hijack(), h.divergent(), h.dns53Intercepted(), h.dns53Untrusted(),
+                        h.dnssecProbed(), h.dnssecValidates(), h.dnssecEnforces(), h.dot(), h.doh(), h.hostsShadowed());
             }
         }
         // PILDORAS EN UN SOLO runLater CON TODO EL LOTE (COALESCED); LA VISTA LO EMPAREJA POR IP DE RESOLVER
         // EL TITULAR DE INTERFERENCIA SE ACTUALIZA EN LA CADENCIA DNS, NO CONGELADO EN EL DISPARO UNICO
         // NULO MIENTRAS EL BARRIDO NO DEVUELVA NADA: EL TITULAR NO PUEDE AFIRMAR "SIN MANIPULACION" SIN HABER MEDIDO
         Boolean dnsManipulation = null;
-        for (DnsHealth h: batch) dnsManipulation = Boolean.TRUE.equals(dnsManipulation) || h.hijack() || h.divergent();
+        for (DnsHealth h: batch) dnsManipulation = Boolean.TRUE.equals(dnsManipulation) || h.hijack()
+                || h.divergent() || h.dns53Intercepted() || h.dns53Untrusted();
         Interference it = lastInterference;
         Boolean dnsFlag = dnsManipulation;
         Platform.runLater(() -> {
+            if (generation != dnsGeneration) return;
             dashboard.updateDnsHealth(batch);
             dashboard.itf().updateInterferenceHeadline(it != null ? it.tls().overall() : null, dnsFlag);
         });
@@ -816,7 +837,9 @@ public final class MainController {
     // ¿CAMBIO ALGUNA SEÑAL DE SALUD FRENTE AL CICLO ANTERIOR? (PRIMERA VEZ SIEMPRE ES CAMBIO)
     private static boolean guardChanged(DnsHealth a, DnsHealth b) {
         return a == null || a.hijack() != b.hijack() || a.divergent() != b.divergent()
+                || a.dns53Intercepted() != b.dns53Intercepted() || a.dns53Untrusted() != b.dns53Untrusted()
                 || a.dnssecValidates() != b.dnssecValidates() || a.dnssecEnforces() != b.dnssecEnforces()
+                || a.dnssecProbed() != b.dnssecProbed()
                 || a.dot() != b.dot() || a.doh() != b.doh() || a.hostsShadowed() != b.hostsShadowed();
     }
 
@@ -1005,7 +1028,6 @@ public final class MainController {
         // (BAJO EL PLIEGUE) Y EL SCROLLPANE LO REVELA, SALTANDO LA PAGINA
         root.requestFocus();
         dashboard.bwRefresh.setDisable(true);
-        dashboard.setBandwidthNote(Settings.BW_ATTRIBUTION);
         dashboard.updateBandwidth(0, false, "DESCARGA", "", "Preparando…");
 
         Bandwidth.Target target = bandwidthTarget();

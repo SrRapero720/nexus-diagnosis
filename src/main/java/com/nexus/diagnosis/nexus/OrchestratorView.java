@@ -33,6 +33,9 @@ import javafx.scene.control.TextField;
 import javafx.scene.input.ClipboardContent;
 import javafx.scene.input.Dragboard;
 import javafx.scene.input.TransferMode;
+import javafx.scene.layout.ColumnConstraints;
+import javafx.scene.layout.FlowPane;
+import javafx.scene.layout.GridPane;
 import javafx.scene.layout.HBox;
 import javafx.scene.layout.Priority;
 import javafx.scene.layout.Region;
@@ -137,12 +140,15 @@ public final class OrchestratorView implements AutoCloseable {
 
         VBox unassignedCard = card(9, sectionHead(I_DEVICES, "Sin asignar",
                 "Arrastra un cliente a cualquier slot IPv4"), unassignedBox);
+        unassignedCard.getStyleClass().add("nx-nexus-section");
         acceptRelease(unassignedCard);
 
         VBox dnsCard = dnsSection();
         VBox groupForm = groupForm();
+        VBox serviceCard = serviceSection();
         HBox actions = new HBox(10, dispatchStatus, hgrow(), saveButton, applyButton);
         actions.setAlignment(Pos.CENTER_RIGHT);
+        actions.getStyleClass().add("nx-nexus-actions");
         applyButton.setDisable(true);
         saveButton.setDisable(true);
         saveButton.setOnAction(e -> saveAssignments());
@@ -151,13 +157,43 @@ public final class OrchestratorView implements AutoCloseable {
             if (current != null) current.apply();
         });
 
-        VBox body = new VBox(16, dnsCard, unassignedCard, groupForm, groupsBox, actions);
+        groupsBox.getStyleClass().add("nx-nexus-groups");
+        GridPane body = new GridPane();
+        body.setHgap(16);
+        body.setVgap(16);
         body.setPadding(new Insets(20));
+        reflowBody(body, serviceCard, dnsCard, groupForm, unassignedCard, groupsBox, actions, 0);
         ScrollPane scroll = new ScrollPane(body);
         scroll.setFitToWidth(true);
         scroll.getStyleClass().add("nx-edge-scroll");
+        scroll.viewportBoundsProperty().addListener((property, oldBounds, bounds) ->
+                reflowBody(body, serviceCard, dnsCard, groupForm, unassignedCard, groupsBox, actions, bounds.getWidth()));
         VBox.setVgrow(scroll, Priority.ALWAYS);
         root.getChildren().addAll(header, scroll);
+    }
+
+    private static void reflowBody(GridPane body, Node service, Node dns, Node groupForm, Node unassigned,
+            Node groups, Node actions, double width) {
+        body.getChildren().clear();
+        body.getColumnConstraints().clear();
+        int columns = width >= 980 ? 2 : 1;
+        for (int index = 0; index < columns; index++) {
+            ColumnConstraints column = new ColumnConstraints();
+            column.setPercentWidth(100.0 / columns);
+            column.setHgrow(Priority.ALWAYS);
+            body.getColumnConstraints().add(column);
+        }
+        body.add(service, 0, 0, columns, 1);
+        body.add(dns, 0, 1);
+        body.add(groupForm, columns == 2 ? 1 : 0, columns == 2 ? 1 : 2);
+        int detailsRow = columns == 2 ? 2 : 3;
+        body.add(unassigned, 0, detailsRow, columns, 1);
+        body.add(groups, 0, detailsRow + 1, columns, 1);
+        body.add(actions, 0, detailsRow + 2, columns, 1);
+        for (Node section: List.of(service, dns, groupForm, unassigned, groups, actions)) {
+            GridPane.setHgrow(section, Priority.ALWAYS);
+            section.setManaged(true);
+        }
     }
 
     private HBox header() {
@@ -166,13 +202,26 @@ public final class OrchestratorView implements AutoCloseable {
             close();
             onExit.run();
         });
-        VBox title = new VBox(3, styled("Modo Nexus · Orquestador", "nx-card-title-lg"), localAddress,
-                styled("LAN de confianza · sin autenticación", "nx-nexus-warning"));
-        HBox h = new HBox(14, iconChip(I_GLOBE), title, hgrow(), serviceStatus, leave);
+        VBox title = new VBox(3, styled("Modo Nexus · Orquestador", "nx-card-title-lg"),
+                styled("Prepara y despacha la configuración de los clientes de la LAN", "nx-sub"));
+        HBox h = new HBox(14, iconChip(I_GLOBE), title, hgrow(), leave);
         h.setAlignment(Pos.CENTER_LEFT);
         h.setPadding(new Insets(14, 20, 14, 20));
         h.getStyleClass().addAll("nx-nexus-header", "nx-config-header");
         return h;
+    }
+
+    private VBox serviceSection() {
+        VBox endpoint = new VBox(3, styled("Este orquestador", "nx-kicker"), localAddress);
+        VBox transport = new VBox(3, styled("Servicio UDP", "nx-kicker"), serviceStatus);
+        VBox trust = new VBox(3, styled("Ámbito", "nx-kicker"),
+                styled("LAN de confianza · sin autenticación", "nx-nexus-warning"));
+        endpoint.getStyleClass().add("nx-nexus-summary-item");
+        transport.getStyleClass().add("nx-nexus-summary-item");
+        trust.getStyleClass().addAll("nx-nexus-summary-item", "nx-nexus-summary-last");
+        FlowPane summary = new FlowPane(22, 8, endpoint, transport, trust);
+        summary.setAlignment(Pos.CENTER_LEFT);
+        return card(10, sectionHead(I_NETWORK, "Servicio Nexus", "Descubrimiento y control de equipos"), summary);
     }
 
     private VBox dnsSection() {
@@ -189,7 +238,10 @@ public final class OrchestratorView implements AutoCloseable {
         HBox presets = new HBox(8, styled("Presets", "nx-sub"), cloudflare, google, adguard);
         presets.setAlignment(Pos.CENTER_LEFT);
         HBox columns = new HBox(18, v4, v6);
-        return card(10, sectionHead(I_GLOBE, "DNS global", "Dos resolvers por stack"), delegated, presets, columns);
+        columns.getStyleClass().add("nx-nexus-fields");
+        VBox card = card(10, sectionHead(I_GLOBE, "DNS global", "Dos resolvers por stack"), delegated, presets, columns);
+        card.getStyleClass().add("nx-nexus-section");
+        return card;
     }
 
     private VBox groupForm() {
@@ -219,7 +271,9 @@ public final class OrchestratorView implements AutoCloseable {
         });
         HBox row = new HBox(8, name, groupRange, add);
         row.setAlignment(Pos.CENTER_LEFT);
-        return card(9, sectionHead(I_ADD, "Grupos IPv4", "Rango A.B.C.lo-hi; IPv6 se deriva automáticamente"), row, error);
+        VBox card = card(9, sectionHead(I_ADD, "Grupos IPv4", "Rango A.B.C.lo-hi; IPv6 se deriva automáticamente"), row, error);
+        card.getStyleClass().add("nx-nexus-section");
+        return card;
     }
 
     private void addGroup(Group group) {
@@ -256,6 +310,7 @@ public final class OrchestratorView implements AutoCloseable {
         HBox head = new HBox(10, iconChip(I_DEVICES), name, range, hgrow(), remove);
         head.setAlignment(Pos.CENTER_LEFT);
         VBox node = card(10, head, rows);
+        node.getStyleClass().add("nx-nexus-group");
         groupNodes.put(group, node);
         groupsBox.getChildren().add(node);
         refreshOccupancyTargets();
@@ -655,8 +710,13 @@ public final class OrchestratorView implements AutoCloseable {
             online.textProperty().bind(Bindings.when(device.onlineProperty()).then("En línea").otherwise("Sin conexión"));
             helper.textProperty().bind(Bindings.when(device.hasHelperProperty()).then("Helper disponible")
                     .otherwise("Sin helper"));
-            HBox facts = new HBox(8, host, ipv4, online, helper);
+            host.getStyleClass().add("nx-nexus-device-host");
+            ipv4.getStyleClass().add("nx-nexus-device-ip");
+            online.getStyleClass().add("nx-nexus-device-state");
+            helper.getStyleClass().add("nx-nexus-device-helper");
+            FlowPane facts = new FlowPane(8, 4, host, ipv4, online, helper);
             facts.setAlignment(Pos.CENTER_LEFT);
+            facts.getStyleClass().add("nx-nexus-device-facts");
             applied.textProperty().bind(device.appliedSummaryProperty());
             revert.disableProperty().bind(device.appliedSummaryProperty().isEmpty().or(device.onlineProperty().not()));
             revert.setOnAction(e -> {
@@ -700,8 +760,12 @@ public final class OrchestratorView implements AutoCloseable {
             this.slot = slot;
             Label v4 = mono(slot.ipv4(), Fluent.SCALE_VALUE, TEXT);
             refreshAddresses();
-            HBox addresses = new HBox(10, v4, ipv6, hgrow(), occupied);
+            ipv6.setWrapText(true);
+            ipv6.setMaxWidth(Double.MAX_VALUE);
+            HBox.setHgrow(ipv6, Priority.ALWAYS);
+            HBox addresses = new HBox(10, v4, ipv6, occupied);
             addresses.setAlignment(Pos.CENTER_LEFT);
+            addresses.getStyleClass().add("nx-nexus-slot-addresses");
             node.getStyleClass().add("nx-nexus-slot");
             node.getChildren().addAll(addresses, occupant);
             occupantListener = (property, oldValue, value) -> render(value);

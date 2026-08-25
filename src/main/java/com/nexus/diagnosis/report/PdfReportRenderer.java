@@ -433,10 +433,11 @@ public final class PdfReportRenderer {
         List<String[]> rows = new ArrayList<>();
         for (DnsResolver r: s.resolvers()) {
             rows.add(new String[]{Text.dash(r.name()), Text.dash(r.ip()), Text.dash(r.doh()), Text.dash(r.dot()),
-                    Text.dash(r.dnssecState()), Text.dash(r.leaksState())});
+                    Text.dash(r.dnssecState()), r.dns53Intercepted() ? "Interceptado"
+                    : r.dns53Untrusted() ? "No atribuible" : "Directo", Text.dash(r.leaksState())});
         }
-        d.table(new String[]{"Servidor", "IP", "DoH", "DoT", "DNSSEC", "Fugas"},
-                new double[]{0.22, 0.20, 0.14, 0.14, 0.15, 0.15}, rows, "Sin resolvers · " + EMPTY);
+        d.table(new String[]{"Servidor", "IP", "DoH", "DoT", "DNSSEC", "DNS/53", "Fugas"},
+                new double[]{0.18, 0.16, 0.12, 0.12, 0.14, 0.15, 0.13}, rows, "Sin resolvers · " + EMPTY);
     }
 
     // ===================== INTERFERENCIA =====================

@@ -370,38 +370,84 @@
 
 /* VISTAS UDP AUTORITARIAS: HEADER PROPIO Y CONTENIDO ESTABLE BAJO LA CABECERA EXTERIOR OCULTA */
 .nx-nexus-view { -fx-background-color: transparent; }
-.nx-nexus-header { -fx-background-color: -nx-title-2; }
+.nx-nexus-header {
+    -fx-background-color: linear-gradient(to right, -nx-title-1, -nx-title-2);
+    -fx-padding: 15 20 15 20;
+}
 .nx-nexus-warning { -fx-font-size: 11px; -fx-text-fill: -nx-amber; }
+
+/* RESUMEN OPERATIVO: EL CONTEXTO DE LA SESION VA PRIMERO, COMO EN EL DASHBOARD PRINCIPAL. */
+.nx-nexus-hero {
+    -fx-background-color: linear-gradient(to right, -nx-card, -nx-title-2);
+    -fx-border-color: -nx-accent-700;
+    -fx-padding: 16 18 16 18;
+}
+.nx-nexus-section { -fx-min-width: 0; }
+.nx-nexus-summary-item {
+    -fx-min-width: 170;
+    -fx-padding: 4 14 4 0;
+    -fx-border-color: transparent -nx-n800 transparent transparent;
+    -fx-border-width: 0 1 0 0;
+}
+.nx-nexus-summary-last { -fx-border-width: 0; }
+.nx-nexus-actions {
+    -fx-padding: 10 12 10 12;
+    -fx-background-color: -nx-surface;
+    -fx-background-radius: 8;
+    -fx-border-color: -nx-n800;
+    -fx-border-radius: 8;
+}
+.nx-nexus-fields { -fx-min-width: 0; }
+.nx-nexus-groups { -fx-min-width: 0; }
+.nx-nexus-group { -fx-background-color: -nx-card; }
 
 /* DISPOSITIVO ENLAZADO: LOS REFRESCOS CAMBIAN PROPIEDADES, NO RECONSTRUYEN SU NODO */
 .nx-nexus-device {
-    -fx-background-color: -nx-n900;
+    -fx-background-color: -nx-surface;
     -fx-background-radius: 7;
     -fx-border-color: -nx-n800;
     -fx-border-radius: 7;
-    -fx-padding: 8 10 8 10;
+    -fx-padding: 10 12 10 12;
 }
 .nx-nexus-device:offline { -fx-opacity: 0.55; }
 .nx-nexus-name, .nx-nexus-group-name {
     -fx-font-family: "Segoe UI Semibold";
     -fx-padding: 3 7 3 7;
 }
+.nx-nexus-name {
+    -fx-background-color: transparent;
+    -fx-border-color: transparent transparent -nx-n700 transparent;
+    -fx-background-radius: 0;
+    -fx-border-radius: 0;
+}
 .nx-nexus-group-name { -fx-pref-width: 210; }
+.nx-nexus-device-facts { -fx-padding: 1 0 1 0; }
+.nx-nexus-device-host { -fx-text-fill: -nx-n300; }
+.nx-nexus-device-ip { -fx-text-fill: -nx-n400; }
+.nx-nexus-device-state, .nx-nexus-device-helper {
+    -fx-font-size: 10.5px;
+    -fx-padding: 2 6 2 6;
+    -fx-background-color: -nx-n800;
+    -fx-background-radius: 5;
+}
+.nx-nexus-device-state { -fx-text-fill: -nx-green; }
+.nx-nexus-device-helper { -fx-text-fill: -nx-n400; }
 
 /* SLOT INDIVIDUAL: ES EL DESTINO DE DROP Y MARCA OCUPACION ARP AJENA SIN MOVER SUS HIJOS */
 .nx-nexus-slot {
-    -fx-background-color: -nx-surface;
+    -fx-background-color: -nx-n900;
     -fx-background-radius: 7;
     -fx-border-color: -nx-n800;
     -fx-border-radius: 7;
-    -fx-padding: 9 11 9 11;
+    -fx-padding: 10 12 10 12;
 }
 .nx-nexus-slot.nx-drag-over { -fx-border-color: -nx-accent; -fx-border-width: 2; }
 .nx-nexus-slot:external { -fx-border-color: -nx-amber; }
 .nx-nexus-occupied { -fx-font-size: 10.5px; -fx-font-weight: bold; -fx-text-fill: -nx-amber; }
+.nx-nexus-slot-addresses { -fx-padding: 0 0 3 0; }
 
 /* PANEL DEL CLIENTE: METRICAS FIJAS Y ESTADO STAGED/READY EXPLICITO */
-.nx-nexus-metric { -fx-min-width: 220; -fx-padding: 4 0 4 0; }
+.nx-nexus-metric { -fx-min-width: 0; -fx-padding: 4 0 4 0; }
 .nx-nexus-phase {
     -fx-font-family: "Segoe UI Semibold";
     -fx-text-fill: -nx-accent-300;
@@ -409,4 +455,8 @@
     -fx-background-color: -nx-accent-900;
     -fx-background-radius: 6;
 }
+.nx-nexus-phase.nx-state-neutral { -fx-text-fill: -nx-n300; -fx-background-color: -nx-n800; }
+.nx-nexus-phase.nx-state-good { -fx-text-fill: -nx-green; -fx-background-color: -nx-good-surface; }
+.nx-nexus-phase.nx-state-warn { -fx-text-fill: -nx-amber; -fx-background-color: -nx-warn-surface; }
+.nx-nexus-phase.nx-state-bad { -fx-text-fill: -nx-red; -fx-background-color: -nx-bad-surface; }
 .nx-nexus-view .nx-btn:disabled { -fx-opacity: 0.42; }

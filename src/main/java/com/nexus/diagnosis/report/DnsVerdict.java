@@ -28,9 +28,9 @@ public final class DnsVerdict {
         };
     }
 
-    // DNSSEC AUSENTE O PARCIAL ES ADVERTENCIA; EL ROJO SE RESERVA PARA UN RESOLVER INUTILIZABLE
+    // DNSSEC AUSENTE O PARCIAL ES ADVERTENCIA; SI DNS/53 FUE INTERCEPTADO, NO SE ATRIBUYE EL RESULTADO
     public static State dnssec(DnsHealth h) {
-        if (!probed(h)) return State.NEUTRAL;
+        if (!h.dnssecProbed()) return State.NEUTRAL;
         if (h.dnssecValidates() && h.dnssecEnforces()) return State.GOOD;
         if (h.dnssecValidates() || h.dnssecEnforces()) return State.AMBER;
         return State.AMBER;
@@ -38,14 +38,9 @@ public final class DnsVerdict {
 
     // FUGAS: SECUESTRO/DIVERGENCIA = MANIPULACION (ROJO); SOMBREADO POR hosts = CONFIG LOCAL (AMBAR); LIMPIO = VERDE
     public static State leaks(DnsHealth h) {
-        if (h.hijack() || h.divergent()) return State.BAD;
-        if (h.hostsShadowed()) return State.AMBER;
+        if (h.hijack() || h.divergent() || h.dns53Intercepted()) return State.BAD;
+        if (h.dns53Untrusted() || h.hostsShadowed()) return State.AMBER;
         return State.GOOD;
-    }
-
-    // LAS SONDAS CARAS (DNSSEC/DoT/DoH) NO CORRIERON SI AMBAS CIFRADAS SIGUEN EN UNKNOWN
-    private static boolean probed(DnsHealth h) {
-        return h.dot() != DnsHealth.Probe.UNKNOWN || h.doh() != DnsHealth.Probe.UNKNOWN;
     }
 
     // ===================== AGREGADO (PEOR CASO ENTRE RESOLVERS) =====================

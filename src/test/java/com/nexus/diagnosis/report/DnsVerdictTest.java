@@ -16,9 +16,10 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
  */
 class DnsVerdictTest {
 
-    private static DnsHealth h(Probe dot, Probe doh, boolean validates, boolean enforces,
+    private static DnsHealth h(Probe dot, Probe doh, boolean validates, boolean enforces, boolean probed,
                                boolean hijack, boolean divergent, boolean hosts) {
-        return new DnsHealth("r", "1.1.1.1", hijack, divergent, validates, enforces, dot, doh, hosts, 0L);
+        return new DnsHealth("r", "1.1.1.1", hijack, divergent, false, false,
+                validates, enforces, probed, dot, doh, hosts, 0L);
     }
 
     @Test
@@ -33,31 +34,39 @@ class DnsVerdictTest {
     @Test
     void dnssecScaleCoversNotProbedAndNeither() {
         // AMBAS CIFRADAS EN UNKNOWN = EXPENSIVE NO CORRIO => NEUTRAL AUNQUE LOS BOOLEANOS SEAN false
-        assertEquals(State.NEUTRAL, DnsVerdict.dnssec(h(DnsHealth.Probe.UNKNOWN, DnsHealth.Probe.UNKNOWN, false, false, false, false, false)));
+        assertEquals(State.NEUTRAL, DnsVerdict.dnssec(h(DnsHealth.Probe.UNKNOWN, DnsHealth.Probe.UNKNOWN, false, false, false, false, false, false)));
         // SONDEADO (dot conocido): VALIDA + EXIGE => VERDE
-        assertEquals(State.GOOD, DnsVerdict.dnssec(h(DnsHealth.Probe.SUPPORTED, DnsHealth.Probe.UNKNOWN, true, true, false, false, false)));
+        assertEquals(State.GOOD, DnsVerdict.dnssec(h(DnsHealth.Probe.SUPPORTED, DnsHealth.Probe.UNKNOWN, true, true, true, false, false, false)));
         // SOLO UNA => AMBAR
-        assertEquals(State.AMBER, DnsVerdict.dnssec(h(DnsHealth.Probe.SUPPORTED, DnsHealth.Probe.SUPPORTED, true, false, false, false, false)));
-        assertEquals(State.AMBER, DnsVerdict.dnssec(h(DnsHealth.Probe.REFUSED, DnsHealth.Probe.REFUSED, false, true, false, false, false)));
+        assertEquals(State.AMBER, DnsVerdict.dnssec(h(DnsHealth.Probe.SUPPORTED, DnsHealth.Probe.SUPPORTED, true, false, true, false, false, false)));
+        assertEquals(State.AMBER, DnsVerdict.dnssec(h(DnsHealth.Probe.REFUSED, DnsHealth.Probe.REFUSED, false, true, true, false, false, false)));
         // NINGUNA PERO SONDEADO => AMBAR (EL RESOLVER FUNCIONA, SIN PROTECCION DNSSEC)
-        assertEquals(State.AMBER, DnsVerdict.dnssec(h(DnsHealth.Probe.SUPPORTED, DnsHealth.Probe.SUPPORTED, false, false, false, false, false)));
+        assertEquals(State.AMBER, DnsVerdict.dnssec(h(DnsHealth.Probe.SUPPORTED, DnsHealth.Probe.SUPPORTED, false, false, true, false, false, false)));
+    }
+
+    @Test
+    void untrustedDns53KeepsDnssecInconclusiveWithoutBlamingTheResolver() {
+        DnsHealth h = new DnsHealth("ISP", "187.189.126.246", false, false, false, true,
+                false, false, false, DnsHealth.Probe.UNSUPPORTED, DnsHealth.Probe.UNSUPPORTED, false, 0L);
+        assertEquals(State.NEUTRAL, DnsVerdict.dnssec(h));
+        assertEquals(State.AMBER, DnsVerdict.leaks(h));
     }
 
     @Test
     void leaksSurfacesEveryFinding() {
-        assertEquals(State.GOOD, DnsVerdict.leaks(h(DnsHealth.Probe.SUPPORTED, DnsHealth.Probe.SUPPORTED, true, true, false, false, false)));
-        assertEquals(State.BAD, DnsVerdict.leaks(h(DnsHealth.Probe.SUPPORTED, DnsHealth.Probe.SUPPORTED, true, true, true, false, false)));
-        assertEquals(State.BAD, DnsVerdict.leaks(h(DnsHealth.Probe.SUPPORTED, DnsHealth.Probe.SUPPORTED, true, true, false, true, false)));
-        assertEquals(State.AMBER, DnsVerdict.leaks(h(DnsHealth.Probe.SUPPORTED, DnsHealth.Probe.SUPPORTED, true, true, false, false, true)));
+        assertEquals(State.GOOD, DnsVerdict.leaks(h(DnsHealth.Probe.SUPPORTED, DnsHealth.Probe.SUPPORTED, true, true, true, false, false, false)));
+        assertEquals(State.BAD, DnsVerdict.leaks(h(DnsHealth.Probe.SUPPORTED, DnsHealth.Probe.SUPPORTED, true, true, true, true, false, false)));
+        assertEquals(State.BAD, DnsVerdict.leaks(h(DnsHealth.Probe.SUPPORTED, DnsHealth.Probe.SUPPORTED, true, true, true, false, true, false)));
+        assertEquals(State.AMBER, DnsVerdict.leaks(h(DnsHealth.Probe.SUPPORTED, DnsHealth.Probe.SUPPORTED, true, true, true, false, false, true)));
         // UNA MANIPULACION ACTIVA DOMINA AL SOMBREADO LOCAL
-        assertEquals(State.BAD, DnsVerdict.leaks(h(DnsHealth.Probe.SUPPORTED, DnsHealth.Probe.SUPPORTED, true, true, true, false, true)));
+        assertEquals(State.BAD, DnsVerdict.leaks(h(DnsHealth.Probe.SUPPORTED, DnsHealth.Probe.SUPPORTED, true, true, true, true, false, true)));
     }
 
     @Test
     void aggregateIsWeakestLink() {
-        DnsHealth good = h(DnsHealth.Probe.SUPPORTED, DnsHealth.Probe.SUPPORTED, true, true, false, false, false);
-        DnsHealth refused = h(DnsHealth.Probe.REFUSED, DnsHealth.Probe.REFUSED, false, false, false, false, false);
-        DnsHealth unknown = h(DnsHealth.Probe.UNKNOWN, DnsHealth.Probe.UNKNOWN, false, false, false, false, false);
+        DnsHealth good = h(DnsHealth.Probe.SUPPORTED, DnsHealth.Probe.SUPPORTED, true, true, true, false, false, false);
+        DnsHealth refused = h(DnsHealth.Probe.REFUSED, DnsHealth.Probe.REFUSED, false, false, false, false, false, false);
+        DnsHealth unknown = h(DnsHealth.Probe.UNKNOWN, DnsHealth.Probe.UNKNOWN, false, false, false, false, false, false);
         assertEquals(State.NEUTRAL, DnsVerdict.aggregate(List.of(), DnsVerdict::doh));
         assertEquals(State.GOOD, DnsVerdict.aggregate(List.of(good, good), DnsVerdict::doh));
         assertEquals(State.AMBER, DnsVerdict.aggregate(List.of(good, refused), DnsVerdict::doh));

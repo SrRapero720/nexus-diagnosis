@@ -54,8 +54,6 @@ public final class Settings {
 
     // LA PRUEBA SATURA EL ENLACE CONTRA UN SERVIDOR PUBLICO AJENO: HACE FALTA CONSENTIMIENTO Y UN INTERVALO MINIMO
     public static final long BW_MIN_INTERVAL_MS = 6L * 60 * 60 * 1000;
-    public static final String BW_ATTRIBUTION =
-            "Mide contra servidores iperf3 públicos cortesía de DataPacket; transfiere varios GB por prueba.";
     public boolean bwConsent;
     public long bwLastRunAt;
 

@@ -32,6 +32,7 @@ class PdfReportTest {
 
         // TEXTO VERBATIM DE LOS MAPEADORES (SIN RASPAR LA UI): TLS, RAICES, PMTU, DOBLE PILA, PPPOE Y CGNAT
         assertTrue(pdf.contains("Sin interceptación TLS"), "falta el texto de estado TLS");
+        assertTrue(pdf.contains("Interceptado"), "falta la evidencia DNS/53 por resolver");
         assertTrue(pdf.contains("Almacén limpio"), "falta el texto de estado de raices");
         assertTrue(pdf.contains("MTU reducida por el operador"), "falta el texto PMTU");
         assertTrue(pdf.contains("Doble pila correcta"), "falta el texto de doble pila");

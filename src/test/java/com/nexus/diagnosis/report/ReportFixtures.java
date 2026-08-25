@@ -83,9 +83,9 @@ final class ReportFixtures {
                 LanAnomalies.Level.DANGER, conflict.evidence(), List.of(conflict));
 
         List<DnsHealth> health = List.of(
-                new DnsHealth("Cloudflare", "1.1.1.1", false, false, true, true, DnsHealth.Probe.SUPPORTED,
+                new DnsHealth("Cloudflare", "1.1.1.1", false, false, false, false, true, true, true, DnsHealth.Probe.SUPPORTED,
                         DnsHealth.Probe.SUPPORTED, false, now),
-                new DnsHealth("Secuestrador", "9.9.9.9", true, false, false, false, DnsHealth.Probe.REFUSED,
+                new DnsHealth("Secuestrador", "9.9.9.9", true, false, true, true, false, false, true, DnsHealth.Probe.REFUSED,
                         DnsHealth.Probe.UNKNOWN, false, now));
 
         TlsChain chain = new TlsChain("google.com", TlsInspect.State.CLEAN, "valid", "CN=google",

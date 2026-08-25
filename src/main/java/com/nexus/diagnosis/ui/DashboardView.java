@@ -161,7 +161,7 @@ final class DashboardView {
     private String pubV4 = "", pubV6 = "";
     private boolean cgnat;
     private Label pingSub, pingLast, pingMin, pingAvg, pingMax, pingJitter, pingLoss;
-    private Label traceSub, bwSub, bwAttribution;
+    private Label traceSub, bwSub;
     private Label bwCenterLabel, bwCenterNum, bwCenterUnit, bwPingLine, bwDl, bwUl, bwJitter, bwReposo, bwP95, bwGrade;
     private Label deviceCount;
     // LATENCIA Y ESTADO DNS EMPAREJADOS POR IP DE RESOLVER: UN BARRIDO TARDIO NUNCA ESCRIBE EN LA FILA EQUIVOCADA
@@ -629,14 +629,13 @@ final class DashboardView {
 
     private VBox bwCard() {
         bwSub = styled("Listo", "nx-sub");
-        bwAttribution = styled("", "nx-micro");
-        bwAttribution.setWrapText(true);
         bwRefresh = refreshButton();
-        gaugeBox.setMinHeight(230);
+        gaugeBox.setMinHeight(210);
         VBox.setVgrow(gaugeBox, Priority.ALWAYS);
 
-        // EL READOUT (bwCenterNum) SE CREA ANTES DE ANIMAR: LA DEVOLUCION DE LA AGUJA LO ESCRIBE
-        gaugeBox.getChildren().setAll(gauge, bwReadout());
+        // EL CANVAS Y EL READOUT OCUPAN FILAS DISTINTAS: LA AGUJA NUNCA CRUZA NUMERO, UNIDAD NI ESTADO
+        VBox readout = bwReadout();
+        gaugeBox.getChildren().setAll(gauge);
         gauge.setOnValue(this::renderBwValue);
         gauge.setValue(0, false);
 
@@ -660,28 +659,19 @@ final class DashboardView {
         VBox legend = new VBox(4, line1, line2);
         legend.setAlignment(Pos.CENTER);
 
-        return card(8, head(I_SPEED, "Ancho de banda", bwSub, bwRefresh), gaugeBox, legend, bwAttribution);
-    }
-
-    // ATRIBUCION DEL SERVIDOR DE TERCEROS; SIEMPRE VISIBLE MIENTRAS LA PRUEBA NO SE HAYA CONSENTIDO O ESTE EN ESPERA
-    void setBandwidthNote(String note) {
-        bwAttribution.setText(note);
-        bwAttribution.setManaged(!note.isEmpty());
-        bwAttribution.setVisible(!note.isEmpty());
+        return card(8, head(I_SPEED, "Ancho de banda", bwSub, bwRefresh), gaugeBox, readout, legend);
     }
 
     private VBox bwReadout() {
         bwCenterNum = styled("0", "nx-bw-value");
         bwCenterUnit = colored("Mbps", Fluent.SCALE_VALUE, N500);
         HBox val = new HBox(5, bwCenterNum, bwCenterUnit);
-        val.setAlignment(Pos.BOTTOM_CENTER);
+        val.setAlignment(Pos.BASELINE_CENTER);
         bwCenterLabel = colored("LISTO", Fluent.SCALE_MICRO, N500);
         bwPingLine = colored("", Fluent.SCALE_MICRO, N500);
-        VBox box = new VBox(2, bwCenterLabel, val, bwPingLine);
+        VBox box = new VBox(1, val, bwCenterLabel, bwPingLine);
         box.setAlignment(Pos.CENTER);
-        // EN LA CUÑA ABIERTA DE ABAJO, NO SOBRE LA AGUJA (EL EJE ESTA AL ~63% DE LA ALTURA)
-        StackPane.setAlignment(box, Pos.CENTER);
-        box.translateYProperty().bind(gaugeBox.heightProperty().multiply(0.34));
+        box.setMinHeight(66);
         return box;
     }
 
@@ -1200,16 +1190,19 @@ final class DashboardView {
     private static String dnssecText(DnsHealth h) {
         return switch (DnsVerdict.dnssec(h)) {
             case GOOD -> "valida y exige";
-            case AMBER -> h.dnssecValidates() ? "valida, no exige" : "exige, no valida";
+            case AMBER -> h.dnssecValidates() ? "valida, no exige"
+                    : h.dnssecEnforces() ? "exige, no valida" : "sin protección DNSSEC";
             case BAD -> "sin protección DNSSEC";
-            case NEUTRAL -> "sin sondear";
+            case NEUTRAL -> h.dns53Untrusted() ? "inconcluso: canal DNS/53 alterado" : "sin sondear";
         };
     }
 
     private static String leaksText(DnsHealth h) {
         List<String> f = new ArrayList<>();
         if (h.hijack()) f.add("Redirección NXDOMAIN del ISP");
-        if (h.divergent()) f.add("Respuesta divergente (posible manipulación)");
+        if (h.divergent()) f.add("DNS/53 interceptado");
+        if (h.dns53Intercepted() && !h.divergent()) f.add("DNS/53 interceptado");
+        if (h.dns53Untrusted() && !h.dns53Intercepted()) f.add("Canal DNS/53 alterado · resolver no atribuible");
         if (h.hostsShadowed()) f.add("Sombreado por hosts");
         return f.isEmpty() ? "sin fugas" : String.join(" · ", f);
     }

@@ -3,6 +3,7 @@ package com.nexus.diagnosis.net;
 import java.util.List;
 import java.util.Map;
 
+import com.nexus.diagnosis.config.Settings;
 import com.nexus.diagnosis.data.DnsHealth;
 import org.junit.jupiter.api.Test;
 
@@ -11,6 +12,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeFalse;
+import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 /**
  * Verifica el guardia DNS: handshake DoT a 1.1.1.1:853, sonda DoH a 1.1.1.1, el analizador del fichero hosts y
@@ -62,5 +64,38 @@ class DnsGuardTest {
         assertFalse(DnsGuard.divergent(List.of("5.5.5.5"), List.of(), List.of()));
         // SIN RESPUESTA (NXDOMAIN/SERVFAIL) => NO ES DIVERGENCIA DE CONTENIDO
         assertFalse(DnsGuard.divergent(List.of(), List.of("1.2.3.4"), List.of("9.9.9.9")));
+    }
+
+    @Test
+    void knownPublicResolversUseAuthenticatedDohEndpoints() {
+        assertEquals("https://cloudflare-dns.com/dns-query", DnsGuard.dohEndpoint("1.1.1.1"));
+        assertEquals("https://dns.google/dns-query", DnsGuard.dohEndpoint("8.8.8.8"));
+        assertEquals("https://dns.adguard-dns.com/dns-query", DnsGuard.dohEndpoint("94.140.14.14"));
+        assertNull(DnsGuard.dohEndpoint("187.189.126.246"), "ISP resolver must not inherit public DNSSEC evidence");
+    }
+
+    @Test
+    void encryptedPublicDnssecEvidenceIsIndependentFromDns53() {
+        for (String endpoint: List.of(DnsGuard.dohEndpoint("1.1.1.1"), DnsGuard.dohEndpoint("8.8.8.8"),
+                DnsGuard.dohEndpoint("9.9.9.9"), DnsGuard.dohEndpoint("94.140.14.14"))) {
+            DnsCheck.Result signed = DnsGuard.queryDoh(endpoint, "cloudflare.com", org.xbill.DNS.Type.A, true, 5000);
+            DnsCheck.Result bogus = DnsGuard.queryDoh(endpoint, "dnssec-failed.org", org.xbill.DNS.Type.A, false, 5000);
+            assumeFalse(signed.status() == DnsCheck.Status.TIMEOUT || signed.status() == DnsCheck.Status.ERROR
+                    || bogus.status() == DnsCheck.Status.TIMEOUT || bogus.status() == DnsCheck.Status.ERROR,
+                    "authenticated DoH endpoint unavailable: " + endpoint);
+            assertTrue(signed.ad() && signed.rrsig(), endpoint + " must validate a signed zone");
+            assertEquals(DnsCheck.Status.SERVFAIL, bogus.status(), endpoint + " must enforce DNSSEC failures");
+        }
+    }
+
+    @Test
+    void interceptedDns53LeavesTotalplayDnssecInconclusive() {
+        assumeTrue(DnsGuard.queryDoh(DnsGuard.dohEndpoint("1.1.1.1"), "cloudflare.com", org.xbill.DNS.Type.A, true, 5000).ok(),
+                "authenticated Cloudflare DoH unavailable");
+        DnsHealth h = DnsGuard.sweep(List.of(new Settings.Resolver("Totalplay", "187.189.126.246")),
+                "example.com", true, 5000).getFirst();
+        assumeTrue(h.dns53Untrusted(), "DNS/53 is not altered on this machine");
+        assertFalse(h.dns53Intercepted(), "without authenticated ISP evidence the resolver itself is not blamed");
+        assertFalse(h.dnssecProbed(), "the ISP resolver must not inherit DNSSEC capability across an intercepted DNS/53 path");
     }
 }

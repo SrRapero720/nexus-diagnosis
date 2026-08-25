@@ -348,6 +348,7 @@ public final class ReportCollector {
         List<DnsResolver> resolvers = new ArrayList<>(hs.size());
         for (DnsHealth h: hs) {
             resolvers.add(new DnsResolver(h.stamp(), h.name(), h.ip(), h.hijack(), h.divergent(),
+                    h.dns53Intercepted(), h.dns53Untrusted(),
                     h.dnssecValidates(), h.dnssecEnforces(), h.dot().name(), h.doh().name(), h.hostsShadowed(),
                     DnsVerdict.doh(h).name(), DnsVerdict.dot(h).name(), DnsVerdict.dnssec(h).name(), DnsVerdict.leaks(h).name()));
         }
@@ -360,7 +361,8 @@ public final class ReportCollector {
     // null SI NO HAY NI UN RESOLVER MEDIDO: EL REPORTE NO PUEDE AFIRMAR "SIN MANIPULACION" SOBRE UNA MUESTRA VACIA
     private static Boolean manipulation(List<DnsHealth> hs) {
         if (hs == null || hs.isEmpty()) return null;
-        for (DnsHealth h: hs) if (h.hijack() || h.divergent()) return Boolean.TRUE;
+        for (DnsHealth h: hs)
+            if (h.hijack() || h.divergent() || h.dns53Intercepted() || h.dns53Untrusted()) return Boolean.TRUE;
         return Boolean.FALSE;
     }
 
