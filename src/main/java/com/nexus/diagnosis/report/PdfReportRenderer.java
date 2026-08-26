@@ -366,7 +366,7 @@ public final class PdfReportRenderer {
         d.field("Doble pila", Text.dash(s.verdictText()), stateColor(s.state()));
         d.field("Señales v6", "global " + (s.hasGlobalV6() ? "sí" : "no") + " · gw " + (s.hasV6Gateway() ? "sí" : "no")
                 + " · dns " + (s.hasV6Dns() ? "sí" : "no") + " · egreso " + (s.v6Egress() ? "sí" : "no"), INK);
-        d.field("IPv6 fino", Text.dash(s.eyeText()), stateColor(s.eyeState()));
+        d.field("Happy Eyeballs", Text.dash(s.eyeText()), stateColor(s.eyeState()));
         d.field("Tiempos", "v4 " + s.v4AvgMs() + " ms · v6 " + s.v6AvgMs() + " ms (v4Ok " + s.v4Ok()
                 + " · v6Ok " + s.v6Ok() + "/" + s.v6Resolved() + ")", INK);
         List<String[]> rows = new ArrayList<>();

@@ -141,7 +141,7 @@ final class PathView {
         eyeScroll.setVbarPolicy(ScrollPane.ScrollBarPolicy.NEVER);
         eyeScroll.setHbarPolicy(ScrollPane.ScrollBarPolicy.NEVER);
         eyeScroll.getStyleClass().add("nx-inline-scroll");
-        VBox body = new VBox(8, dualSignals, metric("Conexión", eyeV.pill().node), eyeScroll);
+        VBox body = new VBox(8, dualSignals, metric("Happy Eyeballs", eyeV.pill().node), eyeScroll);
         return card(12, head(I_GLOBE, "Doble pila / IPv6", styled("Veredicto y conexión por familia", "nx-sub"), null), body);
     }
 

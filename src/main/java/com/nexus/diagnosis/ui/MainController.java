@@ -89,6 +89,7 @@ public final class MainController {
     // ARP ACTIVO ES BARATO, PERO NO DEBE GENERAR UNA SOLICITUD POR INTERFAZ CADA SEGUNDO
     private static final long GATEWAY_CHECK_INTERVAL_MS = 5_000;
     private static final long ADAPTER_UI_REFRESH_MS = 5_000;
+    private static final long HAPPY_EYEBALLS_REFRESH_MS = 15_000;
     // ANCLAS SILENCIOSAS DE LA CADENA ASCENDENTE: REVELAN LOS PRIMEROS SALTOS DEL ISP POR FAMILIA (EL DESTINO NO IMPORTA)
     private static final String TOPO_V4_ANCHOR = "1.1.1.1";
     // EL INVENTARIO LOCAL RESPONDE EN SEGUNDOS; LA TRAZA ASCENDENTE ES MAS CARA Y SOLO SE RENUEVA CADA DOS MINUTOS
@@ -122,12 +123,14 @@ public final class MainController {
     private volatile boolean traceV4Mapped;
     private volatile ScheduledFuture<?> pingTask;
     private volatile ScheduledFuture<?> dnsTask;
+    private volatile ScheduledFuture<?> eyeTask;
     private volatile boolean tracing;
     private volatile boolean measuring;
     // GATE DE EXCLUSIVIDAD: MIENTRAS MIDE EL ANCHO DE BANDA, LAS DEMAS SONDAS SE SALTAN
     private volatile boolean bandwidthRunning;
     private volatile boolean started;
     private volatile boolean pingInFlight;
+    private volatile boolean eyeInFlight;
     private volatile boolean discovering;
     private volatile boolean discoveryScheduled;
     // HECHOS PARA EL RESCAN Y LA DETECCION CGNAT (c): IP LOCAL, GATEWAY, ASN DE LA IP PUBLICA Y DEL PRIMER PUBLICO
@@ -157,7 +160,7 @@ public final class MainController {
     private volatile boolean gatewayCheckInFlight;
     private volatile ScheduledFuture<?> lanTask;
     private volatile boolean lanInFlight;
-    // SELLOS DE MEDICION (epoch-ms) DE LOS HANDOFFS DE UN SOLO DISPARO PARA EL REPORTE Y LA FRESCURA INTERNA
+    // SELLOS DE MEDICION (epoch-ms) PARA EL REPORTE Y LA FRESCURA INTERNA DE CADA SONDA
     private volatile long lastBloatAt, lastEyeAt, lastPmtuAt, lastHardwareAt, lastAdaptersAt;
     // ULTIMA FOTO DE INTERFERENCIA: TLS, PROXY, SERVICIOS Y ETW SE LEEN DE UNA VEZ
     private volatile Interference lastInterference;
@@ -445,18 +448,9 @@ public final class MainController {
             });
             maybeCgnatByPublic();   // CRITERIO (c): ASN DEL PRIMER PUBLICO vs ASN DE LA IP PUBLICA, AL LLEGAR LA IDENTIDAD
         });
-        // HAPPY EYEBALLS: CONEXIONES REALES v4/v6; ES LA SEÑAL DE EGRESO DEL VEREDICTO DE DOBLE PILA
-        pool.submit(() -> {
-            AdapterFacts.Nic primary = SystemInfo.adapterFacts().primary();
-            boolean hasGlobalV6 = primary != null && primary.hasGlobalV6();
-            Eyeballs.Report eye = Eyeballs.run(hasGlobalV6);
-            lastEyeballs = eye;
-            Assessment ds = DualStack.assess(primary, eye);
-            lastDualStack = ds;
-            lastEyeAt = System.currentTimeMillis();
-            long at = lastEyeAt;
-            Platform.runLater(() -> dashboard.path().updateDualStack(ds, eye, at));
-        });
+        // HAPPY EYEBALLS: REVALIDA CONFIGURACION, EGRESO Y LATENCIAS DE AMBAS FAMILIAS CADA 15 s.
+        if (eyeTask == null) eyeTask = scheduler.scheduleWithFixedDelay(this::eyeballsTick, 0,
+                HAPPY_EYEBALLS_REFRESH_MS, TimeUnit.MILLISECONDS);
         // ADAPTADORES/RUTAS + TUNEL EN LA RUTA POR DEFECTO + PATH MTU, EN EL POOL DE BARRIDO (NO EN UN TEMPORIZADOR)
         ThreadTool.sweep().submit(() -> {
             AdapterFacts.Snapshot snap = SystemInfo.adapterFacts();
@@ -520,6 +514,27 @@ public final class MainController {
         if (lanTask == null) lanTask = scheduler.scheduleAtFixedRate(this::lanTick, 200, 1_000, TimeUnit.MILLISECONDS);
         restartDns();
         restartPing();
+    }
+
+    // EL TICK SOLO DESPACHA; LA CARRERA TCP/TLS BLOQUEANTE VIVE EN EL POOL Y NUNCA SE SOLAPA CONSIGO MISMA.
+    private void eyeballsTick() {
+        if (bandwidthRunning || nexusMode || eyeInFlight) return;
+        eyeInFlight = true;
+        pool.submit(() -> {
+            try {
+                AdapterFacts.Nic primary = SystemInfo.adapterFacts().primary();
+                boolean hasGlobalV6 = primary != null && primary.hasGlobalV6();
+                Eyeballs.Report eye = Eyeballs.run(hasGlobalV6);
+                Assessment ds = DualStack.assess(primary, eye);
+                long at = System.currentTimeMillis();
+                lastEyeballs = eye;
+                lastDualStack = ds;
+                lastEyeAt = at;
+                Platform.runLater(() -> dashboard.path().updateDualStack(ds, eye, at));
+            } finally {
+                eyeInFlight = false;
+            }
+        });
     }
 
     // MUESTRA CONTADORES Y VECINOS SIN BLOQUEAR EL PROGRAMADOR; PAUSA EN PRUEBAS DE CARGA Y EN MODO NEXUS
