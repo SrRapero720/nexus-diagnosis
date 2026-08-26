@@ -11,6 +11,7 @@ import javafx.geometry.Orientation;
 import javafx.geometry.Pos;
 import javafx.scene.Node;
 import javafx.scene.control.Button;
+import javafx.scene.control.ContentDisplay;
 import javafx.scene.control.Label;
 import javafx.scene.control.ScrollPane;
 import javafx.scene.control.Separator;
@@ -1360,11 +1361,16 @@ final class DashboardView {
 
     private Button iconAction(String glyph, String tooltip, Runnable action) {
         Button button = new Button();
-        button.setGraphic(icon(glyph, 14, TEXT));
+        Label graphic = icon(glyph, 14, TEXT);
+        graphic.setMinWidth(Region.USE_PREF_SIZE);
+        button.setGraphic(graphic);
+        button.setContentDisplay(ContentDisplay.GRAPHIC_ONLY);
+        button.setGraphicTextGap(0);
+        button.setPadding(Insets.EMPTY);
         button.getStyleClass().addAll("nx-btn", "nx-btn-sm");
-        button.setMinSize(30, 28);
-        button.setPrefSize(30, 28);
-        button.setMaxSize(30, 28);
+        button.setMinSize(32, 30);
+        button.setPrefSize(32, 30);
+        button.setMaxSize(32, 30);
         button.setAccessibleText(tooltip);
         Tooltip.install(button, new Tooltip(tooltip));
         button.setOnAction(event -> action.run());
