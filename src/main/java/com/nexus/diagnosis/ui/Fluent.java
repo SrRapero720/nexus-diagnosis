@@ -123,7 +123,8 @@ public final class Fluent {
             I_LAPTOP = "\uF4CD", I_PHONE = "\uF5EA", I_PC = "\uF359", I_TV = "\uEDC2",
             I_PRINT = "\uF634", I_CONSOLE = "\uEE6F", I_SPEAKER = "\uEB4B", I_BULB = "\uF4E0",
             I_VIDEO = "\uF864", I_HDD = "\uE6F0", I_BACK = "\uF15B", I_WATCH = "\uF78D",
-            I_ADD = "\uF109", I_DELETE = "\uF34C", I_CHECK = "\uF294", I_STREAM = "\uEBBE";
+            I_ADD = "\uF109", I_DELETE = "\uF34C", I_CHECK = "\uF294", I_STREAM = "\uEBBE",
+            I_EDIT = "\uF3DC", I_SCAN = "\uF695", I_POWER = "\uF618", I_TARGET = "\uF799";
 
     static final String I_MORE = "\uE832";
     static final String I_WIFI = "\uF8CA";

@@ -340,6 +340,9 @@
 
 /* CABECERA DE LA PANTALLA DE CONFIGURACION */
 .nx-config-header { -fx-border-color: transparent transparent -nx-n800 transparent; -fx-border-width: 0 0 1 0; }
+.nx-config-page { -fx-background-color: transparent; }
+.nx-config-grid { -fx-background-color: transparent; }
+.nx-config-card { -fx-padding: 16; }
 
 /* SEGMENTED CONTROL (ICMP/UDP/TCP, HTTP/iperf3) */
 .nx-seg { -fx-background-color: -nx-surface; -fx-background-radius: 8; -fx-border-color: -nx-n800; -fx-border-radius: 8; }

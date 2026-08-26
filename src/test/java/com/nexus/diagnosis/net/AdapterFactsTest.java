@@ -100,6 +100,6 @@ class AdapterFactsTest {
     private static IphlpAdapter adapter(int ifIndex, int ifType, int operStatus, int metric, String ip, String gateway) {
         return new IphlpAdapter("NIC " + ifIndex, "NIC " + ifIndex, "AA:BB:CC:DD:EE:FF", "{" + ifIndex + "}",
                 ifIndex, ifIndex, 1500, ifType, operStatus, 1_000_000_000L, 1_000_000_000L, metric, metric,
-                List.of(new IphlpUnicast(ip, 24, 4)), List.of(), List.of(), List.of(), gateway, "", true, gateway, "");
+                List.of(new IphlpUnicast(ip, 24, 4, 3, 3)), List.of(), List.of(), List.of(), gateway, "", true, gateway, "");
     }
 }

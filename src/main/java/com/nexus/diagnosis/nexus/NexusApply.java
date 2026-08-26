@@ -38,21 +38,21 @@ final class NexusApply implements Configurator {
         List<Apply> operations = new ArrayList<>(5);
         operations.add(new Apply(Op.SET_IPV4, target.ifIndex(), target.ifGuid(), 4, assignment.ipv4(),
                 assignment.gatewayV4(), assignment.prefixLength(), NetConfig.LIFETIME_INFINITE,
-                NetConfig.LIFETIME_INFINITE, List.of(), ""));
+                NetConfig.LIFETIME_INFINITE, List.of(), "", false));
         operations.add(new Apply(Op.SET_IPV6, target.ifIndex(), target.ifGuid(), 6, assignment.ipv6LinkLocal(), "", 64,
-                NetConfig.LIFETIME_INFINITE, NetConfig.LIFETIME_INFINITE, List.of(), ""));
+                NetConfig.LIFETIME_INFINITE, NetConfig.LIFETIME_INFINITE, List.of(), "", false));
         if (!assignment.ipv6Global().isBlank()) {
             operations.add(new Apply(Op.SET_IPV6, target.ifIndex(), target.ifGuid(), 6, assignment.ipv6Global(), "", 64,
-                    NetConfig.LIFETIME_INFINITE, NetConfig.LIFETIME_INFINITE, List.of(), ""));
+                    NetConfig.LIFETIME_INFINITE, NetConfig.LIFETIME_INFINITE, List.of(), "", false));
         }
         List<String> dns = new ArrayList<>(assignment.dnsV4());
         dns.addAll(assignment.dnsV6());
         if (!dns.isEmpty()) operations.add(new Apply(Op.SET_DNS, target.ifIndex(), target.ifGuid(), 0, "", "", 0,
-                0, 0, dns, ""));
+                0, 0, dns, "", false));
         String localName = System.getenv("COMPUTERNAME");
         boolean rename = localName == null || !assignment.hostName().equalsIgnoreCase(localName);
         if (rename) operations.add(new Apply(Op.SET_NAME, target.ifIndex(), target.ifGuid(), 0, "", "", 0,
-                0, 0, List.of(), assignment.hostName()));
+                0, 0, List.of(), assignment.hostName(), false));
 
         BatchResult result = NetConfig.applyViaHelper(operations, rehome, rehomed);
         if (result.committed()) {

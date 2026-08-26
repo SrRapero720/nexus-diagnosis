@@ -58,8 +58,9 @@ public final class Iphlp {
     // NODO DE DNS/GATEWAY (Next@8, SOCKET_ADDRESS.lpSockaddr@16); LEER 24 BYTES BASTA PARA AMBOS CAMPOS
     private static final long OFF_A_NEXT = 8, OFF_A_SOCKADDR = 16;
     private static final long ADDR_NODE_SIZE = 24;
-    // IP_ADAPTER_UNICAST_ADDRESS_LH x64 (SIZEOF 64): DadState@40 Y OnLinkPrefixLength@56
-    private static final long OFF_U_DAD_STATE = 40, OFF_U_ONLINK_PREFIX = 56, UNICAST_NODE_SIZE = 64;
+    // IP_ADAPTER_UNICAST_ADDRESS_LH x64 (SIZEOF 64): ORIGENES@32/36, DadState@40 Y OnLinkPrefixLength@56
+    private static final long OFF_U_PREFIX_ORIGIN = 32, OFF_U_SUFFIX_ORIGIN = 36, OFF_U_DAD_STATE = 40,
+            OFF_U_ONLINK_PREFIX = 56, UNICAST_NODE_SIZE = 64;
 
     // TABLAS MIB (NumEntries@0, filas@8) — TODAS COMPARTEN LA CABECERA Y SE LIBERAN CON FreeMibTable
     private static final long TABLE_ROWS_OFF = 8;
@@ -186,23 +187,31 @@ public final class Iphlp {
     }
 
     /**
-     * Fuerza una resolución ARP IPv4 sobre la interfaz indicada. Una MAC vacía con {@code checked=true}
+     * Fuerza una resolución ARP/NDP sobre la interfaz indicada. Una MAC vacía con {@code checked=true}
      * significa que la consulta terminó sin encontrar un vecino; {@code checked=false} es un fallo no concluyente.
      */
-    public static NeighborResolution resolveNeighbor(int ifIndex, String ipv4) {
-        if (RESOLVE_NEIGHBOR == null || ifIndex <= 0 || ipv4 == null) return new NeighborResolution(false, "", -1);
+    public static NeighborResolution resolveNeighbor(int ifIndex, String ip) {
+        if (RESOLVE_NEIGHBOR == null || ifIndex <= 0 || ip == null) return new NeighborResolution(false, "", -1);
         byte[] address;
         try {
-            address = InetAddress.ofLiteral(ipv4).getAddress();
+            address = InetAddress.ofLiteral(IpTools.stripZone(ip)).getAddress();
         } catch (IllegalArgumentException e) {
             return new NeighborResolution(false, "", -1);
         }
-        if (address.length != 4) return new NeighborResolution(false, "", -1);
         try (Arena arena = Arena.ofConfined()) {
             MemorySegment row = arena.allocate(ROW_SIZE, 8);
             row.fill((byte) 0);
-            row.set(JAVA_SHORT_UNALIGNED, OFF_ROW_ADDR, (short) AF_INET);
-            for (int i = 0; i < address.length; i++) row.set(JAVA_BYTE, OFF_ROW_ADDR + 4 + i, address[i]);
+            if (address.length == 4) {
+                row.set(JAVA_SHORT_UNALIGNED, OFF_ROW_ADDR, (short) AF_INET);
+                for (int i = 0; i < address.length; i++) row.set(JAVA_BYTE, OFF_ROW_ADDR + 4 + i, address[i]);
+            } else if (address.length == 16) {
+                row.set(JAVA_SHORT_UNALIGNED, OFF_ROW_ADDR, (short) AF_INET6);
+                for (int i = 0; i < address.length; i++) row.set(JAVA_BYTE, OFF_ROW_ADDR + 8 + i, address[i]);
+                if ((address[0] & 0xFF) == 0xFE && (address[1] & 0xC0) == 0x80)
+                    row.set(JAVA_INT_UNALIGNED, OFF_ROW_ADDR + 24, ifIndex);
+            } else {
+                return new NeighborResolution(false, "", -1);
+            }
             row.set(JAVA_INT_UNALIGNED, OFF_ROW_IFINDEX, ifIndex);
             int rc;
             try {
@@ -217,7 +226,7 @@ public final class Iphlp {
                 return new NeighborResolution(true, "", rc);
             return new NeighborResolution(false, "", rc);
         } catch (RuntimeException e) {
-            LOGGER.warn(IT, "ResolveIpNetEntry2 failed for ifIndex={} ip={}", ifIndex, ipv4, e);
+            LOGGER.warn(IT, "ResolveIpNetEntry2 failed for ifIndex={} ip={}", ifIndex, ip, e);
             return new NeighborResolution(false, "", -1);
         }
     }
@@ -476,7 +485,9 @@ public final class Iphlp {
             String ip = sockaddr(node.get(JAVA_LONG_UNALIGNED, OFF_A_SOCKADDR));
             if (ip != null) {
                 IphlpUnicast u = new IphlpUnicast(ip, node.get(JAVA_BYTE, OFF_U_ONLINK_PREFIX) & 0xFF,
-                        node.get(JAVA_INT_UNALIGNED, OFF_U_DAD_STATE));
+                        node.get(JAVA_INT_UNALIGNED, OFF_U_DAD_STATE),
+                        node.get(JAVA_INT_UNALIGNED, OFF_U_PREFIX_ORIGIN),
+                        node.get(JAVA_INT_UNALIGNED, OFF_U_SUFFIX_ORIGIN));
                 if (ip.indexOf(':') >= 0) {
                     if (!hasIp(v6, ip)) v6.add(u);
                 } else if (!hasIp(v4, ip)) {

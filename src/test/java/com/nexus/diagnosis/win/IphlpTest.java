@@ -152,6 +152,24 @@ class IphlpTest {
     }
 
     @Test
+    void ipv6PrefixAndSuffixOriginsMatchPowerShell() {
+        assumeTrue(Iphlp.available(), "iphlpapi binding unavailable");
+        IphlpAdapter active = activeAdapter();
+        assumeTrue(active != null, "no active adapter");
+        var address = active.unicastV6().stream()
+                .filter(value -> com.nexus.diagnosis.net.IpTools.isGlobalV6(value.ip())).findFirst().orElse(null);
+        assumeTrue(address != null, "no global IPv6 on the active adapter");
+        int ifIndex = active.ipv6IfIndex() > 0 ? active.ipv6IfIndex() : active.ifIndex();
+        String command = "$a=Get-NetIPAddress -AddressFamily IPv6 -InterfaceIndex " + ifIndex
+                + " | Where-Object IPAddress -eq '" + address.ip() + "'; "
+                + "Write-Output ($a.PrefixOrigin.ToString() + '|' + $a.SuffixOrigin.ToString())";
+        String reported = ps(command).trim();
+        assumeTrue(reported.contains("|"), "PowerShell did not report IPv6 origins");
+        assertEquals(prefixOrigin(address.prefixOrigin()) + '|' + suffixOrigin(address.suffixOrigin()), reported,
+                "IP_ADAPTER_UNICAST_ADDRESS PrefixOrigin/SuffixOrigin offsets must match Get-NetIPAddress");
+    }
+
+    @Test
     void directedArpResolutionFindsTheActiveGateway() {
         assumeTrue(Iphlp.available(), "iphlpapi binding unavailable");
         IphlpAdapter active = activeAdapter();
@@ -162,11 +180,45 @@ class IphlpTest {
                 "the active gateway must resolve to a MAC: " + result.mac());
     }
 
+    @Test
+    void directedNdpResolutionFindsTheActiveIpv6Gateway() {
+        assumeTrue(Iphlp.available(), "iphlpapi binding unavailable");
+        IphlpAdapter active = activeAdapter();
+        assumeTrue(active != null && active.gatewayV6() != null && !active.gatewayV6().isBlank(),
+                "no active adapter with an IPv6 gateway");
+        int ifIndex = active.ipv6IfIndex() > 0 ? active.ipv6IfIndex() : active.ifIndex();
+        Iphlp.NeighborResolution result = Iphlp.resolveNeighbor(ifIndex, active.gatewayV6());
+        assertTrue(result.checked(), "ResolveIpNetEntry2 NDP must complete for the IPv6 gateway: " + result.code());
+        assertTrue(result.mac().matches("([0-9A-F]{2}:){5}[0-9A-F]{2}"),
+                "the IPv6 gateway must resolve to a MAC: " + result.mac());
+    }
+
     private static IphlpAdapter activeAdapter() {
         for (IphlpAdapter a: Iphlp.adapters()) {
             if (a.up() && a.gatewayV4() != null && !a.gatewayV4().isBlank() && !a.unicastV4().isEmpty()) return a;
         }
         return null;
+    }
+
+    private static String prefixOrigin(int origin) {
+        return switch (origin) {
+            case 1 -> "Manual";
+            case 2 -> "WellKnown";
+            case 3 -> "Dhcp";
+            case 4 -> "RouterAdvertisement";
+            default -> "Other";
+        };
+    }
+
+    private static String suffixOrigin(int origin) {
+        return switch (origin) {
+            case 1 -> "Manual";
+            case 2 -> "WellKnown";
+            case 3 -> "Dhcp";
+            case 4 -> "Link";
+            case 5 -> "Random";
+            default -> "Other";
+        };
     }
 
     // EJECUTA UN COMANDO POWERSHELL Y DEVUELVE SU STDOUT (SOLO EN PRUEBAS, NUNCA EN CODIGO PRINCIPAL)

@@ -166,7 +166,8 @@ public final class Helper {
                         else HelperProtocol.writeResponse(peer, Status.OK, bytes(begin.reason()));
                     }
                 } else if (op == Op.SET_IPV4 || op == Op.SET_IPV6 || op == Op.SET_DNS
-                        || op == Op.SET_NAME || op == Op.ADAPTER_BOUNCE || op == Op.TO_DHCP) {
+                        || op == Op.SET_NAME || op == Op.ADAPTER_BOUNCE || op == Op.TO_DHCP
+                        || op == Op.SET_IPV6_PRIVACY || op == Op.SET_IPV6_GATEWAY) {
                     NetConfig.Served s = NetConfig.handle(configs.current(), op, req.payload());
                     HelperProtocol.writeResponse(peer, s.status(), s.payload());
                 } else if (op == Op.COMMIT_CONFIG || op == Op.REVERT_CONFIG) {

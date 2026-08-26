@@ -32,6 +32,8 @@ import static com.nexus.diagnosis.ui.Fluent.I_CHECK;
 import static com.nexus.diagnosis.ui.Fluent.I_DELETE;
 import static com.nexus.diagnosis.ui.Fluent.I_GLOBE;
 import static com.nexus.diagnosis.ui.Fluent.I_HEART;
+import static com.nexus.diagnosis.ui.Fluent.I_EDIT;
+import static com.nexus.diagnosis.ui.Fluent.I_NETWORK;
 import static com.nexus.diagnosis.ui.Fluent.I_ROUTE;
 import static com.nexus.diagnosis.ui.Fluent.I_SPEED;
 import static com.nexus.diagnosis.ui.Fluent.TEXT;
@@ -60,6 +62,7 @@ final class ConfigView {
     private CheckBox traceResolveF;
     private ComboBox<String> bwServerF;
     private TextField bwDurationF, bwCustomHostF;
+    private CheckBox bwConsentF;
     private final ToggleGroup bwProto = new ToggleGroup();
     private final ToggleGroup pingFamily = new ToggleGroup();
     private final ToggleGroup traceFamily = new ToggleGroup();
@@ -68,7 +71,7 @@ final class ConfigView {
     private VBox dnsRowsBox;
     private final List<Label> recordTags = new ArrayList<>();
 
-    ConfigView(Settings settings, Runnable onCancel, Runnable onSave) {
+    ConfigView(Settings settings, Runnable onCancel, Runnable onSave, Runnable onNetwork) {
         this.settings = settings;
 
         Button save = new Button("Guardar cambios");
@@ -89,14 +92,18 @@ final class ConfigView {
         grid.setHgap(14);
         grid.setVgap(14);
         grid.setPadding(new Insets(20));
-        cards = new VBox[]{pingCard(), traceCard(), bwCard(), dnsCard()};
+        grid.getStyleClass().add("nx-config-grid");
+        cards = new VBox[]{pingCard(), traceCard(), bwCard(), dnsCard(), networkCard(onNetwork)};
         for (VBox c: cards) {
             c.setMaxWidth(Double.MAX_VALUE);
+            c.getStyleClass().add("nx-config-card");
             GridPane.setValignment(c, VPos.TOP);
         }
         reflowConfig(1300);
 
-        ScrollPane sp = new ScrollPane(new VBox(header, grid));
+        VBox page = new VBox(header, grid);
+        page.getStyleClass().add("nx-config-page");
+        ScrollPane sp = new ScrollPane(page);
         sp.setFitToWidth(true);
         sp.getStyleClass().add("nx-edge-scroll");
         sp.widthProperty().addListener((o, ov, nv) -> reflowConfig(nv.doubleValue()));
@@ -118,7 +125,11 @@ final class ConfigView {
             cc.setHgrow(Priority.ALWAYS);
             grid.getColumnConstraints().add(cc);
         }
-        for (int i = 0; i < cards.length; i++) grid.add(cards[i], i % cols, i / cols);
+        for (int i = 0; i < cards.length; i++) {
+            if (cols == 2 && i == cards.length - 1 && (cards.length & 1) == 1)
+                grid.add(cards[i], 0, i / cols, 2, 1);
+            else grid.add(cards[i], i % cols, i / cols);
+        }
     }
 
     // ===================== ENCABEZADO =====================
@@ -154,7 +165,7 @@ final class ConfigView {
         HBox line = new HBox(12, field("Nº de paquetes", pingCountF),
                 field("Intervalo (ms)", pingIntervalF), field("Timeout (ms)", pingTimeoutF));
         grow(line.getChildren());
-        return card(11.2, head(I_HEART, "Ping"),
+        return card(11.2, head(I_HEART, "Ping", "Latencia y pérdida hacia un destino"),
                 hostFamilyRow("Host / IP destino", pingHostF, pingFamily, settings.pingFamily), line);
     }
 
@@ -164,7 +175,7 @@ final class ConfigView {
 
         traceResolveF = new CheckBox("Resolver nombres de host (DNS inverso)");
         traceResolveF.setSelected(settings.traceResolve);
-        return card(11.2, head(I_ROUTE, "Traceroute"),
+        return card(11.2, head(I_ROUTE, "Traceroute", "Ruta y saltos hasta el destino"),
                 hostFamilyRow("Host / IP destino", traceHostF, traceFamily, settings.traceFamily),
                 field("Máx. saltos", traceMaxF), traceResolveF);
     }
@@ -194,9 +205,11 @@ final class ConfigView {
         toggleCustom.run();
 
         bwDurationF = input(Integer.toString(settings.bwDurationSec));
+        bwConsentF = new CheckBox("Permitir pruebas automáticas respetando el intervalo de 6 horas");
+        bwConsentF.setSelected(settings.bwConsent);
 
-        return card(11.2, head(I_SPEED, "Test de ancho de banda"),
-                serverFamilyRow(bwServerF), customRow, field("Duración (s)", bwDurationF));
+        return card(11.2, head(I_SPEED, "Test de ancho de banda", "Capacidad bajo carga · requiere consentimiento"),
+                serverFamilyRow(bwServerF), customRow, field("Duración (s)", bwDurationF), bwConsentF);
     }
 
     // FILA HOST/SERVIDOR + SELECTOR DE FAMILIA IPv4/IPv6
@@ -270,7 +283,7 @@ final class ConfigView {
         FlowPane records = new FlowPane(6, 6);
         for (String type: RECORD_TYPES) records.getChildren().add(recordTag(type, settings.dnsRecords.contains(type)));
 
-        return card(11.2, head(I_GLOBE, "DNS Checkers"), field("Hostname a comprobar", dnsHostnameF),
+        return card(11.2, head(I_GLOBE, "DNS Checkers", "Resolución, cifrado y DNSSEC"), field("Hostname a comprobar", dnsHostnameF),
                 dnsRowsBox, add, field("Registros a comprobar", records));
     }
 
@@ -287,6 +300,16 @@ final class ConfigView {
         row.setAlignment(Pos.CENTER_LEFT);
         del.setOnAction(e -> dnsRowsBox.getChildren().remove(row));
         return row;
+    }
+
+    private VBox networkCard(Runnable onNetwork) {
+        Button edit = new Button("Editar direccionamiento");
+        edit.setGraphic(icon(I_EDIT, 13, TEXT));
+        edit.getStyleClass().add("nx-btn");
+        edit.setOnAction(event -> onNetwork.run());
+        return card(11.2, head(I_NETWORK, "Red local", "IPv4, IPv6 estable, gateway, DNS y privacidad"),
+                styled("Los cambios usan UAC, validación DAD y rollback automático si el enlace no reaparece.", "nx-sub"),
+                edit);
     }
 
     private Label recordTag(String name, boolean selected) {
@@ -324,6 +347,7 @@ final class ConfigView {
         settings.bwCustomHost = bwCustomHostF.getText().trim();
         // EL SEGMENTED MUESTRA "iPerf"/"HTTP" PERO SE PERSISTE LA CLAVE EN MAYUSCULAS ("IPERF"/"HTTP")
         settings.bwCustomProtocol = selected(bwProto, settings.bwCustomProtocol).toUpperCase(Locale.ROOT);
+        settings.bwConsent = bwConsentF.isSelected();
 
         settings.dnsHostname = textOr(dnsHostnameF, settings.dnsHostname);
         settings.resolvers.clear();
@@ -340,8 +364,9 @@ final class ConfigView {
 
     // ===================== HELPERS =====================
 
-    private HBox head(String glyph, String title) {
-        HBox h = new HBox(10, iconChip(glyph), styled(title, "nx-card-title-lg"));
+    private HBox head(String glyph, String title, String subtitle) {
+        VBox labels = new VBox(2, styled(title, "nx-card-title-lg"), styled(subtitle, "nx-sub"));
+        HBox h = new HBox(10, iconChip(glyph), labels);
         h.setAlignment(Pos.CENTER_LEFT);
         return h;
     }

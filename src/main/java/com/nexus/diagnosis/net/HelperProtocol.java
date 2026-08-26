@@ -25,13 +25,14 @@ public final class HelperProtocol {
 
     /**
      * Operaciones del conjunto cerrado; el entero es el que viaja en la trama. AUTH es el reto del saludo inicial.
-     * Del 3 al 6 y el 17 son lecturas del diagnostico profundo; del 7 al 12 son escrituras de configuracion.
+     * Del 3 al 6 y el 17 son lecturas del diagnostico profundo; del 7 al 12 y del 18 al 19 son escrituras de configuracion.
      * Del 13 al 16 delimitan una transaccion elevada cuyo helper conserva el rollback hasta COMMIT o expiracion.
      */
     public enum Op {
         AUTH(1), PING(2), WFP_ENGINE_PROBE(3), WFP_FILTER_SUMMARY(4), ETW_SAMPLE(5), ETW_EVENTS(6),
         SET_IPV4(7), SET_IPV6(8), SET_DNS(9), SET_NAME(10), ADAPTER_BOUNCE(11), TO_DHCP(12),
-        BEGIN_CONFIG(13), COMMIT_CONFIG(14), REVERT_CONFIG(15), RESTORE_CONFIG(16), DHCP_AUDIT(17);
+        BEGIN_CONFIG(13), COMMIT_CONFIG(14), REVERT_CONFIG(15), RESTORE_CONFIG(16), DHCP_AUDIT(17),
+        SET_IPV6_PRIVACY(18), SET_IPV6_GATEWAY(19);
 
         private final int code;
 

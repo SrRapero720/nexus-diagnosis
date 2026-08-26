@@ -383,13 +383,13 @@ class LanMonitorTest {
         return new AdapterFacts.Nic("Ethernet " + ifIndex, "NIC " + ifIndex, "00:11:22:33:44:" + ifIndex,
                 "{00000000-0000-0000-0000-00000000000" + ifIndex + "}", AdapterFacts.Category.ETHERNET,
                 true, 6, ifIndex, 1_000_000_000L, 1_000_000_000L, 1500, 1500, 10, 10, true, "192.168.1.1",
-                "lan", List.of(new IphlpUnicast("192.168.1." + ifIndex, 24, duplicate ? 2 : 4)), List.of(),
+                "lan", List.of(new IphlpUnicast("192.168.1." + ifIndex, 24, duplicate ? 2 : 4, 3, 3)), List.of(),
                 List.of("1.1.1.1"), List.of(), "192.168.1.1", "");
     }
 
     private static AdapterFacts.Nic nic(int ifIndex, AdapterFacts.Category category, boolean dhcpEnabled,
                                         String ipv4, String dhcpServer, String gateway) {
-        List<IphlpUnicast> addresses = ipv4.isBlank() ? List.of() : List.of(new IphlpUnicast(ipv4, 24, 4));
+        List<IphlpUnicast> addresses = ipv4.isBlank() ? List.of() : List.of(new IphlpUnicast(ipv4, 24, 4, 3, 3));
         return new AdapterFacts.Nic((category == AdapterFacts.Category.WIFI ? "WiFi " : "Ethernet ") + ifIndex,
                 "NIC " + ifIndex, "00:11:22:33:44:" + ifIndex,
                 "{00000000-0000-0000-0000-00000000000" + ifIndex + "}", category, true,

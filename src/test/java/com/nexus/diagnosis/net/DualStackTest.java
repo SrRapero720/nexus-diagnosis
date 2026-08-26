@@ -58,7 +58,8 @@ class DualStackTest {
         return new AdapterFacts.Nic("test", "test", "00:00:00:00:00:00",
                 "{00000000-0000-0000-0000-000000000000}", AdapterFacts.Category.ETHERNET, true, 6,
                 10, 0, 0, 1500, 1500, 0, 0, true, "", "",
-                List.of(new IphlpUnicast("192.168.1.2", 24, 4)), List.of(new IphlpUnicast("2001:db8::1", 64, 4)),
+                List.of(new IphlpUnicast("192.168.1.2", 24, 4, 3, 3)),
+                List.of(new IphlpUnicast("2001:db8::1", 64, 4, 4, 5)),
                 List.of(), List.of(), "192.168.1.1", "fe80::1");
     }
 

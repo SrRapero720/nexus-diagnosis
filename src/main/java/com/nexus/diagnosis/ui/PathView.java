@@ -284,7 +284,8 @@ final class PathView {
             case UNKNOWN -> "Sin medir";
         };
         setV(lanConflictV, levelState(lan.conflictLevel()), conflictText, Text.dash(lan.conflictReason()));
-        if (conflictRows.isEmpty()) conflictRows.add(hint(Text.dash(lan.conflictReason())));
+        if (conflictRows.isEmpty() && lan.conflictLevel() != LanAnomalies.Level.GOOD)
+            conflictRows.add(hint(Text.dash(lan.conflictReason())));
         lanConflictRows.getChildren().setAll(conflictRows);
         notice("connection-conflicts", "Conflictos IP", levelState(lan.conflictLevel()),
                 lan.conflictLevel() != LanAnomalies.Level.UNKNOWN, cardLan, null);
@@ -516,6 +517,10 @@ final class PathView {
             if (!u.ip().regionMatches(true, 0, "fe80", 0, 4)) { ipv6 = u.ip(); break; }
         }
         boolean mtuDiff = n.mtuV4() > 0 && n.mtuV6() > 0 && n.mtuV4() != n.mtuV6();
+        String mtuColor = mtuDiff ? AMBER : N300;
+        VBox mtuByFamily = new VBox(3,
+                colored("IPv4 → " + mtu(n.mtuV4()), SCALE_TAG, mtuColor),
+                colored("IPv6 → " + mtu(n.mtuV6()), SCALE_TAG, mtuColor));
         LanAnomalies.Access access = accessFor(n.ifIndex());
         State assignmentState = access == null ? State.NEUTRAL : levelState(access.dhcpLevel());
         VBox assignment = new VBox(3, addrCell(ipv4), stateBadge(assignmentState,
@@ -536,8 +541,7 @@ final class PathView {
                 adapterMetric("Estado", stateBadge(mediaState, mediaText, "Enlace: " + mediaText)),
                 adapterMetric("IPv4 / asignación", assignment),
                 adapterMetric("IPv6", addrCell(ipv6)),
-                adapterMetric("MTU", colored(mtu(n.mtuV4()) + " / " + mtu(n.mtuV6()), SCALE_VALUE,
-                        mtuDiff ? AMBER : N300)),
+                adapterMetric("MTU", mtuByFamily),
                 adapterMetric("Ruta por defecto", routes),
                 adapterMetric("DNS activos", dns),
                 adapterMetric("DHCP / LAN / contadores", lan));

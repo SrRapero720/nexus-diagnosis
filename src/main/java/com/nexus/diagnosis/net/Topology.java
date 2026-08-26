@@ -15,6 +15,7 @@ import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ExecutionException;
@@ -287,7 +288,11 @@ public final class Topology {
         for (Iphlp.Neighbor neighbor: neighbors)
             if (localScanNeighbor(neighbor, active) && neighbor.mac() != null && !neighbor.mac().isBlank())
                 arp.putIfAbsent(neighbor.ip(), neighbor.mac());
-        Map<String, String[]> v6 = v6ByMac();
+        // EL HOST LOCAL NO APARECE COMO VECINO ARP; SU MAC PERMITE CORRELACIONAR SUS PROPIAS IPv6.
+        String localMac = localMac(active.ifIndex());
+        if (!localMac.isBlank()) arp.putIfAbsent(active.address(), localMac);
+        Map<String, String[]> v6 = v6ByMac(active.ifIndex(), neighbors);
+        addLocalV6(v6, active.ifIndex());
         List<TopologyHost> hosts = new ArrayList<>();
         boolean gatewayLocal = active.contains(gateway) && IpTools.isPrivate(gateway) && !IpTools.isCgnat(gateway);
         boolean hasGw = false;
@@ -321,21 +326,48 @@ public final class Topology {
                 && !IpTools.isCgnat(neighbor.ip());
     }
 
-    // LA MISMA MAC UNE LA FILA v4 CON SUS IPv6 DE LA TABLA NDP: [0] RUTABLE (GUA/ULA), [1] LINK-LOCAL (fe80)
-    private static Map<String, String[]> v6ByMac() {
+    // LA MISMA MAC E INTERFAZ UNE LA FILA v4 CON SUS IPv6: [0] GUA/ULA, [1] LINK-LOCAL.
+    static Map<String, String[]> v6ByMac(int ifIndex, List<Iphlp.Neighbor> neighbors) {
         Map<String, String[]> map = new LinkedHashMap<>();
-        for (Iphlp.Neighbor n: Iphlp.neighbors()) {
+        if (neighbors == null) return map;
+        for (Iphlp.Neighbor n: neighbors) {
+            if (n == null || n.ifIndex() != ifIndex || n.mac() == null || n.mac().isBlank()) continue;
             String ip = n.ip();
             if (ip.indexOf(':') < 0) continue;
-            String[] slot = map.computeIfAbsent(n.mac(), k -> new String[]{"", ""});
-            int idx = ip.startsWith("fe80") ? 1 : 0;
-            if (slot[idx].isEmpty()) slot[idx] = ip;
+            addV6(map, n.mac(), ip);
         }
         return map;
     }
 
+    private static void addLocalV6(Map<String, String[]> map, int ifIndex) {
+        for (IphlpAdapter adapter: Iphlp.adapters()) {
+            if (adapter.ifIndex() != ifIndex || adapter.mac() == null || adapter.mac().isBlank()) continue;
+            for (IphlpUnicast address: adapter.unicastV6()) addV6(map, adapter.mac(), address.ip());
+        }
+    }
+
+    private static void addV6(Map<String, String[]> map, String mac, String ip) {
+        if (mac == null || mac.isBlank() || ip == null || ip.indexOf(':') < 0) return;
+        String[] slot = map.computeIfAbsent(mac.toUpperCase(Locale.ROOT), k -> new String[]{"", ""});
+        if (ip.regionMatches(true, 0, "fe80:", 0, 5)) {
+            if (slot[1].isEmpty()) slot[1] = ip;
+        } else if (IpTools.isGlobalV6(ip)) {
+            // SI ANTES LLEGO UNA ULA, UNA GUA REAL DEBE GANAR EL SLOT "PUBLICO".
+            slot[0] = slot[0].isEmpty() || !IpTools.isGlobalV6(slot[0]) ? ip : slot[0];
+        } else if (slot[0].isEmpty()) {
+            // UNA ULA ES ENRUTABLE PERO NO PUBLICA; SE CONSERVA COMO FALLBACK SI NO HAY GUA.
+            slot[0] = ip;
+        }
+    }
+
+    private static String localMac(int ifIndex) {
+        for (IphlpAdapter adapter: Iphlp.adapters())
+            if (adapter.ifIndex() == ifIndex && adapter.mac() != null) return adapter.mac();
+        return "";
+    }
+
     private static TopologyHost host(String ip, String mac, boolean router, Map<String, String[]> v6ByMac) {
-        String[] v6 = mac.isEmpty() ? null : v6ByMac.get(mac);
+        String[] v6 = mac.isEmpty() ? null : v6ByMac.get(mac.toUpperCase(Locale.ROOT));
         return new TopologyHost(ip, mac, router, v6 == null ? "" : v6[0], v6 == null ? "" : v6[1]);
     }
 
@@ -553,7 +585,9 @@ public final class Topology {
         List<SecondaryPool> found = secondaryPools(localV4, gateway, links, Iphlp.neighbors());
         if (found.isEmpty()) return branchOrder;
         List<Iphlp.Neighbor> neigh = Iphlp.neighbors();
-        Map<String, String[]> v6 = v6ByMac();
+        OnLink active = activeLink(links, localV4);
+        Map<String, String[]> v6 = active == null ? new LinkedHashMap<>() : v6ByMac(active.ifIndex(), neigh);
+        if (active != null) addLocalV6(v6, active.ifIndex());
         found.sort((a, b) -> IpTools.compareV4(a.routerIp(), b.routerIp()));
         for (SecondaryPool p: found) {
             if (!emitted.add(p.prefix())) continue;

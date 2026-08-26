@@ -33,8 +33,10 @@ public final class SystemInfo {
 
     private SystemInfo() {}
 
-    public record Facts(String hostName, String localV4, String localV6, String gatewayV4, String gatewayV6,
-                        List<String> dnsServers, List<DnsSource> dnsSources, String delegatedPrefixV6) {}
+    public record Facts(String hostName, String localV4, String localV6, String localV6Link,
+                        String gatewayV4, String gatewayV6,
+                        List<String> dnsServers, List<DnsSource> dnsSources, String delegatedPrefixV6,
+                        IphlpUnicast localV6Config) {}
 
     /** Servidores DNS de un adaptador separados por familia, para el apilado vertical de la UI. */
     public record DnsSource(String adapter, List<String> v4, List<String> v6) {}
@@ -70,19 +72,25 @@ public final class SystemInfo {
             break;
         }
         String v4 = "", v6 = "", linkV6 = "";
+        IphlpUnicast v6Config = null, linkV6Config = null;
         if (primary != null) {
             for (IphlpUnicast address: primary.unicastV4()) if (IpTools.isPrivate(address.ip())) {
                 v4 = address.ip();
                 break;
             }
             for (IphlpUnicast address: primary.unicastV6()) {
-                if (IpTools.isGlobalV6(address.ip())) {
+                if (v6.isBlank() && IpTools.isGlobalV6(address.ip())) {
                     v6 = address.ip();
-                    break;
+                    v6Config = address;
+                } else if (address.ip().regionMatches(true, 0, "fe80:", 0, 5)) {
+                    linkV6 = address.ip();
+                    linkV6Config = address;
                 }
-                if (address.ip().regionMatches(true, 0, "fe80:", 0, 5)) linkV6 = address.ip();
             }
-            if (v6.isBlank()) v6 = linkV6;
+            if (v6.isBlank()) {
+                v6 = linkV6;
+                v6Config = linkV6Config;
+            }
         }
         String gwV4 = primary == null ? "" : primary.gatewayV4();
         String gwV6 = primary == null ? "" : primary.gatewayV6();
@@ -103,7 +111,7 @@ public final class SystemInfo {
 
         // PREFIJO IPv6 DELEGADO POR EL ISP (PD) DEL ADAPTADOR ACTIVO, PARA QUE EL DASHBOARD LO LEA SIN RECALCULAR
         String pd = primary == null ? "" : AdapterFacts.delegatedPrefix(primary.unicastV6());
-        return new Facts(host, v4, v6, gwV4, gwV6, flat, sources, pd);
+        return new Facts(host, v4, v6, linkV6, gwV4, gwV6, flat, sources, pd, v6Config);
     }
 
     // DIAGNOSTICO POR ADAPTADOR (ENLACE, MTU/METRICA POR FAMILIA, RUTAS, PREFIJOS) SIN CABLEAR UI TODAVIA

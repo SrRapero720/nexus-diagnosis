@@ -9,6 +9,7 @@ import com.nexus.diagnosis.win.Iphlp;
 import org.junit.jupiter.api.Test;
 
 import java.util.List;
+import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -141,6 +142,29 @@ class TopologyCgnatTest {
     }
 
     @Test
+    void ipv6CorrelationIsBoundToInterfaceAndKeepsGlobalAndLinkLocal() {
+        List<Iphlp.Neighbor> neighbors = List.of(
+                new Iphlp.Neighbor(12, "2001:db8::20", "aa:bb:cc:dd:ee:ff", 5),
+                new Iphlp.Neighbor(12, "fe80::20", "AA:BB:CC:DD:EE:FF", 5),
+                new Iphlp.Neighbor(13, "2001:db8::99", "AA:BB:CC:DD:EE:FF", 5));
+
+        Map<String, String[]> byMac = Topology.v6ByMac(12, neighbors);
+
+        assertEquals(List.of("2001:db8::20", "fe80::20"),
+                List.of(byMac.get("AA:BB:CC:DD:EE:FF")[0], byMac.get("AA:BB:CC:DD:EE:FF")[1]));
+    }
+
+    @Test
+    void ipv6CorrelationPrefersGuaOverUla() {
+        List<Iphlp.Neighbor> neighbors = List.of(
+                new Iphlp.Neighbor(12, "fd00::20", "AA:BB:CC:DD:EE:FF", 5),
+                new Iphlp.Neighbor(12, "2001:db8::20", "AA:BB:CC:DD:EE:FF", 5));
+
+        assertEquals("2001:db8::20",
+                Topology.v6ByMac(12, neighbors).get("AA:BB:CC:DD:EE:FF")[0]);
+    }
+
+    @Test
     void discoversEachPhysicalOnLinkNetworkAndPrioritizesDefaultRoute() {
         List<Topology.LocalNetwork> networks = Topology.localNetworks(List.of(
                 adapter(12, 6, "Ethernet", "192.168.1.20", "192.168.1.1"),
@@ -179,7 +203,9 @@ class TopologyCgnatTest {
 
     private static IphlpAdapter adapter(int ifIndex, int ifType, String name, String ip, String gateway) {
         return new IphlpAdapter(name, name, "AA:BB:CC:DD:EE:FF", "{" + ifIndex + "}", ifIndex, ifIndex, 1500,
-                ifType, 1, 1_000_000_000L, 1_000_000_000L, 10, 10, List.of(new IphlpUnicast(ip, 24, 4)), List.of(),
+                ifType, 1, 1_000_000_000L, 1_000_000_000L, 10, 10,
+                List.of(new IphlpUnicast(ip, 24, 4, 3, 3)), List.of(),
                 List.of(), List.of(), gateway, "", true, gateway, "");
     }
+
 }

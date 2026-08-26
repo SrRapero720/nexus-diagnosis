@@ -156,7 +156,7 @@ public final class AdapterFacts {
         for (IphlpUnicast u: v6) {
             if (!IpTools.isGlobalV6(u.ip())) continue;
             int len = u.prefix();
-            // /128 ES UNA RUTA DE HOST, NO UN PREFIJO DELEGADO (UN PD REAL ES <= 64): NO LA CONFUNDAS CON LA RED
+            // /128 ES UNA RUTA DE HOST, NO DEJA BITS EDITABLES; EL ISP PUEDE ENTREGAR PREFIJOS MAS LARGOS QUE /64
             if (len <= 0 || len >= 128) continue;
             try {
                 byte[] a = InetAddress.getByName(IpTools.stripZone(u.ip())).getAddress();

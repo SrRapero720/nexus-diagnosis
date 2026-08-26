@@ -48,20 +48,28 @@ class NetConfigTest {
         int dot = addr.lastIndexOf('.');
         String gateway = dot > 0 ? addr.substring(0, dot + 1) + '1' : "192.168.0.1";
         return new Apply(Op.SET_IPV4, 12, GUID, 4, addr, gateway, prefix, NetConfig.LIFETIME_INFINITE,
-                NetConfig.LIFETIME_INFINITE, List.of(), "");
+                NetConfig.LIFETIME_INFINITE, List.of(), "", false);
     }
 
     private static Apply v6(String addr, int prefix) {
         return new Apply(Op.SET_IPV6, 12, GUID, 6, addr, "", prefix, NetConfig.LIFETIME_INFINITE,
-                NetConfig.LIFETIME_INFINITE, List.of(), "");
+                NetConfig.LIFETIME_INFINITE, List.of(), "", false);
     }
 
     private static Apply dns(List<String> servers) {
-        return new Apply(Op.SET_DNS, 12, GUID, 0, "", "", 0, 0, 0, servers, "");
+        return new Apply(Op.SET_DNS, 12, GUID, 0, "", "", 0, 0, 0, servers, "", false);
     }
 
     private static Apply name(String n) {
-        return new Apply(Op.SET_NAME, 12, GUID, 0, "", "", 0, 0, 0, List.of(), n);
+        return new Apply(Op.SET_NAME, 12, GUID, 0, "", "", 0, 0, 0, List.of(), n, false);
+    }
+
+    private static Apply privacy(boolean enabled) {
+        return NetConfig.temporaryAddresses(new Target(12, GUID), enabled);
+    }
+
+    private static Apply gateway(String address, int metric) {
+        return NetConfig.ipv6Gateway(new Target(12, GUID), address, metric);
     }
 
     // ===================== VALIDACION =====================
@@ -72,17 +80,27 @@ class NetConfigTest {
         assertNull(NetConfig.validate(v6("2001:db8::20", 64)));
         assertNull(NetConfig.validate(v6("fe80::20", 64)), "una link-local es una direccion asignable");
         assertNull(NetConfig.validate(dns(List.of("9.9.9.9", "2001:4860:4860::8888"))));
+        assertNull(NetConfig.validate(dns(List.of())), "DNS vacio significa volver a automatico");
+        assertNull(NetConfig.validate(privacy(false)));
+        assertNull(NetConfig.validate(gateway("fe80::1", 15)));
+        assertNull(NetConfig.validate(gateway("2001:db8::1", 0)));
         assertNull(NetConfig.validate(name("NEXUS-PC1")));
-        assertNull(NetConfig.validate(new Apply(Op.TO_DHCP, 12, GUID, 0, "", "", 0, 0, 0, List.of(), "")));
-        assertNull(NetConfig.validate(new Apply(Op.ADAPTER_BOUNCE, 12, GUID, 0, "", "", 0, 0, 0, List.of(), "")));
+        assertNull(NetConfig.validate(new Apply(Op.TO_DHCP, 12, GUID, 0, "", "", 0, 0, 0, List.of(), "", false)));
+        assertNull(NetConfig.validate(new Apply(Op.ADAPTER_BOUNCE, 12, GUID, 0, "", "", 0, 0, 0, List.of(), "", false)));
+        assertNull(NetConfig.validate(NetConfig.dhcpIpv4(new Target(12, GUID))));
     }
 
     @Test
     void familyMismatchIsRejected() {
         assertNotNull(NetConfig.validate(new Apply(Op.SET_IPV4, 12, GUID, 6, "192.168.0.5", "192.168.0.1", 24,
-                0, 0, List.of(), "")));
+                0, 0, List.of(), "", false)));
         assertNotNull(NetConfig.validate(v4("2001:db8::5", 64)), "una v6 bajo SET_IPV4 no cuadra");
         assertNotNull(NetConfig.validate(v6("192.168.0.5", 24)), "una v4 bajo SET_IPV6 no cuadra");
+        assertNull(gateway("192.168.0.1", 1));
+        assertNull(gateway("fc00::1", 1));
+        assertNull(gateway("fe80::1", 10_000));
+        assertNotNull(NetConfig.validate(new Apply(Op.SET_IPV6_GATEWAY, 12, GUID, 6, "fe80::1", "", 10_000,
+                0, 0, List.of(), "", false)));
     }
 
     @Test
@@ -99,18 +117,18 @@ class NetConfigTest {
         assertNotNull(NetConfig.validate(v4("192.168.0.5", 33)), "prefijo 33 fuera de rango");
         assertNotNull(NetConfig.validate(v6("2001:db8::5", 129)), "prefijo 129 fuera de rango");
         assertNotNull(NetConfig.validate(new Apply(Op.SET_IPV4, 12, GUID, 4, "192.168.0.5", "192.168.0.1", 24,
-                10, 20, List.of(), "")),
+                10, 20, List.of(), "", false)),
                 "preferred > valid");
         assertNotNull(NetConfig.validate(new Apply(Op.SET_IPV4, 12, GUID, 4, "192.168.0.5", "192.168.0.1", 24,
-                0x1_0000_0000L, 0, List.of(), "")),
+                0x1_0000_0000L, 0, List.of(), "", false)),
                 "valid lifetime por encima de 32 bits");
     }
 
     @Test
     void badIfIndexIsRejected() {
         assertNotNull(NetConfig.validate(new Apply(Op.SET_IPV4, 0, GUID, 4, "192.168.0.5", "192.168.0.1", 24,
-                0, 0, List.of(), "")));
-        assertNotNull(NetConfig.validate(new Apply(Op.ADAPTER_BOUNCE, -1, GUID, 0, "", "", 0, 0, 0, List.of(), "")));
+                0, 0, List.of(), "", false)));
+        assertNotNull(NetConfig.validate(new Apply(Op.ADAPTER_BOUNCE, -1, GUID, 0, "", "", 0, 0, 0, List.of(), "", false)));
     }
 
     @Test
@@ -127,9 +145,20 @@ class NetConfigTest {
 
     @Test
     void dnsListIsBoundedAndWellFormed() {
-        assertNotNull(NetConfig.validate(dns(List.of())), "lista vacia");
+        assertNull(NetConfig.validate(dns(List.of())), "lista vacia vuelve a automatico");
         assertNotNull(NetConfig.validate(dns(List.of("9.9.9.9", "no-ip"))), "servidor malformado");
         assertNotNull(NetConfig.validate(dns(List.of("1", "2", "3", "4", "5", "6", "7", "8", "9"))), "demasiados");
+    }
+
+    @Test
+    void dnsAutomaticStateIsClassifiedPerFamily() {
+        assertFalse(NetConfig.dnsAutomatic("9.9.9.9", false));
+        assertTrue(NetConfig.dnsAutomatic("9.9.9.9", true));
+        assertTrue(NetConfig.dnsAutomatic("2001:4860:4860::8888", false));
+        assertFalse(NetConfig.dnsAutomatic("2001:4860:4860::8888", true));
+        assertFalse(NetConfig.dnsAutomatic("9.9.9.9, 2001:4860:4860::8888", false));
+        assertFalse(NetConfig.dnsAutomatic("9.9.9.9, 2001:4860:4860::8888", true));
+        assertTrue(NetConfig.dnsAutomatic("", false));
     }
 
     // ===================== GUID / TRAVERSAL =====================
@@ -145,7 +174,7 @@ class NetConfigTest {
         assertFalse(NetConfig.validGuid("{ZZZZ9b1c-0d4e-4f5a-8b6c-7d8e9f0a1b2c}"), "no hex");
         // TODA op EXIGE UN ifGuid VALIDO: SIN EL, LA INSTANTANEA NO SE PODRIA NOMBRAR CON SEGURIDAD
         assertNotNull(NetConfig.validate(new Apply(Op.SET_IPV4, 12, "../x", 4, "192.168.0.5", "192.168.0.1", 24,
-                0, 0, List.of(), "")));
+                0, 0, List.of(), "", false)));
     }
 
     // ===================== CODEC JSON DE LA PETICION =====================
@@ -154,10 +183,20 @@ class NetConfigTest {
     void requestCodecRoundTrips() {
         for (Apply a: List.of(v4("192.168.10.20", 24), v6("2001:db8::20", 64),
                 dns(List.of("9.9.9.9", "1.1.1.1")), name("NEXUS-PC1"),
-                new Apply(Op.TO_DHCP, 7, GUID, 0, "", "", 0, 0, 0, List.of(), ""))) {
+                privacy(true),
+                new Apply(Op.TO_DHCP, 7, GUID, 0, "", "", 0, 0, 0, List.of(), "", false))) {
             assertEquals(a, NetConfig.decode(NetConfig.encode(a)), "la peticion sobrevive el ida y vuelta JSON");
         }
         assertNull(NetConfig.decode("no es json".getBytes(StandardCharsets.UTF_8)));
+    }
+
+    @Test
+    void dhcpBuilderCannotCarryDnsOrOtherFields() {
+        assertNull(NetConfig.dhcpIpv4(null));
+        assertNotNull(NetConfig.validate(new Apply(Op.TO_DHCP, 12, GUID, 0, "", "", 0, 0, 0,
+                List.of("1.1.1.1"), "", false)));
+        assertNotNull(NetConfig.validate(new Apply(Op.TO_DHCP, 12, GUID, 0, "192.168.1.20", "", 0, 0, 0,
+                List.of(), "", false)));
     }
 
     @Test
@@ -166,7 +205,7 @@ class NetConfigTest {
         assertEquals(target, NetConfig.decodeTarget(NetConfig.encode(target)));
         assertTrue(NetConfig.targetMatches(target, v4("192.168.10.20", 24)));
         assertNull(NetConfig.targetOf(List.of(v4("192.168.10.20", 24),
-                new Apply(Op.SET_DNS, 13, GUID, 0, "", "", 0, 0, 0, List.of("1.1.1.1"), ""))));
+                new Apply(Op.SET_DNS, 13, GUID, 0, "", "", 0, 0, 0, List.of("1.1.1.1"), "", false))));
     }
 
     @Test
@@ -180,6 +219,14 @@ class NetConfigTest {
         assertTrue(NetConfig.dhcpIpv4Command(new Target(12, GUID)).contains("source=dhcp"));
         assertTrue(NetConfig.dhcpDnsCommand(new Target(12, GUID), false).contains("ipv4"));
         assertTrue(NetConfig.dhcpDnsCommand(new Target(12, GUID), true).contains("ipv6"));
+        assertTrue(NetConfig.staticIpv6Command(v6("2001:db8::20", 64)).contains("store=persistent"));
+        assertTrue(NetConfig.deleteIpv6Command(12, "2001:db8::20").contains("store=persistent"));
+        assertTrue(NetConfig.privacyCommand(false, "active").contains("state=disabled"));
+        assertTrue(NetConfig.privacyCommand(false, "persistent").contains("store=persistent"));
+        assertTrue(NetConfig.addIpv6DefaultRouteCommand(12, "fe80::1%12", 15).contains("prefix=::/0"));
+        assertTrue(NetConfig.addIpv6DefaultRouteCommand(12, "fe80::1%12", 15).contains("interface=12"));
+        assertTrue(NetConfig.addIpv6DefaultRouteCommand(12, "fe80::1%12", 15).contains("nexthop=fe80::1"));
+        assertTrue(NetConfig.deleteIpv6DefaultRouteCommand(12, "fe80::1").contains("store=persistent"));
     }
 
     @Test
@@ -194,7 +241,7 @@ class NetConfigTest {
     // ===================== INSTANTANEA FIRMADA =====================
 
     private static Snapshot sampleSnapshot() {
-        return new Snapshot(GUID, 12, "NEXUS-PC1", false, false, "192.168.10.1", "",
+        return new Snapshot(GUID, 12, "NEXUS-PC1", false, false, false, false, false, false, false, "192.168.10.1", "", 0, "",
                 List.of("192.168.10.20/24"), List.of("2001:db8::20/64"), List.of("9.9.9.9"),
                 List.of("2001:4860:4860::8888"), List.of(), List.of());
     }
@@ -206,6 +253,39 @@ class NetConfigTest {
         Snapshot snap = sampleSnapshot();
         NetConfig.writeSnapshot(dir, snap, key);
         assertEquals(snap, NetConfig.readSnapshot(dir, GUID, key), "la instantanea firmada se relee identica");
+    }
+
+    @Test
+    void snapshotCarriesBothDnsModesAndKnownPrivacy(@TempDir Path dir) throws IOException {
+        Snapshot snap = new Snapshot(GUID, 12, "NEXUS-PC1", false, false, true, true, true, false, true,
+                "192.168.10.1", "fe80::1", 15, "2001:db8::1", List.of("192.168.10.20/24"), List.of("2001:db8::20/64"),
+                List.of("9.9.9.9"), List.of(), List.of(), List.of("2001:db8::20/64"));
+        byte[] key = NetConfig.loadOrCreateKey(dir);
+        NetConfig.writeSnapshot(dir, snap, key);
+        assertEquals(snap, NetConfig.readSnapshot(dir, GUID, key));
+    }
+
+    @Test
+    void gatewayJournalKeepsTheStateBeforeItsOwnTransaction() {
+        Snapshot beforeAtoB = new Snapshot(GUID, 12, "NEXUS-PC1", false, true, true, false, true, false, true,
+                "192.168.10.1", "fe80::a", 10, "", List.of("192.168.10.20/24"), List.of(),
+                List.of(), List.of(), List.of(), List.of());
+        Snapshot committedB = NetConfig.journal(beforeAtoB, List.of(gateway("fe80::b", 20)));
+        assertEquals("fe80::a", committedB.gatewayV6());
+        assertEquals(10, committedB.gatewayV6Metric());
+        assertEquals("fe80::b", committedB.introducedGatewayV6());
+
+        Snapshot beforeUnrelated = new Snapshot(GUID, 12, "NEXUS-PC1", false, true, true, false, true, false, true,
+                "192.168.10.1", "fe80::b", 20, "", List.of("192.168.10.20/24"), List.of(),
+                List.of(), List.of(), List.of(), List.of());
+        Snapshot afterUnrelated = NetConfig.journal(beforeUnrelated, List.of(dns(List.of("1.1.1.1"))));
+        assertEquals("fe80::b", afterUnrelated.gatewayV6());
+        assertTrue(afterUnrelated.introducedGatewayV6().isBlank());
+
+        Snapshot committedC = NetConfig.journal(beforeUnrelated, List.of(gateway("fe80::c", 30)));
+        assertEquals("fe80::b", committedC.gatewayV6());
+        assertEquals(20, committedC.gatewayV6Metric());
+        assertEquals("fe80::c", committedC.introducedGatewayV6());
     }
 
     @Test
@@ -240,7 +320,7 @@ class NetConfigTest {
     @Test
     void snapshotRejectsTraversalGuid(@TempDir Path dir) {
         byte[] key = NetConfig.loadOrCreateKey(dir);
-        Snapshot bad = new Snapshot("../evil", 1, "H", true, true, "", "", List.of(), List.of(), List.of(),
+        Snapshot bad = new Snapshot("../evil", 1, "H", true, true, true, false, false, false, false, "", "", 0, "", List.of(), List.of(), List.of(),
                 List.of(), List.of(), List.of());
         assertThrows(IOException.class, () -> NetConfig.writeSnapshot(dir, bad, key));
         assertNull(NetConfig.readSnapshot(dir, "../evil", key));
@@ -274,7 +354,7 @@ class NetConfigTest {
 
     @Test
     void toDhcpDropsMalformedPreservedDns() {
-        Snapshot s = new Snapshot(GUID, 12, "H", true, true, "", "", List.of(), List.of(),
+        Snapshot s = new Snapshot(GUID, 12, "H", true, true, true, false, false, false, false, "", "", 0, "", List.of(), List.of(),
                 List.of("9.9.9.9", "no-ip"), List.of(), List.of(), List.of());
         assertEquals(List.of("9.9.9.9"), NetConfig.toDhcp(s, false).preservedDns(),
                 "no se propaga un DNS invalido desde un fichero que un usuario local pudo tocar");
@@ -295,9 +375,42 @@ class NetConfigTest {
 
     @Test
     void replayPlanRejectsACorruptSnapshot() {
-        Snapshot bad = new Snapshot(GUID, 12, "H", false, false, "192.168.0.1", "",
+        Snapshot bad = new Snapshot(GUID, 12, "H", false, false, false, false, false, false, false, "192.168.0.1", "", 0, "",
                 List.of("999.999.999.999/24"), List.of(), List.of(), List.of(), List.of(), List.of());
         assertNull(NetConfig.replayPlan(bad), "una entrada invalida aborta toda la reversion");
+    }
+
+    @Test
+    void ipv6SuffixIsCombinedAtTheExactPrefixBit() {
+        String observed = "2806:2f0:71c0:f527:7700::1";
+        assertEquals("280602f071c0f52777", NetConfig.ipv6FixedPrefixHex(observed, 72));
+        String combined = NetConfig.combineIpv6Suffix(observed, 72, "ff:0000:ffff:0000");
+        assertEquals(IpTools.parseIp("2806:2f0:71c0:f527:77ff:0:ffff:0"), IpTools.parseIp(combined));
+        assertTrue(NetConfig.sameIpv6Prefix(observed, combined, 72));
+        assertFalse(NetConfig.sameIpv6Prefix(observed, combined, 73));
+        assertNotNull(NetConfig.manualIpv6(new Target(12, GUID), observed, 72, "ff:0000:ffff:0000"));
+    }
+
+    @Test
+    void ipv6SuffixRoundTripsAtAlignedAndPartialPrefixes() {
+        for (String[] sample: List.of(
+                new String[]{"2001:db8:1:2:1234:5678:9abc:def0", "64"},
+                new String[]{"2806:2f0:71c0:f527:77ff:0:ffff:0", "72"},
+                new String[]{"2001:db8:1234:5678:9abc:def0:1234:5678", "73"})) {
+            int prefix = Integer.parseInt(sample[1]);
+            String suffix = NetConfig.ipv6SuffixHex(sample[0], prefix);
+            String rebuilt = NetConfig.combineIpv6Suffix(sample[0], prefix, suffix);
+            assertEquals(IpTools.parseIp(sample[0]), IpTools.parseIp(rebuilt), "round-trip /" + prefix);
+        }
+        assertEquals("2806:02f0:71c0:f527:77", NetConfig.colonizeIpv6Hex("280602f071c0f52777"));
+        assertEquals("", NetConfig.colonizeIpv6Hex("20xz"));
+    }
+
+    @Test
+    void ipv6SuffixRejectsWrongLengthOrPaddingBits() {
+        assertEquals("", NetConfig.combineIpv6Suffix("2001:db8::1", 73, "00000000000000ff"));
+        assertEquals("", NetConfig.combineIpv6Suffix("2001:db8::1", 73, "00000000000001"));
+        assertEquals("", NetConfig.combineIpv6Suffix("2001:db8::1", 72, "0000"));
     }
 
     // ===================== TRANSACCION DEL HELPER (BACKEND FALSO, SIN ESCRITURA REAL) =====================
@@ -333,7 +446,7 @@ class NetConfigTest {
     void targetMismatchRollsBackInsteadOfWritingAnotherAdapter() {
         FakeBackend backend = new FakeBackend();
         NetConfig.ConfigTransaction transaction = NetConfig.begin(new Target(12, GUID), backend, 5_000).transaction();
-        Apply other = new Apply(Op.SET_DNS, 13, GUID, 0, "", "", 0, 0, 0, List.of("1.1.1.1"), "");
+        Apply other = new Apply(Op.SET_DNS, 13, GUID, 0, "", "", 0, 0, 0, List.of("1.1.1.1"), "", false);
         assertFalse(transaction.apply(other).ok());
         assertEquals(0, backend.writes);
         assertEquals(1, backend.restores);
@@ -366,6 +479,15 @@ class NetConfigTest {
                 NetConfig.encode(dns(List.of("9.9.9.9")))).status());
         assertEquals(0, backend.writes);
         transaction.rollback("fin de prueba");
+    }
+
+    @Test
+    void unknownPrivacyStateRefusesTheTransactionBeforeWriting() {
+        FakeBackend backend = new FakeBackend();
+        NetConfig.ConfigTransaction transaction = NetConfig.begin(new Target(12, GUID), backend, 5_000).transaction();
+        assertFalse(transaction.apply(privacy(false)).ok());
+        assertEquals(0, backend.writes);
+        assertEquals(1, backend.restores);
     }
 
     @Test

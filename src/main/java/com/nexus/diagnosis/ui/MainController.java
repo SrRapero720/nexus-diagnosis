@@ -13,8 +13,14 @@ import com.nexus.diagnosis.report.ReportInput;
 import javafx.application.Platform;
 import javafx.geometry.Pos;
 import javafx.scene.Node;
+import javafx.scene.control.Alert;
 import javafx.scene.control.Button;
+import javafx.scene.control.ButtonBar;
+import javafx.scene.control.ButtonType;
+import javafx.scene.control.Dialog;
 import javafx.scene.control.Label;
+import javafx.scene.control.ProgressBar;
+import javafx.scene.control.TextArea;
 import javafx.scene.layout.HBox;
 import javafx.scene.layout.Priority;
 import javafx.scene.layout.Region;
@@ -36,6 +42,8 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
@@ -90,6 +98,7 @@ public final class MainController {
     private static final long GATEWAY_CHECK_INTERVAL_MS = 5_000;
     private static final long ADAPTER_UI_REFRESH_MS = 5_000;
     private static final long HAPPY_EYEBALLS_REFRESH_MS = 15_000;
+    private static final long MULTI_WAN_REFRESH_MS = 60_000;
     // ANCLAS SILENCIOSAS DE LA CADENA ASCENDENTE: REVELAN LOS PRIMEROS SALTOS DEL ISP POR FAMILIA (EL DESTINO NO IMPORTA)
     private static final String TOPO_V4_ANCHOR = "1.1.1.1";
     // EL INVENTARIO LOCAL RESPONDE EN SEGUNDOS; LA TRAZA ASCENDENTE ES MAS CARA Y SOLO SE RENUEVA CADA DOS MINUTOS
@@ -124,6 +133,7 @@ public final class MainController {
     private volatile ScheduledFuture<?> pingTask;
     private volatile ScheduledFuture<?> dnsTask;
     private volatile ScheduledFuture<?> eyeTask;
+    private volatile ScheduledFuture<?> multiWanTask;
     private volatile boolean tracing;
     private volatile boolean measuring;
     // GATE DE EXCLUSIVIDAD: MIENTRAS MIDE EL ANCHO DE BANDA, LAS DEMAS SONDAS SE SALTAN
@@ -131,10 +141,11 @@ public final class MainController {
     private volatile boolean started;
     private volatile boolean pingInFlight;
     private volatile boolean eyeInFlight;
+    private volatile boolean multiWanInFlight;
     private volatile boolean discovering;
     private volatile boolean discoveryScheduled;
     // HECHOS PARA EL RESCAN Y LA DETECCION CGNAT (c): IP LOCAL, GATEWAY, ASN DE LA IP PUBLICA Y DEL PRIMER PUBLICO
-    private volatile String factsLocalV4, factsGatewayV4, factsLocalMac;
+    private volatile String factsLocalV4, factsLocalV6, factsLinkV6, factsGatewayV4, factsLocalMac;
     private volatile Asn publicAsn, egressAsn;
     // IDENTIDAD PUBLICA COMPLETA: LA IP PUBLICA Y EL ISP DE RDAP SON LO QUE PIDE UNA MESA DE SOPORTE
     private volatile IdentityProbe.Identity lastIdentity;
@@ -182,6 +193,9 @@ public final class MainController {
     private volatile BandwidthResult lastBandwidth;
     private volatile long lastPingAt, lastTraceAt, lastBandwidthAt, lastIdentityAt, lastDeepDiagnosisAt;
     private final LiveTopology topology = new LiveTopology();
+    private final PortScanner portScanner = new PortScanner();
+    private volatile PortScanner.Handle activePortScan;
+    private volatile boolean configInFlight;
     private volatile List<TopologySubnet> upstreamSubnets = List.of();
     private volatile long lastTopologyUpstreamAt;
     private volatile String factsHost;
@@ -189,6 +203,12 @@ public final class MainController {
     MainController() {
         root.getStyleClass().add("nx-app-bg");
         dashboard = new DashboardView();
+        dashboard.setIpEditAction(this::openIpEditor);
+        dashboard.setDeviceActions(new DashboardView.DeviceActions() {
+            @Override public void ping(DashboardView.DeviceRow device) { pingDevice(device); }
+            @Override public void wake(DashboardView.DeviceRow device) { wakeDevice(device); }
+            @Override public void scan(DashboardView.DeviceRow device) { scanDevice(device); }
+        });
         dashNode = dashboard.node();
         views.getChildren().add(dashNode);
 
@@ -232,6 +252,9 @@ public final class MainController {
         nexusStop = null;
         if (stop != null) stop.run();
         scheduler.shutdownNow();
+        PortScanner.Handle scan = activePortScan;
+        if (scan != null) scan.cancel();
+        portScanner.close();
         pool.shutdownNow();
         enrich.shutdownNow();
         deepPool.shutdownNow();
@@ -309,7 +332,7 @@ public final class MainController {
     // CONFIG SE CONSTRUYE FRESCA EN CADA APERTURA PARA QUE CANCELAR DESCARTE LOS CAMBIOS SIN GUARDAR
     private void openConfig() {
         if (configNode != null) views.getChildren().remove(configNode);
-        configNode = new ConfigView(settings, this::closeConfig, this::saveConfig).node();
+        configNode = new ConfigView(settings, this::closeConfig, this::saveConfig, this::openIpEditor).node();
         views.getChildren().add(configNode);
         dashNode.setVisible(false);
         dashNode.setManaged(false);
@@ -418,12 +441,321 @@ public final class MainController {
         closeConfig();
     }
 
+    // EL POPUP SOLO RECOLECTA DATOS; CAPTURA Y PRIVACIDAD SE LEEN FUERA DE FX ANTES DE MOSTRARLO.
+    private void openIpEditor() {
+        if (bandwidthRunning || configInFlight) {
+            showMessage(Alert.AlertType.WARNING, "Configuración de red",
+                    bandwidthRunning ? "Espera a que termine la medición de ancho de banda."
+                            : "Ya existe una edición o transacción de red en curso.");
+            return;
+        }
+        configInFlight = true;
+        pool.submit(() -> {
+            AdapterFacts.Snapshot snapshot = AdapterFacts.capture();
+            AdapterFacts.Nic primary = snapshot == null ? null : snapshot.primary();
+            NetConfig.TemporaryAddressState privacy = NetConfig.temporaryAddressState();
+            Platform.runLater(() -> {
+                if (primary == null) {
+                    configInFlight = false;
+                    showMessage(Alert.AlertType.WARNING, "Configuración de red",
+                            "No hay un adaptador físico activo con ruta predeterminada.");
+                    return;
+                }
+                var request = IpConfigDialog.show(root.getScene() == null ? null : root.getScene().getWindow(),
+                        primary, privacy);
+                if (request.isPresent()) applyIpConfiguration(primary, request.get());
+                else configInFlight = false;
+            });
+        });
+    }
+
+    private void applyIpConfiguration(AdapterFacts.Nic nic, IpConfigDialog.Request request) {
+        NetConfig.Target target = new NetConfig.Target(nic.ifIndex(), nic.guid());
+        List<NetConfig.Apply> plan = new ArrayList<>();
+        if (request.ipv4Changed()) plan.add(request.dhcpV4() ? NetConfig.dhcpIpv4(target)
+                : NetConfig.staticIpv4(target, request.ipv4(), request.gatewayV4(), request.ipv4Prefix()));
+        if (request.dnsChanged()) plan.add(NetConfig.dnsServers(target,
+                request.dnsAutomatic() ? List.of() : request.dns()));
+        if (request.gatewayV6Changed())
+            plan.add(NetConfig.ipv6Gateway(target, request.gatewayV6(), request.gatewayV6Metric()));
+        if (request.addStableV6()) plan.add(NetConfig.manualIpv6(target, request.observedV6(),
+                request.ipv6Prefix(), request.ipv6Suffix()));
+        if (request.privacyChanged()) plan.add(NetConfig.temporaryAddresses(target, request.temporaryAddresses()));
+        if (plan.isEmpty()) {
+            configInFlight = false;
+            showMessage(Alert.AlertType.INFORMATION, "Configuración de red", "No hay cambios que aplicar.");
+            return;
+        }
+        if (plan.stream().anyMatch(java.util.Objects::isNull)) {
+            configInFlight = false;
+            showMessage(Alert.AlertType.ERROR, "Configuración de red",
+                    "La solicitud no superó la validación local; no se pidió elevación.");
+            return;
+        }
+        showMessage(Alert.AlertType.WARNING, "Configuración de red",
+                "Windows solicitará elevación. Nexus revertirá los cambios si la dirección, gateway o DNS no reaparecen en 20 segundos.");
+        pool.submit(() -> {
+            try {
+                CountDownLatch rehomed = new CountDownLatch(1);
+                NetConfig.BatchResult result = NetConfig.applyViaHelper(plan,
+                        () -> ThreadTool.sweep().submit(() -> {
+                            if (waitForNetwork(target, request)) rehomed.countDown();
+                        }), rehomed);
+                SystemInfo.Facts facts = SystemInfo.facts();
+                refreshTopologyFacts(facts);
+                AdapterFacts.Snapshot adapters = AdapterFacts.capture();
+                lastAdapters = adapters;
+                long adaptersAt = System.currentTimeMillis();
+                lastAdaptersAt = adaptersAt;
+                Platform.runLater(() -> {
+                    if (adapters != null) dashboard.path().updateRoutes(adapters, Iphlp.ifStats(), adaptersAt);
+                    showMessage(result.committed() ? Alert.AlertType.INFORMATION : Alert.AlertType.ERROR,
+                            "Configuración de red", result.committed()
+                                    ? "Configuración aplicada y conectividad revalidada."
+                                    : result.reverted() ? "La validación falló y Nexus restauró la configuración anterior."
+                                    : "No se aplicó la configuración: " + Text.dash(result.reason()));
+                });
+            } finally {
+                configInFlight = false;
+            }
+        });
+    }
+
+    // RE-HOME: DIRECCIONES PREFERRED, GATEWAY ARP Y DNS VISIBLES; SIN ESTO EL HELPER EJECUTA ROLLBACK.
+    private boolean waitForNetwork(NetConfig.Target target, IpConfigDialog.Request request) {
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(16);
+        String stableV6 = request.addStableV6()
+                ? NetConfig.combineIpv6Suffix(request.observedV6(), request.ipv6Prefix(), request.ipv6Suffix()) : "";
+        while (System.nanoTime() < deadline && !Thread.currentThread().isInterrupted()) {
+            AdapterFacts.Nic current = null;
+            AdapterFacts.Snapshot snapshot = AdapterFacts.capture();
+            if (snapshot != null) for (AdapterFacts.Nic nic: snapshot.nics())
+                if (target.ifGuid().equalsIgnoreCase(nic.guid())) { current = nic; break; }
+            if (current != null && networkMatches(current, request, stableV6)) {
+                String gatewayIp = !request.ipv4Changed() ? ""
+                        : request.dhcpV4() ? current.gatewayV4() : request.gatewayV4();
+                Iphlp.NeighborResolution gateway = gatewayIp == null || gatewayIp.isBlank() ? null
+                        : Iphlp.resolveNeighbor(current.ifIndex(), gatewayIp);
+                boolean gatewayReady = gateway == null || gateway.mac() != null && !gateway.mac().isBlank();
+                Iphlp.NeighborResolution gatewayV6 = !request.gatewayV6Changed() ? null
+                        : Iphlp.resolveNeighbor(ipv6IfIndex(target.ifGuid(), current.ifIndex()), request.gatewayV6());
+                boolean gatewayV6Ready = gatewayV6 == null
+                        || gatewayV6.mac() != null && !gatewayV6.mac().isBlank();
+                if (gatewayReady && gatewayV6Ready) return true;
+            }
+            try {
+                Thread.sleep(500);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                return false;
+            }
+        }
+        return false;
+    }
+
+    private static boolean networkMatches(AdapterFacts.Nic nic, IpConfigDialog.Request request, String stableV6) {
+        if (request.ipv4Changed()) {
+            if (request.dhcpV4()) {
+                if (!nic.dhcpV4Enabled() || nic.gatewayV4() == null || nic.gatewayV4().isBlank()
+                        || nic.unicastV4().stream().noneMatch(address -> address.dadState() == 4
+                        && !address.ip().startsWith("169.254."))) return false;
+            } else if (nic.unicastV4().stream().noneMatch(address -> request.ipv4().equals(address.ip())
+                    && address.prefix() == request.ipv4Prefix() && address.dadState() == 4)
+                    || !request.gatewayV4().equals(nic.gatewayV4())) return false;
+        }
+        if (request.addStableV6() && nic.unicastV6().stream().noneMatch(address -> stableV6.equalsIgnoreCase(address.ip())
+                && address.prefix() == request.ipv6Prefix() && address.dadState() == 4)) return false;
+        if (request.gatewayV6Changed() && !sameIp(request.gatewayV6(), nic.gatewayV6())) return false;
+        if (request.dnsChanged()) {
+            List<String> active = new ArrayList<>(nic.dnsV4());
+            active.addAll(nic.dnsV6());
+            if (request.dnsAutomatic()) {
+                if (active.isEmpty()) return false;
+            } else if (!active.containsAll(request.dns())) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private static boolean sameIp(String first, String second) {
+        if (first == null || second == null) return first == second;
+        return IpTools.stripZone(first).equalsIgnoreCase(IpTools.stripZone(second));
+    }
+
+    private static int ipv6IfIndex(String guid, int fallback) {
+        for (IphlpAdapter adapter: Iphlp.adapters())
+            if (guid.equalsIgnoreCase(adapter.guid()) && adapter.ipv6IfIndex() > 0) return adapter.ipv6IfIndex();
+        return fallback;
+    }
+
+    private void pingDevice(DashboardView.DeviceRow device) {
+        pool.submit(() -> {
+            LanActions.PingResult result = LanActions.ping(device.ipv4(), 1_500);
+            String message = result.reachable()
+                    ? result.address() + " respondió en " + String.format(java.util.Locale.ROOT, "%.1f ms", result.latencyMs())
+                    : result.address() + ": " + result.reason();
+            Platform.runLater(() -> showMessage(result.reachable() ? Alert.AlertType.INFORMATION : Alert.AlertType.WARNING,
+                    "Ping · " + device.name(), message));
+        });
+    }
+
+    private void wakeDevice(DashboardView.DeviceRow device) {
+        IphlpUnicast local = localNetworkFor(device.ipv4());
+        if (local == null) {
+            showMessage(Alert.AlertType.WARNING, "Wake-on-LAN",
+                    "El dispositivo no pertenece a una red privada directamente conectada.");
+            return;
+        }
+        pool.submit(() -> {
+            LanActions.WakeResult result = LanActions.wakeOnLan(device.mac(), local.ip(), local.prefix());
+            Platform.runLater(() -> showMessage(result.sent() ? Alert.AlertType.INFORMATION : Alert.AlertType.ERROR,
+                    "Wake-on-LAN · " + device.name(), result.reason()
+                            + (result.broadcast().isBlank() ? "" : " · " + result.broadcast() + ":9")));
+        });
+    }
+
+    private void scanDevice(DashboardView.DeviceRow device) {
+        if (activePortScan != null && !activePortScan.completion().isDone()) {
+            showMessage(Alert.AlertType.WARNING, "Escaneo de puertos", "Ya existe un escaneo activo.");
+            return;
+        }
+        List<PortScanner.Network> networks = onLinkNetworks();
+        PortScanner.Scope scope = new PortScanner.Scope(List.of(), networks);
+        String invalid = PortScanner.validate(device.ipv4(), scope, PortScanner.MIN_PORT, PortScanner.MAX_PORT);
+        if (invalid != null) {
+            showMessage(Alert.AlertType.WARNING, "Escaneo de puertos", invalid);
+            return;
+        }
+        Alert confirmation = new Alert(Alert.AlertType.CONFIRMATION);
+        styleDialog(confirmation);
+        confirmation.setTitle("Escanear 65,535 puertos");
+        confirmation.setHeaderText(device.name() + " · " + device.ipv4());
+        confirmation.setContentText("El escaneo puede tardar varios minutos. Solo se probará este dispositivo on-link y podrás cancelarlo.");
+        ButtonType scan = new ButtonType("Escanear", ButtonBar.ButtonData.OK_DONE);
+        confirmation.getButtonTypes().setAll(scan, ButtonType.CANCEL);
+        if (confirmation.showAndWait().orElse(ButtonType.CANCEL) != scan) return;
+        showPortScan(device, scope);
+    }
+
+    private void showPortScan(DashboardView.DeviceRow device, PortScanner.Scope scope) {
+        Dialog<Void> dialog = new Dialog<>();
+        styleDialog(dialog);
+        dialog.setTitle("Puertos · " + device.name());
+        dialog.setHeaderText(device.ipv4() + " · TCP 1–65535");
+        Label progressText = styled("Iniciando…", "nx-sub");
+        ProgressBar progress = new ProgressBar(0);
+        progress.setMaxWidth(Double.MAX_VALUE);
+        TextArea openPorts = new TextArea();
+        openPorts.setEditable(false);
+        openPorts.setWrapText(true);
+        openPorts.setPromptText("Los puertos abiertos aparecerán aquí");
+        openPorts.setPrefRowCount(10);
+        VBox body = new VBox(10, progressText, progress, openPorts);
+        body.setPrefWidth(520);
+        dialog.getDialogPane().setContent(body);
+        dialog.getDialogPane().getButtonTypes().add(ButtonType.CANCEL);
+
+        AtomicInteger finished = new AtomicInteger();
+        List<Integer> found = java.util.Collections.synchronizedList(new ArrayList<>());
+        AtomicReference<PortScanner.Handle> handleRef = new AtomicReference<>();
+        PortScanner.Handle handle = portScanner.scan(device.ipv4(), scope, PortScanner.MIN_PORT,
+                PortScanner.MAX_PORT, 200, result -> {
+                    int done = finished.incrementAndGet();
+                    if (result.status() == PortScanner.Status.OPEN) found.add(result.port());
+                    if (done % 256 == 0) Platform.runLater(() -> {
+                        progress.setProgress(Math.min(1, done / (double) PortScanner.MAX_PORT));
+                        progressText.setText(done + " / " + PortScanner.MAX_PORT + " puertos probados");
+                        List<Integer> open;
+                        synchronized (found) {
+                            open = new ArrayList<>(found);
+                        }
+                        if (!open.isEmpty()) openPorts.setText(open.stream().sorted().map(String::valueOf)
+                                .reduce((first, next) -> first + ", " + next).orElse(""));
+                    });
+                });
+        activePortScan = handle;
+        handleRef.set(handle);
+        dialog.setOnCloseRequest(event -> {
+            PortScanner.Handle running = handleRef.get();
+            if (running != null && !running.completion().isDone()) running.cancel();
+        });
+        handle.completion().whenComplete((summary, failure) -> Platform.runLater(() -> {
+            activePortScan = null;
+            progress.setProgress(1);
+            if (failure != null) {
+                progressText.setText("Escaneo fallido: " + failure.getMessage());
+            } else {
+                progressText.setText(summary.cancelled() ? "Cancelado · " + summary.tested() + " probados"
+                        : "Completado · " + summary.open() + " abiertos · " + summary.tested() + " probados");
+            }
+            List<Integer> open;
+            synchronized (found) {
+                open = new ArrayList<>(found);
+            }
+            openPorts.setText(open.stream().sorted().map(String::valueOf)
+                    .reduce((first, next) -> first + ", " + next).orElse("Sin puertos abiertos"));
+            Node cancel = dialog.getDialogPane().lookupButton(ButtonType.CANCEL);
+            if (cancel instanceof Button button) button.setText("Cerrar");
+        }));
+        dialog.show();
+    }
+
+    private IphlpUnicast localNetworkFor(String target) {
+        AdapterFacts.Snapshot snapshot = lastAdapters;
+        if (snapshot == null) snapshot = AdapterFacts.capture();
+        long candidate = IpTools.v4Int(target);
+        if (candidate < 0 || snapshot == null) return null;
+        for (AdapterFacts.Nic nic: snapshot.nics()) {
+            if (!nic.up() || nic.category() != AdapterFacts.Category.ETHERNET
+                    && nic.category() != AdapterFacts.Category.WIFI) continue;
+            for (IphlpUnicast address: nic.unicastV4()) {
+                long local = IpTools.v4Int(address.ip()), mask = IpTools.maskOf(address.prefix());
+                if (local >= 0 && address.prefix() > 0 && address.prefix() < 31
+                        && (candidate & mask) == (local & mask)) return address;
+            }
+        }
+        return null;
+    }
+
+    private List<PortScanner.Network> onLinkNetworks() {
+        AdapterFacts.Snapshot snapshot = lastAdapters;
+        if (snapshot == null) snapshot = AdapterFacts.capture();
+        List<PortScanner.Network> networks = new ArrayList<>();
+        if (snapshot == null) return networks;
+        for (AdapterFacts.Nic nic: snapshot.nics()) {
+            if (!nic.up() || nic.category() != AdapterFacts.Category.ETHERNET
+                    && nic.category() != AdapterFacts.Category.WIFI) continue;
+            for (IphlpUnicast address: nic.unicastV4())
+                if (IpTools.isPrivate(address.ip()) && !IpTools.isCgnat(address.ip()))
+                    networks.add(new PortScanner.Network(address.ip(), address.prefix()));
+        }
+        return List.copyOf(networks);
+    }
+
+    private void showMessage(Alert.AlertType type, String title, String message) {
+        Alert alert = new Alert(type, message, ButtonType.OK);
+        styleDialog(alert);
+        alert.setTitle(title);
+        alert.setHeaderText(null);
+        alert.showAndWait();
+    }
+
+    private void styleDialog(Dialog<?> dialog) {
+        if (root.getScene() != null) dialog.initOwner(root.getScene().getWindow());
+        dialog.getDialogPane().setStyle(Fluent.tokens());
+        dialog.getDialogPane().getStylesheets().add(
+                MainController.class.getResource("/ui/nexus.css").toExternalForm());
+    }
+
     // ===================== ORQUESTACION DE SONDAS =====================
 
     private void startProbes() {
         pool.submit(() -> {
             SystemInfo.Facts f = SystemInfo.facts();
             factsLocalV4 = f.localV4();
+            factsLocalV6 = IpTools.isGlobalV6(f.localV6()) ? f.localV6() : "";
+            factsLinkV6 = f.localV6Link();
             factsGatewayV4 = f.gatewayV4();
             factsHost = f.hostName();
             lastIdentityAt = System.currentTimeMillis();
@@ -431,7 +763,7 @@ public final class MainController {
                 List<String> dnsV4 = f.dnsServers().stream().filter(ip -> ip.indexOf(':') < 0).toList();
                 List<String> dnsV6 = f.dnsServers().stream().filter(ip -> ip.indexOf(':') >= 0).toList();
                 dashboard.updateFacts(f.gatewayV4(), f.gatewayV6(), f.localV4(), f.localV6(), dnsV4, dnsV6,
-                        f.delegatedPrefixV6());
+                        f.delegatedPrefixV6(), f.localV6Config());
                 // IP LOCAL EN 100.64/10 YA IMPLICA CGNAT (CRITERIO a); LA TOPOLOGIA LO CONFIRMA POR LA RUTA ASCENDENTE
                 if (IpTools.isCgnat(f.localV4())) dashboard.setCgnat(TopologyUpstream.CgnatCriterion.SHARED_RANGE);
             });
@@ -448,6 +780,8 @@ public final class MainController {
             });
             maybeCgnatByPublic();   // CRITERIO (c): ASN DEL PRIMER PUBLICO vs ASN DE LA IP PUBLICA, AL LLEGAR LA IDENTIDAD
         });
+        if (multiWanTask == null) multiWanTask = scheduler.scheduleWithFixedDelay(this::multiWanTick, 0,
+                MULTI_WAN_REFRESH_MS, TimeUnit.MILLISECONDS);
         // HAPPY EYEBALLS: REVALIDA CONFIGURACION, EGRESO Y LATENCIAS DE AMBAS FAMILIAS CADA 15 s.
         if (eyeTask == null) eyeTask = scheduler.scheduleWithFixedDelay(this::eyeballsTick, 0,
                 HAPPY_EYEBALLS_REFRESH_MS, TimeUnit.MILLISECONDS);
@@ -533,6 +867,25 @@ public final class MainController {
                 Platform.runLater(() -> dashboard.path().updateDualStack(ds, eye, at));
             } finally {
                 eyeInFlight = false;
+            }
+        });
+    }
+
+    // STUN SE ATA A CADA IPv4 LOCAL; SOLO DOS IP PUBLICAS DISTINTAS CONFIRMAN MULTI-WAN.
+    private void multiWanTick() {
+        if (bandwidthRunning || nexusMode || multiWanInFlight) return;
+        multiWanInFlight = true;
+        pool.submit(() -> {
+            try {
+                MultiWan.Result result = MultiWan.detect();
+                String detail = result.conclusive()
+                        ? result.exits().isEmpty() ? "Sin interfaces físicas con ruta IPv4 por defecto"
+                        : result.exits().stream().map(exit -> exit.interfaceName() + " → " + exit.publicIp()).reduce(
+                                (first, next) -> first + " · " + next).orElse("")
+                        : "No todas las interfaces con ruta por defecto respondieron por STUN";
+                Platform.runLater(() -> dashboard.updateMultiWan(result.detectedCount(), result.conclusive(), detail));
+            } finally {
+                multiWanInFlight = false;
             }
         });
     }
@@ -732,20 +1085,23 @@ public final class MainController {
         if (gateway == null || gateway.isBlank()) gateway = facts.gatewayV4();
         boolean changed = !same(factsLocalV4, local) || !same(factsGatewayV4, gateway);
         factsLocalV4 = local;
+        factsLocalV6 = IpTools.isGlobalV6(facts.localV6()) ? facts.localV6() : "";
+        factsLinkV6 = facts.localV6Link();
         factsGatewayV4 = gateway;
         factsLocalMac = primary == null ? factsLocalMac : primary.mac();
         factsHost = facts.hostName();
-        if (!changed) return false;
-        upstreamSubnets = List.of();
-        lastTopologyUpstreamAt = 0;
+        if (changed) {
+            upstreamSubnets = List.of();
+            lastTopologyUpstreamAt = 0;
+        }
         Platform.runLater(() -> {
             List<String> dnsV4 = facts.dnsServers().stream().filter(ip -> ip.indexOf(':') < 0).toList();
             List<String> dnsV6 = facts.dnsServers().stream().filter(ip -> ip.indexOf(':') >= 0).toList();
             dashboard.updateFacts(facts.gatewayV4(), facts.gatewayV6(), facts.localV4(), facts.localV6(), dnsV4, dnsV6,
-                    facts.delegatedPrefixV6());
+                    facts.delegatedPrefixV6(), facts.localV6Config());
             if (IpTools.isCgnat(facts.localV4())) dashboard.setCgnat(TopologyUpstream.CgnatCriterion.SHARED_RANGE);
         });
-        return true;
+        return changed;
     }
 
     private static String primaryLocalV4(AdapterFacts.Nic nic) {
@@ -1256,8 +1612,10 @@ public final class MainController {
                 : self && factsHost != null && !factsHost.isBlank() ? factsHost : h.ip();
         String hostname = self && factsHost != null ? factsHost : "";
         DeviceKind kind = DeviceKind.classify(vendor, self ? name : null, h.router());
-        String v6 = h.v6().isBlank() ? "—" : h.v6();
-        String v6Local = h.v6Local().isBlank() ? "—" : h.v6Local();
+        String v6 = self && factsLocalV6 != null && !factsLocalV6.isBlank() ? factsLocalV6
+                : h.v6().isBlank() ? "—" : h.v6();
+        String v6Local = self && factsLinkV6 != null && !factsLinkV6.isBlank() ? factsLinkV6
+                : h.v6Local().isBlank() ? "—" : h.v6Local();
         return new DashboardView.DeviceRow(Fluent.glyphFor(kind), h.router() ? ACCENT_300 : N300, name, kind.label(),
                 vendor == null || vendor.isBlank() ? "—" : vendor, h.ip(), v6, v6Local,
                 hmac.isBlank() ? "—" : hmac, "Conectado", GREEN, hostname);
