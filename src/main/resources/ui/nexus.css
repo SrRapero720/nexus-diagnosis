@@ -33,7 +33,7 @@
     -fx-background-color: linear-gradient(to bottom, -nx-title-1, -nx-title-2);
     -fx-border-color: transparent transparent -nx-n800 transparent;
     -fx-border-width: 0 0 1 0;
-    -fx-padding: 13 18 13 18;
+    -fx-padding: 8 18 8 18;
 }
 
 /* MARCO GENERAL: LLENA LA VENTANA DE BORDE A BORDE (SIN ISLA FLOTANTE) */
@@ -56,57 +56,33 @@
 .nx-card.nx-box-warn { -fx-background-color: -nx-warn-surface; -fx-border-color: -nx-warn-border; }
 .nx-card.nx-box-bad { -fx-background-color: -nx-bad-surface; -fx-border-color: -nx-bad-border; }
 .nx-card.nx-box-neutral { -fx-background-color: -nx-card; -fx-border-color: -nx-n800; }
-/* FRANJA DE IDENTIDAD: TARJETA A RAS SIN PADDING */
-.nx-strip { -fx-padding: 0; }
-
-/* ESTADO GENERAL: JERARQUIA PRINCIPAL, GLIFO GRANDE Y ACCION ACCESIBLE HACIA EL HALLAZGO PRIORITARIO */
+/* ESTADO GENERAL EN HEADER: CAPSULA DELGADA, OCULTA CUANDO NO HAY ADVERTENCIAS */
 .nx-overview {
-    -fx-background-color: linear-gradient(to right, -nx-card, -nx-title-2);
-    -fx-padding: 18 22 18 22;
-    -fx-background-radius: 12;
-    -fx-border-radius: 12;
+    -fx-padding: 3 7 3 7;
+    -fx-background-radius: 8;
+    -fx-border-radius: 8;
+    -fx-effect: none;
 }
 .nx-overview-icon {
-    -fx-min-width: 58; -fx-min-height: 58;
-    -fx-max-width: 58; -fx-max-height: 58;
+    -fx-min-width: 22; -fx-min-height: 22;
+    -fx-max-width: 22; -fx-max-height: 22;
     -fx-background-color: -nx-n900;
-    -fx-background-radius: 29;
-    -fx-border-width: 2;
-    -fx-border-radius: 29;
+    -fx-background-radius: 11;
+    -fx-border-width: 1;
+    -fx-border-radius: 11;
 }
-.nx-overview-good { -fx-border-color: -nx-green; }
-.nx-overview-good .label { -fx-text-fill: -nx-green; }
 .nx-overview-warn { -fx-border-color: -nx-amber; }
 .nx-overview-warn .label { -fx-text-fill: -nx-amber; }
 .nx-overview-bad { -fx-border-color: -nx-red; }
 .nx-overview-bad .label { -fx-text-fill: -nx-red; }
-.nx-overview-neutral { -fx-border-color: -nx-n600; }
-.nx-overview-neutral .label { -fx-text-fill: -nx-n400; }
-.nx-overview-state { -fx-font-family: "Segoe UI Semibold"; -fx-font-size: 27px; -fx-text-fill: -nx-text; }
-.nx-overview-sub { -fx-font-size: 14px; -fx-text-fill: -nx-n400; }
-.nx-overview-link {
-    -fx-background-color: transparent;
-    -fx-background-radius: 7;
-    -fx-border-color: transparent;
-    -fx-text-fill: -nx-accent-300;
-    -fx-font-family: "Segoe UI Semibold";
-    -fx-font-size: 14px;
-    -fx-padding: 9 11 9 11;
-    -fx-cursor: hand;
-}
-.nx-overview-link:hover { -fx-background-color: -nx-n800; -fx-text-fill: -nx-accent; }
-.nx-overview-link:focused { -fx-border-color: -nx-accent; }
-.nx-overview-separator {
-    -fx-padding: 0 3 0 3;
-}
-.nx-overview-separator .line { -fx-border-color: -nx-n700; -fx-border-width: 0 0 0 1; }
-.nx-overview-notices { -fx-hgap: 8; -fx-vgap: 8; }
+.nx-overview-state { -fx-font-family: "Segoe UI Semibold"; -fx-font-size: 12px; -fx-text-fill: -nx-text; }
+.nx-overview-notices { -fx-spacing: 6; }
 .nx-overview-notice {
-    -fx-background-radius: 8;
-    -fx-border-radius: 8;
-    -fx-padding: 7 10 7 8;
+    -fx-background-radius: 6;
+    -fx-border-radius: 6;
+    -fx-padding: 2 6 2 5;
     -fx-font-family: "Segoe UI Semibold";
-    -fx-font-size: 13px;
+    -fx-font-size: 11.5px;
     -fx-text-fill: -nx-text;
     -fx-content-display: left;
     -fx-cursor: hand;
@@ -132,6 +108,10 @@
     -fx-min-height: 76;
 }
 
+/* GRUPOS IP COMPACTOS SIN REGLAS: TITULO A LA IZQUIERDA Y VALORES A LA DERECHA */
+.nx-ip-group { -fx-padding: 3 0 3 0; }
+.nx-ip-values { -fx-padding: 0 0 0 10; }
+.nx-ip-value-row { -fx-padding: 2 0 2 0; }
 /* ESTADO COMUN: BADGE DE TEXTO + ICONO CIRCULAR; EL MENSAJE COMPLETO SIEMPRE QUEDA EN TOOLTIP */
 .nx-state-badge {
     -fx-padding: 4 8 4 5;
@@ -221,7 +201,7 @@
 .nx-sec-pill { -fx-background-color: -nx-n800; -fx-background-radius: 5; -fx-padding: 2 7 2 7; }
 .nx-sec-pill .label { -fx-font-size: 12px; }
 
-/* BADGE AMBAR (CGNAT) */
+/* BADGE COMPACTA: AMBAR POR DEFECTO; LAS VARIANTES SOLO CAMBIAN EL TONO */
 .nx-badge {
     -fx-font-size: 9.5px;
     -fx-font-family: "Segoe UI Semibold";
@@ -229,6 +209,16 @@
     -fx-border-color: -nx-amber;
     -fx-border-radius: 4;
     -fx-padding: 0 5 0 5;
+}
+/* VARIANTE VERDE: ESTADO POSITIVO O CONFIGURACION FIJA */
+.nx-badge.nx-badge-green {
+    -fx-text-fill: -nx-green;
+    -fx-border-color: -nx-green;
+}
+/* VARIANTE ROJA: AUSENCIA O ESTADO NO DISPONIBLE */
+.nx-badge.nx-badge-red {
+    -fx-text-fill: -nx-red;
+    -fx-border-color: -nx-red;
 }
 
 /* VALOR EN NEGRITA DE LOS PIES DE ESTADISTICA (min/prom/max/jitter) */
@@ -263,9 +253,6 @@
 .nx-bw-value { -fx-font-family: "Segoe UI Semibold"; -fx-font-size: 34px; -fx-text-fill: -nx-accent-300; }
 .nx-bw-value:upload { -fx-text-fill: -nx-purple; }
 
-/* SEPARADOR VERTICAL ENTRE COLUMNAS DE LA FRANJA DE INFO */
-.nx-col-divider { -fx-border-color: transparent -nx-n800 transparent transparent; -fx-border-width: 0 1 0 0; }
-
 /* REGLA HORIZONTAL DE FILA DE TABLA */
 .nx-row-rule { -fx-border-color: transparent transparent -nx-rule transparent; -fx-border-width: 0 0 1 0; }
 .nx-table-head { -fx-font-size: 11.5px; -fx-font-weight: bold; -fx-text-fill: -nx-n400; }
@@ -286,6 +273,7 @@
 
 /* CELDA COPIABLE Y CUALQUIER ETIQUETA CLICABLE: CURSOR DE MANO */
 .nx-clickable { -fx-cursor: hand; }
+.nx-clickable:focused { -fx-border-color: transparent transparent -nx-accent transparent; -fx-border-width: 0 0 1 0; }
 
 /* ===== ESTADOS DINAMICOS DE COLOR (latencia y DNS) =====
    nx-good/nx-warn/nx-bad van al final para ganar a la clase base de la celda */

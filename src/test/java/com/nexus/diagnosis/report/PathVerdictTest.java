@@ -187,7 +187,7 @@ class PathVerdictTest {
     private static AdapterFacts.Nic nic(int ifIndex, AdapterFacts.Category cat) {
         return new AdapterFacts.Nic("nic" + ifIndex, "nic" + ifIndex, "00:00:00:00:00:00",
                 "{00000000-0000-0000-0000-000000000000}", cat, true, 6,
-                ifIndex, 0, 0, 1500, 1500, 0, 0, false, "", "",
+                ifIndex, ifIndex, 0, 0, 1500, 1500, 0, 0, false, "", "",
                 List.of(), List.of(), List.of(), List.of(), "", "");
     }
 }

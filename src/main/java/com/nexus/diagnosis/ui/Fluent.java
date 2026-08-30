@@ -15,6 +15,7 @@ import javafx.scene.control.TextField;
 import javafx.scene.control.Tooltip;
 import javafx.scene.input.Clipboard;
 import javafx.scene.input.ClipboardContent;
+import javafx.scene.input.KeyCode;
 import javafx.scene.layout.ColumnConstraints;
 import javafx.scene.layout.GridPane;
 import javafx.scene.layout.HBox;
@@ -127,7 +128,7 @@ public final class Fluent {
             I_EDIT = "\uF3DC", I_SCAN = "\uF695", I_POWER = "\uF618", I_TARGET = "\uF799";
 
     static final String I_MORE = "\uE832";
-    static final String I_WIFI = "\uF8CA";
+    static final String I_WIFI = "\uF8CA", I_BLUETOOTH = "\uE702";
     public static final String I_SAVE = "\uF689";
 
     private Fluent() {}
@@ -222,8 +223,10 @@ public final class Fluent {
     static Label copyCell(String text, double size, String color) {
         Label l = mono(text, size, color);
         l.getStyleClass().add("nx-clickable");
-        Tooltip.install(l, new Tooltip("Clic para copiar"));
-        l.setOnMouseClicked(e -> {
+        l.setFocusTraversable(true);
+        l.setAccessibleText("Copiar " + text);
+        Tooltip.install(l, new Tooltip("Clic o Enter para copiar"));
+        Runnable copy = () -> {
             ClipboardContent cc = new ClipboardContent();
             cc.putString(text);
             Clipboard.getSystemClipboard().setContent(cc);
@@ -231,6 +234,12 @@ public final class Fluent {
             PauseTransition restore = new PauseTransition(Duration.seconds(1));
             restore.setOnFinished(ev -> l.setText(text));
             restore.play();
+        };
+        l.setOnMouseClicked(e -> copy.run());
+        l.setOnKeyPressed(e -> {
+            if (e.getCode() != KeyCode.ENTER && e.getCode() != KeyCode.SPACE) return;
+            e.consume();
+            copy.run();
         });
         return l;
     }
@@ -242,10 +251,32 @@ public final class Fluent {
         return l;
     }
 
+    /** Variante semantica de una badge compacta. */
+    public enum BadgeVariant {
+        AMBER("nx-badge-amber"),
+        GREEN("nx-badge-green"),
+        RED("nx-badge-red");
+
+        private final String styleClass;
+
+        BadgeVariant(String styleClass) {
+            this.styleClass = styleClass;
+        }
+    }
+
     // BADGE: PILDORA PEQUEÑA CON BORDE AMBAR (CGNAT, NAT DE OPERADOR, ETC.)
-    static Label badge(String text) {
+    public static Label badge(String text) {
         Label l = new Label(text);
         l.getStyleClass().add("nx-badge");
+        return l;
+    }
+
+    /** Crea una badge con el tono semantico indicado; AMBER conserva el estilo historico. */
+    public static Label badge(String text, BadgeVariant variant) {
+        Label l = badge(text);
+        if (variant != null && variant != BadgeVariant.AMBER) {
+            l.getStyleClass().add(variant.styleClass);
+        }
         return l;
     }
 

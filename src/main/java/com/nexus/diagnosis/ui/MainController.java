@@ -11,16 +11,19 @@ import com.nexus.diagnosis.report.PdfReportRenderer;
 import com.nexus.diagnosis.report.ReportCollector;
 import com.nexus.diagnosis.report.ReportInput;
 import javafx.application.Platform;
+import javafx.geometry.Insets;
 import javafx.geometry.Pos;
 import javafx.scene.Node;
 import javafx.scene.control.Alert;
 import javafx.scene.control.Button;
 import javafx.scene.control.ButtonBar;
 import javafx.scene.control.ButtonType;
+import javafx.scene.control.ContentDisplay;
 import javafx.scene.control.Dialog;
 import javafx.scene.control.Label;
 import javafx.scene.control.ProgressBar;
 import javafx.scene.control.TextArea;
+import javafx.scene.layout.BorderPane;
 import javafx.scene.layout.HBox;
 import javafx.scene.layout.Priority;
 import javafx.scene.layout.Region;
@@ -51,6 +54,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
+import java.util.function.DoubleConsumer;
 
 import org.apache.logging.log4j.Marker;
 import org.apache.logging.log4j.MarkerManager;
@@ -68,7 +72,6 @@ import static com.nexus.diagnosis.ui.Fluent.I_SHIELD;
 import static com.nexus.diagnosis.ui.Fluent.N300;
 import static com.nexus.diagnosis.ui.Fluent.N600;
 import static com.nexus.diagnosis.ui.Fluent.TEXT;
-import static com.nexus.diagnosis.ui.Fluent.hgrow;
 import static com.nexus.diagnosis.ui.Fluent.icon;
 import static com.nexus.diagnosis.ui.Fluent.iconChip;
 import static com.nexus.diagnosis.ui.Fluent.styled;
@@ -108,7 +111,7 @@ public final class MainController {
 
     private final Settings settings = Settings.get();
     private final StackPane views = new StackPane();
-    private HBox bar;
+    private Region bar;
     private DashboardView dashboard;
     private Node dashNode;
     private Node configNode;
@@ -160,6 +163,10 @@ public final class MainController {
     private volatile boolean hardwareInFlight;
     // PATH MTU Y FOTO DE ADAPTADORES/RUTAS QUE CONSUME LA VISTA DE RUTA
     private volatile Pmtu.PathMtu lastPmtu;
+    private volatile boolean pmtuInFlight;
+    private volatile String lastPmtuGuid = "";
+    private String observedPmtuGuid = "";
+    private long pmtuGeneration;
     private volatile AdapterFacts.Snapshot lastAdapters;
     // MONITOR RODANTE DE LA LAN: CINCO INTERVALOS POR NIC + DAD/ARP; DHCP SE ACTUALIZA DESDE EL HELPER ELEVADO
     private final LanMonitor lanMonitor = new LanMonitor();
@@ -297,7 +304,7 @@ public final class MainController {
         });
     }
 
-    private HBox titleBar() {
+    private Region titleBar() {
         VBox brand = new VBox(styled("Nexus Diagnosis", "nx-card-title"),
                 styled("Diagnóstico de internet y red local", "nx-sub"));
 
@@ -323,10 +330,40 @@ public final class MainController {
         configBtn.getStyleClass().add("nx-btn");
         configBtn.setOnAction(e -> openConfig());
 
-        HBox b = new HBox(12, iconChip(I_NETWORK), brand, hgrow(), reportBtn, nexusBtn, configBtn);
-        b.setAlignment(Pos.CENTER_LEFT);
-        b.getStyleClass().add("nx-titlebar");
-        return b;
+        HBox identity = new HBox(12, iconChip(I_NETWORK), brand);
+        identity.setAlignment(Pos.CENTER_LEFT);
+        HBox actions = new HBox(10, reportBtn, nexusBtn, configBtn);
+        actions.setAlignment(Pos.CENTER_RIGHT);
+
+        Node generalState = dashboard.overviewNode();
+        BorderPane header = new BorderPane();
+        header.setLeft(identity);
+        header.setCenter(generalState);
+        header.setRight(actions);
+        BorderPane.setAlignment(identity, Pos.CENTER_LEFT);
+        BorderPane.setAlignment(generalState, Pos.CENTER);
+        BorderPane.setAlignment(actions, Pos.CENTER_RIGHT);
+        BorderPane.setMargin(generalState, new Insets(0, 44, 0, 44));
+        header.getStyleClass().add("nx-titlebar");
+        reportBtn.setAccessibleText("Reporte en PDF");
+        nexusBtn.setAccessibleText("Modo Nexus");
+        configBtn.setAccessibleText("Configuración");
+        DoubleConsumer reflow = width -> {
+            boolean compactState = width < 1_180;
+            boolean iconActions = width < 760;
+            dashboard.setOverviewCompact(compactState);
+            BorderPane.setMargin(generalState, new Insets(0, compactState ? 8 : 44, 0, compactState ? 8 : 44));
+            reportBtn.setText(iconActions ? "" : "Reporte en PDF");
+            nexusBtn.setText(iconActions ? "" : "Modo Nexus");
+            configBtn.setText(iconActions ? "" : "Configuración");
+            ContentDisplay display = iconActions ? ContentDisplay.GRAPHIC_ONLY : ContentDisplay.LEFT;
+            reportBtn.setContentDisplay(display);
+            nexusBtn.setContentDisplay(display);
+            configBtn.setContentDisplay(display);
+        };
+        reflow.accept(0);
+        header.widthProperty().addListener((observable, oldWidth, newWidth) -> reflow.accept(newWidth.doubleValue()));
+        return header;
     }
 
     // CONFIG SE CONSTRUYE FRESCA EN CADA APERTURA PARA QUE CANCELAR DESCARTE LOS CAMBIOS SIN GUARDAR
@@ -443,6 +480,10 @@ public final class MainController {
 
     // EL POPUP SOLO RECOLECTA DATOS; CAPTURA Y PRIVACIDAD SE LEEN FUERA DE FX ANTES DE MOSTRARLO.
     private void openIpEditor() {
+        openIpEditor(null);
+    }
+
+    private void openIpEditor(AdapterFacts.Nic requested) {
         if (bandwidthRunning || configInFlight) {
             showMessage(Alert.AlertType.WARNING, "Configuración de red",
                     bandwidthRunning ? "Espera a que termine la medición de ancho de banda."
@@ -452,18 +493,27 @@ public final class MainController {
         configInFlight = true;
         pool.submit(() -> {
             AdapterFacts.Snapshot snapshot = AdapterFacts.capture();
-            AdapterFacts.Nic primary = snapshot == null ? null : snapshot.primary();
+            AdapterFacts.Nic selected = snapshot == null || requested != null ? null : snapshot.primary();
+            if (snapshot != null && requested != null) {
+                for (AdapterFacts.Nic nic: snapshot.nics()) {
+                    if (nic.ifIndex() == requested.ifIndex() && nic.guid().equalsIgnoreCase(requested.guid())) {
+                        selected = nic;
+                        break;
+                    }
+                }
+            }
+            AdapterFacts.Nic target = selected;
             NetConfig.TemporaryAddressState privacy = NetConfig.temporaryAddressState();
             Platform.runLater(() -> {
-                if (primary == null) {
+                if (target == null) {
                     configInFlight = false;
                     showMessage(Alert.AlertType.WARNING, "Configuración de red",
-                            "No hay un adaptador físico activo con ruta predeterminada.");
+                            "El adaptador ya no está disponible o Windows cambió su identidad.");
                     return;
                 }
                 var request = IpConfigDialog.show(root.getScene() == null ? null : root.getScene().getWindow(),
-                        primary, privacy);
-                if (request.isPresent()) applyIpConfiguration(primary, request.get());
+                        target, privacy);
+                if (request.isPresent()) applyIpConfiguration(target, request.get());
                 else configInFlight = false;
             });
         });
@@ -760,10 +810,6 @@ public final class MainController {
             factsHost = f.hostName();
             lastIdentityAt = System.currentTimeMillis();
             Platform.runLater(() -> {
-                List<String> dnsV4 = f.dnsServers().stream().filter(ip -> ip.indexOf(':') < 0).toList();
-                List<String> dnsV6 = f.dnsServers().stream().filter(ip -> ip.indexOf(':') >= 0).toList();
-                dashboard.updateFacts(f.gatewayV4(), f.gatewayV6(), f.localV4(), f.localV6(), dnsV4, dnsV6,
-                        f.delegatedPrefixV6(), f.localV6Config());
                 // IP LOCAL EN 100.64/10 YA IMPLICA CGNAT (CRITERIO a); LA TOPOLOGIA LO CONFIRMA POR LA RUTA ASCENDENTE
                 if (IpTools.isCgnat(f.localV4())) dashboard.setCgnat(TopologyUpstream.CgnatCriterion.SHARED_RANGE);
             });
@@ -774,8 +820,10 @@ public final class MainController {
             publicAsn = id.asnV4();
             lastIdentity = id;
             lastIdentityAt = System.currentTimeMillis();
+            AdapterFacts.Snapshot identityAdapters = AdapterFacts.capture();
+            String identityGuid = AdapterHeaderModel.effectiveV4Guid(identityAdapters, Iphlp.ifStats());
             Platform.runLater(() -> {
-                dashboard.updateIdentity(id.isp(), id.asnLabel(), id.publicV4(), id.publicV6());
+                dashboard.updateIdentity(id.isp(), id.asnLabel(), id.publicV4(), id.publicV6(), identityGuid);
                 dashboard.updateAsnDetail(id.source());
             });
             maybeCgnatByPublic();   // CRITERIO (c): ASN DEL PRIMER PUBLICO vs ASN DE LA IP PUBLICA, AL LLEGAR LA IDENTIDAD
@@ -793,24 +841,9 @@ public final class MainController {
             lastAdaptersAt = System.currentTimeMillis();
             AdapterFacts.Nic primary = snap.primary();
             factsLocalMac = primary != null ? primary.mac() : "";
-            int mtuV4 = primary != null ? primary.mtuV4() : 0, mtuV6 = primary != null ? primary.mtuV6() : 0;
             long snapAt = lastAdaptersAt;
             Platform.runLater(() -> dashboard.path().updateRoutes(snap, ifStats, snapAt));
-            // TUNEL/VPN HONESTO (T4): ADAPTADOR DE LA RUTA POR DEFECTO ACTIVA → CATEGORIA + BUS (ROOT = VIRTUAL)
-            AdapterFacts.Nic dp = PathVerdict.defaultPathNic(snap);
-            NicHardware.NicDevice dpDev = dp != null ? NicHardware.forName(dp.description()) : null;
-            String bus = dpDev != null ? dpDev.busType() : "";
-            boolean resolved = dp != null;
-            boolean tunnel = dp != null && PathVerdict.tunnelInDefaultPath(dp.category(), bus);
-            String friendly = dp != null ? dp.friendly() : "";
-            Platform.runLater(() -> dashboard.updateTunnel(resolved, tunnel, friendly));
-            // PATH MTU HACIA UN DESTINO PUBLICO (BLOQUEANTE): AHORA SE GUARDA Y SE PINTA, ANTES SOLO LLEGABA AL LOG
-            Pmtu.PathMtu pm = Pmtu.discover(settings.traceHost);
-            lastPmtu = pm;
-            lastPmtuAt = System.currentTimeMillis();
-            LOGGER.info(IT, "Path MTU {} = {} ({})", pm.target(), pm.mtu(), pm.verdict());
-            long pmAt = lastPmtuAt;
-            Platform.runLater(() -> dashboard.path().updatePmtu(pm, mtuV4, mtuV6, pmAt));
+            schedulePmtu(snap, ifStats);
         });
         // LECTURA UNICA DE HARDWARE: NIC ACTIVO, DRIVER, CONTADORES Y RADIO WIFI; MUESTREA ~1s EN EL POOL
         pool.submit(() -> {
@@ -907,6 +940,7 @@ public final class MainController {
                         Tcpip4199.relevant(tcpipEvents.events(), adapters),
                         System.nanoTime(), now);
                 lastLan = result;
+                schedulePmtu(adapters, stats);
                 boolean publishAdapters = now - lastAdaptersAt >= ADAPTER_UI_REFRESH_MS;
                 if (publishAdapters) {
                     lastAdapters = adapters;
@@ -920,6 +954,45 @@ public final class MainController {
                 });
             } finally {
                 lanInFlight = false;
+            }
+        });
+    }
+
+    // REASIGNA LA FIRMA CUANDO CAMBIA LA RUTA EFECTIVA; UNA MEDICION VIEJA NUNCA SE PUBLICA SOBRE OTRO GUID
+    private synchronized void schedulePmtu(AdapterFacts.Snapshot adapters, List<Iphlp.IfStats> stats) {
+        String guid = AdapterHeaderModel.effectiveV4Guid(adapters, stats);
+        if (!guid.equalsIgnoreCase(observedPmtuGuid)) {
+            observedPmtuGuid = guid;
+            pmtuGeneration++;
+        }
+        if (guid.isBlank() || guid.equalsIgnoreCase(lastPmtuGuid) || pmtuInFlight || bandwidthRunning || nexusMode) return;
+        long generation = pmtuGeneration;
+        pmtuInFlight = true;
+        ThreadTool.sweep().submit(() -> {
+            try {
+                AdapterFacts.Nic owner = null;
+                if (adapters != null) for (AdapterFacts.Nic nic: adapters.nics()) {
+                    if (guid.equalsIgnoreCase(nic.guid())) {
+                        owner = nic;
+                        break;
+                    }
+                }
+                if (owner == null) return;
+                Pmtu.PathMtu measured = Pmtu.discover(settings.traceHost);
+                long measuredAt;
+                synchronized (MainController.this) {
+                    if (generation != pmtuGeneration || !guid.equalsIgnoreCase(observedPmtuGuid)) return;
+                    lastPmtu = measured;
+                    lastPmtuAt = System.currentTimeMillis();
+                    lastPmtuGuid = guid;
+                    measuredAt = lastPmtuAt;
+                }
+                LOGGER.info(IT, "Path MTU {} = {} ({}) on {}", measured.target(), measured.mtu(), measured.verdict(), owner.friendly());
+                AdapterFacts.Nic measuredOwner = owner;
+                Platform.runLater(() -> dashboard.path().updatePmtu(measured, measuredOwner.mtuV4(), measuredOwner.mtuV6(),
+                        guid, measuredAt));
+            } finally {
+                pmtuInFlight = false;
             }
         });
     }
@@ -1095,10 +1168,6 @@ public final class MainController {
             lastTopologyUpstreamAt = 0;
         }
         Platform.runLater(() -> {
-            List<String> dnsV4 = facts.dnsServers().stream().filter(ip -> ip.indexOf(':') < 0).toList();
-            List<String> dnsV6 = facts.dnsServers().stream().filter(ip -> ip.indexOf(':') >= 0).toList();
-            dashboard.updateFacts(facts.gatewayV4(), facts.gatewayV6(), facts.localV4(), facts.localV6(), dnsV4, dnsV6,
-                    facts.delegatedPrefixV6(), facts.localV6Config());
             if (IpTools.isCgnat(facts.localV4())) dashboard.setCgnat(TopologyUpstream.CgnatCriterion.SHARED_RANGE);
         });
         return changed;

@@ -14,7 +14,6 @@ import java.util.Map;
 import java.util.Set;
 
 import com.nexus.diagnosis.data.IphlpUnicast;
-import com.nexus.diagnosis.data.IphlpRoute;
 import com.nexus.diagnosis.data.LanAnomalies;
 import com.nexus.diagnosis.data.LanAnomalies.Access;
 import com.nexus.diagnosis.data.LanAnomalies.DhcpScan;
@@ -148,23 +147,17 @@ public final class LanMonitor {
                 conflictReason = conflict.evidence();
             }
         }
-        return new LanAnomalies(nowMillis, access(adapters, gatewayChecks), dhcp, traffic,
+        return new LanAnomalies(nowMillis, access(adapters, stats, gatewayChecks), dhcp, traffic,
                 conflictLevel, conflictReason, found);
     }
 
-    private static List<Access> access(AdapterFacts.Snapshot adapters, List<GatewayCheck> checks) {
+    private static List<Access> access(AdapterFacts.Snapshot adapters, List<Iphlp.IfStats> stats,
+                                       List<GatewayCheck> checks) {
         if (adapters == null || adapters.nics() == null) return List.of();
         List<Access> out = new ArrayList<>();
-        int primaryIf = adapters.primary() == null ? 0 : adapters.primary().ifIndex();
-        long bestMetric = Long.MAX_VALUE;
-        if (adapters.routes() != null) for (IphlpRoute route: adapters.routes()) {
-            if (route != null && route.isDefault() && route.destPrefix().indexOf(':') < 0 && !route.loopback()
-                    && route.metric() < bestMetric) {
-                primaryIf = route.ifIndex();
-                bestMetric = route.metric();
-            }
-        }
-        if (primaryIf == 0) for (AdapterFacts.Nic nic: adapters.nics()) {
+        int primaryIf = AdapterFacts.effectiveDefaultIfIndex(adapters, stats, false);
+        if (primaryIf < 0 && adapters.primary() != null) primaryIf = adapters.primary().ifIndex();
+        if (primaryIf <= 0) for (AdapterFacts.Nic nic: adapters.nics()) {
             if (nic != null && nic.up() && (nic.category() == AdapterFacts.Category.ETHERNET
                     || nic.category() == AdapterFacts.Category.WIFI)) {
                 primaryIf = nic.ifIndex();

@@ -97,7 +97,7 @@ class Tcpip4199Test {
     private static AdapterFacts.Snapshot snapshot(int ifIndex) {
         AdapterFacts.Nic nic = new AdapterFacts.Nic("Ethernet " + ifIndex, "NIC " + ifIndex,
                 "00:11:22:33:44:0" + ifIndex, "{00000000-0000-0000-0000-00000000000" + ifIndex + "}",
-                AdapterFacts.Category.ETHERNET, true, 6, ifIndex, 1_000_000_000L, 1_000_000_000L, 1500, 1500,
+                AdapterFacts.Category.ETHERNET, true, 6, ifIndex, ifIndex, 1_000_000_000L, 1_000_000_000L, 1500, 1500,
                 10, 10, true, "192.168.1.1", "lan", List.of(new IphlpUnicast("192.168.1." + ifIndex, 24, 4, 3, 3)),
                 List.of(), List.of(), List.of(), "192.168.1.1", "");
         return new AdapterFacts.Snapshot(List.of(nic), nic, List.<IphlpRoute>of());

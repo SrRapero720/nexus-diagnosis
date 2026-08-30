@@ -26,7 +26,7 @@ public final class AdapterFacts {
 
     /** Datos de diagnostico de un adaptador: enlace, categoria, MTU/metrica por familia, DHCP, prefijos. El guid es el AdapterName {8-4-4-4-12}. */
     public record Nic(String friendly, String description, String mac, String guid, Category category, boolean up, int ifType,
-                      int ifIndex, long txSpeed, long rxSpeed, int mtuV4, int mtuV6, int ipv4Metric, int ipv6Metric,
+                      int ifIndex, int ipv6IfIndex, long txSpeed, long rxSpeed, int mtuV4, int mtuV6, int ipv4Metric, int ipv6Metric,
                       boolean dhcpV4Enabled, String dhcpV4, String dnsSuffix,
                       List<IphlpUnicast> unicastV4, List<IphlpUnicast> unicastV6,
                       List<String> dnsV4, List<String> dnsV6, String gatewayV4, String gatewayV6) {
@@ -41,6 +41,11 @@ public final class AdapterFacts {
 
         public boolean hasV6Dns() {
             return !dnsV6.isEmpty();
+        }
+
+        /** Prefijo on-link de la primera dirección GUA del adaptador, o vacío cuando no existe. */
+        public String guaPrefix() {
+            return delegatedPrefix(unicastV6);
         }
     }
 
@@ -62,7 +67,13 @@ public final class AdapterFacts {
         public boolean defaultRouteConflictV4() {
             List<String> hops = new ArrayList<>();
             for (IphlpRoute r: routes) {
-                if (r.isDefault() && r.destPrefix().indexOf(':') < 0 && !r.nextHop().isBlank() && !hops.contains(r.nextHop())) {
+                boolean active = false;
+                for (Nic nic: nics) if (nic.ifIndex() == r.ifIndex() && nic.up()) {
+                    active = true;
+                    break;
+                }
+                if (active && r.isDefault() && r.destPrefix().indexOf(':') < 0
+                        && !r.nextHop().isBlank() && !hops.contains(r.nextHop())) {
                     hops.add(r.nextHop());
                 }
             }
@@ -81,7 +92,7 @@ public final class AdapterFacts {
             int mtuV4 = mtuFor(ifRows, AF_INET, a.ifIndex(), a.mtu());
             int mtuV6 = mtuFor(ifRows, AF_INET6, a.ipv6IfIndex(), a.mtu());
             Nic nic = new Nic(a.friendly(), a.description(), a.mac(), a.guid(), category(a.ifType()), a.up(), a.ifType(),
-                    a.ifIndex(), a.txSpeed(), a.rxSpeed(), mtuV4, mtuV6, a.ipv4Metric(), a.ipv6Metric(),
+                    a.ifIndex(), a.ipv6IfIndex(), a.txSpeed(), a.rxSpeed(), mtuV4, mtuV6, a.ipv4Metric(), a.ipv6Metric(),
                     a.dhcpV4Enabled(), a.dhcpV4(), a.dnsSuffix(),
                     a.unicastV4(), a.unicastV6(), a.dnsV4(), a.dnsV6(), a.gatewayV4(), a.gatewayV6());
             nics.add(nic);
@@ -93,6 +104,42 @@ public final class AdapterFacts {
             break;
         }
         return new Snapshot(nics, primary, routes);
+    }
+
+    /** Índice de la ruta predeterminada efectiva para una familia, sumando las métricas de ruta e interfaz. */
+    public static int effectiveDefaultIfIndex(Snapshot snapshot, List<Iphlp.IfStats> stats, boolean ipv6) {
+        if (snapshot == null || snapshot.nics() == null || snapshot.routes() == null) return -1;
+        long bestMetric = Long.MAX_VALUE;
+        int bestIndex = -1;
+        for (IphlpRoute route: snapshot.routes()) {
+            if (route == null || !route.isDefault() || route.loopback()
+                    || (route.destPrefix().indexOf(':') >= 0) != ipv6) continue;
+            Nic owner = null;
+            for (Nic nic: snapshot.nics()) {
+                int index = ipv6 && nic.ipv6IfIndex() > 0 ? nic.ipv6IfIndex() : nic.ifIndex();
+                if (index == route.ifIndex()) {
+                    owner = nic;
+                    break;
+                }
+            }
+            if (owner == null || !owner.up() || owner.category() == Category.LOOPBACK) continue;
+            if (stats != null) for (Iphlp.IfStats row: stats) {
+                if (row != null && row.ifIndex() == owner.ifIndex() && row.disconnected()) {
+                    owner = null;
+                    break;
+                }
+            }
+            if (owner == null) continue;
+            long interfaceMetric = Math.max(0, ipv6 ? owner.ipv6Metric() : owner.ipv4Metric());
+            long routeMetric = Math.max(0, route.metric());
+            long effective = Long.MAX_VALUE - routeMetric < interfaceMetric
+                    ? Long.MAX_VALUE : routeMetric + interfaceMetric;
+            if (effective < bestMetric || effective == bestMetric && route.ifIndex() < bestIndex) {
+                bestMetric = effective;
+                bestIndex = route.ifIndex();
+            }
+        }
+        return bestIndex;
     }
 
     // EL NIC FISICO ACTIVO LO DECIDE LA RUTA /0 EFECTIVA, NO EL ORDEN DE GetAdaptersAddresses; IGNORA MEDIOS DESCONECTADOS

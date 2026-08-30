@@ -364,6 +364,22 @@ class LanMonitorTest {
         assertEquals(Level.DANGER, access.gatewayLevel());
     }
 
+    @Test
+    void primaryAccessUsesRoutePlusInterfaceMetric() {
+        LanMonitor monitor = new LanMonitor();
+        AdapterFacts.Nic lowRoute = nicWithMetric(IF1, 100);
+        AdapterFacts.Nic lowTotal = nicWithMetric(IF2, 1);
+        AdapterFacts.Snapshot adapters = new AdapterFacts.Snapshot(List.of(lowRoute, lowTotal), lowRoute, List.of(
+                new IphlpRoute("0.0.0.0", 0, "192.168.1.1", IF1, 1, false),
+                new IphlpRoute("0.0.0.0", 0, "192.168.2.1", IF2, 50, false)));
+
+        LanAnomalies result = monitor.sample(adapters,
+                List.of(stats(IF1, 0, 0, 0, 0, 0), stats(IF2, 0, 0, 0, 0, 0)),
+                List.of(dadRow(IF1, 1), dadRow(IF2, 1)), List.of(), List.of(), SECOND, 5_000);
+
+        assertEquals(IF2, result.access().stream().filter(LanAnomalies.Access::primary).findFirst().orElseThrow().ifIndex());
+    }
+
     private static Counts danger(LanMonitor monitor, AdapterFacts.Snapshot adapters) {
         Counts counts = new Counts();
         monitor.sample(adapters, List.of(counts.row(IF1)), dad(IF1, 1), List.of(), 0, 0);
@@ -382,7 +398,7 @@ class LanMonitorTest {
     private static AdapterFacts.Nic nic(int ifIndex, boolean duplicate) {
         return new AdapterFacts.Nic("Ethernet " + ifIndex, "NIC " + ifIndex, "00:11:22:33:44:" + ifIndex,
                 "{00000000-0000-0000-0000-00000000000" + ifIndex + "}", AdapterFacts.Category.ETHERNET,
-                true, 6, ifIndex, 1_000_000_000L, 1_000_000_000L, 1500, 1500, 10, 10, true, "192.168.1.1",
+                true, 6, ifIndex, ifIndex, 1_000_000_000L, 1_000_000_000L, 1500, 1500, 10, 10, true, "192.168.1.1",
                 "lan", List.of(new IphlpUnicast("192.168.1." + ifIndex, 24, duplicate ? 2 : 4, 3, 3)), List.of(),
                 List.of("1.1.1.1"), List.of(), "192.168.1.1", "");
     }
@@ -393,9 +409,18 @@ class LanMonitorTest {
         return new AdapterFacts.Nic((category == AdapterFacts.Category.WIFI ? "WiFi " : "Ethernet ") + ifIndex,
                 "NIC " + ifIndex, "00:11:22:33:44:" + ifIndex,
                 "{00000000-0000-0000-0000-00000000000" + ifIndex + "}", category, true,
-                category == AdapterFacts.Category.WIFI ? 71 : 6, ifIndex, 1_000_000_000L, 1_000_000_000L,
+                category == AdapterFacts.Category.WIFI ? 71 : 6, ifIndex, ifIndex, 1_000_000_000L, 1_000_000_000L,
                 1500, 1500, 10, 10, dhcpEnabled, dhcpServer, "lan", addresses, List.of(),
                 List.of("1.1.1.1"), List.of(), gateway, "");
+    }
+
+    private static AdapterFacts.Nic nicWithMetric(int ifIndex, int metric) {
+        return new AdapterFacts.Nic("Ethernet " + ifIndex, "NIC " + ifIndex, "00:11:22:33:44:" + ifIndex,
+                "{00000000-0000-0000-0000-00000000000" + ifIndex + "}", AdapterFacts.Category.ETHERNET,
+                true, 6, ifIndex, ifIndex, 1_000_000_000L, 1_000_000_000L, 1500, 1500, metric, metric,
+                true, "192.168." + ifIndex + ".1", "lan",
+                List.of(new IphlpUnicast("192.168." + ifIndex + ".2", 24, 4, 3, 3)), List.of(),
+                List.of("1.1.1.1"), List.of(), "192.168." + ifIndex + ".1", "");
     }
 
     private static List<Iphlp.IfRow> dad(int ifIndex, int transmits) {

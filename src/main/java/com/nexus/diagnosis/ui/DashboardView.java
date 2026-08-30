@@ -7,18 +7,14 @@ import javafx.application.Platform;
 import javafx.css.PseudoClass;
 import javafx.geometry.Bounds;
 import javafx.geometry.Insets;
-import javafx.geometry.Orientation;
 import javafx.geometry.Pos;
 import javafx.scene.Node;
 import javafx.scene.control.Button;
 import javafx.scene.control.ContentDisplay;
 import javafx.scene.control.Label;
 import javafx.scene.control.ScrollPane;
-import javafx.scene.control.Separator;
-import javafx.scene.control.TextField;
 import javafx.scene.control.Tooltip;
 import javafx.scene.layout.ColumnConstraints;
-import javafx.scene.layout.FlowPane;
 import javafx.scene.layout.GridPane;
 import javafx.scene.layout.HBox;
 import javafx.scene.layout.Priority;
@@ -37,7 +33,6 @@ import com.nexus.diagnosis.report.State;
 
 import java.util.ArrayList;
 import java.util.Comparator;
-import java.util.EnumSet;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
@@ -45,6 +40,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.Consumer;
 
 import static com.nexus.diagnosis.ui.Fluent.ACCENT_300;
 import static com.nexus.diagnosis.ui.Fluent.AMBER;
@@ -56,16 +52,11 @@ import static com.nexus.diagnosis.ui.Fluent.N600;
 import static com.nexus.diagnosis.ui.Fluent.PURPLE;
 import static com.nexus.diagnosis.ui.Fluent.RED;
 import static com.nexus.diagnosis.ui.Fluent.TEXT;
-import static com.nexus.diagnosis.ui.Fluent.badge;
 import static com.nexus.diagnosis.ui.Fluent.copyCell;
-import static com.nexus.diagnosis.ui.Fluent.I_CHECK_C;
-import static com.nexus.diagnosis.ui.Fluent.I_CITY;
 import static com.nexus.diagnosis.ui.Fluent.I_DEVICES;
 import static com.nexus.diagnosis.ui.Fluent.I_DOWN;
-import static com.nexus.diagnosis.ui.Fluent.I_EDIT;
 import static com.nexus.diagnosis.ui.Fluent.I_GLOBE;
 import static com.nexus.diagnosis.ui.Fluent.I_HEART;
-import static com.nexus.diagnosis.ui.Fluent.I_MORE;
 import static com.nexus.diagnosis.ui.Fluent.I_NETWORK;
 import static com.nexus.diagnosis.ui.Fluent.I_REFRESH;
 import static com.nexus.diagnosis.ui.Fluent.I_ROUTE;
@@ -82,7 +73,6 @@ import static com.nexus.diagnosis.ui.Fluent.hgrow;
 import static com.nexus.diagnosis.ui.Fluent.icon;
 import static com.nexus.diagnosis.ui.Fluent.iconChip;
 import static com.nexus.diagnosis.ui.Fluent.mono;
-import static com.nexus.diagnosis.ui.Fluent.sel;
 import static com.nexus.diagnosis.ui.Fluent.styled;
 import static com.nexus.diagnosis.ui.Fluent.tag;
 import static com.nexus.diagnosis.ui.Fluent.tableScroll;
@@ -137,14 +127,11 @@ final class DashboardView {
     private final InterferenceView itf;
 
     // RESUMEN GENERAL: RETIENE EL ULTIMO ESTADO MEDIDO POR DOMINIO Y APUNTA AL BLOQUE QUE EXPLICA CADA AVISO
-    private static final Set<String> CORE_CHECKS = Set.of("connection-ipv4", "connection-gateway",
-            "connection-traffic", "connection-conflicts", "dns", "interference", "ping");
     private final Map<String, Notice> notices = new LinkedHashMap<>();
     private StackPane overviewIcon;
-    private VBox overviewCard;
-    private Label overviewGlyph, overviewState, overviewSub;
-    private FlowPane overviewWarnings;
-    private Separator overviewSeparator;
+    private HBox overviewCard, overviewWarnings;
+    private Label overviewGlyph, overviewKicker, overviewState;
+    private boolean overviewCompact;
     private final Map<String, Button> overviewButtons = new HashMap<>();
 
     // GRAFICAS Y CONTENEDORES DINAMICOS
@@ -157,17 +144,8 @@ final class DashboardView {
     Button traceRefresh, bwRefresh;
 
     // ETIQUETAS MUTABLES (LAS ACTUALIZA LA LOGICA REAL)
-    private Label ispName, asnName;
-    private Fluent.VLine multiWanV;
-    private VBox gatewayBox, dnsBox;
-    private VBox pubIpBox, localIpBox;
-    private TextField delegatedPrefix;
     // SALTOS DE TRACEROUTE YA PINTADOS: PERMITE AÑADIR INCREMENTALMENTE EN VEZ DE RECONSTRUIR TODA LA LISTA
     private int traceRendered;
-    // ULTIMA IP PUBLICA CONOCIDA + BANDERA CGNAT: PARA REPINTAR EL BADGE SIN VOLVER A SONDEAR
-    private String pubV4 = "", pubV6 = "";
-    private String ipv6Assignment = "", ipv6AssignmentTip = "";
-    private boolean cgnat;
     private Label pingSub, pingLast, pingMin, pingAvg, pingMax, pingJitter, pingLoss;
     private Label traceSub, bwSub;
     private Label bwCenterLabel, bwCenterNum, bwCenterUnit, bwPingLine, bwDl, bwUl, bwJitter, bwReposo, bwP95, bwGrade;
@@ -182,17 +160,9 @@ final class DashboardView {
     // PILDORAS DE SEGURIDAD DNS POR FILA, EMPAREJADAS POR IP DE RESOLVER
     private final Map<String, RowPills> dnsRowPills = new LinkedHashMap<>();
 
-    // DETALLE DE IDENTIDAD ASN PLEGADO EN LA FRANJA: ORIGEN Y ASN DE SALIDA DEL PRIMER SALTO PUBLICO
-    private Label asnSource, egressAsn;
-    // TUNEL/VPN EN LA RUTA POR DEFECTO (IDENTITY STRIP)
-    private Fluent.VLine tunnelV;
-    // CRITERIOS CGNAT ACUMULADOS (RFC 6598) PARA EL TOOLTIP DEL BADGE; SOLO SE TOCA EN EL HILO FX
-    private final EnumSet<TopologyUpstream.CgnatCriterion> cgnatReasons = EnumSet.noneOf(TopologyUpstream.CgnatCriterion.class);
-
     // GRIDS QUE SE REFLUYEN SEGUN EL ANCHO (RESPONSIVE) Y SU ULTIMO BUCKET DE COLUMNAS CALCULADO
-    private GridPane infoGrid, mosaicGrid;
-    private final VBox[] infoCols = new VBox[3];
-    private int infoBucket = -1, mosaicBucket = -1;
+    private GridPane mosaicGrid;
+    private int mosaicBucket = -1;
     private VBox cardPing, cardBw, cardTrace, cardDns;
 
     // SUBREDES DESCUBIERTAS: PESTAÑAS CLICABLES, CADA UNA CON SUS DISPOSITIVOS
@@ -207,7 +177,6 @@ final class DashboardView {
     private final Map<String, Integer> subnetMisses = new HashMap<>();
     private int selectedSubnet;
     private static final String PLACEHOLDER_CIDR = "Buscando…";
-    private Runnable ipEditAction = () -> {};
     private DeviceActions deviceActions;
 
     /** Una subred del mapa de red: CIDR, tipo, icono y filas de dispositivos ya formateadas. */
@@ -251,10 +220,10 @@ final class DashboardView {
                        String vendor, String hostname) {}
 
     DashboardView() {
-        VBox overview = overviewBanner();
+        overviewBanner();
         path = new PathView(this::updateNotice);
         itf = new InterferenceView(this::updateNotice);
-        content = new VBox(18, overview, infoStrip(), path.node(), mosaic(), itf.node(), devicesCard());
+        content = new VBox(18, path.adaptersNode(), path.node(), mosaic(), itf.node(), devicesCard());
         content.setPadding(new Insets(20));
 
         scroll = new ScrollPane(content);
@@ -263,7 +232,6 @@ final class DashboardView {
         // REFLOW SEGUN EL ANCHO DEL VIEWPORT (NO EL DEL CONTENIDO, QUE QUEDA FIJO AL MINIMO DE LAS TARJETAS)
         scroll.viewportBoundsProperty().addListener((o, ov, nv) -> {
             double w = nv.getWidth();
-            reflowInfo(w);
             reflowMosaic(w);
             path.reflow(w);
             itf.reflow(w);
@@ -271,41 +239,38 @@ final class DashboardView {
     }
 
     Node node() { return scroll; }
+    Node overviewNode() { return overviewCard; }
+    void setOverviewCompact(boolean compact) {
+        overviewCompact = compact;
+        overviewKicker.setVisible(!compact);
+        overviewKicker.setManaged(!compact);
+        overviewWarnings.setVisible(!compact);
+        overviewWarnings.setManaged(!compact);
+    }
     PathView path() { return path; }
     InterferenceView itf() { return itf; }
-    void setIpEditAction(Runnable action) { ipEditAction = action == null ? () -> {} : action; }
+    void setIpEditAction(Consumer<AdapterFacts.Nic> action) { path.setIpEditAction(action); }
     void setDeviceActions(DeviceActions actions) { deviceActions = actions; }
 
     // ===================== ESTADO GENERAL =====================
 
-    private VBox overviewBanner() {
-        overviewGlyph = Fluent.glyph(I_MORE, 38);
+    private HBox overviewBanner() {
+        overviewGlyph = Fluent.glyph(I_WARN, 14);
         overviewIcon = new StackPane(overviewGlyph);
-        overviewIcon.getStyleClass().addAll("nx-overview-icon", "nx-overview-neutral");
+        overviewIcon.getStyleClass().addAll("nx-overview-icon", "nx-overview-warn");
 
-        Label kicker = styled("ESTADO GENERAL", "nx-kicker");
-        overviewState = styled("Analizando…", "nx-overview-state");
-        overviewSub = styled("Comprobando la conexión y los servicios de red", "nx-overview-sub");
-        overviewSub.setWrapText(true);
-        VBox copy = new VBox(2, kicker, overviewState, overviewSub);
-        copy.setMinWidth(138);
-
-        overviewSeparator = new Separator(Orientation.VERTICAL);
-        overviewSeparator.getStyleClass().add("nx-overview-separator");
-        overviewSeparator.setMinHeight(58);
-        overviewSeparator.setVisible(false);
-        overviewSeparator.setManaged(false);
-        overviewWarnings = new FlowPane(8, 8);
-        overviewWarnings.setAlignment(Pos.CENTER_RIGHT);
+        overviewKicker = styled("ESTADO GENERAL", "nx-kicker");
+        overviewState = styled("", "nx-overview-state");
+        overviewWarnings = new HBox(6);
+        overviewWarnings.setAlignment(Pos.CENTER_LEFT);
         overviewWarnings.getStyleClass().add("nx-overview-notices");
-        overviewWarnings.setVisible(false);
-        overviewWarnings.setManaged(false);
-        HBox.setHgrow(overviewWarnings, Priority.ALWAYS);
-
-        HBox row = new HBox(18, overviewIcon, copy, overviewSeparator, overviewWarnings);
-        row.setAlignment(Pos.CENTER_LEFT);
-        overviewCard = new VBox(row);
+        overviewCard = new HBox(7, overviewIcon, overviewKicker, overviewState, overviewWarnings);
+        overviewCard.setAlignment(Pos.CENTER_LEFT);
         overviewCard.getStyleClass().addAll("nx-card", "nx-overview");
+        overviewCard.setMinWidth(0);
+        overviewCard.setMaxWidth(520);
+        overviewCard.setVisible(false);
+        overviewCard.setManaged(false);
         Fluent.boxState(overviewCard, State.NEUTRAL);
         return overviewCard;
     }
@@ -319,11 +284,6 @@ final class DashboardView {
                     return bySeverity != 0 ? bySeverity : Integer.compare(priority(a.id()), priority(b.id()));
                 })
                 .toList();
-        boolean ready = CORE_CHECKS.stream().allMatch(key -> {
-            Notice notice = notices.get(key);
-            return notice != null && notice.measured();
-        });
-
         overviewIcon.getStyleClass().removeAll("nx-overview-good", "nx-overview-warn", "nx-overview-bad",
                 "nx-overview-neutral");
         if (!problems.isEmpty()) {
@@ -331,37 +291,22 @@ final class DashboardView {
             Fluent.boxState(overviewCard, bad ? State.BAD : State.AMBER);
             overviewIcon.getStyleClass().add(bad ? "nx-overview-bad" : "nx-overview-warn");
             overviewGlyph.setText(bad ? I_X_C : I_WARN);
-            overviewState.setText(problems.size() + (problems.size() == 1 ? " Aviso" : " Avisos"));
-            overviewSub.setText(bad ? "Hay problemas que requieren atención" : "La red funciona con observaciones");
-            List<Node> buttons = new ArrayList<>(problems.size());
-            for (Notice notice: problems) buttons.add(overviewButton(notice));
+            overviewState.setText(problems.size() + (problems.size() == 1 ? " aviso" : " avisos"));
+            int visible = Math.min(2, problems.size());
+            List<Node> buttons = new ArrayList<>(visible + 1);
+            for (int i = 0; i < visible; i++) buttons.add(overviewButton(problems.get(i)));
+            if (problems.size() > visible) buttons.add(tag("+" + (problems.size() - visible), "nx-tag-neutral"));
             overviewWarnings.getChildren().setAll(buttons);
-            overviewWarnings.setVisible(true);
-            overviewWarnings.setManaged(true);
-            overviewSeparator.setVisible(true);
-            overviewSeparator.setManaged(true);
-        } else if (ready) {
-            Fluent.boxState(overviewCard, State.GOOD);
-            overviewIcon.getStyleClass().add("nx-overview-good");
-            overviewGlyph.setText(I_CHECK_C);
-            overviewState.setText("Perfecto");
-            overviewSub.setText("Sin incidencias detectadas");
-            overviewWarnings.getChildren().clear();
-            overviewWarnings.setVisible(false);
-            overviewWarnings.setManaged(false);
-            overviewSeparator.setVisible(false);
-            overviewSeparator.setManaged(false);
+            overviewKicker.setVisible(!overviewCompact);
+            overviewKicker.setManaged(!overviewCompact);
+            overviewWarnings.setVisible(!overviewCompact);
+            overviewWarnings.setManaged(!overviewCompact);
+            overviewCard.setVisible(true);
+            overviewCard.setManaged(true);
         } else {
-            Fluent.boxState(overviewCard, State.NEUTRAL);
-            overviewIcon.getStyleClass().add("nx-overview-neutral");
-            overviewGlyph.setText(I_MORE);
-            overviewState.setText("Analizando…");
-            overviewSub.setText("Comprobando la conexión y los servicios de red");
             overviewWarnings.getChildren().clear();
-            overviewWarnings.setVisible(false);
-            overviewWarnings.setManaged(false);
-            overviewSeparator.setVisible(false);
-            overviewSeparator.setManaged(false);
+            overviewCard.setVisible(false);
+            overviewCard.setManaged(false);
         }
     }
 
@@ -373,7 +318,7 @@ final class DashboardView {
         });
         button.setText(notice.title());
         button.setMinWidth(0);
-        button.setMaxWidth(180);
+        button.setMaxWidth(132);
         button.setGraphic(Fluent.statusIcon(notice.state(), notice.title()));
         button.getStyleClass().removeAll("nx-state-good", "nx-state-warn", "nx-state-bad", "nx-state-neutral");
         button.getStyleClass().add(Fluent.stateSurfaceClass(notice.state()));
@@ -417,164 +362,6 @@ final class DashboardView {
             else if (state == State.NEUTRAL && result == State.GOOD) result = State.NEUTRAL;
         }
         return result;
-    }
-
-    // ===================== FRANJA DE IDENTIDAD DE RED =====================
-
-    private VBox infoStrip() {
-        // ESTADO PENDIENTE HONESTO: LA IDENTIDAD REAL LLEGA EN updateIdentity; SIN DATO SE MUESTRA "Sin datos", NO UN SEMBRADO
-        ispName = colored("Detectando…", Fluent.SCALE_VALUE, TEXT);
-        ispName.setAlignment(Pos.CENTER_RIGHT);
-        ispName.setMinWidth(0);
-        ispName.setMaxWidth(Double.MAX_VALUE);
-        asnName = styled("", "nx-sub");
-        asnName.setAlignment(Pos.CENTER_RIGHT);
-        asnName.setMinWidth(0);
-        asnName.setMaxWidth(Double.MAX_VALUE);
-        gatewayBox = ipStack();
-        gatewayBox.getChildren().setAll(ipStackNodes("—", "", TEXT, false));
-        dnsBox = ipStack();
-        dnsBox.getChildren().setAll(ipStackNodes("—", "", N300, false));
-        // ASN DE SALIDA DEL PRIMER SALTO PUBLICO Y ORIGEN DE LA IDENTIDAD
-        egressAsn = styled("", "nx-sub");
-        egressAsn.setAlignment(Pos.CENTER_RIGHT);
-        egressAsn.setMinWidth(0);
-        asnSource = colored("—", Fluent.SCALE_TAG, N500);
-        multiWanV = vline();
-        setV(multiWanV, State.NEUTRAL, "Comprobando…", "Buscando salidas públicas distintas");
-        // TUNEL/VPN HONESTO (T4): "Comprobando…" HASTA QUE LA CORRELACION RUTA POR DEFECTO → ADAPTADOR TERMINA
-        tunnelV = vline();
-        tunnelV.value().setText("Comprobando…");
-
-        pubIpBox = ipStack();
-        pubIpBox.getChildren().setAll(ipStackNodes("—", "", N300, false));
-        localIpBox = ipStack();
-        localIpBox.getChildren().setAll(ipStackNodes("—", "", N400, false));
-        delegatedPrefix = selRight("—", Fluent.SCALE_LABEL, N400);
-
-        VBox ispVal = new VBox(1, ispName, asnName, egressAsn);
-        ispVal.setMinWidth(0);
-        ispVal.setAlignment(Pos.CENTER_RIGHT);
-        HBox originVal = new HBox(6, asnSource);
-        originVal.setAlignment(Pos.CENTER_RIGHT);
-        HBox tunnelVal = new HBox(tunnelV.pill().node);
-        tunnelVal.setAlignment(Pos.CENTER_RIGHT);
-        HBox multiWanVal = new HBox(multiWanV.pill().node);
-        multiWanVal.setAlignment(Pos.CENTER_RIGHT);
-
-        Button editIp = iconAction(I_EDIT, "Editar IP, gateway, DNS y opciones IPv6",
-                () -> ipEditAction.run());
-
-        infoCols[0] = infoCol(I_CITY, "Proveedor", infoRow("ISP", ispVal),
-                infoRow("Origen", originVal), infoRow("Multi-WAN", multiWanVal), infoRow("VPN / Túnel", tunnelVal));
-        infoCols[1] = infoColAction(I_GLOBE, "IP (IPv4 / IPv6)", editIp, infoRow("Puerta de enlace", gatewayBox),
-                infoRow("DNS activos", dnsBox), infoRow("Pública", pubIpBox), infoRow("Local", localIpBox),
-                infoRow("Prefijo GUA", delegatedPrefix));
-        infoCols[2] = path.conflictsNode();
-        for (VBox c: infoCols) {
-            c.setMinWidth(0);
-            c.setMaxWidth(Double.MAX_VALUE);
-        }
-
-        infoGrid = new GridPane();
-        reflowInfo(1300);
-
-        VBox strip = card(0, infoGrid);
-        strip.getStyleClass().add("nx-strip");
-        return strip;
-    }
-
-    private VBox infoCol(String glyph, String kicker, Node... rows) {
-        return infoColAction(glyph, kicker, null, rows);
-    }
-
-    private VBox infoColAction(String glyph, String kicker, Node action, Node... rows) {
-        HBox header = new HBox(7, icon(glyph, 15, ACCENT_300), styled(kicker.toUpperCase(), "nx-kicker"));
-        if (action != null) header.getChildren().addAll(hgrow(), action);
-        header.setAlignment(Pos.CENTER_LEFT);
-        VBox col = new VBox(8, header);
-        col.getChildren().addAll(rows);
-        col.setPadding(new Insets(13, 16, 13, 16));
-        col.setMinWidth(0);
-        return col;
-    }
-
-    // TRES DIVISIONES EN ANCHO: PROVEEDOR, DIRECCIONES Y CONFLICTOS; REFLOW 2/1 EN VENTANAS MENORES.
-    // CACHEA EL BUCKET Y SALE SIN RECONSTRUIR CUANDO EL ANCHO NO CRUZA UN BREAKPOINT
-    private void reflowInfo(double width) {
-        if (infoGrid == null) return;
-        int n = width >= 1024 ? 3 : (width >= 680 ? 2 : 1);
-        if (n == infoBucket) return;
-        infoBucket = n;
-        applyGridColumns(infoGrid, n);
-        for (int i = 0; i < infoCols.length; i++) {
-            int col = i % n;
-            if (n == 2 && i == 2) infoGrid.add(infoCols[i], 0, 1, 2, 1);
-            else infoGrid.add(infoCols[i], col, i / n);
-            infoCols[i].getStyleClass().remove("nx-col-divider");
-            boolean lastInRow = col == n - 1 || i == infoCols.length - 1;
-            if (!lastInRow) infoCols[i].getStyleClass().add("nx-col-divider");
-        }
-    }
-
-    // FILA CLAVE-VALOR: LA CLAVE NO SE ENCOGE Y EL VALOR RELLENA Y TRUNCA CON ELIPSIS SI NO CABE
-    private HBox infoRow(String key, Region value) {
-        Label k = styled(key, "nx-sub");
-        k.setMinWidth(Region.USE_PREF_SIZE);
-        value.setMinWidth(0);
-        value.setMaxWidth(Double.MAX_VALUE);
-        HBox.setHgrow(value, Priority.ALWAYS);
-        HBox row = new HBox(8, k, value);
-        row.setAlignment(Pos.CENTER_LEFT);
-        return row;
-    }
-
-    private VBox ipStack() {
-        VBox v = new VBox(1);
-        v.setMinWidth(0);
-        v.setAlignment(Pos.CENTER_RIGHT);
-        return v;
-    }
-
-    // IPv4 SOBRE IPv6 EN LINEAS SEPARADAS; UN BADGE CGNAT SE PEGA A LA IPv4 CUANDO HAY NAT DE OPERADOR
-    private List<Node> ipStackNodes(String v4, String v6, String color, boolean cgnat) {
-        return ipStackNodes(v4, v6, color, cgnat, "", "");
-    }
-
-    private List<Node> ipStackNodes(String v4, String v6, String color, boolean cgnat,
-                                    String v6Badge, String v6Tip) {
-        List<Node> out = new ArrayList<>();
-        TextField v4node = selRight(v4 == null || v4.isBlank() ? "—" : v4, Fluent.SCALE_LABEL, color);
-        if (cgnat) {
-            HBox.setHgrow(v4node, Priority.ALWAYS);
-            HBox line = new HBox(6, v4node, cgnatBadge());
-            line.setAlignment(Pos.CENTER_RIGHT);
-            out.add(line);
-        } else {
-            out.add(v4node);
-        }
-        if (v6 != null && !v6.isBlank()) {
-            TextField address = selRight(v6, Fluent.SCALE_TAG, color);
-            if (v6Badge == null || v6Badge.isBlank()) {
-                out.add(address);
-            } else {
-                Label origin = badge(v6Badge);
-                Tooltip.install(origin, new Tooltip(v6Tip == null || v6Tip.isBlank() ? v6Badge : v6Tip));
-                HBox.setHgrow(address, Priority.ALWAYS);
-                HBox line = new HBox(6, address, origin);
-                line.setAlignment(Pos.CENTER_RIGHT);
-                out.add(line);
-            }
-        }
-        return out;
-    }
-
-    private TextField selRight(String text, double size, String color) {
-        TextField t = sel(text, size, color);
-        t.setAlignment(Pos.CENTER_RIGHT);
-        t.setMinWidth(0);
-        t.setMaxWidth(Double.MAX_VALUE);
-        return t;
     }
 
     // ===================== MOSAICO DE PRUEBAS =====================
@@ -1048,84 +835,24 @@ final class DashboardView {
 
     // ===================== ACTUALIZACIONES EN VIVO =====================
 
-    // PUERTA DE ENLACE Y DNS ACTIVOS SE APILAN POR FAMILIA; EL CHECKER CONSERVA EL DETALLE DE SALUD POR RESOLVER
-    void updateFacts(String gatewayV4, String gatewayV6, String localV4, String localV6, List<String> dnsV4,
-                     List<String> dnsV6, String delegatedPrefixV6, IphlpUnicast ipv6Config) {
-        ipv6Assignment = ipv6Config == null ? "" : ipv6Config.assignment().label();
-        ipv6AssignmentTip = ipv6Config == null ? "" : ipv6Config.assignmentDetail();
-        gatewayBox.getChildren().setAll(ipStackNodes(gatewayV4, gatewayV6, TEXT, false));
-        dnsBox.getChildren().setAll(ipStackNodes(joinDns(dnsV4), joinDns(dnsV6), N300, false));
-        localIpBox.getChildren().setAll(ipStackNodes(localV4, localV6, N400, false,
-                ipv6Assignment, ipv6AssignmentTip));
-        delegatedPrefix.setText(delegatedPrefixV6 == null || delegatedPrefixV6.isEmpty() ? "—" : delegatedPrefixV6);
+    void updateIdentity(String isp, String asn, String pubV4, String pubV6, String guid) {
+        path.updateIdentity(isp, asn, pubV4, pubV6, guid);
     }
 
-    private static String joinDns(List<String> servers) {
-        return servers == null || servers.isEmpty() ? "—" : String.join(" / ", servers);
-    }
-
-    void updateIdentity(String isp, String asn, String pubV4, String pubV6) {
-        // SIN DATO NO SE CONSERVA EL SEMBRADO: SE MUESTRA "Sin datos" (LA SONDA ES UNICA, YA TERMINO DE DETECTAR)
-        ispName.setText(isp != null && !isp.isBlank() ? isp : "Sin datos");
-        asnName.setText(asn == null || asn.isBlank() ? "" : "· " + asn);
-        this.pubV4 = pubV4;
-        this.pubV6 = pubV6;
-        pubIpBox.getChildren().setAll(ipStackNodes(pubV4, pubV6, N300, cgnat));
-    }
-
-    // NAT DE OPERADOR DETECTADA CON SU CRITERIO (RFC 6598): ACUMULA LA EVIDENCIA Y REPINTA EL BADGE CON TOOLTIP
     void setCgnat(TopologyUpstream.CgnatCriterion reason) {
-        cgnat = true;
-        if (reason != null) cgnatReasons.add(reason);
-        pubIpBox.getChildren().setAll(ipStackNodes(pubV4, pubV6, N300, true));
+        path.setCgnat(reason);
     }
 
-    // BADGE CGNAT CON TOOLTIP QUE NOMBRA EL/LOS CRITERIO(S) QUE DISPARARON; NUNCA INVENTA UNO QUE NO SE CUMPLIO
-    private Label cgnatBadge() {
-        Label b = badge("CGNAT");
-        Tooltip.install(b, new Tooltip(cgnatEvidence()));
-        return b;
-    }
-
-    private String cgnatEvidence() {
-        if (cgnatReasons.isEmpty()) return "NAT del operador (RFC 6598) · criterio por confirmar";
-        List<String> parts = new ArrayList<>();
-        for (TopologyUpstream.CgnatCriterion c: cgnatReasons) parts.add(PathVerdict.cgnatCriterionText(c));
-        return "NAT del operador (RFC 6598): " + String.join(" · ", parts);
-    }
-
-    // TUNEL / VPN (T4): VEREDICTO HONESTO DE LA CORRELACION RUTA POR DEFECTO → CATEGORIA + BUS DEL ADAPTADOR
-    void updateTunnel(boolean resolved, boolean tunnel, String friendly) {
-        if (!resolved) {
-            setV(tunnelV, State.NEUTRAL, "Sin datos", "No se pudo mapear la ruta por defecto a un adaptador");
-            return;
-        }
-        if (tunnel) {
-            setV(tunnelV, State.AMBER, "Detectado · " + friendly,
-                    "Adaptador de la ruta por defecto: " + friendly + " (categoría virtual/túnel o bus ROOT)");
-        } else {
-            setV(tunnelV, State.GOOD, "No detectado",
-                    "Adaptador de la ruta por defecto: " + friendly + " (NIC físico PCI/USB)");
-        }
-    }
-
-    // DETALLE ASN PLEGADO EN LA FRANJA: ORIGEN DE LA IDENTIDAD (CYMRU / RDAP / DNS)
     void updateAsnDetail(String source) {
-        asnSource.setText(source == null || source.isBlank() ? "—" : "vía " + source);
+        path.updateAsnDetail(source);
     }
 
     void updateEgressAsn(String label) {
-        egressAsn.setText(label == null || label.isBlank() ? "" : "salida " + label);
+        path.updateEgressAsn(label);
     }
 
     void updateMultiWan(int detected, boolean conclusive, String detail) {
-        if (!conclusive) {
-            setV(multiWanV, State.NEUTRAL, "Inconcluso", Text.dash(detail));
-        } else if (detected > 1) {
-            setV(multiWanV, State.AMBER, "Detectado: " + detected, Text.dash(detail));
-        } else {
-            setV(multiWanV, State.GOOD, "No detectado", Text.dash(detail));
-        }
+        path.updateMultiWan(detected, conclusive, detail);
     }
 
     // BUFFERBLOAT: null = SIN MEDIR (NEUTRAL); "N/A" = SIN ICMP/OFFLINE (NEUTRAL, DISTINTO DE APROBADO); RESTO = MEDIDO

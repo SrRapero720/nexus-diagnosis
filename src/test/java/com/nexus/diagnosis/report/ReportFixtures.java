@@ -30,7 +30,7 @@ final class ReportFixtures {
         IphlpUnicast u4 = new IphlpUnicast("192.168.1.10", 24, 4, 3, 3);
         IphlpUnicast u6 = new IphlpUnicast("2001:db8::10", 64, 4, 4, 5);
         AdapterFacts.Nic nic = new AdapterFacts.Nic("Ethernet", "Marvell AQtion 10Gbit", "AA:BB:CC:DD:EE:FF",
-                "{846EE342-7039-11DE-9D20-806E6F6E6963}", AdapterFacts.Category.ETHERNET, true, 6, 12, 10_000_000_000L, 10_000_000_000L, 1500, 1492, 25, 25,
+                "{846EE342-7039-11DE-9D20-806E6F6E6963}", AdapterFacts.Category.ETHERNET, true, 6, 12, 12, 10_000_000_000L, 10_000_000_000L, 1500, 1492, 25, 25,
                 true, "192.168.1.1", "lan", List.of(u4), List.of(u6), List.of("192.168.1.1"), List.of(),
                 "192.168.1.1", "");
         IphlpRoute route = new IphlpRoute("0.0.0.0", 0, "192.168.1.1", 12, 25, false);
