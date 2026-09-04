@@ -8,7 +8,7 @@ import java.util.Locale;
  * solo; solo los fabricantes de una sola categoria (impresoras, camaras, NAS, redes) lo hacen.
  */
 public enum DeviceKind {
-    ROUTER, LAPTOP, DESKTOP, PHONE, WATCH, TV, PRINTER, CONSOLE, SPEAKER, IOT, NAS, CAMERA, GENERIC;
+    ROUTER, LAPTOP, DESKTOP, PHONE, ANDROID, WATCH, TV, PRINTER, CONSOLE, SPEAKER, IOT, NAS, CAMERA, GENERIC;
 
     // REGLA: UNA CATEGORIA Y LAS PALABRAS QUE LA DISPARAN (SUBCADENAS EN MINUSCULAS)
     private record Rule(DeviceKind kind, String... words) {}
@@ -22,10 +22,11 @@ public enum DeviceKind {
                     "mac-mini", "macmini"),
             // MODELOS SAMSUNG: SM-R RELOJ; SM-A/G/S/N/F/M/T TELEFONO O TABLET
             new Rule(WATCH, "watch", "galaxy-watch", "sm-r", "applewatch", "apple-watch", "mi-band", "gizmo"),
+            new Rule(TV, "webos", "androidtv", "android-tv", "android tv", "googletv", "google-tv", "google tv",
+                    "firetv", "fire-tv", "smart-tv", "smarttv", "bravia", "appletv", "apple-tv", "-tv", "tv-",
+                    "shield-tv"),
             new Rule(PHONE, "iphone", "ipad", "phone", "movil", "android-", "galaxy", "pixel", "redmi", "oneplus",
                     "huawei-p", "sm-a", "sm-g", "sm-s", "sm-n", "sm-f", "sm-m", "sm-t"),
-            new Rule(TV, "webos", "androidtv", "android-tv", "firetv", "fire-tv", "smart-tv", "smarttv", "bravia",
-                    "appletv", "apple-tv", "-tv", "tv-", "shield-tv"),
             new Rule(PRINTER, "printer", "impresora", "print", "laserjet", "officejet", "deskjet"),
             new Rule(CONSOLE, "playstation", "ps4", "ps5", "nintendo", "switch", "xbox", "console", "consola",
                     "steamdeck", "steam-deck"),
@@ -54,6 +55,7 @@ public enum DeviceKind {
             case LAPTOP -> "Portátil";
             case DESKTOP -> "Sobremesa";
             case PHONE -> "Móvil";
+            case ANDROID -> "Android probable";
             case WATCH -> "Reloj";
             case TV -> "Smart TV";
             case PRINTER -> "Impresora";
@@ -67,6 +69,10 @@ public enum DeviceKind {
     }
 
     public static DeviceKind classify(String vendor, String hostname, boolean router) {
+        return classify(vendor, hostname, router, false);
+    }
+
+    public static DeviceKind classify(String vendor, String hostname, boolean router, boolean android) {
         if (router) return ROUTER;
         String h = hostname == null ? "" : hostname.toLowerCase(Locale.ROOT);
         // PASADA 1: HOSTNAME (TIPO O MODELO), LO MAS ESPECIFICO
@@ -75,6 +81,8 @@ public enum DeviceKind {
                 for (String w: r.words()) if (h.contains(w)) return r.kind();
             }
         }
+        // ADB IDENTIFICA LA PLATAFORMA CON MAS FUERZA QUE UNA CATEGORIA DEDUCIDA SOLO DEL OUI.
+        if (android) return ANDROID;
         // PASADA 2: FABRICANTE DE CATEGORIA UNICA; UN VENDOR MULTI-CATEGORIA SIN HOSTNAME QUEDA GENERIC
         String v = vendor == null ? "" : vendor.toLowerCase(Locale.ROOT);
         if (!v.isEmpty()) {

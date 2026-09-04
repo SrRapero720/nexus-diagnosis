@@ -1,13 +1,21 @@
 package com.nexus.diagnosis.net;
 
+import static com.nexus.diagnosis.config.Timing.*;
+
+import com.nexus.diagnosis.config.Settings;
+
 import java.io.IOException;
 import java.net.InetAddress;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import java.util.function.Consumer;
+import java.util.function.Function;
 
 import org.apache.logging.log4j.Marker;
 import org.apache.logging.log4j.MarkerManager;
@@ -22,48 +30,81 @@ import com.nexus.diagnosis.win.IcmpEcho;
  */
 public final class Traceroute {
     private static final Marker IT = MarkerManager.getMarker(Traceroute.class.getSimpleName());
-    private static final int TIMEOUT = 1500;    // ms POR SONDA, IGUAL QUE EL -w DEL tracert ANTERIOR
 
     private Traceroute() {}
 
     public record Hop(int n, String ip, String host, boolean ok, String ms) {}
 
     // SONDA RESUELTA: LA RESPUESTA ICMP Y SU PTR (VACIO SI NO SE PIDIO O NO RESUELVE)
-    private record Probed(IcmpEcho.Reply reply, String host) {}
+    private record Probed(IcmpEcho.Reply reply, Future<String> host) {}
 
-    public static void trace(String host, int maxHops, boolean resolveNames, boolean ipv6, Consumer<Hop> onHop) throws IOException, InterruptedException {
+    @FunctionalInterface
+    interface Probe {
+        IcmpEcho.Reply probe(InetAddress target, int ttl, int timeoutMs);
+    }
+
+    public static void trace(String host, int maxHops, boolean resolveNames, boolean ipv6, Settings config,
+                             Consumer<Hop> onHop) throws IOException, InterruptedException {
         if (!IcmpEcho.available()) throw new IOException("native ICMP (iphlpapi) is not available");
-        InetAddress dest = IpTools.resolve(host, ipv6);
+        trace(host, maxHops, resolveNames, ipv6, config, onHop, IpTools::resolve, IcmpEcho::probe,
+                ip -> SystemInfo.reverseName(ip, config));
+    }
 
-        // POOL DE BARRIDO COMPARTIDO (NO SE APAGA): TODAS LAS SONDAS EN VUELO, EL TIEMPO LO MARCA EL SALTO MAS LENTO
-        // CON resolveNames EL PTR CORRE DENTRO DE LA MISMA TAREA: EL NOMBRE LLEGA EN PARALELO, NO SERIALIZA LA EMISION
-        ExecutorService pool = ThreadTool.sweep();
+    static void trace(String host, int maxHops, boolean resolveNames, boolean ipv6, Settings config,
+                      Consumer<Hop> onHop, PingProbe.Resolver resolver, Probe probe,
+                      Function<String, String> reverse) throws IOException, InterruptedException {
+        int timeout = config.timing(TRACE_TIMEOUT), dnsTimeout = config.timing(DNS_TIMEOUT);
+        ExecutorService pool = Executors.newVirtualThreadPerTaskExecutor();
         List<Future<Probed>> probes = new ArrayList<>(maxHops);
-        for (int ttl = 1; ttl <= maxHops; ttl++) {
-            int t = ttl;
-            probes.add(pool.submit(() -> {
-                IcmpEcho.Reply r = IcmpEcho.probe(dest, t, TIMEOUT);
-                String name = resolveNames && r.answered() ? SystemInfo.reverseName(r.from().getHostAddress()) : null;
-                return new Probed(r, name == null ? "" : name);
-            }));
-        }
-        // SE EMITE EN ORDEN Y SE CORTA EN EL DESTINO (IP_SUCCESS): LOS SALTOS SUPERIORES YA NO IMPORTAN
-        for (int i = 0; i < maxHops; i++) {
-            Probed p;
+        Future<InetAddress> resolved = pool.submit(() -> resolver.resolve(host, ipv6));
+        try {
+            InetAddress dest;
             try {
-                p = probes.get(i).get();
-            } catch (ExecutionException e) {
-                LOGGER.debug(IT, "hop {} probe failed", i + 1, e.getCause());
-                p = null;
+                dest = resolved.get(dnsTimeout, TimeUnit.MILLISECONDS);
+            } catch (TimeoutException | ExecutionException e) {
+                throw new IOException("traceroute target resolution failed", e);
             }
-            int n = i + 1;
-            if (p == null || !p.reply().answered()) {
-                onHop.accept(new Hop(n, "", "", false, ""));
-                continue;
+            long deadline = System.nanoTime() + timeout * 1_000_000L;
+            long nameDeadline = deadline + dnsTimeout * 1_000_000L;
+            for (int ttl = 1; ttl <= maxHops; ttl++) {
+                int t = ttl;
+                probes.add(pool.submit(() -> {
+                    IcmpEcho.Reply reply = probe.probe(dest, t, timeout);
+                    Future<String> name = resolveNames && reply.answered()
+                            ? pool.submit(() -> reverse.apply(reply.from().getHostAddress())) : null;
+                    return new Probed(reply, name);
+                }));
             }
-            IcmpEcho.Reply r = p.reply();
-            onHop.accept(new Hop(n, r.from().getHostAddress(), p.host(), true, Text.ms(r.ms())));
-            if (r.reached()) break;
+            // UN PTR LENTO NO DESCARTA EL ECO YA RECIBIDO NI BLOQUEA LA TRAZA INDEFINIDAMENTE.
+            for (int i = 0; i < maxHops; i++) {
+                Probed measured = null;
+                try {
+                    measured = probes.get(i).get(Math.max(0, deadline - System.nanoTime()), TimeUnit.NANOSECONDS);
+                } catch (TimeoutException | ExecutionException e) {
+                    LOGGER.debug(IT, "hop {} probe failed", i + 1, e);
+                }
+                int n = i + 1;
+                if (measured == null || !measured.reply().answered()) {
+                    onHop.accept(new Hop(n, "", "", false, ""));
+                    continue;
+                }
+                String name = "";
+                if (measured.host() != null) {
+                    try {
+                        String result = measured.host().get(Math.max(0, nameDeadline - System.nanoTime()), TimeUnit.NANOSECONDS);
+                        if (result != null) name = result;
+                    } catch (TimeoutException | ExecutionException e) {
+                        measured.host().cancel(true);
+                    }
+                }
+                IcmpEcho.Reply reply = measured.reply();
+                onHop.accept(new Hop(n, reply.from().getHostAddress(), name, true, Text.ms(reply.ms())));
+                if (reply.reached()) break;
+            }
+        } finally {
+            resolved.cancel(true);
+            for (Future<Probed> future: probes) future.cancel(true);
+            pool.shutdownNow();
         }
     }
 }

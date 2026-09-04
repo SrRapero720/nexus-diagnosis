@@ -17,7 +17,7 @@ import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 /**
  * Pruebas de ETW: la sonda de capacidad debe ser coherente con la elevacion, y la muestra acotada
- * ({@link Etw#sample()}) debe dar un resultado honesto sin elevacion (StartTraceW deniega, started=false con un
+ * ({@link Etw#sample(int)}) debe dar un resultado honesto sin elevacion (StartTraceW deniega, started=false con un
  * codigo Win32 real) y no dejar la sesion colgada (dos muestras seguidas dan el mismo veredicto). El caso
  * elevado que si arranca la sesion no se automatiza (necesita un token de administrador o Performance Log Users).
  */
@@ -40,7 +40,7 @@ class EtwTest {
     @Timeout(30)
     void sampleIsHonestAndCleansUp() {
         assumeTrue(Etw.available(), "ETW trace-control APIs not bound (non-Windows?)");
-        Etw.Sample s = Etw.sample();
+        Etw.Sample s = Etw.sample(2500);
         assertNotNull(s);
         LOGGER.info("ETW sample: started={} providerEnabled={} code={} elapsed={} buffers={} written={} lost={} rtLost={} (elevated={})",
                 s.started(), s.providerEnabled(), s.code(), s.elapsedMs(), s.numberOfBuffers(), s.buffersWritten(),
@@ -57,7 +57,7 @@ class EtwTest {
             assertFalse(s.providerEnabled(), "a session that never started cannot have enabled a provider");
         }
         // LA SEGUNDA MUESTRA DEBE DAR EL MISMO VEREDICTO: SI LA PRIMERA DEJARA UNA SESION COLGADA, ESTA VERIA ALREADY_EXISTS
-        Etw.Sample again = Etw.sample();
+        Etw.Sample again = Etw.sample(2500);
         assertEquals(s.started(), again.started(), "a leaked session would change the second sample's verdict");
     }
 
@@ -78,7 +78,7 @@ class EtwTest {
     @Timeout(30)
     void eventsAreHonestAndCleanUp() {
         assumeTrue(Etw.eventsAvailable(), "ETW consumer APIs (OpenTraceW/ProcessTrace/CloseTrace) not bound (non-Windows?)");
-        Etw.Events e = Etw.events();
+        Etw.Events e = Etw.events(3000);
         assertNotNull(e);
         LOGGER.info("ETW events: started={} code={} elapsed={} eventsSeen={} distinctIds={} (elevated={})",
                 e.started(), e.code(), e.elapsedMs(), e.eventsSeen(), e.histogram().size(), Privilege.elevated());
@@ -102,7 +102,7 @@ class EtwTest {
             assertEquals(0, e.retrans() + e.rstIn() + e.rstOut() + e.connFail(), "a denied consumer maps nothing");
         }
         // SEGUNDA CORRIDA: MISMO VEREDICTO — UNA SESION COLGADA HARIA QUE LA SEGUNDA VIERA ALREADY_EXISTS
-        Etw.Events again = Etw.events();
+        Etw.Events again = Etw.events(3000);
         assertEquals(e.started(), again.started(), "a leaked session would change the second verdict");
     }
 

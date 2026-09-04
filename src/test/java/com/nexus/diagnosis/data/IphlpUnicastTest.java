@@ -20,7 +20,7 @@ class IphlpUnicastTest {
 
     @Test
     void keepsPrefixAndSuffixEvidenceSeparate() {
-        assertEquals("Prefijo: Router Advertisement · Sufijo: aleatorio/temporal",
+        assertEquals("Prefijo: anuncio del router · Sufijo: aleatorio/temporal",
                 new IphlpUnicast("2001:db8::1", 64, 4, 4, 5).assignmentDetail());
     }
 }

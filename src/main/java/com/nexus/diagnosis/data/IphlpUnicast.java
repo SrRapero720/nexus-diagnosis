@@ -42,7 +42,7 @@ public record IphlpUnicast(String ip, int prefix, int dadState, int prefixOrigin
             case 1 -> "manual";
             case 2 -> "conocido";
             case 3 -> "DHCPv6";
-            case 4 -> "Router Advertisement";
+            case 4 -> "anuncio del router";
             default -> "otro";
         };
     }

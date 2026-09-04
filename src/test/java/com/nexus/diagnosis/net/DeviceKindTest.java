@@ -39,4 +39,14 @@ class DeviceKindTest {
     void routerFlagWins() {
         assertEquals(DeviceKind.ROUTER, DeviceKind.classify("Samsung Electronics", "Galaxy-A12", true));
     }
+
+    @Test
+    void adbEvidenceOnlyFallsBackToAndroidWhenTheModelDoesNotIdentifyTheFormFactor() {
+        assertEquals(DeviceKind.ANDROID, DeviceKind.classify("Samsung Electronics", "SM-X unknown", false, true));
+        assertEquals(DeviceKind.PHONE, DeviceKind.classify("Samsung Electronics", "Pixel 8", false, true));
+        assertEquals(DeviceKind.TV, DeviceKind.classify("Samsung Electronics", "BRAVIA Android TV", false, true));
+        assertEquals(DeviceKind.TV, DeviceKind.classify(null, "android-tv", false, true));
+        assertEquals(DeviceKind.TV, DeviceKind.classify(null, "Android TV", false, true));
+        assertEquals(DeviceKind.ANDROID, DeviceKind.classify("Espressif Inc", "unknown", false, true));
+    }
 }

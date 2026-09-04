@@ -1,5 +1,8 @@
 package com.nexus.diagnosis.net;
 
+import com.nexus.diagnosis.config.Settings;
+import static com.nexus.diagnosis.config.Timing.*;
+
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
@@ -52,16 +55,16 @@ public final class DeepDiagnosis {
      * Corre el diagnostico profundo una sola vez. Elevado: en proceso. Sin elevar: enlaza, eleva y delega en el
      * helper. Nunca dispara un UAC automatico fuera de esta llamada iniciada por el usuario.
      */
-    public static DeepResult run() {
+    public static DeepResult run(Settings config) {
         if (Privilege.elevated()) {
             Wfp.EngineProbe p = Wfp.probeEngine();
             Wfp.FilterSummary fs = Wfp.filterSummary();
-            Etw.Sample es = Etw.sample();
-            Etw.Events ev = Etw.events();
+            Etw.Sample es = Etw.sample(config.timing(ETW_SAMPLE));
+            Etw.Events ev = Etw.events(config.timing(ETW_EVENTS));
             DhcpTarget target = dhcpTarget();
             DhcpScan dhcp = target == null ? new DhcpScan(System.currentTimeMillis(), false,
                     "Sin adaptador IPv4 apto", false, List.of())
-                    : DhcpRaw.audit(target.guid(), target.ipv4());
+                    : DhcpRaw.audit(target.guid(), target.ipv4(), config.timing(DHCP_WINDOW), config.timing(DHCP_RETRY));
             DeepResult r = new DeepResult(p.opened() ? State.OK : State.REQUIRES_ELEVATION, p.opened(), p.code(),
                     fs, es, ev, dhcp);
             LOGGER.info(IT, "Deep diagnosis in-process: wfpOpened={} code={} filters={}/{} etwStarted={} etwEvents={}/{} dhcp={} -> {}",
@@ -70,7 +73,7 @@ public final class DeepDiagnosis {
             return r;
         }
         // ELEVACION COMPARTIDA: ENLAZA, ELEVA, ACEPTA Y AUTENTICA; EL CUERPO CORRE EL CONJUNTO CERRADO SOBRE EL PEER
-        Elevated.Session<DeepResult> s = Elevated.run(DeepDiagnosis::exchange);
+        Elevated.Session<DeepResult> s = Elevated.run(peer -> exchange(peer, config));
         return switch (s.outcome()) {
             case OK -> s.value();
             case DECLINED -> new DeepResult(State.DECLINED, false, 0);
@@ -80,7 +83,7 @@ public final class DeepDiagnosis {
     }
 
     // PING PARA CONFIRMAR EL CANAL YA AUTENTICADO, LUEGO EL CONJUNTO CERRADO; DECODIFICA CADA PAYLOAD CON VALIDACION ESTRICTA
-    private static DeepResult exchange(HelperPipe.Peer peer) {
+    private static DeepResult exchange(HelperPipe.Peer peer, Settings config) {
         try {
             HelperProtocol.writeRequest(peer, Op.PING, null);
             Response pong = HelperProtocol.readResponse(peer);
@@ -101,9 +104,9 @@ public final class DeepDiagnosis {
             // EL PAYLOAD VIENE DE UN PROCESO ELEVADO PERO NUNCA SE CONFIA CIEGO: DECODE DEFENSIVO CON COTAS DE TAMANO
             HelperProtocol.writeRequest(peer, Op.WFP_FILTER_SUMMARY, null);
             Wfp.FilterSummary filters = decodeFilters(payloadOf(HelperProtocol.readResponse(peer)));
-            HelperProtocol.writeRequest(peer, Op.ETW_SAMPLE, null);
+            HelperProtocol.writeRequest(peer, Op.ETW_SAMPLE, Json.write(Map.of(ETW_SAMPLE.key(), config.timing(ETW_SAMPLE))).getBytes(StandardCharsets.UTF_8));
             Etw.Sample etw = decodeEtw(payloadOf(HelperProtocol.readResponse(peer)));
-            HelperProtocol.writeRequest(peer, Op.ETW_EVENTS, null);
+            HelperProtocol.writeRequest(peer, Op.ETW_EVENTS, Json.write(Map.of(ETW_EVENTS.key(), config.timing(ETW_EVENTS))).getBytes(StandardCharsets.UTF_8));
             Etw.Events etwEvents = decodeEtwEvents(payloadOf(HelperProtocol.readResponse(peer)));
 
             DhcpTarget target = dhcpTarget();
@@ -111,7 +114,8 @@ public final class DeepDiagnosis {
             if (target == null) {
                 dhcp = new DhcpScan(System.currentTimeMillis(), false, "Sin adaptador IPv4 apto", false, List.of());
             } else {
-                byte[] request = Json.write(Map.of("ifGuid", target.guid(), "ipv4", target.ipv4()))
+                byte[] request = Json.write(Map.of("ifGuid", target.guid(), "ipv4", target.ipv4(),
+                                DHCP_WINDOW.key(), config.timing(DHCP_WINDOW), DHCP_RETRY.key(), config.timing(DHCP_RETRY)))
                         .getBytes(StandardCharsets.UTF_8);
                 HelperProtocol.writeRequest(peer, Op.DHCP_AUDIT, request);
                 Response response = HelperProtocol.readResponse(peer);

@@ -36,10 +36,11 @@ public final class DnsVerdict {
         return State.AMBER;
     }
 
-    // FUGAS: SECUESTRO/DIVERGENCIA = MANIPULACION (ROJO); SOMBREADO POR hosts = CONFIG LOCAL (AMBAR); LIMPIO = VERDE
+    // FUGAS: SECUESTRO/DIVERGENCIA = PROBLEMA; HOSTS = AVISO; DNS/53 ALTERADO SOLO QUEDA INFORMATIVO.
     public static State leaks(DnsHealth h) {
         if (h.hijack() || h.divergent()) return State.BAD;
-        if (h.dns53Intercepted() || h.dns53Untrusted() || h.hostsShadowed()) return State.AMBER;
+        if (h.hostsShadowed()) return State.AMBER;
+        if (h.dns53Intercepted() || h.dns53Untrusted()) return State.NEUTRAL;
         return State.GOOD;
     }
 

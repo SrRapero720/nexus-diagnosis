@@ -1,6 +1,7 @@
 package com.nexus.diagnosis.net;
 
 import org.junit.jupiter.api.Test;
+import com.nexus.diagnosis.config.Settings;
 
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeFalse;
@@ -14,7 +15,7 @@ class IdentityProbeTest {
 
     @Test
     void publicIpIsSyntacticallyValidOrSkips() {
-        IdentityProbe.Identity id = IdentityProbe.identity();
+        IdentityProbe.Identity id = IdentityProbe.identity(Settings.get());
         assumeFalse(id.publicV4().isBlank() && id.publicV6().isBlank(), "no public IP resolved (offline?) — skipped");
         if (!id.publicV4().isBlank()) {
             assertTrue(IpTools.isV4Literal(id.publicV4()), "public v4 must be a dotted literal (got '" + id.publicV4() + "')");
@@ -26,7 +27,7 @@ class IdentityProbeTest {
 
     @Test
     void asnLabelIsWellFormedWhenPresent() {
-        IdentityProbe.Identity id = IdentityProbe.identity();
+        IdentityProbe.Identity id = IdentityProbe.identity(Settings.get());
         assumeTrue(id.asnV4() != null, "no ASN resolved (offline?) — skipped");
         assertTrue(id.asnLabel().matches("AS\\d+"), "ASN label must be AS<number> (got '" + id.asnLabel() + "')");
         assertTrue(id.asnV4().number() > 0, "resolved ASN number must be positive");

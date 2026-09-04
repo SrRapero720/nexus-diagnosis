@@ -1,9 +1,14 @@
 package com.nexus.diagnosis.net;
 
+import static com.nexus.diagnosis.config.Timing.*;
+
+import com.nexus.diagnosis.config.Settings;
+
 import java.net.http.HttpResponse;
 import java.time.Duration;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.Function;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -20,8 +25,6 @@ import static com.nexus.diagnosis.NexusDiagnosis.LOGGER;
 public final class Rdap {
     private static final Marker IT = MarkerManager.getMarker(Rdap.class.getSimpleName());
     private static final Map<String, Info> CACHE = new ConcurrentHashMap<>();
-    // CENTINELA DE FALLO: ConcurrentHashMap NO ADMITE VALORES null Y UN MISS DEBE CACHEARSE IGUAL
-    private static final Info MISS = new Info(null, null, null);
     private static final int MAX_REDIRECTS = 4;
 
     private Rdap() {}
@@ -34,22 +37,28 @@ public final class Rdap {
     }
 
     /** Consulta cacheada por IP; null si no hay respuesta util o la IP es invalida. */
-    public static Info of(String ip) {
+    /** Consulta RDAP usando el timeout capturado por la sonda llamadora. */
+    public static Info of(String ip, Settings settings) {
+        if (settings == null) throw new IllegalArgumentException("settings is null");
+        return of(ip, candidate -> fetch(candidate, settings));
+    }
+
+    static Info of(String ip, Function<String, Info> lookup) {
         if (ip == null || ip.isBlank()) return null;
         Info cached = CACHE.get(ip);
-        if (cached != null) return cached == MISS ? null : cached;
-        Info fresh = fetch(ip);
-        CACHE.put(ip, fresh == null ? MISS : fresh);
+        if (cached != null) return cached;
+        Info fresh = lookup.apply(ip);
+        if (fresh != null && fresh.best() != null && !fresh.best().isBlank()) CACHE.put(ip, fresh);
         return fresh;
     }
 
     // UNA PETICION (SIGUIENDO REDIRECCIONES A MANO, EL CLIENTE COMPARTIDO NO LOS SIGUE) Y SE PARSEA EL CUERPO
-    private static Info fetch(String ip) {
+    private static Info fetch(String ip, Settings settings) {
         String url = "https://rdap.org/ip/" + ip;
         try {
             for (int hop = 0; hop < MAX_REDIRECTS; hop++) {
                 HttpResponse<String> r = Http.http().send(Http.request(url)
-                        .timeout(Duration.ofSeconds(4)).header("Accept", "application/rdap+json").GET().build(),
+                        .timeout(Duration.ofMillis(settings.millis(HTTP_TIMEOUT))).header("Accept", "application/rdap+json").GET().build(),
                         HttpResponse.BodyHandlers.ofString());
                 int sc = r.statusCode();
                 if (sc >= 300 && sc < 400) {

@@ -6,6 +6,8 @@
       {"pattern": "oui\\.tsv\\.gz"},
       {"pattern": "log4j2\\.xml"},
       {"pattern": "fonts/.*\\.ttf"},
+      {"pattern": "fonts/.*\\.txt"},
+      {"pattern": "ui/icon\\.png"},
       {"pattern": "com/sun/javafx/scene/control/skin/modena/.*"},
       {"pattern": "com/sun/prism/d3d/hlsl/.*\\.obj"},
       {"pattern": "com/sun/scenario/effect/impl/hw/d3d/hlsl/.*\\.obj"},

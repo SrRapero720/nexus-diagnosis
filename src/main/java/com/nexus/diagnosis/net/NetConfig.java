@@ -20,10 +20,13 @@ import java.security.MessageDigest;
 import java.security.SecureRandom;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
+import java.util.function.IntSupplier;
 
 import com.nexus.diagnosis.data.IphlpAdapter;
 import com.nexus.diagnosis.data.IphlpUnicast;
@@ -177,6 +180,8 @@ public final class NetConfig {
      * direccion, prefijo y lifetimes para las de direccion; la lista de DNS para {@code SET_DNS}; el nombre para
      * {@code SET_NAME}. {@code ifIndex} identifica el adaptador para las tablas de direccion; {@code ifGuid}
      * (formato {@code {8-4-4-4-12}}) nombra la instantanea de reversion y la interfaz de {@code SetInterfaceDnsSettings}.
+     * {@code enabled} activa privacidad en {@code SET_IPV6_PRIVACY} y selecciona el almacen activo en una
+     * {@code SET_IPV6} temporal.
      */
     public record Apply(Op op, int ifIndex, String ifGuid, int family, String address, String gatewayV4, int prefixLen,
                         long validLifetime, long preferredLifetime, List<String> dns, String name, boolean enabled) {
@@ -200,7 +205,8 @@ public final class NetConfig {
                            boolean temporaryAddressesPersistentEnabled, boolean temporaryAddressesPersistentKnown,
                            String gatewayV4, String gatewayV6, int gatewayV6Metric, String introducedGatewayV6,
                            List<String> v4, List<String> v6, List<String> dnsV4, List<String> dnsV6,
-                           List<String> introducedV4, List<String> introducedV6) {
+                           List<String> introducedV4, List<String> introducedV6,
+                           List<String> introducedTemporaryV6) {
         public Snapshot {
             v4 = copy(v4);
             v6 = copy(v6);
@@ -208,6 +214,7 @@ public final class NetConfig {
             dnsV6 = copy(dnsV6);
             introducedV4 = copy(introducedV4);
             introducedV6 = copy(introducedV6);
+            introducedTemporaryV6 = copy(introducedTemporaryV6);
         }
 
         private static List<String> copy(List<String> values) {
@@ -306,7 +313,7 @@ public final class NetConfig {
         if (a == null) return "peticion nula";
         if (a.op() == null) return "operacion desconocida";
         // GUID VALIDO PARA TODAS: NOMBRA LA INSTANTANEA DE REVERSION Y BLINDA EL NOMBRE DE FICHERO CONTRA TRAVERSAL
-        if (!validGuid(a.ifGuid())) return "ifGuid invalido";
+        if (!validGuid(a.ifGuid())) return "GUID de interfaz inválido";
         return switch (a.op()) {
             case SET_IPV4 -> validAddressOp(a, 4);
             case SET_IPV6 -> validAddressOp(a, 6);
@@ -314,7 +321,7 @@ public final class NetConfig {
             case SET_IPV6_PRIVACY -> validPrivacy(a);
             case SET_IPV6_GATEWAY -> validIpv6Gateway(a);
             case SET_NAME -> IpTools.validHostName(a.name());
-            case ADAPTER_BOUNCE -> a.ifIndex() > 0 ? null : "ifIndex fuera de rango";
+            case ADAPTER_BOUNCE -> a.ifIndex() > 0 ? null : "índice de interfaz fuera de rango";
             case TO_DHCP -> validDhcpIpv4(a);
             default -> "operacion no es de escritura";
         };
@@ -322,7 +329,7 @@ public final class NetConfig {
 
     // ifIndex EN RANGO, FAMILIA COINCIDENTE, DIRECCION ASIGNABLE, PREFIJO EN RANGO Y LIFETIMES ACOTADOS
     private static String validAddressOp(Apply a, int fam) {
-        if (a.ifIndex() <= 0) return "ifIndex fuera de rango";
+        if (a.ifIndex() <= 0) return "índice de interfaz fuera de rango";
         if (a.family() != fam) return "familia no coincide con la operacion";
         InetAddress ia = IpTools.parseIp(a.address());
         if (ia == null) return "direccion no es un literal valido";
@@ -331,17 +338,19 @@ public final class NetConfig {
         if (ia.isAnyLocalAddress() || ia.isLoopbackAddress() || ia.isMulticastAddress()) return "direccion no asignable";
         int max = fam == 6 ? 128 : 32;
         if (a.prefixLen() < 1 || a.prefixLen() > max) return "prefijo fuera de rango";
-        if (!boundedLifetime(a.validLifetime()) || !boundedLifetime(a.preferredLifetime())) return "lifetime fuera de rango";
-        if (a.preferredLifetime() > a.validLifetime()) return "preferred mayor que valid";
+        if (!boundedLifetime(a.validLifetime()) || !boundedLifetime(a.preferredLifetime()))
+            return "tiempo de vida fuera de rango";
+        if (a.preferredLifetime() > a.validLifetime()) return "el tiempo preferido supera al tiempo válido";
         if (fam == 4) {
             InetAddress gateway = IpTools.parseIp(a.gatewayV4());
             if (!(gateway instanceof Inet4Address) || gateway.isAnyLocalAddress() || gateway.isLoopbackAddress()
-                    || gateway.isMulticastAddress()) return "gateway IPv4 invalido";
+                    || gateway.isMulticastAddress()) return "puerta de enlace IPv4 inválida";
             if ((IpTools.v4Int(a.address()) & IpTools.maskOf(a.prefixLen()))
                     != (IpTools.v4Int(a.gatewayV4()) & IpTools.maskOf(a.prefixLen())))
-                return "gateway IPv4 fuera del prefijo asignado";
+                return "puerta de enlace IPv4 fuera del prefijo asignado";
+            if (ia.equals(gateway)) return "la dirección IPv4 no puede ser la puerta de enlace";
         } else if (a.gatewayV4() != null && !a.gatewayV4().isBlank()) {
-            return "gateway IPv4 no corresponde a SET_IPV6";
+            return "la puerta de enlace IPv4 no corresponde a la operación IPv6";
         }
         return null;
     }
@@ -350,7 +359,7 @@ public final class NetConfig {
     private static String validDnsList(List<String> dns) {
         if (dns == null || dns.isEmpty()) return null;
         if (dns.size() > MAX_DNS) return "demasiados servidores DNS";
-        for (String s: dns) if (IpTools.parseIp(s) == null) return "servidor DNS invalido: " + s;
+        for (String s: dns) if (IpTools.parseIp(s) == null) return "servidor DNS inválido: " + s;
         return null;
     }
 
@@ -366,30 +375,30 @@ public final class NetConfig {
 
     // PRIVACIDAD ES GLOBAL, PERO EL OBJETIVO FIRMA LA TRANSACCION Y DELIMITA SU JOURNAL
     private static String validPrivacy(Apply a) {
-        if (a.ifIndex() <= 0) return "ifIndex fuera de rango";
+        if (a.ifIndex() <= 0) return "índice de interfaz fuera de rango";
         if (a.family() != 0 || !blank(a.address()) || !blank(a.gatewayV4()) || a.prefixLen() != 0
                 || a.validLifetime() != 0 || a.preferredLifetime() != 0 || !a.dns().isEmpty() || !blank(a.name()))
-            return "parametros de privacidad invalidos";
+            return "parámetros de privacidad inválidos";
         return null;
     }
 
     private static String validDhcpIpv4(Apply a) {
-        if (a.ifIndex() <= 0) return "ifIndex fuera de rango";
+        if (a.ifIndex() <= 0) return "índice de interfaz fuera de rango";
         if (a.family() != 0 || !blank(a.address()) || !blank(a.gatewayV4()) || a.prefixLen() != 0
                 || a.validLifetime() != 0 || a.preferredLifetime() != 0 || !a.dns().isEmpty() || !blank(a.name())
-                || a.enabled()) return "parametros DHCP IPv4 invalidos";
+                || a.enabled()) return "parámetros DHCP IPv4 inválidos";
         return null;
     }
 
     // PARA ESTA OPERACION address ES EL NEXT-HOP Y prefixLen ES LA METRICA DE LA RUTA ::/0.
     private static String validIpv6Gateway(Apply a) {
-        if (a.ifIndex() <= 0) return "ifIndex fuera de rango";
+        if (a.ifIndex() <= 0) return "índice de interfaz fuera de rango";
         InetAddress gateway = IpTools.parseIp(a.address());
         if (!(gateway instanceof Inet6Address v6) || !v6.isLinkLocalAddress() && !IpTools.isGlobalV6(a.address()))
-            return "gateway IPv6 invalido";
+            return "puerta de enlace IPv6 inválida";
         if (a.family() != 6 || !blank(a.gatewayV4()) || a.prefixLen() < 0 || a.prefixLen() > 9_999
                 || a.validLifetime() != 0 || a.preferredLifetime() != 0 || !a.dns().isEmpty() || !blank(a.name())
-                || a.enabled()) return "parametros de gateway IPv6 invalidos";
+                || a.enabled()) return "parámetros de puerta de enlace IPv6 inválidos";
         return null;
     }
 
@@ -457,7 +466,7 @@ public final class NetConfig {
     // CUERPO DE LA INSTANTANEA EN JSON PLANO (LISTAS UNIDAS POR COMAS); ES LO QUE SE FIRMA
     static String bodyJson(Snapshot s) {
         Map<String, Object> m = new LinkedHashMap<>();
-        m.put("v", 6L);
+        m.put("v", 7L);
         m.put("ifGuid", s.ifGuid());
         m.put("ifIndex", (long) s.ifIndex());
         m.put("name", s.name() == null ? "" : s.name());
@@ -478,6 +487,7 @@ public final class NetConfig {
         m.put("dnsV6", join(s.dnsV6()));
         m.put("introducedV4", join(s.introducedV4()));
         m.put("introducedV6", join(s.introducedV6()));
+        m.put("introducedTemporaryV6", join(s.introducedTemporaryV6()));
         return Json.write(m);
     }
 
@@ -485,7 +495,7 @@ public final class NetConfig {
     static Snapshot parseBody(String body) {
         Map<String, Object> m = Json.object(body);
         if (m == null) return null;
-        if (!(m.get("v") instanceof Long version) || version != 6L
+        if (!(m.get("v") instanceof Long version) || version != 7L
                 || !(m.get("dhcpV4Enabled") instanceof Boolean)
                 || !(m.get("dnsDhcpV4Enabled") instanceof Boolean)
                 || !(m.get("dnsDhcpV6Enabled") instanceof Boolean)
@@ -503,7 +513,8 @@ public final class NetConfig {
                 Json.str(m, "introducedGatewayV6"),
                 split(Json.str(m, "v4")), split(Json.str(m, "v6")),
                 split(Json.str(m, "dnsV4")), split(Json.str(m, "dnsV6")),
-                split(Json.str(m, "introducedV4")), split(Json.str(m, "introducedV6")));
+                split(Json.str(m, "introducedV4")), split(Json.str(m, "introducedV6")),
+                split(Json.str(m, "introducedTemporaryV6")));
     }
 
     // SOBRE FIRMADO: {v, mac, body} DONDE mac = HMAC-SHA256(clave, bytes DEL body). SE FIRMA LA CADENA EXACTA, SIN CANONIZAR
@@ -511,7 +522,7 @@ public final class NetConfig {
         String body = bodyJson(s);
         byte[] mac = Hmac.sha256(key, body.getBytes(StandardCharsets.UTF_8));
         Map<String, Object> out = new LinkedHashMap<>();
-        out.put("v", 6L);
+        out.put("v", 7L);
         out.put("mac", mac == null ? "" : Hex.hex(mac));
         out.put("body", body);
         return Json.write(out);
@@ -521,7 +532,7 @@ public final class NetConfig {
     static Snapshot readVerified(String fileText, byte[] key) {
         Map<String, Object> out = Json.object(fileText);
         if (out == null) return null;
-        if (!(out.get("v") instanceof Long version) || version != 6L) return null;
+        if (!(out.get("v") instanceof Long version) || version != 7L) return null;
         String macHex = Json.str(out, "mac"), body = Json.str(out, "body");
         if (macHex == null || body == null) return null;
         byte[] expected = Hmac.sha256(key, body.getBytes(StandardCharsets.UTF_8));
@@ -533,7 +544,7 @@ public final class NetConfig {
 
     /** Escribe la instantanea firmada en {@code dir/revert-<ifguid>.json}; valida el ifGuid contra traversal antes. */
     public static Path writeSnapshot(Path dir, Snapshot s, byte[] key) throws IOException {
-        if (!validGuid(s.ifGuid())) throw new IOException("ifGuid invalido para la instantanea");
+        if (!validGuid(s.ifGuid())) throw new IOException("GUID de interfaz inválido para la instantánea");
         Files.createDirectories(dir);
         Path file = dir.resolve("revert-" + s.ifGuid() + ".json");
         Files.writeString(file, envelope(s, key), StandardCharsets.UTF_8);
@@ -712,9 +723,11 @@ public final class NetConfig {
     interface Backend {
         Snapshot snapshot(Target target);
         boolean persist(Snapshot snapshot);
-        ApplyResult apply(Target target, Apply apply);
+        Write apply(Target target, Apply apply);
         ApplyResult restore(Snapshot snapshot, List<Apply> applied);
     }
+
+    static record Write(ApplyResult result, boolean changed) {}
 
     static record Begin(ConfigTransaction transaction, String reason) {}
 
@@ -750,16 +763,17 @@ public final class NetConfig {
             String invalid = validate(apply);
             if (invalid != null) {
                 rollbackLocked(invalid);
-                return new ApplyResult(apply.op(), false, 0, invalid + "; rollback " + rollbackWord());
+                return new ApplyResult(apply.op(), false, 0, invalid + "; reversión " + rollbackWord());
             }
             if (apply.op() == Op.SET_IPV6_PRIVACY && (!snapshot.temporaryAddressesActiveKnown()
                     || !snapshot.temporaryAddressesPersistentKnown())) {
                 rollbackLocked("estado previo de privacidad IPv6 no verificable");
                 return new ApplyResult(apply.op(), false, 0, reason);
             }
-            ApplyResult result = backend.apply(target, apply);
+            Write write = backend.apply(target, apply);
+            ApplyResult result = write.result();
+            if (write.changed()) applied.add(apply);
             if (result.ok()) {
-                applied.add(apply);
                 deadline = System.nanoTime() + watchdogNanos;
                 return result;
             }
@@ -809,27 +823,27 @@ public final class NetConfig {
         private void rollbackLocked(String why) {
             ApplyResult restored = backend.restore(snapshot, List.copyOf(applied));
             reverted = restored.ok();
-            reason = why + "; rollback " + (reverted ? "completado" : "fallido: " + restored.reason());
+            reason = why + "; reversión " + (reverted ? "completada" : "fallida: " + restored.reason());
         }
 
         private String rollbackWord() {
-            return reverted ? "completado" : "fallido";
+            return reverted ? "completada" : "fallida";
         }
     }
 
     static Begin begin(Target target) {
-        if (!validTarget(target)) return new Begin(null, "objetivo invalido");
-        if (!Privilege.elevated()) return new Begin(null, "helper no elevado");
-        if (!available()) return new Begin(null, "bindings de configuracion ausentes");
+        if (!validTarget(target)) return new Begin(null, "objetivo inválido");
+        if (!Privilege.elevated()) return new Begin(null, "asistente sin elevación");
+        if (!available()) return new Begin(null, "componentes de configuración ausentes");
         Path dir = secureDir();
-        if (dir == null) return new Begin(null, "directorio de reversion no protegido (fail-closed)");
+        if (dir == null) return new Begin(null, "directorio de reversión no protegido (bloqueo seguro)");
         byte[] key = loadOrCreateKey(dir);
         if (key == null) return new Begin(null, "sin clave de reversion");
         return begin(target, new RealBackend(dir, key), CONFIG_WATCHDOG_MS);
     }
 
     static Begin begin(Target target, Backend backend, long watchdogMs) {
-        if (!validTarget(target) || backend == null || watchdogMs <= 0) return new Begin(null, "inicio invalido");
+        if (!validTarget(target) || backend == null || watchdogMs <= 0) return new Begin(null, "inicio inválido");
         Snapshot snapshot = backend.snapshot(target);
         if (snapshot == null || !snapshotMatches(target, snapshot)) return new Begin(null, "no se pudo capturar el adaptador");
         if (!backend.persist(snapshot)) return new Begin(null, "no se pudo persistir la instantanea");
@@ -845,8 +859,8 @@ public final class NetConfig {
     }
 
     static Served restore(Target target) {
-        if (!validTarget(target)) return served(Status.BAD_REQUEST, "objetivo invalido");
-        if (!Privilege.elevated()) return served(Status.REQUIRES_ELEVATION, "helper no elevado");
+        if (!validTarget(target)) return served(Status.BAD_REQUEST, "objetivo inválido");
+        if (!Privilege.elevated()) return served(Status.REQUIRES_ELEVATION, "asistente sin elevación");
         Path dir = secureDir();
         if (dir == null) return served(Status.ERROR, "directorio de reversion no protegido");
         byte[] key = loadOrCreateKey(dir);
@@ -873,12 +887,15 @@ public final class NetConfig {
             if (prior == null || !snapshotMatches(target, retarget(prior, target))) return now;
             List<String> carried = new ArrayList<>();
             for (String entry: prior.introducedV6()) if (now.v6().contains(entry)) carried.add(entry);
+            List<String> carriedTemporary = new ArrayList<>();
+            for (String entry: prior.introducedTemporaryV6())
+                if (carried.contains(entry)) carriedTemporary.add(entry);
             return new Snapshot(now.ifGuid(), now.ifIndex(), now.name(), now.dhcpV4Enabled(), now.dnsDhcpV4Enabled(),
                     now.dnsDhcpV6Enabled(), now.temporaryAddressesActiveEnabled(), now.temporaryAddressesActiveKnown(),
                     now.temporaryAddressesPersistentEnabled(), now.temporaryAddressesPersistentKnown(),
                     now.gatewayV4(), now.gatewayV6(), now.gatewayV6Metric(), now.introducedGatewayV6(),
                     now.v4(), now.v6(), now.dnsV4(), now.dnsV6(),
-                    now.introducedV4(), carried);
+                    now.introducedV4(), carried, carriedTemporary);
         }
 
         @Override public boolean persist(Snapshot snapshot) {
@@ -891,7 +908,7 @@ public final class NetConfig {
             }
         }
 
-        @Override public ApplyResult apply(Target target, Apply apply) {
+        @Override public Write apply(Target target, Apply apply) {
             return executeRaw(target, apply);
         }
 
@@ -917,19 +934,19 @@ public final class NetConfig {
                 dnsAutomaticV4, dnsAutomaticV6, privacy.activeEnabled(), privacy.activeKnown(),
                 privacy.persistentEnabled(), privacy.persistentKnown(), adapter.gatewayV4(), adapter.gatewayV6(),
                 gatewayV6Metric(adapter), "", v4, v6,
-                adapter.dnsV4(), adapter.dnsV6(), List.of(), List.of());
+                adapter.dnsV4(), adapter.dnsV6(), List.of(), List.of(), List.of());
     }
 
     // ===================== LLAMADAS NATIVAS DE ESCRITURA (COMPILADAS; INVOCABLES SOLO ELEVADO) =====================
 
-    private static ApplyResult executeRaw(Target target, Apply requested) {
-        if (!Privilege.elevated()) return new ApplyResult(requested.op(), false, 0, "helper no elevado");
+    private static Write executeRaw(Target target, Apply requested) {
+        if (!Privilege.elevated()) return unchanged(requested.op(), 0, "asistente sin elevación");
         IphlpAdapter adapter = adapter(target);
-        if (adapter == null) return new ApplyResult(requested.op(), false, 0, "objetivo no pertenece a un adaptador real");
+        if (adapter == null) return unchanged(requested.op(), 0, "objetivo no pertenece a un adaptador real");
         if (requested.op() == Op.SET_IPV4 && !dadEnabled(target.ifIndex()))
-            return new ApplyResult(requested.op(), false, 0, "DAD IPv4 no disponible o deshabilitado");
+            return unchanged(requested.op(), 0, "DAD IPv4 no disponible o deshabilitado");
         if (requested.op() == Op.SET_IPV6 && !matchesObservedIpv6Prefix(adapter, requested.address(), requested.prefixLen()))
-            return new ApplyResult(requested.op(), false, 0, "la IPv6 no conserva el prefijo observado del adaptador");
+            return unchanged(requested.op(), 0, "la IPv6 no conserva el prefijo observado del adaptador");
         Apply apply = requested.op() == Op.SET_IPV6 && adapter.ipv6IfIndex() > 0
                 ? new Apply(requested.op(), adapter.ipv6IfIndex(), requested.ifGuid(), requested.family(),
                 requested.address(), requested.gatewayV4(), requested.prefixLen(), requested.validLifetime(),
@@ -945,13 +962,17 @@ public final class NetConfig {
             case TO_DHCP -> runNetsh(dhcpIpv4Command(target));
             default -> -1;
         };
+        if (code != 0) return unchanged(requested.op(), code, "codigo de escritura " + code);
         if (code == 0 && (apply.op() == Op.SET_IPV4 || apply.op() == Op.SET_IPV6)) {
             ApplyResult dad = verifyDad(target, apply);
-            if (dad != null) return dad;
+            if (dad != null) return new Write(dad, true);
         }
-        String detail = code == 0 && apply.op() == Op.SET_NAME ? "aplicado; reinicio requerido"
-                : code == 0 ? "aplicado" : "codigo de escritura " + code;
-        return new ApplyResult(requested.op(), code == 0, code, detail);
+        String detail = apply.op() == Op.SET_NAME ? "aplicado; reinicio requerido" : "aplicado";
+        return new Write(new ApplyResult(requested.op(), true, 0, detail), true);
+    }
+
+    private static Write unchanged(Op op, int code, String reason) {
+        return new Write(new ApplyResult(op, false, code, reason), false);
     }
 
     // DAD DEBE ESTAR ACTIVO ANTES DE ESCRIBIR IPv4; PARA IPv6 LA CONFIRMACION POSTERIOR CUBRE EL ESTADO NDP
@@ -968,7 +989,7 @@ public final class NetConfig {
             IphlpAdapter current = adapter(target);
             if (current != null) for (IphlpUnicast address: apply.op() == Op.SET_IPV6
                     ? current.unicastV6() : current.unicastV4()) {
-                if (!apply.address().equals(address.ip())) continue;
+                if (!IpTools.sameIp(apply.address(), address.ip())) continue;
                 if (address.duplicate())
                     return new ApplyResult(apply.op(), false, 52, "Windows detecto una direccion duplicada");
                 if (address.dadState() == 4) return null;
@@ -1010,14 +1031,22 @@ public final class NetConfig {
         // RESTORE_CONFIG (applied VACIO) ES LA PETICION EXPLICITA DE RETORNAR AL JOURNAL BASE Y SI LAS RETIRA.
         List<String> introducedV6 = applied == null || applied.isEmpty() ? new ArrayList<>(snapshot.introducedV6())
                 : new ArrayList<>();
+        Set<String> temporaryV6 = applied == null || applied.isEmpty()
+                ? new LinkedHashSet<>(snapshot.introducedTemporaryV6()) : new LinkedHashSet<>();
         if (applied != null) for (Apply apply: applied) {
             if (apply != null && apply.op() == Op.SET_IPV6) {
                 String entry = apply.address() + '/' + apply.prefixLen();
                 if (!snapshot.v6().contains(entry) && !introducedV6.contains(entry)) introducedV6.add(entry);
+                if (apply.enabled()) temporaryV6.add(entry);
             }
         }
         int v6Index = adapter.ipv6IfIndex() > 0 ? adapter.ipv6IfIndex() : target.ifIndex();
-        for (String entry: introducedV6) worst = orFirst(worst, deleteIpv6Entry(v6Index, entry));
+        for (String entry: introducedV6) {
+            boolean temporary = temporaryV6.contains(entry);
+            // LAS DIRECCIONES DEL ALMACEN ACTIVO DESAPARECEN AL REINICIAR; AUSENTES YA CUMPLEN LA RESTAURACION.
+            worst = orFirst(worst, deleteIntroducedIpv6(entry, temporary, adapter.unicastV6(),
+                    () -> deleteIpv6Entry(v6Index, entry, temporary)));
+        }
 
         String introducedGateway = applied == null || applied.isEmpty() ? snapshot.introducedGatewayV6() : "";
         if (applied != null) for (Apply apply: applied) {
@@ -1052,7 +1081,7 @@ public final class NetConfig {
             worst = orFirst(worst, privacy(snapshot.temporaryAddressesActiveEnabled(), snapshot.temporaryAddressesPersistentEnabled()));
         if (snapshot.name() != null && !snapshot.name().isBlank()) worst = orFirst(worst, name(snapshot.name()));
         return new ApplyResult(Op.REVERT_CONFIG, worst == 0, worst,
-                worst == 0 ? "configuracion anterior restaurada" : "rollback fallo con codigo " + worst);
+                worst == 0 ? "configuración anterior restaurada" : "la reversión falló con código " + worst);
     }
 
     static List<String> staticIpv4Command(Apply apply) {
@@ -1080,16 +1109,17 @@ public final class NetConfig {
                 "address=" + apply.address(), "mask=" + maskV4(apply.prefixLen()), "store=persistent");
     }
 
-    /** Direccion IPv6 manual persistente; la frontera ya exigio que conserve el prefijo visto en la NIC. */
+    /** Direccion IPv6 manual; {@code enabled} selecciona el almacen activo para una GUA temporal. */
     static List<String> staticIpv6Command(Apply apply) {
         return List.of(netsh(), "interface", "ipv6", "add", "address", "interface=" + apply.ifIndex(),
                 "address=" + apply.address() + '/' + apply.prefixLen(), "type=unicast",
-                "validlifetime=infinite", "preferredlifetime=infinite", "store=persistent", "skipassource=false");
+                "validlifetime=infinite", "preferredlifetime=infinite",
+                "store=" + (apply.enabled() ? "active" : "persistent"), "skipassource=false");
     }
 
-    static List<String> deleteIpv6Command(int ifIndex, String address) {
+    static List<String> deleteIpv6Command(int ifIndex, String address, boolean temporary) {
         return List.of(netsh(), "interface", "ipv6", "delete", "address", "interface=" + ifIndex,
-                "address=" + address, "store=persistent");
+                "address=" + address, "store=" + (temporary ? "active" : "persistent"));
     }
 
     static List<String> privacyCommand(boolean enabled, String store) {
@@ -1183,7 +1213,7 @@ public final class NetConfig {
     private static int setIpv6Gateway(Target target, IphlpAdapter adapter, Apply apply) {
         int ifIndex = adapter.ipv6IfIndex() > 0 ? adapter.ipv6IfIndex() : target.ifIndex();
         String current = adapter.gatewayV6();
-        if (current != null && !current.isBlank() && IpTools.stripZone(current).equalsIgnoreCase(IpTools.stripZone(apply.address())))
+        if (IpTools.sameIp(current, apply.address()))
             return runNetsh(setIpv6DefaultRouteCommand(ifIndex, apply.address(), apply.prefixLen()));
         if (current != null && !current.isBlank()) {
             int removed = runNetsh(deleteIpv6DefaultRouteCommand(ifIndex, current));
@@ -1471,10 +1501,26 @@ public final class NetConfig {
         return unicast(a, true);
     }
 
-    private static int deleteIpv6Entry(int ifIndex, String entry) {
+    private static int deleteIpv6Entry(int ifIndex, String entry, boolean temporary) {
         int slash = entry.lastIndexOf('/');
         if (slash <= 0 || IpTools.parseIp(entry.substring(0, slash)) == null) return -1;
-        return runNetsh(deleteIpv6Command(ifIndex, entry.substring(0, slash)));
+        return runNetsh(deleteIpv6Command(ifIndex, entry.substring(0, slash), temporary));
+    }
+
+    static int deleteIntroducedIpv6(String entry, boolean temporary, List<IphlpUnicast> current,
+                                    IntSupplier delete) {
+        if (temporary && !ipv6EntryPresent(entry, current)) return 0;
+        return delete.getAsInt();
+    }
+
+    private static boolean ipv6EntryPresent(String entry, List<IphlpUnicast> current) {
+        if (current == null) return true;
+        int slash = entry == null ? -1 : entry.lastIndexOf('/');
+        if (slash <= 0 || !(IpTools.parseIp(entry.substring(0, slash)) instanceof Inet6Address)) return true;
+        String ip = entry.substring(0, slash);
+        for (IphlpUnicast address: current)
+            if (address != null && IpTools.sameIp(ip, address.ip())) return true;
+        return false;
     }
 
     // ===================== ORQUESTACION DEL PADRE: UN UAC Y LA MISMA TUBERIA DURANTE EL WATCHDOG =====================
@@ -1486,7 +1532,7 @@ public final class NetConfig {
     public static BatchResult applyViaHelper(List<Apply> reqs, Runnable afterApplied, CountDownLatch rehomed) {
         if (reqs == null || reqs.isEmpty()) return new BatchResult(List.of(), false, false, "lote vacio");
         Target target = targetOf(reqs);
-        if (target == null) return failBatch(reqs, 0, "el lote mezcla adaptadores o el objetivo es invalido");
+        if (target == null) return failBatch(reqs, 0, "el lote mezcla adaptadores o el objetivo es inválido");
         boolean anyInvalid = false;
         String[] reasons = new String[reqs.size()];
         for (int i = 0; i < reqs.size(); i++) {
@@ -1497,7 +1543,7 @@ public final class NetConfig {
             List<ApplyResult> out = new ArrayList<>(reqs.size());
             for (int i = 0; i < reqs.size(); i++) {
                 out.add(new ApplyResult(reqs.get(i).op(), false, 0,
-                        reasons[i] != null ? reasons[i] : "lote rechazado: otra operacion es invalida"));
+                        reasons[i] != null ? reasons[i] : "lote rechazado: otra operación es inválida"));
             }
             return new BatchResult(out, false, false, "validacion del lote fallida");
         }
@@ -1513,7 +1559,7 @@ public final class NetConfig {
 
     /** Restaura manualmente la ultima instantanea firmada del adaptador mediante una sola elevacion. */
     public static BatchResult revertViaHelper(Target target) {
-        if (!validTarget(target)) return new BatchResult(List.of(), false, false, "objetivo invalido");
+        if (!validTarget(target)) return new BatchResult(List.of(), false, false, "objetivo inválido");
         Elevated.Session<BatchResult> session = Elevated.run(peer -> {
             try {
                 HelperProtocol.Response response = request(peer, Op.RESTORE_CONFIG, encode(target));
@@ -1551,7 +1597,7 @@ public final class NetConfig {
             } catch (RuntimeException e) {
                 HelperProtocol.Response reverted = request(peer, Op.REVERT_CONFIG, encode(target));
                 return new BatchResult(out, false, reverted != null && reverted.status() == Status.OK,
-                        "afterApplied fallo: " + e.getMessage());
+                        "Falló la acción posterior a la aplicación: " + e.getMessage());
             }
             boolean connected = rehomed.await(CONFIG_WATCHDOG_MS - 1_000, TimeUnit.MILLISECONDS);
             Op decision = connected ? Op.COMMIT_CONFIG : Op.REVERT_CONFIG;
@@ -1565,7 +1611,7 @@ public final class NetConfig {
                 return new BatchResult(out, false, reverted != null && reverted.status() == Status.OK,
                         "espera de re-home interrumpida");
             } catch (IOException ignored) {
-                return new BatchResult(out, false, false, "espera interrumpida; helper cerrara con rollback");
+                return new BatchResult(out, false, false, "espera interrumpida; el asistente cerrará con reversión");
             }
         } catch (IOException e) {
             return failRemaining(reqs, out, "intercambio fallido: " + e.getMessage(), false);
@@ -1578,7 +1624,7 @@ public final class NetConfig {
     }
 
     private static ApplyResult resultOf(Apply req, HelperProtocol.Response r) {
-        if (r == null) return new ApplyResult(req.op(), false, 0, "EOF del helper");
+        if (r == null) return new ApplyResult(req.op(), false, 0, "el asistente cerró la conexión inesperadamente");
         Map<String, Object> body = Json.object(new String(r.payload(), StandardCharsets.UTF_8));
         int code = body == null ? 0 : (int) lng(body, "code");
         String why = body == null ? responseReason(r) : Json.str(body, "reason");
@@ -1603,6 +1649,7 @@ public final class NetConfig {
     static Snapshot journal(Snapshot snapshot, List<Apply> applied) {
         List<String> v4 = new ArrayList<>(snapshot.introducedV4());
         List<String> v6 = new ArrayList<>(snapshot.introducedV6());
+        Set<String> temporaryV6 = new LinkedHashSet<>(snapshot.introducedTemporaryV6());
         String introducedGateway = snapshot.introducedGatewayV6();
         for (Apply apply: applied) {
             if (apply.op() == Op.SET_IPV6_GATEWAY) {
@@ -1614,13 +1661,17 @@ public final class NetConfig {
             List<String> original = apply.op() == Op.SET_IPV4 ? snapshot.v4() : snapshot.v6();
             List<String> introduced = apply.op() == Op.SET_IPV4 ? v4 : v6;
             if (!original.contains(entry) && !introduced.contains(entry)) introduced.add(entry);
+            if (apply.op() == Op.SET_IPV6) {
+                if (apply.enabled() && introduced.contains(entry)) temporaryV6.add(entry);
+                else temporaryV6.remove(entry);
+            }
         }
         return new Snapshot(snapshot.ifGuid(), snapshot.ifIndex(), snapshot.name(), snapshot.dhcpV4Enabled(),
                 snapshot.dnsDhcpV4Enabled(), snapshot.dnsDhcpV6Enabled(), snapshot.temporaryAddressesActiveEnabled(),
                 snapshot.temporaryAddressesActiveKnown(), snapshot.temporaryAddressesPersistentEnabled(),
                 snapshot.temporaryAddressesPersistentKnown(), snapshot.gatewayV4(), snapshot.gatewayV6(), snapshot.gatewayV6Metric(),
                 introducedGateway, snapshot.v4(), snapshot.v6(),
-                snapshot.dnsV4(), snapshot.dnsV6(), v4, v6);
+                snapshot.dnsV4(), snapshot.dnsV6(), v4, v6, List.copyOf(temporaryV6));
     }
 
     static Snapshot retarget(Snapshot snapshot, Target target) {
@@ -1631,7 +1682,8 @@ public final class NetConfig {
                 snapshot.temporaryAddressesActiveKnown(), snapshot.temporaryAddressesPersistentEnabled(),
                 snapshot.temporaryAddressesPersistentKnown(), snapshot.gatewayV4(), snapshot.gatewayV6(), snapshot.gatewayV6Metric(),
                 snapshot.introducedGatewayV6(), snapshot.v4(), snapshot.v6(),
-                snapshot.dnsV4(), snapshot.dnsV6(), snapshot.introducedV4(), snapshot.introducedV6());
+                snapshot.dnsV4(), snapshot.dnsV6(), snapshot.introducedV4(), snapshot.introducedV6(),
+                snapshot.introducedTemporaryV6());
     }
 
     private static boolean snapshotMatches(Target target, Snapshot snapshot) {
@@ -1650,6 +1702,7 @@ public final class NetConfig {
         for (String entry: snapshot.v6()) if (entryApply(target, 6, entry, "") == null) return false;
         for (String entry: snapshot.introducedV4()) if (entryApply(target, 4, entry, "") == null) return false;
         for (String entry: snapshot.introducedV6()) if (entryApply(target, 6, entry, "") == null) return false;
+        if (!snapshot.introducedV6().containsAll(snapshot.introducedTemporaryV6())) return false;
         List<String> servers = new ArrayList<>(snapshot.dnsV4());
         servers.addAll(snapshot.dnsV6());
         if (!servers.isEmpty() && validDnsList(servers) != null) return false;
@@ -1713,7 +1766,7 @@ public final class NetConfig {
     }
 
     private static String responseReason(HelperProtocol.Response response) {
-        if (response == null) return "EOF del helper";
+        if (response == null) return "el asistente cerró la conexión inesperadamente";
         if (response.payload() == null || response.payload().length == 0) return response.status().name();
         String text = new String(response.payload(), StandardCharsets.UTF_8);
         Map<String, Object> body = Json.object(text);

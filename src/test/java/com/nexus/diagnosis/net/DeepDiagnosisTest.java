@@ -1,5 +1,7 @@
 package com.nexus.diagnosis.net;
 
+import com.nexus.diagnosis.config.Settings;
+
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 
@@ -22,7 +24,7 @@ class DeepDiagnosisTest {
     @Timeout(30)
     void runReturnsHonestStateWithoutFiringUac() {
         assumeTrue(HelperPipe.available() && Elevate.available() && Wfp.available(), "native layer not bound (non-Windows?)");
-        DeepDiagnosis.DeepResult r = DeepDiagnosis.run();
+        DeepDiagnosis.DeepResult r = DeepDiagnosis.run(Settings.get());
         assertNotNull(r);
         LOGGER.info("DeepDiagnosis.run -> state={} wfpOpened={} code={} (elevated={})",
                 r.state(), r.wfpEngineOpened(), r.wfpCode(), Privilege.elevated());

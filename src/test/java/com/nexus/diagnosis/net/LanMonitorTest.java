@@ -1,6 +1,8 @@
 package com.nexus.diagnosis.net;
 
 import java.util.List;
+import com.nexus.diagnosis.config.Settings;
+import static com.nexus.diagnosis.config.Timing.LAN_INTERVAL;
 
 import com.nexus.diagnosis.data.IphlpRoute;
 import com.nexus.diagnosis.data.IphlpUnicast;
@@ -16,6 +18,24 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class LanMonitorTest {
+    @Test
+    void configuredFiveSecondSamplingKeepsValidTrafficRates() {
+        Settings settings = Settings.get();
+        int previous = settings.timing(LAN_INTERVAL);
+        try {
+            settings.timing(LAN_INTERVAL, 5000);
+            LanMonitor monitor = new LanMonitor();
+            AdapterFacts.Snapshot adapters = snapshot(nic(IF1, false));
+            monitor.sample(adapters, List.of(stats(IF1, 0, 0, 0, 0, 0)), dad(IF1, 1), List.of(), 0, 0);
+            LanAnomalies result = monitor.sample(adapters,
+                    List.of(stats(IF1, 5000000, 10000, 2500, 500000, 0)), dad(IF1, 1), List.of(), 5 * SECOND, 5000);
+            assertEquals(5000, result.traffic().getFirst().sampleMs());
+            assertEquals(500, result.traffic().getFirst().inNonUnicastPps());
+        } finally {
+            settings.timing(LAN_INTERVAL, previous);
+        }
+    }
+
     private static final int IF1 = 7, IF2 = 11;
     private static final long SECOND = 1_000_000_000L;
 

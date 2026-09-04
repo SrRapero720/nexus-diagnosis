@@ -9,5 +9,5 @@ import java.util.List;
  * {@code order} conserva la posicion medida, nunca el orden en que terminaron los sondeos asincronos.
  */
 public record TopologySubnet(String cidr, String label, Topology.Kind kind, Topology.Layout layout, int order,
-                             List<TopologyHost> hosts) {
+                             List<TopologyHost> hosts, String coverage) {
 }

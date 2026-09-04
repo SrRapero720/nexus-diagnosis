@@ -4,14 +4,11 @@ import com.nexus.diagnosis.data.IphlpUnicast;
 import com.nexus.diagnosis.net.AdapterFacts;
 import com.nexus.diagnosis.net.IpTools;
 import com.nexus.diagnosis.net.NetConfig;
-import javafx.event.ActionEvent;
 import javafx.geometry.Insets;
 import javafx.geometry.Pos;
 import javafx.scene.Node;
-import javafx.scene.control.ButtonBar;
-import javafx.scene.control.ButtonType;
+import javafx.scene.control.Button;
 import javafx.scene.control.CheckBox;
-import javafx.scene.control.Dialog;
 import javafx.scene.control.Label;
 import javafx.scene.control.ScrollPane;
 import javafx.scene.control.TextField;
@@ -19,12 +16,14 @@ import javafx.scene.control.Tooltip;
 import javafx.scene.layout.GridPane;
 import javafx.scene.layout.HBox;
 import javafx.scene.layout.Priority;
+import javafx.scene.layout.Region;
+import javafx.scene.layout.StackPane;
 import javafx.scene.layout.VBox;
-import javafx.stage.Window;
+import javafx.scene.paint.Color;
 
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Optional;
+import java.util.function.Consumer;
 import java.net.Inet6Address;
 
 import static com.nexus.diagnosis.ui.Fluent.ACCENT_300;
@@ -33,10 +32,12 @@ import static com.nexus.diagnosis.ui.Fluent.I_GLOBE;
 import static com.nexus.diagnosis.ui.Fluent.I_NETWORK;
 import static com.nexus.diagnosis.ui.Fluent.N400;
 import static com.nexus.diagnosis.ui.Fluent.RED;
-import static com.nexus.diagnosis.ui.Fluent.TEXT;
 import static com.nexus.diagnosis.ui.Fluent.card;
 import static com.nexus.diagnosis.ui.Fluent.colored;
 import static com.nexus.diagnosis.ui.Fluent.head;
+import static com.nexus.diagnosis.ui.Fluent.popup;
+import static com.nexus.diagnosis.ui.Fluent.dialogPanel;
+import static com.nexus.diagnosis.ui.Fluent.button;
 import static com.nexus.diagnosis.ui.Fluent.styled;
 
 /** Popup WinUI que reúne una transacción de red sin ejecutar comandos ni solicitar elevación por sí mismo. */
@@ -49,15 +50,8 @@ final class IpConfigDialog {
                    boolean addStableV6, String observedV6, int ipv6Prefix, String ipv6Suffix,
                    boolean privacyChanged, boolean temporaryAddresses) {}
 
-    static Optional<Request> show(Window owner, AdapterFacts.Nic nic, NetConfig.TemporaryAddressState privacy) {
-        if (nic == null) return Optional.empty();
-        Dialog<Request> dialog = new Dialog<>();
-        dialog.setTitle("Editar IP y resolución");
-        if (owner != null) dialog.initOwner(owner);
-        dialog.getDialogPane().setStyle(Fluent.tokens());
-        String css = IpConfigDialog.class.getResource("/ui/nexus.css").toExternalForm();
-        dialog.getDialogPane().getStylesheets().add(css);
-
+    static void show(StackPane owner, AdapterFacts.Nic nic, NetConfig.TemporaryAddressState privacy,
+                     Consumer<Request> onApply, Runnable onClose) {
         IphlpUnicast currentV4 = nic.unicastV4().isEmpty() ? null : nic.unicastV4().getFirst();
         IphlpUnicast currentV6 = globalV6(nic.unicastV6());
         String originalV4 = currentV4 == null ? "" : currentV4.ip();
@@ -83,8 +77,8 @@ final class IpConfigDialog {
         };
         dhcp.selectedProperty().addListener((o, before, after) -> ipv4Mode.run());
         ipv4Mode.run();
-        VBox ipv4Card = card(14, head(I_NETWORK, "IPv4 y gateway",
-                styled("La dirección estática debe conservar una puerta de enlace on-link", "nx-sub"), null),
+        VBox ipv4Card = card(14, head(I_NETWORK, "IPv4 y puerta de enlace",
+                styled("La dirección estática debe conservar una puerta de enlace en el enlace local", "nx-sub"), null),
                 dhcp, ipv4Grid);
 
         CheckBox dnsAuto = new CheckBox("Restablecer DNS automático (IPv4 e IPv6)");
@@ -115,7 +109,7 @@ final class IpConfigDialog {
             suffix.setDisable(!enabled);
             String full = enabled ? NetConfig.combineIpv6Suffix(currentV6.ip(), prefix6, suffix.getText()) : "";
             preview.setText(full.isBlank() ? "—" : full + '/' + prefix6);
-            preview.setTextFill(javafx.scene.paint.Color.web(full.isBlank() && enabled ? RED : ACCENT_300));
+            preview.setTextFill(Color.web(full.isBlank() && enabled ? RED : ACCENT_300));
         };
         stable.selectedProperty().addListener((o, before, after) -> previewV6.run());
         suffix.textProperty().addListener((o, before, after) -> previewV6.run());
@@ -126,7 +120,7 @@ final class IpConfigDialog {
         temporary.setSelected(privacyKnown && privacy.activeEnabled());
         if (!privacyKnown) {
             temporary.setDisable(true);
-            Tooltip.install(temporary, new Tooltip("Windows no permitió leer el estado; no se cambia para conservar rollback"));
+            Tooltip.install(temporary, new Tooltip("Windows no permitió leer el estado; no se cambia para conservar la reversión"));
         } else if (privacy.activeEnabled() != privacy.persistentEnabled()) {
             Tooltip.install(temporary, new Tooltip("El estado activo y el persistente difieren; aplicar los sincronizará"));
         }
@@ -137,32 +131,40 @@ final class IpConfigDialog {
                 labeled("Sufijo / IID", suffix), labeled("Vista previa", preview), temporary, global);
 
         Label error = colored("", Fluent.SCALE_TAG, RED);
+        error.setId("ip-config-error");
         error.setWrapText(true);
-        VBox content = new VBox(12, ipv4Card, dnsCard, ipv6Card, error);
-        content.setPadding(new Insets(8));
-        content.setPrefWidth(660);
+        error.setMinHeight(Region.USE_PREF_SIZE);
+        error.managedProperty().bind(error.textProperty().isNotEmpty());
+        VBox content = new VBox(12, ipv4Card, dnsCard, ipv6Card);
+        content.setMinWidth(0);
+        content.setPadding(new Insets(0, 6, 0, 0));
         ScrollPane scroll = new ScrollPane(content);
         scroll.setFitToWidth(true);
-        scroll.setPrefViewportWidth(680);
-        scroll.setPrefViewportHeight(620);
+        scroll.setMinSize(0, 0);
         scroll.getStyleClass().add("nx-edge-scroll");
-        dialog.getDialogPane().setContent(scroll);
-
-        ButtonType apply = new ButtonType("Aplicar con protección", ButtonBar.ButtonData.OK_DONE);
-        dialog.getDialogPane().getButtonTypes().addAll(apply, ButtonType.CANCEL);
-        dialog.setResultConverter(button -> button == apply ? request(nic, currentV6, privacy, dhcp, ipv4, prefix4,
-                gateway, gateway6, dnsAuto, dns, stable, suffix, temporary, originalV4, originalV4Prefix,
-                originalGateway, originalGatewayV6, originalDns) : null);
-        Node applyButton = dialog.getDialogPane().lookupButton(apply);
-        applyButton.addEventFilter(ActionEvent.ACTION, event -> {
+        VBox.setVgrow(scroll, Priority.ALWAYS);
+        Button apply = button("Aplicar con protección", null, true);
+        apply.setId("ip-config-apply");
+        Button cancel = button("Cancelar", null, false);
+        cancel.setId("ip-config-cancel");
+        VBox panel = dialogPanel("Editar IP y resolución", nic.friendly(), new VBox(10, scroll, error), cancel, apply);
+        panel.setId("ip-config-popup");
+        Runnable dismiss = popup(owner, panel, 740, 780, onClose);
+        cancel.setOnAction(event -> dismiss.run());
+        apply.setOnAction(event -> {
             String problem = validate(nic, currentV6, dhcp, ipv4, prefix4, gateway, gateway6,
                     dnsAuto, dns, stable, suffix);
             if (!problem.isBlank()) {
                 error.setText(problem);
-                event.consume();
+                return;
             }
+            Request selected = request(nic, currentV6, privacy, dhcp, ipv4, prefix4,
+                    gateway, gateway6, dnsAuto, dns, stable, suffix, temporary, originalV4, originalV4Prefix,
+                    originalGateway, originalGatewayV6, originalDns);
+            dismiss.run();
+            onApply.accept(selected);
         });
-        return dialog.showAndWait();
+        dhcp.requestFocus();
     }
 
     private static Request request(AdapterFacts.Nic nic, IphlpUnicast currentV6,
@@ -193,12 +195,16 @@ final class IpConfigDialog {
                                    CheckBox dnsAuto, TextField dns, CheckBox stable, TextField suffix) {
         if (!dhcp.isSelected()) {
             int prefix = integer(prefix4.getText(), -1);
-            if (!IpTools.isV4Literal(ipv4.getText().trim())) return "La dirección IPv4 no es válida.";
+            if (!IpTools.isV4Literal(ipv4.getText().trim()) || IpTools.v4Int(ipv4.getText().trim()) < 0)
+                return "La dirección IPv4 no es válida.";
             if (prefix < 1 || prefix > 30) return "El prefijo IPv4 debe estar entre /1 y /30.";
-            if (!IpTools.isV4Literal(gateway.getText().trim())) return "La puerta de enlace IPv4 no es válida.";
+            if (!IpTools.isV4Literal(gateway.getText().trim()) || IpTools.v4Int(gateway.getText().trim()) < 0)
+                return "La puerta de enlace IPv4 no es válida.";
+            if (IpTools.sameIp(ipv4.getText().trim(), gateway.getText().trim()))
+                return "La dirección IPv4 no puede ser la puerta de enlace.";
             long mask = IpTools.maskOf(prefix);
             if ((IpTools.v4Int(ipv4.getText().trim()) & mask) != (IpTools.v4Int(gateway.getText().trim()) & mask))
-                return "La puerta de enlace IPv4 no pertenece a la misma red on-link.";
+                return "La puerta de enlace IPv4 no pertenece a la misma red del enlace local.";
         }
         if (!gateway6.getText().isBlank() && !(IpTools.parseIp(gateway6.getText().trim()) instanceof Inet6Address))
             return "La puerta de enlace IPv6 no es válida.";
@@ -211,7 +217,7 @@ final class IpConfigDialog {
             String full = NetConfig.combineIpv6Suffix(currentV6.ip(), currentV6.prefix(), suffix.getText());
             if (full.isBlank()) return "El sufijo no contiene exactamente " + (128 - currentV6.prefix())
                     + " bits válidos.";
-            if (full.equalsIgnoreCase(IpTools.stripZone(currentV6.ip())))
+            if (IpTools.sameIp(full, currentV6.ip()))
                 return "El sufijo genera la dirección actual; ingresa uno distinto para añadir una dirección estable.";
         }
         return "";

@@ -1,5 +1,9 @@
 package com.nexus.diagnosis.net;
 
+import static com.nexus.diagnosis.config.Timing.*;
+
+import com.nexus.diagnosis.config.Settings;
+
 import java.net.Inet6Address;
 import java.net.InetAddress;
 import java.net.UnknownHostException;
@@ -21,7 +25,6 @@ public final class Pmtu {
     // SUELO 1200 (MINIMO PRACTICO IPv6) Y TECHO 1500 (ETHERNET); LA MTU DE INTERNET NO SUELE PASAR DE 1500
     private static final int FLOOR_MTU = 1200, CEIL_MTU = 1500;
     private static final int V4_OVERHEAD = 28, V6_OVERHEAD = 48;   // IP(20/40) + ICMP(8): payload = MTU - OVERHEAD
-    private static final int TIMEOUT = 1200;
     private static final String FALLBACK = "1.1.1.1";
     // CODIGOS DE UNA SONDA: PASA, DEMASIADO GRANDE (RESPUESTA ICMP) O TIMEOUT (SILENCIO)
     private static final int PASS = 0, TOO_BIG = 1, TIMEOUT_HIT = 2;
@@ -34,7 +37,9 @@ public final class Pmtu {
     public record PathMtu(int mtu, String verdict, String target) {}
 
     // MIDE EL PATH MTU HACIA EL HOST DE TRAZA SI ES PUBLICO, SI NO A 1.1.1.1. BLOQUEANTE: LANZAR EN UN HILO DE FONDO
-    public static PathMtu discover(String traceHost) {
+    /** Mide una ruta usando la foto de ajustes recibida durante toda la busqueda binaria. */
+    public static PathMtu discover(String traceHost, Settings settings) {
+        if (settings == null) throw new IllegalArgumentException("settings is null");
         String target = publicTarget(traceHost);
         if (!IcmpEcho.available()) return new PathMtu(0, UNKNOWN, target);
         InetAddress dest;
@@ -48,15 +53,15 @@ public final class Pmtu {
         int floorP = FLOOR_MTU - overhead, ceilP = CEIL_MTU - overhead;
 
         // EL SUELO DEBE PASAR PARA QUE LA MEDIDA VALGA; SI NI EL SUELO LLEGA, EL DESTINO NO RESPONDE AL ECO
-        if (dfStatus(dest, floorP) != PASS) return new PathMtu(0, UNKNOWN, target);
+        if (dfStatus(dest, floorP, settings.timing(PMTU_TIMEOUT)) != PASS) return new PathMtu(0, UNKNOWN, target);
         // SI EL TECHO PASA, LA RUTA ESTA LIMPIA A 1500 Y NO HACE FALTA BUSCAR
-        if (dfStatus(dest, ceilP) == PASS) return new PathMtu(CEIL_MTU, CLEAN, target);
+        if (dfStatus(dest, ceilP, settings.timing(PMTU_TIMEOUT)) == PASS) return new PathMtu(CEIL_MTU, CLEAN, target);
 
         // BUSQUEDA BINARIA: lo = MAYOR PAYLOAD QUE PASA, hi = MENOR QUE FALLA; SE GUARDA EL MOTIVO DEL FALLO EN hi
         int lo = floorP, hi = ceilP, boundaryStatus = TIMEOUT_HIT;
         while (hi - lo > 1) {
             int mid = (lo + hi) >>> 1;
-            int st = dfStatus(dest, mid);
+            int st = dfStatus(dest, mid, settings.timing(PMTU_TIMEOUT));
             if (st == PASS) {
                 lo = mid;
             } else {
@@ -72,9 +77,9 @@ public final class Pmtu {
     }
 
     // UNA SONDA DF; REINTENTA UNA VEZ ANTE UN TIMEOUT PARA QUE UN SOLO PAQUETE PERDIDO NO FINJA UN AGUJERO NEGRO
-    private static int dfStatus(InetAddress dest, int payload) {
+    private static int dfStatus(InetAddress dest, int payload, int timeoutMs) {
         for (int attempt = 0; attempt < 2; attempt++) {
-            IcmpEcho.Reply r = IcmpEcho.probeDf(dest, payload, TIMEOUT);
+            IcmpEcho.Reply r = IcmpEcho.probeDf(dest, payload, timeoutMs);
             if (r.reached()) return PASS;
             if (r.tooBig()) return TOO_BIG;
         }

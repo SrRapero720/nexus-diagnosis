@@ -228,7 +228,7 @@ class InterferenceVerdictTest {
         Etw.EtwCapability cap = new Etw.EtwCapability(false, "not elevated");
         Etw.Sample proven = new Etw.Sample(true, true, 0, 2500, 4, 4, 0, 0);
         assertEquals(State.GOOD, InterferenceVerdict.etwState(cap, proven));
-        assertEquals("Seguimiento profundo disponible (vía helper elevado)", InterferenceVerdict.etwText(cap, proven));
+        assertEquals("Seguimiento profundo disponible (mediante servicio auxiliar elevado)", InterferenceVerdict.etwText(cap, proven));
         // UNA MUESTRA FALLIDA NO DEMUESTRA NADA: LA CAPACIDAD DEL PROCESO MANDA
         Etw.Sample failed = new Etw.Sample(false, false, 5, 0, 0, 0, 0, 0);
         assertEquals(State.NEUTRAL, InterferenceVerdict.etwState(cap, failed));

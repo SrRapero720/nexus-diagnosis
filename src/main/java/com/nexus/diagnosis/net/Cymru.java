@@ -1,5 +1,9 @@
 package com.nexus.diagnosis.net;
 
+import static com.nexus.diagnosis.config.Timing.*;
+
+import com.nexus.diagnosis.config.Settings;
+
 import java.io.IOException;
 import java.net.InetAddress;
 import java.net.UnknownHostException;
@@ -31,16 +35,17 @@ import static com.nexus.diagnosis.NexusDiagnosis.LOGGER;
 public final class Cymru {
     private static final Marker IT = MarkerManager.getMarker(Cymru.class.getSimpleName());
     private static final String RESOLVER = "1.1.1.1";
-    private static final int TIMEOUT = 2500;
 
     private Cymru() {}
 
     /** Busca el ASN de una IP publica (v4 o v6); null si es privada, invalida o Cymru no responde. */
-    public static Asn lookup(String ip) {
+    /** Busca el ASN conservando el timeout de DNS de la ronda que la inicio. */
+    public static Asn lookup(String ip, Settings settings) {
+        if (settings == null) throw new IllegalArgumentException("settings is null");
         if (ip == null || ip.isBlank() || IpTools.isPrivate(ip)) return null;
         String name = originName(ip);
         if (name == null) return null;
-        List<String> txt = txt(name);
+        List<String> txt = txt(name, settings.timing(IDENTITY_DNS_TIMEOUT));
         if (txt.isEmpty()) return null;
         // "13335 | 104.16.0.0/12 | US | arin | 2010-07-14"  (EL PRIMER CAMPO PUEDE LISTAR VARIOS ASN)
         String[] f = txt.get(0).split("\\|");
@@ -48,7 +53,7 @@ public final class Cymru {
         int number = firstInt(f[0]);
         String prefix = f[1].trim();
         String country = f[2].trim();
-        return new Asn(number, asName(number), prefix.isEmpty() ? null : prefix,
+        return new Asn(number, asName(number, settings.timing(IDENTITY_DNS_TIMEOUT)), prefix.isEmpty() ? null : prefix,
                 country.isEmpty() ? null : country);
     }
 
@@ -80,9 +85,9 @@ public final class Cymru {
     }
 
     // NOMBRE DEL OPERADOR: "13335 | US | arin | 2010-07-14 | CLOUDFLARENET, US" -> EL ULTIMO CAMPO
-    private static String asName(int asn) {
+    private static String asName(int asn, int timeoutMs) {
         if (asn <= 0) return null;
-        List<String> txt = txt("AS" + asn + ".asn.cymru.com");
+        List<String> txt = txt("AS" + asn + ".asn.cymru.com", timeoutMs);
         if (txt.isEmpty()) return null;
         String[] f = txt.get(0).split("\\|");
         if (f.length < 5) return null;
@@ -91,9 +96,9 @@ public final class Cymru {
     }
 
     // CONSULTA TXT (CLASE IN) CONTRA EL RESOLVER PUBLICO EXPLICITO; LISTA VACIA SI NO HAY RESPUESTA
-    private static List<String> txt(String name) {
+    private static List<String> txt(String name, int timeoutMs) {
         try {
-            SimpleResolver res = DnsCheck.resolver(RESOLVER, TIMEOUT);
+            SimpleResolver res = DnsCheck.resolver(RESOLVER, timeoutMs);
             Message q = Message.newQuery(Record.newRecord(Name.fromString(name, Name.root), Type.TXT, DClass.IN));
             Message resp = res.send(q);
             if (resp.getRcode() != Rcode.NOERROR) return List.of();

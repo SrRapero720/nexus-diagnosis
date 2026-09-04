@@ -278,7 +278,7 @@ public final class Tcpip4199 {
     private static String adapter(AdapterFacts.Nic nic) {
         if (nic.friendly() != null && !nic.friendly().isBlank()) return nic.friendly();
         if (nic.description() != null && !nic.description().isBlank()) return nic.description();
-        return "if " + nic.ifIndex();
+        return "interfaz " + nic.ifIndex();
     }
 
     private static void close(MemorySegment handle) {

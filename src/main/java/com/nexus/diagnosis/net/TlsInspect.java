@@ -1,5 +1,9 @@
 package com.nexus.diagnosis.net;
 
+import static com.nexus.diagnosis.config.Timing.*;
+
+import com.nexus.diagnosis.config.Settings;
+
 import java.io.IOException;
 import java.net.InetSocketAddress;
 import java.net.Socket;
@@ -21,6 +25,8 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 import java.util.concurrent.ExecutionException;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
@@ -53,8 +59,6 @@ import com.nexus.diagnosis.win.RootStore;
 public final class TlsInspect {
     private static final Marker IT = MarkerManager.getMarker(TlsInspect.class.getSimpleName());
     private static final int PORT = 443;
-    private static final int CONNECT_MS = 4000, HANDSHAKE_MS = 4000;
-    private static final long BUDGET_NS = 15_000_000_000L;
     // ANCLA RECIENTE: NotBefore < 2 ANIOS ES SENAL DE APOYO DE INTERCEPTACION (LAS CA PUBLICAS SON VIEJAS)
     private static final long RECENT_DAYS = 730;
 
@@ -134,9 +138,19 @@ public final class TlsInspect {
      */
     public static Verdict inspect(RootStore.Audit roots) {
         String[] hosts = Eyeballs.ANCHORS;
-        long deadline = System.nanoTime() + BUDGET_NS;
+        Settings settings = Settings.get();
+        long deadline = System.nanoTime() + settings.millis(TLS_BUDGET) * 1_000_000L;
+        int connectTimeout = settings.timing(TLS_CONNECT_TIMEOUT);
+        int handshakeTimeout = settings.timing(TLS_HANDSHAKE_TIMEOUT);
+        // UN HOST CON DNS/TLS COLGADO NO RETIENE LOS HILOS COMPARTIDOS DE LOS DEMAS MONITORES.
+        ExecutorService probes = Executors.newFixedThreadPool(hosts.length, ThreadTool.daemon("nexus-tls"));
         List<Future<TlsChain>> futs = new ArrayList<>(hosts.length);
-        for (String host: hosts) futs.add(ThreadTool.sweep().submit(() -> classify(probe(host), roots)));
+        List<CloseableProbe> tasks = new ArrayList<>(hosts.length);
+        for (String host: hosts) {
+            CloseableProbe task = new CloseableProbe(host, roots, deadline, connectTimeout, handshakeTimeout);
+            tasks.add(task);
+            futs.add(probes.submit(task));
+        }
 
         List<TlsChain> chains = new ArrayList<>(hosts.length);
         for (int i = 0; i < hosts.length; i++) {
@@ -145,14 +159,19 @@ public final class TlsInspect {
                 chains.add(futs.get(i).get(ms, TimeUnit.MILLISECONDS));
             } catch (TimeoutException | ExecutionException e) {
                 futs.get(i).cancel(true);
-                chains.add(new TlsChain(hosts[i], State.UNREACHABLE, "probe timed out", "", "", "", 0, "", "",
+                tasks.get(i).close();
+                chains.add(new TlsChain(hosts[i], State.UNREACHABLE, "tiempo de espera de la sonda agotado", "", "", "", 0, "", "",
                         null, null, "", "", ""));
             } catch (InterruptedException e) {
+                futs.get(i).cancel(true);
+                tasks.get(i).close();
                 Thread.currentThread().interrupt();
-                chains.add(new TlsChain(hosts[i], State.UNREACHABLE, "interrupted", "", "", "", 0, "", "",
+                chains.add(new TlsChain(hosts[i], State.UNREACHABLE, "sonda interrumpida", "", "", "", 0, "", "",
                         null, null, "", "", ""));
             }
         }
+        for (CloseableProbe task: tasks) task.close();
+        probes.shutdownNow();
         return verdict(chains);
     }
 
@@ -165,44 +184,44 @@ public final class TlsInspect {
         // 1) LA CAPTURA FALLA: INALCANZABLE. SE DISTINGUE TCP CAIDO DE HANDSHAKE ABORTADO (FIRMA DE BLOQUEO)
         if (!e.tcpConnected() || !e.captureHandshake()) {
             state = State.UNREACHABLE;
-            detail = !e.tcpConnected() ? "TCP refused/timeout on :443"
-                    : "TCP connected but TLS handshake was killed (RST/protocol) — blocking/injection fingerprint";
+            detail = !e.tcpConnected() ? "Conexión TCP rechazada o agotada en :443"
+                    : "TCP conectado, pero se interrumpió la negociación TLS (RST/protocolo) — indicio de bloqueo o inyección";
         } else if (!e.windowsAvailable()) {
             // SIN TIENDA DE WINDOWS NO SE PUEDE DISCRIMINAR: cacerts DECIDE ENTRE LIMPIO Y INTERCEPTOR NO CONFIABLE
             state = e.cacertsOk() ? State.CLEAN : State.UNTRUSTED_INTERCEPTOR;
-            detail = "Windows-ROOT unavailable; classified on cacerts alone";
+            detail = "Windows-ROOT no disponible; clasificación basada solo en cacerts";
         } else if (e.cacertsOk() && e.windowsOk()) {
             state = State.CLEAN;
-            detail = "valid against cacerts and Windows";
+            detail = "válida según cacerts y Windows";
         } else if (e.cacertsOk()) {
             // cacerts OK + WINDOWS FALLA: UNA RAIZ QUE EL JDK AUN TRAE PERO WINDOWS/GP QUITO O DESCONFIA
             state = State.DISTRUSTED_BY_WINDOWS;
-            detail = "trusted by cacerts but rejected by Windows store — anchor: " + anchorName(e);
+            detail = "cacerts confía, pero el almacén de Windows rechaza — ancla: " + anchorName(e);
         } else if (e.windowsOk()) {
             // WINDOWS OK + cacerts FALLA: SE DISCRIMINA CON ORACULOS REALES SOBRE EL ANCLA RECUPERADA
             if (e.anchorInCacerts()) {
                 // 4a) MISMA CA, DISTINTA GENERACION DE RAIZ: cacerts DESACTUALIZADO, NUNCA INTERCEPTACION
                 state = State.ANCHOR_GAP;
-                detail = "outdated cacerts: anchor matches a public CA by subject/SPKI — " + anchorName(e);
+                detail = "cacerts desactualizado: el ancla coincide con una CA pública por sujeto/SPKI — " + anchorName(e);
             } else {
                 List<String> fired = new ArrayList<>();
-                if (RootStore.matchesInspector(e.anchorSubject()) || RootStore.matchesInspector(e.anchorOrg())) fired.add("vendor-name");
-                if (roots != null && roots.userInstalledSpki(e.anchorSpki())) fired.add("user-installed root");
-                if (e.anchorNotBefore() != null && e.anchorNotBefore().isAfter(Instant.now().minus(Duration.ofDays(RECENT_DAYS)))) fired.add("recent NotBefore");
+                if (RootStore.matchesInspector(e.anchorSubject()) || RootStore.matchesInspector(e.anchorOrg())) fired.add("nombre de fabricante");
+                if (roots != null && roots.userInstalledSpki(e.anchorSpki())) fired.add("raíz instalada por el usuario");
+                if (e.anchorNotBefore() != null && e.anchorNotBefore().isAfter(Instant.now().minus(Duration.ofDays(RECENT_DAYS)))) fired.add("NotBefore reciente");
                 if (!fired.isEmpty()) {
                     // 4b) ANCLA NO PUBLICA CON SENAL DE INTERCEPTACION: SE INFORMA CON EL ANCLA Y LOS CRITERIOS
                     state = State.INTERCEPTED;
-                    detail = "local interception — anchor: " + anchorName(e) + " [" + String.join(", ", fired) + "]";
+                    detail = "interceptación local — ancla: " + anchorName(e) + " [" + String.join(", ", fired) + "]";
                 } else {
                     // 4c) NI PUBLICA NI CON SENAL CLARA: NO SE ADIVINA, EL AUDITOR LA LISTA APARTE
                     state = State.ANCHOR_GAP;
-                    detail = "inconclusive: Windows-only anchor with no public match or vendor signal — " + anchorName(e);
+                    detail = "inconcluso: ancla exclusiva de Windows sin coincidencia pública ni indicio de fabricante — " + anchorName(e);
                 }
             }
         } else {
             // 5) AMBAS VALIDACIONES FALLAN CON CAPTURA OK: INTERCEPTOR CUYA RAIZ NI SIQUIERA ESTA EN WINDOWS, O MITM
             state = State.UNTRUSTED_INTERCEPTOR;
-            detail = "chain rejected by both cacerts and Windows — captured issuer: " + e.leafIssuer();
+            detail = "cadena rechazada por cacerts y Windows — emisor capturado: " + e.leafIssuer();
         }
         return new TlsChain(e.host(), state, detail, e.leafSubject(), e.leafIssuer(), e.leafIssuerOrg(),
                 e.chainLen(), e.topSubject(), e.topIssuer(), e.notBefore(), e.notAfter(),
@@ -236,7 +255,7 @@ public final class TlsInspect {
     }
 
     private static String anchorName(TlsEvidence e) {
-        if (e.anchorSubject() == null || e.anchorSubject().isBlank()) return "(unknown)";
+        if (e.anchorSubject() == null || e.anchorSubject().isBlank()) return "(desconocido)";
         String cn = RootStore.cn(e.anchorSubject());
         return cn.isBlank() ? e.anchorSubject() : cn;
     }
@@ -244,16 +263,17 @@ public final class TlsInspect {
     // ===================== RECOLECCION DE EVIDENCIA (RED) =====================
 
     // TRES HANDSHAKES A UN HOST: CAPTURA + cacerts + WINDOWS; ARMA LA EVIDENCIA CON EL ANCLA RECUPERADA POR PKIX
-    private static TlsEvidence probe(String host) {
+    private static TlsEvidence probe(String host, long deadline, int connectTimeout, int handshakeTimeout, CloseableProbe owner) {
         boolean tcp = false, captureHs = false, killed = false;
         X509Certificate[] presented = null;
         String protocol = "", cipher = "";
         // CAPTURA: SOCKET PROPIO PARA CRONOMETRAR EL TCP Y DISTINGUIR UN RST EN EL HANDSHAKE DE UN TCP CAIDO
         Socket sock = new Socket();
+        owner.socket = sock;
         try {
-            sock.connect(new InetSocketAddress(host, PORT), CONNECT_MS);
+            sock.connect(new InetSocketAddress(host, PORT), remainingTimeout(connectTimeout, deadline));
             tcp = true;
-            sock.setSoTimeout(HANDSHAKE_MS);
+            sock.setSoTimeout(remainingTimeout(handshakeTimeout, deadline));
             SSLSocket ssl = null;
             try {
                 ssl = (SSLSocket) CAPTURE_TLS.createSocket(sock, host, PORT, true);
@@ -284,8 +304,8 @@ public final class TlsInspect {
                     "", "", "", 0, "", "", null, null, protocol, cipher, "", "", "", null, false);
         }
 
-        boolean cacertsOk = validate(host, CACERTS_TLS);
-        boolean windowsOk = WINDOWS_AVAILABLE && validate(host, WINDOWS_TLS);
+        boolean cacertsOk = validate(host, CACERTS_TLS, deadline, connectTimeout, handshakeTimeout, owner);
+        boolean windowsOk = WINDOWS_AVAILABLE && validate(host, WINDOWS_TLS, deadline, connectTimeout, handshakeTimeout, owner);
 
         // ANCLA REAL POR PKIX SOBRE LA CADENA PRESENTADA, SIN REVOCACION; SE PREFIERE LA TIENDA DE WINDOWS
         X509Certificate anchor = null;
@@ -307,13 +327,15 @@ public final class TlsInspect {
     }
 
     // UNA PASADA VALIDANTE: HANDSHAKE CON VALIDACION DE LA FACTORIA DADA + VERIFICACION DE HOSTNAME (endpoint HTTPS)
-    private static boolean validate(String host, SSLSocketFactory factory) {
+    private static boolean validate(String host, SSLSocketFactory factory, long deadline, int connectTimeout, int handshakeTimeout,
+                                    CloseableProbe owner) {
         if (factory == null) return false;
         Socket sock = new Socket();
+        owner.socket = sock;
         SSLSocket ssl = null;
         try {
-            sock.connect(new InetSocketAddress(host, PORT), CONNECT_MS);
-            sock.setSoTimeout(HANDSHAKE_MS);
+            sock.connect(new InetSocketAddress(host, PORT), remainingTimeout(connectTimeout, deadline));
+            sock.setSoTimeout(remainingTimeout(handshakeTimeout, deadline));
             ssl = (SSLSocket) factory.createSocket(sock, host, PORT, true);
             SSLParameters p = ssl.getSSLParameters();
             p.setServerNames(List.of(new SNIHostName(host)));
@@ -431,5 +453,33 @@ public final class TlsInspect {
         try {
             if (s != null) s.close();
         } catch (IOException ignored) {}
+    }
+
+    private static int remainingTimeout(int timeout, long deadline) throws java.net.SocketTimeoutException {
+        long remaining = (deadline - System.nanoTime()) / 1_000_000L;
+        if (remaining <= 0) throw new java.net.SocketTimeoutException("TLS round budget exhausted");
+        return (int) Math.min(timeout, remaining);
+    }
+
+    private static final class CloseableProbe implements java.util.concurrent.Callable<TlsChain> {
+        private final String host;
+        private final RootStore.Audit roots;
+        private final long deadline;
+        private final int connectTimeout, handshakeTimeout;
+        private volatile Socket socket;
+
+        private CloseableProbe(String host, RootStore.Audit roots, long deadline, int connectTimeout, int handshakeTimeout) {
+            this.host = host;
+            this.roots = roots;
+            this.deadline = deadline;
+            this.connectTimeout = connectTimeout;
+            this.handshakeTimeout = handshakeTimeout;
+        }
+
+        @Override public TlsChain call() {
+            return classify(probe(host, deadline, connectTimeout, handshakeTimeout, this), roots);
+        }
+
+        private void close() { closeQuiet(socket); }
     }
 }

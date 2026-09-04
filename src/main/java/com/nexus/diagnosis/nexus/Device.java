@@ -19,6 +19,7 @@ public final class Device {
     private final BooleanProperty online = new SimpleBooleanProperty(this, "online");
     private final BooleanProperty nexus = new SimpleBooleanProperty(this, "nexus");
     private final BooleanProperty hasHelper = new SimpleBooleanProperty(this, "hasHelper");
+    private final BooleanProperty temporaryIpv6 = new SimpleBooleanProperty(this, "temporaryIpv6");
     private final StringProperty orchestratorHost = new SimpleStringProperty(this, "orchestratorHost", "");
     private final StringProperty stagedSummary = new SimpleStringProperty(this, "stagedSummary", "");
     private final StringProperty appliedSummary = new SimpleStringProperty(this, "appliedSummary", "");
@@ -126,6 +127,21 @@ public final class Device {
     /** Expone la propiedad enlazable del ayudante. */
     public BooleanProperty hasHelperProperty() {
         return hasHelper;
+    }
+
+    /** Indica si este dispositivo debe recibir una GUA temporal. */
+    public boolean temporaryIpv6() {
+        return temporaryIpv6.get();
+    }
+
+    /** Cambia la preferencia de GUA temporal de este dispositivo. */
+    public void temporaryIpv6(boolean value) {
+        temporaryIpv6.set(value);
+    }
+
+    /** Expone la preferencia enlazable de GUA temporal. */
+    public BooleanProperty temporaryIpv6Property() {
+        return temporaryIpv6;
     }
 
     /** Devuelve el host del orquestador conectado. */

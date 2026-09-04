@@ -17,7 +17,7 @@ class DhcpRawTest {
 
     @Test
     void impossibleTargetFailsBeforeCaptureOrTransmission() {
-        DhcpScan scan = DhcpRaw.audit("{00000000-0000-0000-0000-000000000000}", "192.0.2.1");
+        DhcpScan scan = DhcpRaw.audit("{00000000-0000-0000-0000-000000000000}", "192.0.2.1", 4000, 800);
         assertFalse(scan.attempted());
         assertFalse(scan.error().isBlank());
         assertTrue(scan.servers().isEmpty());

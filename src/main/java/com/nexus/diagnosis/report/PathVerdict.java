@@ -115,7 +115,7 @@ public final class PathVerdict {
     public static String legText(Eyeballs.Leg l) {
         if (l == null || !l.resolved()) return "—";
         if (!l.connected()) return "sin conexión";
-        if (l.tls()) return l.connectMs() + " ms · TLS ok";
+        if (l.tls()) return l.connectMs() + " ms · TLS correcto";
         if (l.tlsStall()) return l.connectMs() + " ms · TLS atasco";
         return l.connectMs() + " ms · TLS falla";
     }
@@ -176,10 +176,10 @@ public final class PathVerdict {
 
     // ===================== WIFI =====================
 
-    // CONGESTION 2.4GHz POR APs FUERA DE 1/6/11: 0 LIMPIO (VERDE), 1-2 AMBAR, >=3 ROJO
-    public static State congestionState(int overlap24) {
-        if (overlap24 <= 0) return State.GOOD;
-        return overlap24 >= 3 ? State.BAD : State.AMBER;
+    // CONTENCION DEL CANAL POR EMISORES ESTIMADOS COMPETIDORES: 0 LIMPIO, 1-2 AMBAR, >=3 ROJO
+    public static State congestionState(int contention) {
+        if (contention <= 0) return State.GOOD;
+        return contention >= 3 ? State.BAD : State.AMBER;
     }
 
     // ===================== CGNAT =====================

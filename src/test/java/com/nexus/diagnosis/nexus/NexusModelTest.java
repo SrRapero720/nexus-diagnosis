@@ -28,6 +28,9 @@ class NexusModelTest {
         assertTrue(device.online());
         assertTrue(device.nexus());
         assertTrue(device.hasHelper());
+        assertFalse(device.temporaryIpv6());
+        device.temporaryIpv6(true);
+        assertTrue(device.temporaryIpv6());
         assertEquals("router-01", device.orchestratorHost());
         assertEquals("IP preparada", device.stagedSummary());
         assertEquals("IP anterior", device.appliedSummary());
@@ -89,6 +92,9 @@ class NexusModelTest {
         Slot firstSlot = first.slots().getFirst();
         Slot nextSlot = first.slots().get(1);
         Slot secondSlot = second.slots().getFirst();
+        firstSlot.occupancy(Slot.Occupancy.FREE_NO_EVIDENCE);
+        nextSlot.occupancy(Slot.Occupancy.FREE_NO_EVIDENCE);
+        secondSlot.occupancy(Slot.Occupancy.FREE_NO_EVIDENCE);
 
         assertTrue(first.assign(a, firstSlot));
         assertTrue(first.assign(b, nextSlot));
@@ -112,12 +118,22 @@ class NexusModelTest {
         Group group = new Group("Office", "172.16.4", 30, 30);
         Device device = new Device(30);
         Slot slot = group.slots().getFirst();
+        slot.occupancy(Slot.Occupancy.FREE_NO_EVIDENCE);
         group.assign(device, slot);
 
         assertTrue(group.release(device));
         assertNull(slot.occupant());
         assertNull(device.slot());
         assertFalse(group.release(device));
+    }
+
+    @Test
+    void unverifiedAddressRejectsAssignment() {
+        Group group = new Group("Office", "172.16.4", 30, 30);
+        Device device = new Device(31);
+
+        assertFalse(group.assign(device, group.slots().getFirst()));
+        assertNull(device.slot());
     }
 
     @Test

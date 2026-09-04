@@ -1,5 +1,9 @@
 package com.nexus.diagnosis.net;
 
+import static com.nexus.diagnosis.config.Timing.*;
+
+import com.nexus.diagnosis.config.Settings;
+
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
@@ -27,7 +31,6 @@ public final class ProxyConfig {
     private static final String INET_CONN = INET + "\\Connections";
     // FLAGS EN EL BLOB DE CONEXION: 0x02 PROXY MANUAL, 0x08 AUTO-DETECT (WPAD). EL DWORD DE FLAGS ESTA @8
     private static final int OFF_FLAGS = 8, FLAG_PROXY = 0x02, FLAG_AUTODETECT = 0x08;
-    private static final int PAC_TIMEOUT_S = 3, DNS_TIMEOUT_MS = 1500;
 
     private ProxyConfig() {}
 
@@ -58,7 +61,7 @@ public final class ProxyConfig {
         AdapterFacts.Nic primary = AdapterFacts.capture().primary();
         if (primary != null && primary.dnsSuffix() != null && !primary.dnsSuffix().isBlank() && !primary.dnsV4().isEmpty()) {
             String name = "wpad." + primary.dnsSuffix();
-            DnsCheck.Result r = DnsCheck.query(primary.dnsV4().get(0), name, "A", DNS_TIMEOUT_MS);
+            DnsCheck.Result r = DnsCheck.query(primary.dnsV4().get(0), name, "A", Settings.get().timing(DNS_TIMEOUT));
             wpad = r.status() == DnsCheck.Status.OK && !r.answers().isEmpty();
             if (wpad) LOGGER.info(IT, "WPAD name {} resolves to {} (hijack vector)", name, r.answers());
         }
@@ -109,11 +112,11 @@ public final class ProxyConfig {
     private static String probePac(String pacUrl) {
         try {
             HttpRequest req = Http.request(pacUrl.trim())
-                    .timeout(Duration.ofSeconds(PAC_TIMEOUT_S)).GET().build();
+                    .timeout(Duration.ofMillis(Settings.get().millis(HTTP_TIMEOUT))).GET().build();
             HttpResponse<byte[]> resp = Http.http().send(req, HttpResponse.BodyHandlers.ofByteArray());
-            return "reachable: HTTP " + resp.statusCode() + ", " + resp.body().length + " bytes";
+            return "alcanzable: HTTP " + resp.statusCode() + ", " + resp.body().length + " bytes";
         } catch (Exception e) {
-            return "unreachable: " + e.getClass().getSimpleName();
+            return "no alcanzable: " + e.getClass().getSimpleName();
         }
     }
 

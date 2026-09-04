@@ -1,5 +1,9 @@
 package com.nexus.diagnosis.net;
 
+import static com.nexus.diagnosis.config.Timing.*;
+
+import com.nexus.diagnosis.config.Settings;
+
 import java.net.InetAddress;
 import java.net.UnknownHostException;
 import java.util.ArrayList;
@@ -13,7 +17,7 @@ import com.nexus.diagnosis.win.IcmpEcho;
 
 /**
  * Medicion de latencia bajo carga (bufferbloat) dentro de la ventana exclusiva del ancho de banda: un hilo
- * daemon sondea ICMP a un ancla fija (1.1.1.1, o la puerta de enlace si no hay internet) cada ~200ms y
+ * daemon sondea ICMP a un ancla fija (1.1.1.1, o la puerta de enlace si no hay internet) con cadencia editable y
  * clasifica cada muestra por fase (reposo, descarga, subida). La hinchazon de cada fase es la mediana bajo
  * carga menos la mediana en reposo, y se califica sobre su media en la escala de Waveform (A+..F).
  */
@@ -21,16 +25,14 @@ public final class Bufferbloat {
     private static final Marker IT = MarkerManager.getMarker(Bufferbloat.class.getSimpleName());
     private static final String ANCHOR = "1.1.1.1";
     private static final int TTL = 128;
-    private static final int PROBE_TIMEOUT_MS = 1000;
-    private static final int CADENCE_MS = 200;
-    /** Ventana de reposo que el orquestador deja pasar antes de lanzar la carga, para fijar la linea base. */
-    public static final int BASELINE_MS = 3000;
 
     /** Fase de la prueba que etiqueta cada muestra de latencia. */
     public enum Phase { IDLE, DOWNLOAD, TRANSITION, UPLOAD, DONE }
 
     private final InetAddress anchor;
     private final boolean disabled;
+    private final int timeoutMs;
+    private final int intervalMs;
     private final List<Double> idle = new ArrayList<>();
     private final List<Double> down = new ArrayList<>();
     private final List<Double> up = new ArrayList<>();
@@ -40,23 +42,28 @@ public final class Bufferbloat {
     private volatile int lastMs = -1;
     private Thread sampler;
 
-    private Bufferbloat(InetAddress anchor) {
+    private Bufferbloat(InetAddress anchor, int timeoutMs, int intervalMs) {
         this.anchor = anchor;
         this.disabled = anchor == null || !IcmpEcho.available();
+        this.timeoutMs = timeoutMs;
+        this.intervalMs = intervalMs;
     }
 
     /** Crea el medidor eligiendo el ancla: 1.1.1.1 si responde al eco, si no la puerta de enlace v4 dada. */
-    public static Bufferbloat forAnchor(String gatewayV4) {
+    public static Bufferbloat forAnchor(String gatewayV4, Settings settings) {
+        if (settings == null) throw new IllegalArgumentException("settings is null");
+        int timeoutMs = settings.timing(BLOAT_TIMEOUT);
+        int intervalMs = settings.timing(BLOAT_INTERVAL);
         InetAddress a = null;
         if (IcmpEcho.available()) {
             try {
                 InetAddress cf = InetAddress.getByName(ANCHOR);
-                a = IcmpEcho.probe(cf, TTL, PROBE_TIMEOUT_MS).reached() ? cf : gateway(gatewayV4);
+                a = IcmpEcho.probe(cf, TTL, timeoutMs).reached() ? cf : gateway(gatewayV4);
             } catch (UnknownHostException e) {
                 a = gateway(gatewayV4);
             }
         }
-        return new Bufferbloat(a);
+        return new Bufferbloat(a, timeoutMs, intervalMs);
     }
 
     // ARRANCA EL HILO MUESTREADOR (DAEMON, FABRICA DE ThreadTool); NO-OP SI NO HAY ICMP NI ANCLA
@@ -82,8 +89,9 @@ public final class Bufferbloat {
         phase = Phase.DONE;
         running = false;
         if (sampler != null) {
+            sampler.interrupt();
             try {
-                sampler.join(2L * PROBE_TIMEOUT_MS);
+                sampler.join(2L * timeoutMs);
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
             }
@@ -113,14 +121,14 @@ public final class Bufferbloat {
         return new BufferbloatResult(baseline, downBloat, upBloat, grade, p95Down, p95Up, upPresent);
     }
 
-    // BUCLE DEL MUESTREADOR: UNA SONDA ICMP POR VUELTA ATRIBUIDA A LA FASE VIGENTE, A ~200ms DESCONTANDO EL RTT
+    // CADA VUELTA DESCUENTA EL RTT DEL INTERVALO Y ATRIBUYE LA MUESTRA A SU FASE.
     private void loop() {
         while (running) {
             long t0 = System.nanoTime();
             Phase p = phase;
-            IcmpEcho.Reply r = IcmpEcho.probe(anchor, TTL, PROBE_TIMEOUT_MS);
+            IcmpEcho.Reply r = IcmpEcho.probe(anchor, TTL, timeoutMs);
             if (r.reached()) lastMs = (int) Math.round(r.ms());
-            if (r.reached() && p != Phase.DONE) {
+            if (running && r.reached() && p != Phase.DONE) {
                 double ms = r.ms();
                 synchronized (this) {
                     switch (p) {
@@ -132,7 +140,7 @@ public final class Bufferbloat {
                 }
             }
             long spent = (System.nanoTime() - t0) / 1_000_000;
-            long nap = CADENCE_MS - spent;
+            long nap = intervalMs - spent;
             if (nap > 0) {
                 try {
                     Thread.sleep(nap);

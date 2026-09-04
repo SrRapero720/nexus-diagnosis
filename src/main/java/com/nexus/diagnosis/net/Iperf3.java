@@ -1,5 +1,9 @@
 package com.nexus.diagnosis.net;
 
+import static com.nexus.diagnosis.config.Timing.*;
+
+import com.nexus.diagnosis.config.Settings;
+
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
@@ -8,6 +12,11 @@ import java.net.InetSocketAddress;
 import java.net.Socket;
 import java.nio.charset.StandardCharsets;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 
 import com.nexus.diagnosis.data.BandwidthResult;
 import org.apache.logging.log4j.Marker;
@@ -26,9 +35,6 @@ public final class Iperf3 {
     private static final int PARALLEL = 4;
     private static final int BLOCK = 131072;   // len DE iperf3: BLOQUE DE 128 KiB POR TRANSFERENCIA
     private static final int COOKIE = 37;      // 36 CHARS ASCII + '\0'
-    private static final int CONNECT_TIMEOUT_MS = 6000;
-    private static final int CTRL_TIMEOUT_MS = 8000;
-    private static final int DATA_TIMEOUT_MS = 5000;
     private static final int SOCK_BUF = 4 * 1024 * 1024;   // VENTANA GRANDE PARA EL ENLACE DE 10 Gbit (BDP ALTO)
     private static final int MAX_BLOB = 8 * 1024 * 1024;   // TOPE DEFENSIVO AL JSON DEL SERVIDOR
     private static final long TICK_NS = 250_000_000L;
@@ -52,24 +58,31 @@ public final class Iperf3 {
      * Corre descarga y luego subida contra host:port con ventanas iguales y mide el rendimiento
      * en los sockets de datos del cliente. Lanza {@link IOException} si el handshake o la conexion fallan.
      */
-    public static BandwidthResult run(String host, int port, int durationSec, boolean ipv6, Listener l) throws IOException {
+    public static BandwidthResult run(String host, int port, int durationSec, boolean ipv6, Listener l, Settings settings) throws IOException {
+        if (settings == null) throw new IllegalArgumentException("settings is null");
+        Limits limits = new Limits(settings.timing(BW_CONNECT_TIMEOUT), settings.timing(BW_CONTROL_TIMEOUT),
+                settings.timing(BW_DATA_TIMEOUT), settings.timing(BLOAT_TIMEOUT));
         // LITERAL IPv4 SIEMPRE POR v4; NOMBRE O v6 RESUELVEN A LA FAMILIA PEDIDA
-        InetAddress server = IpTools.isV4Literal(host) ? InetAddress.getByName(host) : IpTools.resolve(host, ipv6);
+        InetAddress server = resolve(host, ipv6, limits.connectTimeoutMs);
         int dlSec = Math.max(2, (int) Math.round(durationSec / 2.0));
         int ulSec = dlSec;
         LOGGER.debug(IT, "iperf3 {}:{} dl={}s ul={}s v6={}", host, port, dlSec, ulSec, ipv6);
-        double dl = phase(server, port, dlSec, true, true, l);
-        double ul = phase(server, port, ulSec, false, false, l);
-        return new BandwidthResult(dl, ul, jitter(server), true, null);
+        double dl = phase(server, port, dlSec, true, true, l, limits);
+        double ul = phase(server, port, ulSec, false, false, l, limits);
+        return new BandwidthResult(dl, ul, jitter(server, limits.bloatTimeoutMs), true, null);
     }
 
     // JITTER = DISPERSION (max-min)/2 DE ~8 RTT AL DESTINO; COMPARTIDO CON LA RUTA HTTP DE Bandwidth
     static double jitter(InetAddress target) {
+        return jitter(target, Settings.get().timing(BLOAT_TIMEOUT));
+    }
+
+    private static double jitter(InetAddress target, int timeoutMs) {
         if (target == null) return 0;
         double min = Double.MAX_VALUE, max = 0;
         int ok = 0;
         for (int i = 0; i < 8; i++) {
-            double r = IcmpEcho.rtt(target, 1000);
+            double r = IcmpEcho.rtt(target, timeoutMs);
             if (r >= 0) {
                 ok++;
                 min = Math.min(min, r);
@@ -79,11 +92,34 @@ public final class Iperf3 {
         return ok >= 2 ? (max - min) / 2 : 0;
     }
 
+    private static InetAddress resolve(String host, boolean ipv6, int timeoutMs) throws IOException {
+        if (IpTools.isV4Literal(host)) return InetAddress.getByName(host);
+        ExecutorService resolver = Executors.newSingleThreadExecutor(ThreadTool.daemon("nexus-iperf-dns"));
+        try {
+            Future<InetAddress> task = resolver.submit(() -> IpTools.resolve(host, ipv6));
+            try {
+                return task.get(timeoutMs, TimeUnit.MILLISECONDS);
+            } catch (TimeoutException e) {
+                task.cancel(true);
+                throw new java.net.SocketTimeoutException("iperf3 DNS timed out");
+            } catch (java.util.concurrent.ExecutionException e) {
+                Throwable cause = e.getCause();
+                if (cause instanceof IOException io) throw io;
+                throw new IOException("iperf3 DNS failed", cause);
+            }
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new IOException("iperf3 DNS interrupted", e);
+        } finally {
+            resolver.shutdownNow();
+        }
+    }
+
     // UNA SESION iperf3 COMPLETA: HANDSHAKE, TRANSFERENCIA MEDIDA Y CIERRE ORDENADO. reverse=true DESCARGA
     private static double phase(InetAddress server, int port, int phaseSec, boolean reverse, boolean nextPhase,
-                                Listener l) throws IOException {
+                                Listener l, Limits limits) throws IOException {
         byte[] cookie = cookie();
-        Socket ctrl = connect(server, port, cookie, reverse, CTRL_TIMEOUT_MS);
+        Socket ctrl = connect(server, port, cookie, reverse, limits.controlTimeoutMs, limits.connectTimeoutMs);
         Socket[] data = new Socket[PARALLEL];
         double mbps;
         try {
@@ -101,7 +137,8 @@ public final class Iperf3 {
                     case PARAM_EXCHANGE -> sendBlob(cout, params);
                     case CREATE_STREAMS -> {
                         // CADA SOCKET DE DATOS ENVIA LA MISMA COOKIE PARA QUE EL SERVIDOR LO ASOCIE AL TEST
-                        for (int i = 0; i < PARALLEL; i++) data[i] = connect(server, port, cookie, reverse, DATA_TIMEOUT_MS);
+                        for (int i = 0; i < PARALLEL; i++) data[i] = connect(server, port, cookie, reverse,
+                                limits.dataTimeoutMs, limits.connectTimeoutMs);
                     }
                     case TEST_START -> { /* PREPARACION EN EL SERVIDOR: NADA QUE HACER EN EL CLIENTE */ }
                     case TEST_RUNNING -> running = true;
@@ -163,12 +200,13 @@ public final class Iperf3 {
     }
 
     // ABRE UN SOCKET DE LA FAMILIA YA RESUELTA, DIMENSIONA LA VENTANA Y ENVIA LA COOKIE DE 37 BYTES
-    private static Socket connect(InetAddress server, int port, byte[] cookie, boolean recv, int soTimeout) throws IOException {
+    private static Socket connect(InetAddress server, int port, byte[] cookie, boolean recv, int soTimeout,
+                                  int connectTimeout) throws IOException {
         Socket s = new Socket();
         try {
             // EL BUFFER DEBE FIJARSE ANTES DE connect PARA QUE ESCALE LA VENTANA TCP
             if (recv) s.setReceiveBufferSize(SOCK_BUF); else s.setSendBufferSize(SOCK_BUF);
-            s.connect(new InetSocketAddress(server, port), CONNECT_TIMEOUT_MS);
+            s.connect(new InetSocketAddress(server, port), connectTimeout);
             s.setSoTimeout(soTimeout);
             s.getOutputStream().write(cookie);
             s.getOutputStream().flush();
@@ -232,6 +270,8 @@ public final class Iperf3 {
         } catch (IOException ignored) {}
     }
 
+    private record Limits(int connectTimeoutMs, int controlTimeoutMs, int dataTimeoutMs, int bloatTimeoutMs) {}
+
     // TRANSFERENCIA PARALELA: N HILOS DE PLATAFORMA LEEN O ESCRIBEN BLOQUES Y EL HILO DE FASE MUESTREA
     private static final class Transfer {
         private final Socket[] data;
@@ -278,7 +318,16 @@ public final class Iperf3 {
             long elapsed = System.nanoTime() - start;
             finalBytes = bytes.get();
             stop = true;
-            // NO SE CIERRAN LOS SOCKETS AQUI: phase ENVIA PRIMERO TEST_END Y LUEGO CIERRA, PARA NO METER RST EN reverse
+            // CERRAR DESBLOQUEA UNA ESCRITURA TCP CUANDO EL SERVIDOR DEJA DE LEER.
+            for (Socket s: data) closeQuiet(s);
+            for (Thread worker: w) {
+                try {
+                    worker.join(100);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    break;
+                }
+            }
             return Text.mbps(finalBytes, elapsed);
         }
 

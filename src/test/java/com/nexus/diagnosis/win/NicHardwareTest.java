@@ -54,10 +54,10 @@ class NicHardwareTest {
 
     @Test
     void problemTextDecodesKnownCodes() {
-        assertEquals("OK", NicHardware.problemText(0));
-        assertEquals("No driver installed", NicHardware.problemText(28));
-        assertEquals("Device reported a problem (error 43)", NicHardware.problemText(43));
-        assertEquals("Disabled", NicHardware.problemText(22));
+        assertEquals("Correcto", NicHardware.problemText(0));
+        assertEquals("Sin controlador instalado", NicHardware.problemText(28));
+        assertEquals("El dispositivo informó un problema (error 43)", NicHardware.problemText(43));
+        assertEquals("Deshabilitado", NicHardware.problemText(22));
         assertTrue(NicHardware.problemText(99).contains("99"), "unknown codes keep the numeric code");
     }
 

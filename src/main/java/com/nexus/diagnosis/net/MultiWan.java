@@ -1,91 +1,98 @@
 package com.nexus.diagnosis.net;
 
-import com.nexus.diagnosis.data.Asn;
+import static com.nexus.diagnosis.config.Timing.STUN_TIMEOUT;
+
+import com.nexus.diagnosis.config.Settings;
+
 import com.nexus.diagnosis.data.IphlpAdapter;
 import com.nexus.diagnosis.data.IphlpRoute;
 import com.nexus.diagnosis.data.IphlpUnicast;
 import com.nexus.diagnosis.win.Iphlp;
 
 import java.io.IOException;
-import java.net.DatagramPacket;
-import java.net.DatagramSocket;
 import java.net.Inet4Address;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
+import java.net.StandardProtocolFamily;
+import java.net.UnknownHostException;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
+import java.nio.channels.DatagramChannel;
+import java.nio.channels.SelectionKey;
+import java.nio.channels.Selector;
 import java.security.SecureRandom;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.LinkedHashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.Future;
+import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.SynchronousQueue;
+import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
+import java.util.function.BooleanSupplier;
 
-/** Detecta salidas IPv4 distintas sondeando cada interfaz fisica con ruta predeterminada. */
+/** Busca indicios de reparto WAN entre flujos de una misma conexion IPv4. */
 public final class MultiWan {
-    private static final String[] STUN_HOSTS = {"stun.cloudflare.com", "stun.l.google.com"};
-    private static final int STUN_PORT = 3478;
+    private static final List<Service> STUN_SERVICES = List.of(new Service("stun.cloudflare.com", 3478),
+            new Service("stun.l.google.com", 19302), new Service("global.stun.twilio.com", 3478));
+    private static final int FLOWS = 24;
     private static final int MAGIC_COOKIE = 0x2112A442;
     private static final int BINDING_REQUEST = 0x0001, BINDING_SUCCESS = 0x0101;
-    private static final int XOR_MAPPED_ADDRESS = 0x0020, MAPPED_ADDRESS = 0x0001;
-    private static final int TIMEOUT_MS = 1_500;
+    private static final int XOR_MAPPED_ADDRESS = 0x0020;
     private static final SecureRandom RANDOM = new SecureRandom();
+    private static final ThreadPoolExecutor DNS = new ThreadPoolExecutor(3, 3, 0, TimeUnit.MILLISECONDS,
+            new SynchronousQueue<>(), ThreadTool.daemon("nexus-multiwan-dns"));
 
     private MultiWan() {}
 
-    /** Una salida candidata y la identidad futura de su operador. */
-    public record Exit(String interfaceName, int ifIndex, String localIp, String gateway,
-                       String publicIp, String isp, Asn asn) {
-        public Exit {
-            interfaceName = text(interfaceName);
-            localIp = text(localIp);
-            gateway = text(gateway);
-            publicIp = text(publicIp);
-            isp = text(isp);
+    /** IP publica observada y numero de flujos cuyo mapeo se mantuvo entre las dos fases. */
+    public record Exit(String publicIp, int flows) {}
+
+    /** Evidencia de una conexion; no enumera enlaces fisicos ni identifica proveedores. */
+    public record Path(Candidate candidate, List<Exit> exits, int attempted, int answered, int destinations) {
+        public Path {
+            exits = List.copyOf(exits);
         }
 
-        private static String text(String value) {
-            return value == null ? "" : value;
+        /** Numero de IP publicas respaldadas por al menos dos flujos independientes. */
+        public int confirmedCount() {
+            return (int) exits.stream().filter(exit -> exit.flows() >= 2).count();
+        }
+
+        public boolean multipleEgress() {
+            return confirmedCount() > 1;
+        }
+
+        /** Cobertura minima para informar ausencia de indicios; no limita la evidencia positiva. */
+        public boolean sufficient() {
+            return answered >= 8 && destinations >= 2;
         }
     }
 
-    /** Resultado de una ronda; una ronda incompleta nunca se presenta como Multi-WAN. */
-    public record Result(List<Exit> exits, boolean conclusive) {
-        public Result {
-            exits = exits == null ? List.of() : List.copyOf(exits);
-        }
-
-        /** Número de IPs públicas distintas confirmado en la ronda. */
-        public int detectedCount() {
-            if (!conclusive) return 0;
-            Map<Integer, String> byInterface = new LinkedHashMap<>();
-            for (Exit exit: exits) {
-                if (exit != null && exit.ifIndex() > 0 && !exit.publicIp().isBlank())
-                    byInterface.putIfAbsent(exit.ifIndex(), exit.publicIp());
-            }
-            if (byInterface.isEmpty()) return 0;
-            if (byInterface.size() == 1) return 1;
-            return (int) byInterface.values().stream().distinct().count();
-        }
-
-        public boolean multiWan() {
-            return conclusive && detectedCount() > 1;
-        }
+    /** Foto de resultados independientes: nunca combina IP publicas de diferentes adaptadores. */
+    public record Result(List<Path> paths) {
+        public Result { paths = List.copyOf(paths); }
     }
 
-    /** Ejecuta una ronda STUN por cada IPv4 local de cada interfaz física con ruta default. */
-    public static Result detect() {
-        List<Candidate> candidates = candidates(Iphlp.adapters(), Iphlp.routes());
-        if (candidates.isEmpty()) return new Result(List.of(), true);
-        List<Exit> exits = new ArrayList<>(candidates.size());
-        boolean complete = true;
-        for (Candidate candidate: candidates) {
-            String publicIp = stun(candidate.localIp());
-            if (publicIp.isBlank()) complete = false;
-            exits.add(new Exit(candidate.interfaceName(), candidate.ifIndex(), candidate.localIp(),
-                    candidate.gateway(), publicIp, "", null));
+    /** Sondea flujos por conexion y descarta las conexiones que cambian durante la ronda. */
+    public static Result detect(Settings settings, BooleanSupplier current) {
+        List<Candidate> before = candidates(Iphlp.adapters(), Iphlp.routes());
+        if (before.isEmpty()) return new Result(List.of());
+        int timeout = settings.timing(STUN_TIMEOUT);
+        List<InetSocketAddress> endpoints = endpoints(timeout, current, InetAddress::getAllByName);
+        List<Path> paths = new ArrayList<>();
+        for (Candidate candidate: before) {
+            if (Thread.currentThread().isInterrupted() || !current.getAsBoolean()) return new Result(List.of());
+            paths.add(probe(candidate, endpoints, timeout, current));
         }
-        return new Result(deduplicate(exits), complete);
+        List<Candidate> after = candidates(Iphlp.adapters(), Iphlp.routes());
+        paths.removeIf(path -> !after.contains(path.candidate()));
+        return new Result(paths);
     }
 
     /** Construye candidatos deterministas sin red para pruebas y para explicar qué interfaces se sondean. */
@@ -110,20 +117,9 @@ public final class MultiWan {
             String gateway = entry.getValue().nextHop() == null ? "" : entry.getValue().nextHop().trim();
             if (gateway.isBlank()) gateway = adapter.gatewayV4() == null ? "" : adapter.gatewayV4().trim();
             String localIp = preferredAddress(adapter.unicastV4(), gateway);
-            if (!localIp.isBlank()) out.add(new Candidate(adapter.friendly(), adapter.ifIndex(), localIp, gateway));
+            if (!localIp.isBlank()) out.add(new Candidate(adapter.friendly(), adapter.guid(), adapter.ifIndex(), localIp, gateway));
         }
         return List.copyOf(out);
-    }
-
-    /** Deduplica interfaces que salen por la misma IP pública, conservando la primera ruta observada. */
-    static List<Exit> deduplicate(List<Exit> exits) {
-        if (exits == null || exits.isEmpty()) return List.of();
-        Map<String, Exit> unique = new LinkedHashMap<>();
-        for (Exit exit: exits) {
-            if (exit == null || exit.publicIp().isBlank()) continue;
-            unique.putIfAbsent(exit.publicIp(), exit);
-        }
-        return List.copyOf(unique.values());
     }
 
     static String parseMappedAddress(byte[] packet, byte[] transaction) {
@@ -131,44 +127,153 @@ public final class MultiWan {
         ByteBuffer header = ByteBuffer.wrap(packet).order(ByteOrder.BIG_ENDIAN);
         if ((header.getShort(0) & 0xFFFF) != BINDING_SUCCESS || header.getInt(4) != MAGIC_COOKIE) return "";
         if (!Arrays.equals(transaction, Arrays.copyOfRange(packet, 8, 20))) return "";
-        int messageLength = Math.min(packet.length - 20, header.getShort(2) & 0xFFFF);
+        int messageLength = header.getShort(2) & 0xFFFF;
+        if (messageLength != packet.length - 20 || (messageLength & 3) != 0) return "";
         int offset = 20, end = 20 + messageLength;
-        String fallback = "";
+        String mapped = "";
         while (offset + 4 <= end) {
             int type = unsignedShort(packet, offset), length = unsignedShort(packet, offset + 2);
             offset += 4;
-            if (length > end - offset) return "";
-            String value = mappedAddress(packet, offset, length, type, transaction);
-            if (type == XOR_MAPPED_ADDRESS && !value.isBlank()) return value;
-            if (type == MAPPED_ADDRESS) fallback = value;
+            if (((length + 3) & ~3) > end - offset) return "";
+            if (type == XOR_MAPPED_ADDRESS) {
+                if (length != 8 || packet[offset] != 0 || packet[offset + 1] != 1
+                        || (unsignedShort(packet, offset + 2) ^ (MAGIC_COOKIE >>> 16)) == 0) return "";
+                int address = header.getInt(offset + 4) ^ MAGIC_COOKIE;
+                String value = ((address >>> 24) & 255) + "." + ((address >>> 16) & 255) + "."
+                        + ((address >>> 8) & 255) + "." + (address & 255);
+                if (!publicV4(value) || !mapped.isBlank() && !mapped.equals(value)) return "";
+                mapped = value;
+            }
             offset += (length + 3) & ~3;
         }
-        return fallback;
+        return offset == end ? mapped : "";
     }
 
-    private static String stun(String localIp) {
-        byte[] transaction = new byte[12];
-        RANDOM.nextBytes(transaction);
-        byte[] request = request(transaction);
-        for (String host: STUN_HOSTS) {
-            try {
-                InetAddress server = InetAddress.getByName(host);
-                if (!(server instanceof Inet4Address)) continue;
-                try (DatagramSocket socket = new DatagramSocket(new InetSocketAddress(localIp, 0))) {
-                    socket.setSoTimeout(TIMEOUT_MS);
-                    DatagramPacket sent = new DatagramPacket(request, request.length,
-                            new InetSocketAddress(server, STUN_PORT));
-                    socket.send(sent);
-                    byte[] data = new byte[2048];
-                    DatagramPacket received = new DatagramPacket(data, data.length);
-                    socket.receive(received);
-                    return parseMappedAddress(Arrays.copyOf(received.getData(), received.getLength()), transaction);
+    interface Resolver {
+        InetAddress[] resolve(String host) throws UnknownHostException;
+    }
+
+    static List<InetSocketAddress> endpoints(int timeoutMs, BooleanSupplier current, Resolver resolver) {
+        Map<Service, Future<InetAddress[]>> lookups = new LinkedHashMap<>();
+        Map<InetAddress, InetSocketAddress> found = new LinkedHashMap<>();
+        long deadline = System.nanoTime() + timeoutMs * 1_000_000L;
+        try {
+            // EL DNS NATIVO PUEDE IGNORAR INTERRUPCIONES; TRES HILOS SIN COLA IMPIDEN ACUMULAR RONDAS BLOQUEADAS.
+            for (Service service: STUN_SERVICES) {
+                try { lookups.put(service, DNS.submit(() -> resolver.resolve(service.host()))); }
+                catch (RejectedExecutionException ignored) { }
+            }
+            while (!lookups.isEmpty() && current.getAsBoolean() && !Thread.currentThread().isInterrupted()
+                    && System.nanoTime() < deadline) {
+                var iterator = lookups.entrySet().iterator();
+                while (iterator.hasNext()) {
+                    var lookup = iterator.next();
+                    if (!lookup.getValue().isDone()) continue;
+                    try {
+                        int count = 0;
+                        for (InetAddress address: lookup.getValue().get()) {
+                            if (address instanceof Inet4Address && publicV4(address.getHostAddress())
+                                    && !found.containsKey(address)) {
+                                found.put(address, new InetSocketAddress(address, lookup.getKey().port()));
+                                if (++count == 2) break;
+                            }
+                        }
+                    } catch (ExecutionException ignored) {
+                        // UN PROVEEDOR STUN INACCESIBLE NO INVALIDA LOS DEMAS DESTINOS.
+                    }
+                    iterator.remove();
                 }
-            } catch (IOException | RuntimeException ignored) {
-                // CADA INTERFAZ PUEDE ESTAR AISLADA; EL LLAMADOR RECIBE UNA RONDA INCONCLUSA.
+                if (!lookups.isEmpty()) TimeUnit.MILLISECONDS.sleep(10);
+            }
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        } finally {
+            for (Future<InetAddress[]> lookup: lookups.values()) lookup.cancel(true);
+        }
+        return List.copyOf(found.values());
+    }
+
+    // TODOS LOS PUERTOS PERMANECEN RESERVADOS; LA SEGUNDA FASE REVALIDA LOS MISMOS FLUJOS, NO OTRA RONDA.
+    static Path probe(Candidate candidate, List<InetSocketAddress> endpoints, int timeoutMs, BooleanSupplier current) {
+        List<Flow> flows = new ArrayList<>();
+        Map<String, Integer> counts = new LinkedHashMap<>();
+        Set<InetAddress> responding = new HashSet<>();
+        int answered = 0;
+        if (endpoints.isEmpty()) return new Path(candidate, List.of(), 0, 0, 0);
+        try (Selector selector = Selector.open()) {
+            for (int i = 0; i < FLOWS; i++) {
+                if (Thread.currentThread().isInterrupted() || !current.getAsBoolean())
+                    return new Path(candidate, List.of(), 0, 0, 0);
+                DatagramChannel channel = DatagramChannel.open(StandardProtocolFamily.INET);
+                Flow flow = new Flow(channel, endpoints.get(i % endpoints.size()));
+                flows.add(flow);
+                try {
+                    channel.bind(new InetSocketAddress(InetAddress.ofLiteral(candidate.localIp()), 0));
+                    channel.connect(flow.endpoint);
+                    channel.configureBlocking(false);
+                    channel.register(selector, 0, flow);
+                } catch (IOException | RuntimeException e) {
+                    channel.close();
+                }
+            }
+            ByteBuffer response = ByteBuffer.allocate(2048);
+            for (int phase = 0; phase < 2; phase++) {
+                long deadline = System.nanoTime() + timeoutMs * 1_000_000L;
+                int pending = 0;
+                for (Flow flow: flows) {
+                    if (!flow.channel.isOpen() || phase == 1 && flow.first.isBlank()) continue;
+                    RANDOM.nextBytes(flow.transaction);
+                    try {
+                        flow.channel.write(ByteBuffer.wrap(request(flow.transaction)));
+                        flow.channel.keyFor(selector).interestOps(SelectionKey.OP_READ);
+                        pending++;
+                    } catch (IOException e) {
+                        flow.channel.close();
+                    }
+                }
+                while (pending > 0 && System.nanoTime() < deadline) {
+                    if (Thread.currentThread().isInterrupted() || !current.getAsBoolean())
+                        return new Path(candidate, List.of(), FLOWS, 0, 0);
+                    long remainingMs = Math.max(1, TimeUnit.NANOSECONDS.toMillis(deadline - System.nanoTime()));
+                    selector.select(Math.min(100, remainingMs));
+                    var ready = selector.selectedKeys().iterator();
+                    while (ready.hasNext()) {
+                        SelectionKey key = ready.next();
+                        ready.remove();
+                        if (!key.isValid() || !key.isReadable()) continue;
+                        Flow flow = (Flow) key.attachment();
+                        try {
+                            response.clear();
+                            if (flow.channel.read(response) <= 0) continue;
+                            String ip = parseMappedAddress(Arrays.copyOf(response.array(), response.position()), flow.transaction);
+                            if (ip.isBlank()) continue;
+                            key.interestOps(0);
+                            pending--;
+                            if (phase == 0) flow.first = ip;
+                            else if (flow.first.equals(ip)) {
+                                counts.merge(ip, 1, Integer::sum);
+                                responding.add(flow.endpoint.getAddress());
+                                answered++;
+                            }
+                        } catch (IOException e) {
+                            key.cancel();
+                            flow.channel.close();
+                            pending--;
+                        }
+                    }
+                }
+                for (SelectionKey key: selector.keys()) if (key.isValid()) key.interestOps(0);
+            }
+        } catch (IOException e) {
+            // SIN TRANSPORTE UTILIZABLE SE CONSERVA SOLO LA EVIDENCIA YA REVALIDADA.
+        } finally {
+            for (Flow flow: flows) {
+                try { flow.channel.close(); } catch (IOException ignored) {}
             }
         }
-        return "";
+        List<Exit> exits = counts.entrySet().stream().map(entry -> new Exit(entry.getKey(), entry.getValue()))
+                .sorted((first, second) -> IpTools.compareV4(first.publicIp(), second.publicIp())).toList();
+        return new Path(candidate, exits, FLOWS, answered, responding.size());
     }
 
     private static byte[] request(byte[] transaction) {
@@ -177,21 +282,12 @@ public final class MultiWan {
         return buffer.array();
     }
 
-    private static String mappedAddress(byte[] packet, int offset, int length, int type,
-                                        byte[] transaction) {
-        if (length < 8 || (packet[offset] & 0xFF) != 0 || (packet[offset + 1] & 0xFF) != 1) return "";
-        int port = unsignedShort(packet, offset + 2);
-        byte[] address = Arrays.copyOfRange(packet, offset + 4, offset + 8);
-        if (type == XOR_MAPPED_ADDRESS) {
-            port ^= MAGIC_COOKIE >>> 16;
-            int cookie = MAGIC_COOKIE;
-            for (int i = 0; i < 4; i++) address[i] ^= (byte) (cookie >>> (24 - i * 8));
-        }
-        try {
-            return InetAddress.getByAddress(address).getHostAddress();
-        } catch (IOException e) {
-            return "";
-        }
+    private static boolean publicV4(String ip) {
+        long address = IpTools.v4Int(ip);
+        return address >= 0 && !IpTools.isPrivate(ip) && !apipa(address) && !unusable(address)
+                && (address & 0xFFFFFF00L) != 0xC0000200L && (address & 0xFFFFFF00L) != 0xC6336400L
+                && (address & 0xFFFFFF00L) != 0xCB007100L && (address & 0xFFFE0000L) != 0xC6120000L
+                && ((address & 0xFFFFFF00L) != 0xC0000000L || address == 0xC0000009L || address == 0xC000000AL);
     }
 
     private static int unsignedShort(byte[] data, int offset) {
@@ -233,5 +329,20 @@ public final class MultiWan {
         return first == 0 || first == 127 || first >= 224;
     }
 
-    record Candidate(String interfaceName, int ifIndex, String localIp, String gateway) {}
+    /** Conexion local seleccionada; el gateway describe la tabla y no fuerza el enrutamiento de Windows. */
+    public record Candidate(String interfaceName, String guid, int ifIndex, String localIp, String gateway) {}
+
+    private record Service(String host, int port) {}
+
+    private static final class Flow {
+        final DatagramChannel channel;
+        final InetSocketAddress endpoint;
+        final byte[] transaction = new byte[12];
+        String first = "";
+
+        Flow(DatagramChannel channel, InetSocketAddress endpoint) {
+            this.channel = channel;
+            this.endpoint = endpoint;
+        }
+    }
 }

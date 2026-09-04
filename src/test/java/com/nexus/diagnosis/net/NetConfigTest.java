@@ -5,6 +5,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -15,6 +16,7 @@ import com.nexus.diagnosis.net.NetConfig.Apply;
 import com.nexus.diagnosis.net.NetConfig.DhcpPlan;
 import com.nexus.diagnosis.net.NetConfig.Snapshot;
 import com.nexus.diagnosis.net.NetConfig.Target;
+import com.nexus.diagnosis.data.IphlpUnicast;
 import com.nexus.diagnosis.win.Iphlp;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
@@ -109,6 +111,9 @@ class NetConfigTest {
         assertNotNull(NetConfig.validate(v4("127.0.0.1", 8)), "loopback");
         assertNotNull(NetConfig.validate(v4("224.0.0.1", 24)), "multicast");
         assertNotNull(NetConfig.validate(v4("no-soy-una-ip", 24)), "no literal");
+        assertNotNull(NetConfig.validate(new Apply(Op.SET_IPV4, 12, GUID, 4, "192.168.0.1", "192.168.0.1", 24,
+                NetConfig.LIFETIME_INFINITE, NetConfig.LIFETIME_INFINITE, List.of(), "", false)),
+                "una direccion no puede ocupar la puerta de enlace");
     }
 
     @Test
@@ -220,7 +225,11 @@ class NetConfigTest {
         assertTrue(NetConfig.dhcpDnsCommand(new Target(12, GUID), false).contains("ipv4"));
         assertTrue(NetConfig.dhcpDnsCommand(new Target(12, GUID), true).contains("ipv6"));
         assertTrue(NetConfig.staticIpv6Command(v6("2001:db8::20", 64)).contains("store=persistent"));
-        assertTrue(NetConfig.deleteIpv6Command(12, "2001:db8::20").contains("store=persistent"));
+        Apply temporary = new Apply(Op.SET_IPV6, 12, GUID, 6, "2001:db8::21", "", 64,
+                NetConfig.LIFETIME_INFINITE, NetConfig.LIFETIME_INFINITE, List.of(), "", true);
+        assertTrue(NetConfig.staticIpv6Command(temporary).contains("store=active"));
+        assertTrue(NetConfig.deleteIpv6Command(12, "2001:db8::20", false).contains("store=persistent"));
+        assertTrue(NetConfig.deleteIpv6Command(12, "2001:db8::21", true).contains("store=active"));
         assertTrue(NetConfig.privacyCommand(false, "active").contains("state=disabled"));
         assertTrue(NetConfig.privacyCommand(false, "persistent").contains("store=persistent"));
         assertTrue(NetConfig.addIpv6DefaultRouteCommand(12, "fe80::1%12", 15).contains("prefix=::/0"));
@@ -243,7 +252,7 @@ class NetConfigTest {
     private static Snapshot sampleSnapshot() {
         return new Snapshot(GUID, 12, "NEXUS-PC1", false, false, false, false, false, false, false, "192.168.10.1", "", 0, "",
                 List.of("192.168.10.20/24"), List.of("2001:db8::20/64"), List.of("9.9.9.9"),
-                List.of("2001:4860:4860::8888"), List.of(), List.of());
+                List.of("2001:4860:4860::8888"), List.of(), List.of(), List.of());
     }
 
     @Test
@@ -259,7 +268,7 @@ class NetConfigTest {
     void snapshotCarriesBothDnsModesAndKnownPrivacy(@TempDir Path dir) throws IOException {
         Snapshot snap = new Snapshot(GUID, 12, "NEXUS-PC1", false, false, true, true, true, false, true,
                 "192.168.10.1", "fe80::1", 15, "2001:db8::1", List.of("192.168.10.20/24"), List.of("2001:db8::20/64"),
-                List.of("9.9.9.9"), List.of(), List.of(), List.of("2001:db8::20/64"));
+                List.of("9.9.9.9"), List.of(), List.of(), List.of("2001:db8::20/64"), List.of());
         byte[] key = NetConfig.loadOrCreateKey(dir);
         NetConfig.writeSnapshot(dir, snap, key);
         assertEquals(snap, NetConfig.readSnapshot(dir, GUID, key));
@@ -269,7 +278,7 @@ class NetConfigTest {
     void gatewayJournalKeepsTheStateBeforeItsOwnTransaction() {
         Snapshot beforeAtoB = new Snapshot(GUID, 12, "NEXUS-PC1", false, true, true, false, true, false, true,
                 "192.168.10.1", "fe80::a", 10, "", List.of("192.168.10.20/24"), List.of(),
-                List.of(), List.of(), List.of(), List.of());
+                List.of(), List.of(), List.of(), List.of(), List.of());
         Snapshot committedB = NetConfig.journal(beforeAtoB, List.of(gateway("fe80::b", 20)));
         assertEquals("fe80::a", committedB.gatewayV6());
         assertEquals(10, committedB.gatewayV6Metric());
@@ -277,7 +286,7 @@ class NetConfigTest {
 
         Snapshot beforeUnrelated = new Snapshot(GUID, 12, "NEXUS-PC1", false, true, true, false, true, false, true,
                 "192.168.10.1", "fe80::b", 20, "", List.of("192.168.10.20/24"), List.of(),
-                List.of(), List.of(), List.of(), List.of());
+                List.of(), List.of(), List.of(), List.of(), List.of());
         Snapshot afterUnrelated = NetConfig.journal(beforeUnrelated, List.of(dns(List.of("1.1.1.1"))));
         assertEquals("fe80::b", afterUnrelated.gatewayV6());
         assertTrue(afterUnrelated.introducedGatewayV6().isBlank());
@@ -286,6 +295,60 @@ class NetConfigTest {
         assertEquals("fe80::b", committedC.gatewayV6());
         assertEquals(20, committedC.gatewayV6Metric());
         assertEquals("fe80::c", committedC.introducedGatewayV6());
+    }
+
+    @Test
+    void ipv6JournalKeepsTheStoreUsedByTemporaryAddresses() {
+        Snapshot before = sampleSnapshot();
+        Apply temporary = new Apply(Op.SET_IPV6, 12, GUID, 6, "2001:db8::31", "", 64,
+                NetConfig.LIFETIME_INFINITE, NetConfig.LIFETIME_INFINITE, List.of(), "", true);
+        Apply persistent = new Apply(Op.SET_IPV6, 12, GUID, 6, "2001:db8::32", "", 64,
+                NetConfig.LIFETIME_INFINITE, NetConfig.LIFETIME_INFINITE, List.of(), "", false);
+
+        Snapshot journal = NetConfig.journal(before, List.of(temporary, persistent));
+
+        assertEquals(List.of("2001:db8::31/64", "2001:db8::32/64"), journal.introducedV6());
+        assertEquals(List.of("2001:db8::31/64"), journal.introducedTemporaryV6());
+    }
+
+    @Test
+    void ipv6JournalDoesNotClaimAPreexistingAddressAsTemporary() {
+        Snapshot before = sampleSnapshot();
+        Apply temporary = new Apply(Op.SET_IPV6, 12, GUID, 6, "2001:db8::20", "", 64,
+                NetConfig.LIFETIME_INFINITE, NetConfig.LIFETIME_INFINITE, List.of(), "", true);
+
+        Snapshot journal = NetConfig.journal(before, List.of(temporary));
+
+        assertTrue(journal.introducedV6().isEmpty());
+        assertTrue(journal.introducedTemporaryV6().isEmpty(),
+                "una IPv6 previa no puede quedar como temporal introducida sin pertenecer al journal");
+    }
+
+    @Test
+    void restoreSkipsOnlyMissingActiveTemporaryAddresses() {
+        String entry = "2001:db8::31/64";
+        IphlpUnicast present = new IphlpUnicast("2001:db8::31", 64, 4, 1, 1);
+        AtomicInteger deletions = new AtomicInteger();
+
+        int missingTemporary = NetConfig.deleteIntroducedIpv6(entry, true, List.of(), () -> {
+            deletions.incrementAndGet();
+            return 1168;
+        });
+        assertEquals(0, missingTemporary);
+        assertEquals(0, deletions.get(), "una temporal del almacén activo ya ausente no se vuelve a borrar");
+
+        int presentTemporary = NetConfig.deleteIntroducedIpv6(entry, true, List.of(present), () -> {
+            deletions.incrementAndGet();
+            return 5;
+        });
+        assertEquals(5, presentTemporary, "un fallo al borrar una temporal presente no se oculta");
+
+        int missingPersistent = NetConfig.deleteIntroducedIpv6(entry, false, List.of(), () -> {
+            deletions.incrementAndGet();
+            return 87;
+        });
+        assertEquals(87, missingPersistent, "una dirección persistente conserva la restauración estricta");
+        assertEquals(2, deletions.get());
     }
 
     @Test
@@ -321,7 +384,7 @@ class NetConfigTest {
     void snapshotRejectsTraversalGuid(@TempDir Path dir) {
         byte[] key = NetConfig.loadOrCreateKey(dir);
         Snapshot bad = new Snapshot("../evil", 1, "H", true, true, true, false, false, false, false, "", "", 0, "", List.of(), List.of(), List.of(),
-                List.of(), List.of(), List.of());
+                List.of(), List.of(), List.of(), List.of());
         assertThrows(IOException.class, () -> NetConfig.writeSnapshot(dir, bad, key));
         assertNull(NetConfig.readSnapshot(dir, "../evil", key));
     }
@@ -355,7 +418,7 @@ class NetConfigTest {
     @Test
     void toDhcpDropsMalformedPreservedDns() {
         Snapshot s = new Snapshot(GUID, 12, "H", true, true, true, false, false, false, false, "", "", 0, "", List.of(), List.of(),
-                List.of("9.9.9.9", "no-ip"), List.of(), List.of(), List.of());
+                List.of("9.9.9.9", "no-ip"), List.of(), List.of(), List.of(), List.of());
         assertEquals(List.of("9.9.9.9"), NetConfig.toDhcp(s, false).preservedDns(),
                 "no se propaga un DNS invalido desde un fichero que un usuario local pudo tocar");
     }
@@ -376,7 +439,7 @@ class NetConfigTest {
     @Test
     void replayPlanRejectsACorruptSnapshot() {
         Snapshot bad = new Snapshot(GUID, 12, "H", false, false, false, false, false, false, false, "192.168.0.1", "", 0, "",
-                List.of("999.999.999.999/24"), List.of(), List.of(), List.of(), List.of(), List.of());
+                List.of("999.999.999.999/24"), List.of(), List.of(), List.of(), List.of(), List.of(), List.of());
         assertNull(NetConfig.replayPlan(bad), "una entrada invalida aborta toda la reversion");
     }
 
@@ -440,6 +503,20 @@ class NetConfigTest {
         assertFalse(transaction.apply(dns(List.of("1.1.1.1"))).ok());
         assertTrue(transaction.reverted());
         assertEquals(1, backend.restores);
+    }
+
+    @Test
+    void failedPostWriteVerificationIncludesTheChangeInRollback() {
+        FakeBackend backend = new FakeBackend();
+        backend.failAt = 1;
+        backend.changedOnFailure = true;
+        NetConfig.ConfigTransaction transaction = NetConfig.begin(new Target(12, GUID), backend, 5_000).transaction();
+
+        Apply written = v6("fe80::14", 64);
+        assertFalse(transaction.apply(written).ok());
+
+        assertEquals(List.of(written), backend.restoredApplied,
+                "una escritura hecha antes de fallar su verificacion debe formar parte del rollback");
     }
 
     @Test
@@ -521,6 +598,8 @@ class NetConfigTest {
 
     private static final class FakeBackend implements NetConfig.Backend {
         int snapshots, persists, writes, restores, failAt = -1;
+        boolean changedOnFailure;
+        List<Apply> restoredApplied = List.of();
 
         @Override public Snapshot snapshot(Target target) {
             snapshots++;
@@ -532,14 +611,17 @@ class NetConfigTest {
             return true;
         }
 
-        @Override public NetConfig.ApplyResult apply(Target target, Apply apply) {
+        @Override public NetConfig.Write apply(Target target, Apply apply) {
             writes++;
             boolean ok = writes != failAt;
-            return new NetConfig.ApplyResult(apply.op(), ok, ok ? 0 : 5, ok ? "aplicado" : "fallo simulado");
+            NetConfig.ApplyResult result = new NetConfig.ApplyResult(apply.op(), ok, ok ? 0 : 5,
+                    ok ? "aplicado" : "fallo simulado");
+            return new NetConfig.Write(result, ok || changedOnFailure);
         }
 
         @Override public NetConfig.ApplyResult restore(Snapshot snapshot, List<Apply> applied) {
             restores++;
+            restoredApplied = List.copyOf(applied);
             return new NetConfig.ApplyResult(Op.REVERT_CONFIG, true, 0, "restaurado");
         }
     }

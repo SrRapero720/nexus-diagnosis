@@ -1,6 +1,7 @@
 package com.nexus.diagnosis.net;
 
 import org.junit.jupiter.api.Test;
+import com.nexus.diagnosis.config.Settings;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
@@ -69,7 +70,7 @@ class RdapTest {
 
     @Test
     void liveLookupResolvesOrgOrSkips() {
-        Rdap.Info i = Rdap.of("1.1.1.1");
+        Rdap.Info i = Rdap.of("1.1.1.1", Settings.get());
         assumeTrue(i != null, "RDAP unreachable (offline?) — skipped");
         assertNotNull(i.best(), "a live RDAP lookup must yield a network name or org");
     }

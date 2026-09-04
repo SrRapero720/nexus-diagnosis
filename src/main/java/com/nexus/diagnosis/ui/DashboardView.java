@@ -10,7 +10,6 @@ import javafx.geometry.Insets;
 import javafx.geometry.Pos;
 import javafx.scene.Node;
 import javafx.scene.control.Button;
-import javafx.scene.control.ContentDisplay;
 import javafx.scene.control.Label;
 import javafx.scene.control.ScrollPane;
 import javafx.scene.control.Tooltip;
@@ -49,7 +48,7 @@ import static com.nexus.diagnosis.ui.Fluent.N300;
 import static com.nexus.diagnosis.ui.Fluent.N400;
 import static com.nexus.diagnosis.ui.Fluent.N500;
 import static com.nexus.diagnosis.ui.Fluent.N600;
-import static com.nexus.diagnosis.ui.Fluent.PURPLE;
+import static com.nexus.diagnosis.ui.Fluent.INFO_FG;
 import static com.nexus.diagnosis.ui.Fluent.RED;
 import static com.nexus.diagnosis.ui.Fluent.TEXT;
 import static com.nexus.diagnosis.ui.Fluent.copyCell;
@@ -72,6 +71,7 @@ import static com.nexus.diagnosis.ui.Fluent.card;
 import static com.nexus.diagnosis.ui.Fluent.hgrow;
 import static com.nexus.diagnosis.ui.Fluent.icon;
 import static com.nexus.diagnosis.ui.Fluent.iconChip;
+import static com.nexus.diagnosis.ui.Fluent.iconButton;
 import static com.nexus.diagnosis.ui.Fluent.mono;
 import static com.nexus.diagnosis.ui.Fluent.styled;
 import static com.nexus.diagnosis.ui.Fluent.tag;
@@ -107,7 +107,7 @@ final class DashboardView {
             new Fluent.Col("IPv6 (pública / local)", 104, Pos.CENTER_LEFT, true),
             new Fluent.Col("MAC", 104, Pos.CENTER_LEFT, true),
             new Fluent.Col("Estado", 104, Pos.CENTER_LEFT, true),
-            new Fluent.Col("Acciones", 116, Pos.CENTER, false)
+            new Fluent.Col("Acciones", 140, Pos.CENTER, false)
     };
     private static final Fluent.Col[] DNS_COLS = {
             new Fluent.Col("Servidor", 0, Pos.CENTER_LEFT, true),
@@ -149,7 +149,7 @@ final class DashboardView {
     private Label pingSub, pingLast, pingMin, pingAvg, pingMax, pingJitter, pingLoss;
     private Label traceSub, bwSub;
     private Label bwCenterLabel, bwCenterNum, bwCenterUnit, bwPingLine, bwDl, bwUl, bwJitter, bwReposo, bwP95, bwGrade;
-    private Label deviceCount;
+    private Label deviceCount, deviceCoverage;
     // LATENCIA Y ESTADO DNS EMPAREJADOS POR IP DE RESOLVER: UN BARRIDO TARDIO NUNCA ESCRIBE EN LA FILA EQUIVOCADA
     private final Map<String, Label> dnsMs = new LinkedHashMap<>();
     private final Map<String, Label> dnsDnssecMs = new LinkedHashMap<>();
@@ -181,16 +181,27 @@ final class DashboardView {
 
     /** Una subred del mapa de red: CIDR, tipo, icono y filas de dispositivos ya formateadas. */
     record Subnet(String cidr, String kind, String glyph, Topology.Kind topologyKind, Topology.Layout layout,
-                  int order, List<DeviceRow> devices) {}
+                  int order, List<DeviceRow> devices, String coverage, String detail) {}
 
     /** Una fila de dispositivo ya formateada para la tabla de la red local; {@code hostname} es el nombre anunciado (NBNS/mDNS). */
     record DeviceRow(String glyph, String glyphColor, String name, String kindLabel, String vendor,
                      String ipv4, String ipv6Public, String ipv6Local, String mac, String status, String statusColor,
-                     String hostname) {}
+                     String hostname, HostEvidence evidence) {
+        DeviceRow {
+            evidence = evidence == null ? HostEvidence.NONE : evidence;
+        }
+
+        DeviceRow(String glyph, String glyphColor, String name, String kindLabel, String vendor, String ipv4,
+                  String ipv6Public, String ipv6Local, String mac, String status, String statusColor,
+                  String hostname) {
+            this(glyph, glyphColor, name, kindLabel, vendor, ipv4, ipv6Public, ipv6Local, mac, status,
+                    statusColor, hostname, HostEvidence.NONE);
+        }
+    }
 
     /** Estado de un resolver DNS tras comprobar sus registros: OK, degradado (algún registro cae) o error (todos). */
     enum DnsStatus {
-        OK(State.GOOD), DEGRADED(State.AMBER), ERROR(State.BAD);
+        OK(State.GOOD), DEGRADED(State.AMBER), ERROR(State.BAD), DISABLED(State.NEUTRAL);
         final State state;
         DnsStatus(State state) {
             this.state = state;
@@ -223,7 +234,7 @@ final class DashboardView {
         overviewBanner();
         path = new PathView(this::updateNotice);
         itf = new InterferenceView(this::updateNotice);
-        content = new VBox(18, path.adaptersNode(), path.node(), mosaic(), itf.node(), devicesCard());
+        content = new VBox(18, path.adaptersNode(), mosaic(), path.node(), itf.node(), devicesCard());
         content.setPadding(new Insets(20));
 
         scroll = new ScrollPane(content);
@@ -255,7 +266,7 @@ final class DashboardView {
     // ===================== ESTADO GENERAL =====================
 
     private HBox overviewBanner() {
-        overviewGlyph = Fluent.glyph(I_WARN, 14);
+        overviewGlyph = Fluent.glyph(I_WARN, 18);
         overviewIcon = new StackPane(overviewGlyph);
         overviewIcon.getStyleClass().addAll("nx-overview-icon", "nx-overview-warn");
 
@@ -264,11 +275,12 @@ final class DashboardView {
         overviewWarnings = new HBox(6);
         overviewWarnings.setAlignment(Pos.CENTER_LEFT);
         overviewWarnings.getStyleClass().add("nx-overview-notices");
-        overviewCard = new HBox(7, overviewIcon, overviewKicker, overviewState, overviewWarnings);
+        overviewCard = new HBox(7, overviewIcon, overviewKicker, overviewState, hgrow(), overviewWarnings);
         overviewCard.setAlignment(Pos.CENTER_LEFT);
         overviewCard.getStyleClass().addAll("nx-card", "nx-overview");
         overviewCard.setMinWidth(0);
-        overviewCard.setMaxWidth(520);
+        overviewCard.setPrefWidth(650);
+        overviewCard.setMaxWidth(650);
         overviewCard.setVisible(false);
         overviewCard.setManaged(false);
         Fluent.boxState(overviewCard, State.NEUTRAL);
@@ -329,8 +341,11 @@ final class DashboardView {
 
     private void reveal(Notice notice) {
         if (notice.reveal() != null) notice.reveal().run();
+        reveal(notice.target());
+    }
+
+    private void reveal(Node target) {
         Platform.runLater(() -> {
-            Node target = notice.target();
             if (target == null || target.getScene() == null) return;
             Bounds targetBounds = content.sceneToLocal(target.localToScene(target.getBoundsInLocal()));
             double range = Math.max(1, content.getBoundsInLocal().getHeight() - scroll.getViewportBounds().getHeight());
@@ -450,7 +465,7 @@ final class DashboardView {
 
     private HBox hop(String n, String color, String ip, String host, String ms) {
         Label num = colored(n, Fluent.SCALE_LABEL, ACCENT_300);
-        num.setMinWidth(18);
+        num.setMinWidth(36);
         num.setAlignment(Pos.CENTER_RIGHT);
         num.getStyleClass().add("nx-bold");
         VBox names = new VBox(copyCell(ip, Fluent.SCALE_LABEL, TEXT), styled(host, "nx-sub"));
@@ -483,7 +498,7 @@ final class DashboardView {
         // DOS LINEAS PARA QUE NO SE TRUNQUE: DESCARGA/SUBIDA/JITTER ARRIBA, REPOSO/p95/VEREDICTO BUFFERBLOAT ABAJO
         HBox line1 = new HBox(18,
                 statBit(I_DOWN, ACCENT_300, "Descarga", bwDl),
-                statBit(I_UP, PURPLE, "Subida", bwUl),
+                statBit(I_UP, INFO_FG, "Subida", bwUl),
                 statBit(null, null, "Jitter", bwJitter));
         line1.setAlignment(Pos.CENTER);
         HBox line2 = new HBox(18,
@@ -515,8 +530,10 @@ final class DashboardView {
         setResolvers(Settings.get().resolvers);
 
         VBox table = new VBox(header, dnsRows);
-        return card(12, head(I_GLOBE, "DNS Checker", styled("Resolución y seguridad por servidor", "nx-sub"), null),
-                tableScroll(table));
+        VBox result = card(12, head(I_GLOBE, "Comprobación DNS",
+                styled("Resolución y seguridad por servidor", "nx-sub"), null), tableScroll(table));
+        result.setId("dns-check-card");
+        return result;
     }
 
     // RECONSTRUYE LA TABLA DNS DESDE LOS RESOLVERS CONFIGURADOS; LATENCIA, ESTADO Y PILDORAS SE RELLENAN AL SONDEAR
@@ -535,7 +552,7 @@ final class DashboardView {
     }
 
     private HBox dnsRow(String name, String ip) {
-        HBox nameCell = new HBox(8, icon(I_GLOBE, 15, ACCENT_300), colored(name, Fluent.SCALE_VALUE, TEXT));
+        HBox nameCell = new HBox(8, icon(I_GLOBE, 18, ACCENT_300), colored(name, Fluent.SCALE_VALUE, TEXT));
         nameCell.setAlignment(Pos.CENTER_LEFT);
 
         Label ms = styled("…", "nx-dns-ms");
@@ -554,7 +571,7 @@ final class DashboardView {
 
     // PILDORA DE CELDA DNS: UN GLIFO FLUENT CONMUTABLE, INICIA EN NEUTRAL (SIN SONDEAR)
     private Fluent.StatePill gridPill() {
-        Label g = Fluent.glyph(stateGlyph(State.NEUTRAL), 16);
+        Label g = Fluent.glyph(stateGlyph(State.NEUTRAL), 18);
         Fluent.StatePill p = new Fluent.StatePill(g, g, g);
         p.set(State.NEUTRAL, "Sin sondear");
         return p;
@@ -564,7 +581,11 @@ final class DashboardView {
 
     private VBox devicesCard() {
         deviceCount = tag("0 conectados", "nx-tag-neutral");
-        HBox title = new HBox(10, icon(I_DEVICES, 19, ACCENT_300),
+        deviceCoverage = styled("", "nx-sub");
+        deviceCoverage.setWrapText(true);
+        deviceCoverage.setMinWidth(0);
+        deviceCoverage.setMaxWidth(Double.MAX_VALUE);
+        HBox title = new HBox(10, icon(I_DEVICES, 24, ACCENT_300),
                 styled("Dispositivos en la red local", "nx-card-title-lg"), deviceCount);
         title.setAlignment(Pos.CENTER_LEFT);
 
@@ -591,10 +612,10 @@ final class DashboardView {
 
         // ESTADO INICIAL VACIO: EL DESCUBRIMIENTO DE TOPOLOGIA LO REEMPLAZA AL COMPLETAR CADA SUBRED
         setSubnets(List.of(new Subnet(PLACEHOLDER_CIDR, "Explorando la red local", I_NETWORK,
-                Topology.Kind.PRIMARY_DHCP, Topology.Layout.CHAIN, 0, new ArrayList<>())));
+                Topology.Kind.PRIMARY_DHCP, Topology.Layout.CHAIN, 0, new ArrayList<>(), "", PLACEHOLDER_CIDR)));
 
         VBox table = new VBox(header, deviceRows);
-        VBox devices = card(14, title, tabScroll, branchTitle, branchTabsBox, tableScroll(table));
+        VBox devices = card(14, title, tabScroll, branchTitle, branchTabsBox, deviceCoverage, tableScroll(table));
         Fluent.boxState(devices, State.GOOD);
         return devices;
     }
@@ -610,7 +631,7 @@ final class DashboardView {
 
     // INSERTA O ACTUALIZA UNA SUBRED POR SU CIDR: EN RESCAN HACE DIFF DE FILAS SIN DUPLICAR (SOLO HILO FX)
     void upsertSubnet(String cidr, String label, String glyph, Topology.Kind kind, Topology.Layout layout, int order,
-                      List<DeviceRow> rows) {
+                      List<DeviceRow> rows, String coverage, String detail) {
         // QUITA EL PLACEHOLDER INICIAL EN EL PRIMER UPSERT REAL
         if (subnets.size() == 1 && PLACEHOLDER_CIDR.equals(subnets.get(0).cidr())) subnets = new ArrayList<>();
         String selected = selectedSubnet < subnets.size() ? subnets.get(selectedSubnet).cidr() : null;
@@ -618,11 +639,11 @@ final class DashboardView {
         ordered.sort((first, second) -> IpTools.compareV4(first.ipv4(), second.ipv4()));
         int idx = indexOfCidr(cidr);
         if (idx < 0) {
-            subnets.add(new Subnet(cidr, label, glyph, kind, layout, order, ordered));
+            subnets.add(new Subnet(cidr, label, glyph, kind, layout, order, ordered, coverage, detail));
         } else {
             Subnet old = subnets.get(idx);
             subnets.set(idx, new Subnet(cidr, label, glyph, kind, layout, order,
-                    mergeRows(cidr, old.devices(), ordered)));
+                    mergeRows(cidr, old.devices(), ordered), coverage, detail));
         }
         subnets.sort(Comparator.comparingInt((Subnet subnet) -> subnet.layout() == Topology.Layout.CHAIN ? 0 : 1)
                 .thenComparingInt(Subnet::order).thenComparing(Subnet::cidr));
@@ -651,7 +672,7 @@ final class DashboardView {
         }
         if (subnets.isEmpty()) {
             subnets.add(new Subnet(PLACEHOLDER_CIDR, "Sin redes activas", I_NETWORK,
-                    Topology.Kind.PRIMARY_DHCP, Topology.Layout.CHAIN, 0, new ArrayList<>()));
+                    Topology.Kind.PRIMARY_DHCP, Topology.Layout.CHAIN, 0, new ArrayList<>(), "", PLACEHOLDER_CIDR));
         }
         int next = selected == null ? -1 : indexOfCidr(selected);
         selectedSubnet = next >= 0 ? next : 0;
@@ -680,7 +701,7 @@ final class DashboardView {
             String host = f.hostname() != null && !f.hostname().isEmpty() ? f.hostname() : cur.hostname();
             DeviceRow merged = new DeviceRow(f.glyph(), offline ? cur.glyphColor() : f.glyphColor(), f.name(),
                     f.kindLabel(), f.vendor(), cur.ipv4(), cur.ipv6Public(), cur.ipv6Local(), cur.mac(),
-                    cur.status(), cur.statusColor(), host);
+                    cur.status(), cur.statusColor(), host, cur.evidence());
             rows.set(i, merged);
             if (visible && i < deviceRows.getChildren().size()) deviceRows.getChildren().set(i, deviceRow(merged));
         }
@@ -719,20 +740,24 @@ final class DashboardView {
         String mac = "—".equals(r.mac()) && !"—".equals(in.mac()) ? in.mac() : r.mac();
         String pub = "—".equals(r.ipv6Public()) && !"—".equals(in.ipv6Public()) ? in.ipv6Public() : r.ipv6Public();
         String loc = "—".equals(r.ipv6Local()) && !"—".equals(in.ipv6Local()) ? in.ipv6Local() : r.ipv6Local();
-        if (mac.equals(r.mac()) && pub.equals(r.ipv6Public()) && loc.equals(r.ipv6Local())) return r;
+        HostEvidence evidence = r.evidence().merge(in.evidence());
+        if (mac.equals(r.mac()) && pub.equals(r.ipv6Public()) && loc.equals(r.ipv6Local())
+                && evidence.equals(r.evidence())) return r;
         return new DeviceRow(r.glyph(), r.glyphColor(), r.name(), r.kindLabel(), r.vendor(),
-                r.ipv4(), pub, loc, mac, r.status(), r.statusColor(), r.hostname());
+                r.ipv4(), pub, loc, mac, r.status(), r.statusColor(), r.hostname(), evidence);
     }
 
     private DeviceRow online(DeviceRow r) {
         return "Conectado".equals(r.status()) ? r
                 : new DeviceRow(r.glyph(), r.glyphColor(), r.name(), r.kindLabel(), r.vendor(),
-                        r.ipv4(), r.ipv6Public(), r.ipv6Local(), r.mac(), "Conectado", GREEN, r.hostname());
+                        r.ipv4(), r.ipv6Public(), r.ipv6Local(), r.mac(), "Conectado", GREEN, r.hostname(),
+                        r.evidence());
     }
 
     private DeviceRow offline(DeviceRow r) {
         return new DeviceRow(r.glyph(), N600, r.name(), r.kindLabel(), r.vendor(),
-                r.ipv4(), r.ipv6Public(), r.ipv6Local(), r.mac(), "Desconectado", N600, r.hostname());
+                r.ipv4(), r.ipv6Public(), r.ipv6Local(), r.mac(), "Desconectado", N600, r.hostname(),
+                r.evidence());
     }
 
     private int indexOfCidr(String cidr) {
@@ -747,8 +772,7 @@ final class DashboardView {
         for (int i = 0; i < subnets.size(); i++) {
             int idx = i;
             Subnet s = subnets.get(i);
-            String tabDetail = s.topologyKind() == Topology.Kind.ONT ? "Router · " + s.cidr() : s.cidr();
-            HBox tab = subnetTab(i == selectedSubnet, s.glyph(), s.kind(), tabDetail, Integer.toString(s.devices().size()));
+            HBox tab = subnetTab(i == selectedSubnet, s.glyph(), s.kind(), s.detail(), Integer.toString(s.devices().size()));
             tab.setOnMouseClicked(e -> {
                 selectedSubnet = idx;
                 rebuildSubnetTabs();
@@ -779,7 +803,7 @@ final class DashboardView {
         seg.setStroke(Color.web(N600));
         seg.setStrokeWidth(1.6);
         Circle node = new Circle(3);
-        node.setFill(Color.web(Fluent.TAB_IDLE));
+        node.setFill(Color.web(Fluent.FILL));
         node.setStroke(Color.web(Fluent.ACCENT));
         node.setStrokeWidth(1.6);
         StackPane link = new StackPane(seg, node);
@@ -789,20 +813,27 @@ final class DashboardView {
 
     private void showSubnet(int i) {
         Subnet s = subnets.get(i);
+        String coverage = s.coverage() == null ? "" : s.coverage();
+        deviceCoverage.setText(coverage);
+        deviceCoverage.setVisible(!coverage.isBlank());
+        deviceCoverage.setManaged(!coverage.isBlank());
         int online = 0;
         List<Node> rows = new ArrayList<>();
         for (DeviceRow d: s.devices()) {
             if (!"Desconectado".equals(d.status())) online++;
             rows.add(deviceRow(d));
         }
-        deviceCount.setText(online + " conectados");
+        boolean upstream = s.topologyKind() == Topology.Kind.UPSTREAM_ROUTER || s.topologyKind() == Topology.Kind.ONT;
+        deviceCount.setText(online + (upstream ? " observados" : " conectados"));
         deviceRows.getChildren().setAll(rows);
     }
 
     private HBox deviceRow(DeviceRow d) {
-        StackPane ico = new StackPane(icon(d.glyph(), 16, d.glyphColor()));
+        StackPane ico = new StackPane(icon(d.glyph(), 20, d.glyphColor()));
         ico.getStyleClass().add("nx-dev-icon");
         VBox name = new VBox(colored(d.name(), Fluent.SCALE_VALUE, TEXT), colored(d.kindLabel(), Fluent.SCALE_TAG, N500));
+        String evidence = d.evidence().label();
+        if (!evidence.isBlank()) name.getChildren().add(colored(evidence, Fluent.SCALE_MICRO, N500));
         VBox ipv6 = new VBox(copyCell(d.ipv6Public(), Fluent.SCALE_LABEL, N300), copyCell(d.ipv6Local(), Fluent.SCALE_TAG, N500));
         State rowState = "Desconectado".equals(d.status()) ? State.AMBER : State.GOOD;
         Fluent.VLine status = vline();
@@ -812,9 +843,9 @@ final class DashboardView {
                 ? colored("—", Fluent.SCALE_LABEL, N500)
                 : copyCell(d.hostname(), Fluent.SCALE_LABEL, N300);
 
-        Button ping = iconAction(I_TARGET, "Ping", () -> { if (deviceActions != null) deviceActions.ping(d); });
-        Button wake = iconAction(I_POWER, "Wake-on-LAN", () -> { if (deviceActions != null) deviceActions.wake(d); });
-        Button scan = iconAction(I_SCAN, "Escanear puertos", () -> { if (deviceActions != null) deviceActions.scan(d); });
+        Button ping = iconButton(I_TARGET, "Ping", () -> { if (deviceActions != null) deviceActions.ping(d); });
+        Button wake = iconButton(I_POWER, "Wake-on-LAN", () -> { if (deviceActions != null) deviceActions.wake(d); });
+        Button scan = iconButton(I_SCAN, "Escanear puertos", () -> { if (deviceActions != null) deviceActions.scan(d); });
         wake.setDisable(d.mac() == null || !d.mac().matches("(?i)([0-9a-f]{2}:){5}[0-9a-f]{2}"));
         HBox actions = new HBox(4, ping, wake, scan);
         actions.setAlignment(Pos.CENTER);
@@ -826,7 +857,7 @@ final class DashboardView {
 
     private HBox subnetTab(boolean active, String glyph, String label, String sub, String count) {
         VBox texts = new VBox(colored(label, Fluent.SCALE_VALUE, active ? Fluent.ACCENT_200 : TEXT), mono(sub, Fluent.SCALE_MICRO, N500));
-        HBox tab = new HBox(9, icon(glyph, 15, active ? ACCENT_300 : N500), texts, tag(count, "nx-tag-neutral"));
+        HBox tab = new HBox(9, icon(glyph, 18, active ? ACCENT_300 : N500), texts, tag(count, "nx-tag-neutral"));
         tab.setAlignment(Pos.CENTER_LEFT);
         tab.getStyleClass().add("nx-subnet-tab");
         tab.pseudoClassStateChanged(ACTIVE, active);
@@ -851,8 +882,8 @@ final class DashboardView {
         path.updateEgressAsn(label);
     }
 
-    void updateMultiWan(int detected, boolean conclusive, String detail) {
-        path.updateMultiWan(detected, conclusive, detail);
+    void updateMultiWan(MultiWan.Result result) {
+        path.updateMultiWan(result);
     }
 
     // BUFFERBLOAT: null = SIN MEDIR (NEUTRAL); "N/A" = SIN ICMP/OFFLINE (NEUTRAL, DISTINTO DE APROBADO); RESTO = MEDIDO
@@ -931,6 +962,7 @@ final class DashboardView {
             case OK -> "Resolver: Correcto";
             case DEGRADED -> "Resolver: Degradado";
             case ERROR -> "Resolver: Error";
+            case DISABLED -> "No hay registros seleccionados";
         });
         resolverStates.put(ip, status);
         refreshDnsOverview();
@@ -960,7 +992,8 @@ final class DashboardView {
     }
 
     private void refreshDnsOverview() {
-        boolean resolutionComplete = !dnsState.isEmpty() && resolverStates.size() == dnsState.size();
+        boolean resolutionComplete = !dnsState.isEmpty() && resolverStates.size() == dnsState.size()
+                && resolverStates.values().stream().anyMatch(status -> status != DnsStatus.DISABLED);
         State resolution = State.NEUTRAL;
         if (resolutionComplete) {
             long errors = resolverStates.values().stream().filter(status -> status == DnsStatus.ERROR).count();
@@ -1007,13 +1040,23 @@ final class DashboardView {
 
     void setPingTarget(String host) {
         pingSub.setText("→ " + host);
+        for (Label value: List.of(pingLast, pingMin, pingAvg, pingMax, pingJitter)) value.setText("—");
+        pingLoss.setText("— pérdida");
+        pingLoss.pseudoClassStateChanged(WARN, false);
+        pingChart.setSamples(new double[0]);
+        Fluent.boxState(cardPing, State.NEUTRAL);
+        updateNotice("ping", "Pérdida de paquetes", State.NEUTRAL, false, cardPing, null);
+    }
+
+    void showPing() {
+        reveal(cardPing);
     }
 
     void setTraceTarget(String host) {
         traceSub.setText("→ " + host + " · listo");
     }
 
-    // AÑADE LOS SALTOS NUEVOS DE FORMA INCREMENTAL (O(1) POR SALTO); RECONSTRUYE SOLO SI LA LISTA SE ACORTA/REINICIA
+    // REPONE LA ÚLTIMA FILA PARA QUE UNA RACHA SIN RESPUESTA PUEDA CRECER DE X2 A XN SIN DUPLICARSE.
     void updateTrace(List<String[]> hops, String sub) {
         traceSub.setText(sub);
         if (hops.isEmpty()) {
@@ -1021,12 +1064,16 @@ final class DashboardView {
             traceRendered = 0;
             return;
         }
+        int start = 0;
         if (hops.size() < traceRendered) {
             traceHops.getChildren().clear();
             traceRendered = 0;
+        } else if (traceRendered > 0 && !traceHops.getChildren().isEmpty()) {
+            traceHops.getChildren().removeLast();
+            start = traceRendered - 1;
         }
         if (traceRendered == 0) traceHops.getChildren().clear();   // QUITA EL PLACEHOLDER
-        for (int i = traceRendered; i < hops.size(); i++) {
+        for (int i = start; i < hops.size(); i++) {
             String[] h = hops.get(i);
             traceHops.getChildren().add(hop(h[0], h[1], h[2], h[3], h[4]));
         }
@@ -1081,27 +1128,9 @@ final class DashboardView {
 
     private Button refreshButton() {
         Button b = new Button("Reanalizar");
-        b.setGraphic(icon(I_REFRESH, 13, TEXT));
+        b.setGraphic(icon(I_REFRESH, 18, TEXT));
         b.getStyleClass().addAll("nx-btn", "nx-btn-sm");
         return b;
-    }
-
-    private Button iconAction(String glyph, String tooltip, Runnable action) {
-        Button button = new Button();
-        Label graphic = icon(glyph, 14, TEXT);
-        graphic.setMinWidth(Region.USE_PREF_SIZE);
-        button.setGraphic(graphic);
-        button.setContentDisplay(ContentDisplay.GRAPHIC_ONLY);
-        button.setGraphicTextGap(0);
-        button.setPadding(Insets.EMPTY);
-        button.getStyleClass().addAll("nx-btn", "nx-btn-sm");
-        button.setMinSize(32, 30);
-        button.setPrefSize(32, 30);
-        button.setMaxSize(32, 30);
-        button.setAccessibleText(tooltip);
-        Tooltip.install(button, new Tooltip(tooltip));
-        button.setOnAction(event -> action.run());
-        return button;
     }
 
     private Label bigNum(String s) {
@@ -1113,7 +1142,7 @@ final class DashboardView {
     private HBox statBit(String glyph, String glyphColor, String key, Label value) {
         HBox h = new HBox(4);
         h.setAlignment(Pos.CENTER_LEFT);
-        if (glyph != null) h.getChildren().add(icon(glyph, 12, glyphColor));
+        if (glyph != null) h.getChildren().add(icon(glyph, 16, glyphColor));
         h.getChildren().addAll(colored(key, Fluent.SCALE_TAG, N400), value);
         return h;
     }

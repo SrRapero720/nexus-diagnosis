@@ -19,23 +19,12 @@ compressed; no IEEE assignment data is modified. Source: <https://standards-oui.
 Bundling it offline is deliberate: it replaced a rate-limited third-party vendor API, so Nexus Diagnosis makes
 **zero** network requests for vendor lookups.
 
-### Microsoft Fluent UI System Icons — `src/main/resources/fonts/FluentSystemIcons-Filled.ttf`
-Used for the application iconography. Copyright (c) 2020 Microsoft Corporation. Source:
-<https://github.com/microsoft/fluentui-system-icons>. Licensed under the MIT License:
-
-Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated
-documentation files (the "Software"), to deal in the Software without restriction, including without limitation
-the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and
-to permit persons to whom the Software is furnished to do so, subject to the following conditions:
-
-The above copyright notice and this permission notice shall be included in all copies or substantial portions
-of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
-TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL
-THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF
-CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS
-IN THE SOFTWARE.
+### Font Awesome Free 5.15.3 — `src/main/resources/fonts/`
+The Solid and Brands fonts provide application and Bluetooth icons. Copyright (c) 2017 Fonticons, Inc. Source:
+<https://github.com/FortAwesome/Font-Awesome/tree/5.15.3>. The desktop font is licensed under the SIL Open Font
+License 1.1: <https://scripts.sil.org/OFL>. The complete license notice is bundled at
+`src/main/resources/fonts/LICENSE-fontawesome.txt`. Font Awesome licensing details and attribution:
+<https://fontawesome.com/license/free>.
 
 ## Network services queried
 

@@ -49,11 +49,11 @@ class DnsVerdictTest {
         DnsHealth h = new DnsHealth("ISP", "187.189.126.246", false, false, false, true,
                 false, false, false, DnsHealth.Probe.UNSUPPORTED, DnsHealth.Probe.UNSUPPORTED, false, 0L);
         assertEquals(State.NEUTRAL, DnsVerdict.dnssec(h));
-        assertEquals(State.AMBER, DnsVerdict.leaks(h));
+        assertEquals(State.NEUTRAL, DnsVerdict.leaks(h));
 
         DnsHealth redirected = new DnsHealth("Public", "1.1.1.1", false, false, true, true,
                 true, true, true, DnsHealth.Probe.SUPPORTED, DnsHealth.Probe.SUPPORTED, false, 0L);
-        assertEquals(State.AMBER, DnsVerdict.leaks(redirected));
+        assertEquals(State.NEUTRAL, DnsVerdict.leaks(redirected));
     }
 
     @Test

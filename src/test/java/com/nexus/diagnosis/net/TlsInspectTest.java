@@ -47,7 +47,7 @@ class TlsInspectTest {
         // 4b: ANCLA NO PUBLICA CON NOMBRE DE FABRICANTE DE INSPECCION TLS
         TlsChain c = TlsInspect.classify(ev(true, true, false, true, false, true, "CN=FortiGate CA, O=Fortinet Ltd", "Fortinet Ltd", "SPKI-EVIL", old(), false), EMPTY);
         assertEquals(TlsInspect.State.INTERCEPTED, c.state());
-        assertTrue(c.detail().contains("vendor-name"), c.detail());
+        assertTrue(c.detail().contains("nombre de fabricante"), c.detail());
     }
 
     @Test
@@ -58,7 +58,7 @@ class TlsInspectTest {
         RootStore.Audit audit = new RootStore.Audit(45, 46, List.of(ui), List.of(ui), List.of(ui), List.of(ui), 0);
         TlsChain c = TlsInspect.classify(ev(true, true, false, true, false, true, "CN=Corp Proxy", "", "SPKI-USER", old(), false), audit);
         assertEquals(TlsInspect.State.INTERCEPTED, c.state());
-        assertTrue(c.detail().contains("user-installed"), c.detail());
+        assertTrue(c.detail().contains("instalada por el usuario"), c.detail());
     }
 
     @Test
@@ -66,7 +66,7 @@ class TlsInspectTest {
         // 4b: ANCLA NO PUBLICA, SIN FABRICANTE NI ORIGEN DE USUARIO, PERO CON NotBefore RECIENTE
         TlsChain c = TlsInspect.classify(ev(true, true, false, true, false, true, "CN=Some Local Root", "", "SPKI-NEW", Instant.now().minusSeconds(3600), false), EMPTY);
         assertEquals(TlsInspect.State.INTERCEPTED, c.state());
-        assertTrue(c.detail().contains("recent"), c.detail());
+        assertTrue(c.detail().contains("reciente"), c.detail());
     }
 
     @Test
@@ -74,7 +74,7 @@ class TlsInspectTest {
         // 4c: ANCLA SOLO EN WINDOWS, VIEJA, SIN FABRICANTE NI ORIGEN DE USUARIO -> INCONCLUSA, NO ALARMA
         TlsChain c = TlsInspect.classify(ev(true, true, false, true, false, true, "CN=Legacy OEM Root", "", "SPKI-OLD", old(), false), EMPTY);
         assertEquals(TlsInspect.State.ANCHOR_GAP, c.state());
-        assertTrue(c.detail().contains("inconclusive"), c.detail());
+        assertTrue(c.detail().contains("inconcluso"), c.detail());
     }
 
     @Test
@@ -95,7 +95,7 @@ class TlsInspectTest {
     void unreachableWithBlockingFingerprintWhenHandshakeKilled() {
         TlsChain c = TlsInspect.classify(ev(true, false, true, true, false, false, "", "", "", null, false), EMPTY);
         assertEquals(TlsInspect.State.UNREACHABLE, c.state());
-        assertTrue(c.detail().toLowerCase().contains("killed"), c.detail());
+        assertTrue(c.detail().toLowerCase().contains("interrumpió"), c.detail());
     }
 
     @Test

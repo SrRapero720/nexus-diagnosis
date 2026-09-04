@@ -32,6 +32,25 @@ class WifiTest {
     }
 
     @Test
+    void bssInformationElementRangesStayInsideTheReturnedList() {
+        assertTrue(Wifi.validBssLayout(12_000, 8, 5_760, 222));
+        assertTrue(Wifi.validBssLayout(12_000, 368, 5_624, 418));
+        assertTrue(Wifi.validBssLayout(6_000, 8, 0, 0));
+        assertTrue(!Wifi.validBssLayout(6_000, 8, 200, 20));
+        assertTrue(!Wifi.validBssLayout(6_000, 8, 5_900, 200));
+        assertTrue(!Wifi.validBssLayout(12_000, 8, 5_760, 2_325));
+    }
+
+    @Test
+    void authenticationAndCipherNamesAreLocalized() {
+        assertEquals("Abierta", Wifi.authName(1));
+        assertEquals("Compartida", Wifi.authName(2));
+        assertEquals("WPA2-Empresarial", Wifi.authName(6));
+        assertEquals("Ninguna", Wifi.cipherName(0));
+        assertEquals("Cifrado de grupo", Wifi.cipherName(0x100));
+    }
+
+    @Test
     void currentSsidMatchesNetsh() {
         assumeTrue(Wifi.available(), "wlanapi binding unavailable");
         WifiState st = Wifi.capture();

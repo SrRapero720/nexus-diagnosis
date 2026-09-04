@@ -1,5 +1,9 @@
 package com.nexus.diagnosis.net;
 
+import com.nexus.diagnosis.config.Settings;
+import static com.nexus.diagnosis.config.Timing.CONFLICT_RETENTION;
+import static com.nexus.diagnosis.config.Timing.LAN_INTERVAL;
+
 import java.net.Inet4Address;
 import java.net.InetAddress;
 import java.util.ArrayDeque;
@@ -28,9 +32,9 @@ import com.nexus.diagnosis.win.Tcpip4199;
  * Consume fotos sin bloquear; el llamador decide la cadencia y conserva una instancia durante la sesión.
  */
 public final class LanMonitor {
+    private final long intervalNs;
+    private final long conflictTtlMs;
     private static final int WINDOW_SIZE = 5;
-    private static final long MIN_INTERVAL_NS = 500_000_000L, MAX_INTERVAL_NS = 2_500_000_000L;
-    private static final long CONFLICT_TTL_MS = 60_000L;
     private static final double ELEVATED_PPS = 500.0, ELEVATED_PACKET_RATIO = 0.20;
     private static final double ELEVATED_BROADCAST_BPS = 1_000_000.0, ELEVATED_BROADCAST_RATIO = 0.05;
     private static final double SEVERE_PPS = 5_000.0, SEVERE_PACKET_RATIO = 0.50;
@@ -42,6 +46,15 @@ public final class LanMonitor {
     private DhcpScan dhcp = new DhcpScan(0, false, "", false, List.of());
     private int neighborSamples;
     private Set<Integer> monitoredIfs = Set.of();
+
+    public LanMonitor() {
+        this(Settings.get());
+    }
+
+    public LanMonitor(Settings config) {
+        intervalNs = config.millis(LAN_INTERVAL) * 1_000_000L;
+        conflictTtlMs = config.millis(CONFLICT_RETENTION);
+    }
 
     /** Resultado fechado de la resolución ARP activa de una puerta de enlace concreta. */
     public record GatewayCheck(int ifIndex, String gateway, long at, Iphlp.NeighborResolution resolution) {}
@@ -98,7 +111,7 @@ public final class LanMonitor {
             if (row == null || row.operStatus() != 1 || row.adminStatus() != 1 || !row.connected()) {
                 state.reject(null, nowNanos, "Interfaz sin contadores activos");
             } else {
-                state.accept(row, nowNanos);
+                state.accept(row, nowNanos, intervalNs);
             }
             traffic.add(state.traffic(nic.ifIndex(), adapter));
         }
@@ -211,7 +224,7 @@ public final class LanMonitor {
                     : "La asignación IPv4 es estática, pero no hay una dirección utilizable";
         } else if (usableIpv4 && serverKnown) {
             dhcpLevel = Level.GOOD;
-            dhcpReason = "Lease DHCP activo provisto por " + server;
+            dhcpReason = "Concesión DHCP activa proporcionada por " + server;
         } else if (usableIpv4) {
             dhcpLevel = Level.WARNING;
             dhcpReason = "DHCP está habilitado y hay IPv4, pero Windows no informa el servidor que la asignó";
@@ -269,7 +282,7 @@ public final class LanMonitor {
         if (nic.friendly() != null && !nic.friendly().isBlank()) return nic.friendly();
         if (row != null && row.alias() != null && !row.alias().isBlank()) return row.alias();
         if (nic.description() != null && !nic.description().isBlank()) return nic.description();
-        return "if " + nic.ifIndex();
+        return "interfaz " + nic.ifIndex();
     }
 
     private void observeDad(Map<Integer, AdapterFacts.Nic> nics, long nowMillis) {
@@ -323,7 +336,7 @@ public final class LanMonitor {
         }
 
         arp.entrySet().removeIf(entry -> !current.containsKey(entry.getKey())
-                && elapsedMillis(nowMillis, entry.getValue().seenMillis) >= CONFLICT_TTL_MS);
+                && elapsedMillis(nowMillis, entry.getValue().seenMillis) >= conflictTtlMs);
     }
 
     private void observeTcpip4199(List<Tcpip4199.Observation> events, Map<Integer, AdapterFacts.Nic> nics,
@@ -354,15 +367,16 @@ public final class LanMonitor {
     }
 
     private static String adapterName(AdapterFacts.Nic nic, int ifIndex) {
-        return nic == null ? "if " + ifIndex : adapterName(nic, null);
+        return nic == null ? "interfaz " + ifIndex : adapterName(nic, null);
     }
 
     private void expireConflicts(long nowMillis) {
         conflicts.entrySet().removeIf(entry -> entry.getValue().untilMillis <= nowMillis);
     }
 
-    private static long expiry(long nowMillis) {
-        return nowMillis > Long.MAX_VALUE - CONFLICT_TTL_MS ? Long.MAX_VALUE : nowMillis + CONFLICT_TTL_MS;
+    private long expiry(long nowMillis) {
+        long ttl = conflictTtlMs;
+        return nowMillis > Long.MAX_VALUE - ttl ? Long.MAX_VALUE : nowMillis + ttl;
     }
 
     private static long elapsedMillis(long nowMillis, long beforeMillis) {
@@ -383,7 +397,7 @@ public final class LanMonitor {
         private Interval lastAccepted;
         private String unavailableReason = "Se requiere una segunda muestra";
 
-        private void accept(Iphlp.IfStats current, long nowNanos) {
+        private void accept(Iphlp.IfStats current, long nowNanos, long intervalNs) {
             if (previous == null) {
                 previous = current;
                 previousAt = nowNanos;
@@ -394,7 +408,7 @@ public final class LanMonitor {
             Iphlp.IfStats before = previous;
             previous = current;
             previousAt = nowNanos;
-            if (elapsed < MIN_INTERVAL_NS || elapsed > MAX_INTERVAL_NS) {
+            if (elapsed < intervalNs / 2 || elapsed > intervalNs * 5 / 2) {
                 rejectHistory("Intervalo de muestreo inválido");
                 return;
             }

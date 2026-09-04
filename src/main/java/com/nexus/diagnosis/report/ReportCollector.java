@@ -11,10 +11,15 @@ import java.time.Year;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.EnumSet;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
 
 import com.nexus.diagnosis.NexusDiagnosis;
 import com.nexus.diagnosis.config.Settings;
+import com.nexus.diagnosis.config.Timing;
 import com.nexus.diagnosis.data.*;
 import com.nexus.diagnosis.net.*;
 import com.nexus.diagnosis.report.DiagnosisReport.Adapter;
@@ -25,9 +30,14 @@ import com.nexus.diagnosis.report.DiagnosisReport.DeepProvider;
 import com.nexus.diagnosis.report.DiagnosisReport.Dhcp;
 import com.nexus.diagnosis.report.DiagnosisReport.DhcpResponder;
 import com.nexus.diagnosis.report.DiagnosisReport.Dns;
+import com.nexus.diagnosis.report.DiagnosisReport.DnsChecks;
+import com.nexus.diagnosis.report.DiagnosisReport.DnsMeasurement;
 import com.nexus.diagnosis.report.DiagnosisReport.DnsResolver;
 import com.nexus.diagnosis.report.DiagnosisReport.EyeLeg;
 import com.nexus.diagnosis.report.DiagnosisReport.EyeRace;
+import com.nexus.diagnosis.report.DiagnosisReport.EventEntry;
+import com.nexus.diagnosis.report.DiagnosisReport.EventHistory;
+import com.nexus.diagnosis.report.DiagnosisReport.EffectiveSettings;
 import com.nexus.diagnosis.report.DiagnosisReport.Hardware;
 import com.nexus.diagnosis.report.DiagnosisReport.Identity;
 import com.nexus.diagnosis.report.DiagnosisReport.Lan;
@@ -36,19 +46,26 @@ import com.nexus.diagnosis.report.DiagnosisReport.LanConflict;
 import com.nexus.diagnosis.report.DiagnosisReport.LanTraffic;
 import com.nexus.diagnosis.report.DiagnosisReport.LocalConfig;
 import com.nexus.diagnosis.report.DiagnosisReport.LogExcerpt;
+import com.nexus.diagnosis.report.DiagnosisReport.MultiWanAnalysis;
 import com.nexus.diagnosis.report.DiagnosisReport.Nic;
 import com.nexus.diagnosis.report.DiagnosisReport.Ping;
+import com.nexus.diagnosis.report.DiagnosisReport.PortScan;
 import com.nexus.diagnosis.report.DiagnosisReport.Proxy;
 import com.nexus.diagnosis.report.DiagnosisReport.ReportMeta;
 import com.nexus.diagnosis.report.DiagnosisReport.RootCert;
 import com.nexus.diagnosis.report.DiagnosisReport.Roots;
 import com.nexus.diagnosis.report.DiagnosisReport.Route;
 import com.nexus.diagnosis.report.DiagnosisReport.Service;
+import com.nexus.diagnosis.report.DiagnosisReport.SettingGroup;
+import com.nexus.diagnosis.report.DiagnosisReport.SettingValue;
 import com.nexus.diagnosis.report.DiagnosisReport.TlsChainRow;
 import com.nexus.diagnosis.report.DiagnosisReport.SubnetNode;
 import com.nexus.diagnosis.report.DiagnosisReport.Trace;
 import com.nexus.diagnosis.report.DiagnosisReport.TraceHop;
+import com.nexus.diagnosis.report.DiagnosisReport.WanExit;
+import com.nexus.diagnosis.report.DiagnosisReport.WanPath;
 import com.nexus.diagnosis.report.DiagnosisReport.WifiAp;
+import com.nexus.diagnosis.report.DiagnosisReport.WifiBand;
 import com.nexus.diagnosis.win.Etw;
 import com.nexus.diagnosis.win.Iphlp;
 import com.nexus.diagnosis.win.NetServices;
@@ -69,13 +86,14 @@ public final class ReportCollector {
     private ReportCollector() {}
 
     public static DiagnosisReport collect(ReportInput in) {
-        ReportMeta meta = new ReportMeta(in.now(), NexusDiagnosis.NAME, null, blankToNull(in.host()),
+        ReportMeta meta = new ReportMeta(in.now(), NexusDiagnosis.NAME, NexusDiagnosis.VERSION, blankToNull(in.host()),
                 System.getProperty("os.name"), System.getProperty("os.arch"), Runtime.version().toString());
 
         // FOTO DE TOPOLOGIA: SE USA PARA LA SECCION Y PARA EL BARRIDO CGNAT DE LA IDENTIDAD
         List<SubnetNode> topoSubnets = in.topology() != null ? in.topology().snapshot() : List.of();
 
         Identity identity = in.identityAt() > 0 ? identity(in, topoSubnets) : null;
+        MultiWanAnalysis multiWan = in.multiWan() != null && in.multiWanAt() > 0 ? multiWan(in) : null;
         LocalConfig localConfig = in.adapters() != null ? localConfig(in) : null;
         Ping ping = in.ping() != null ? ping(in) : null;
         Trace trace = in.trace() != null ? trace(in) : null;
@@ -85,17 +103,44 @@ public final class ReportCollector {
         DiagnosisReport.DualStack dualStack = in.dualStack() != null ? dualStack(in) : null;
         Hardware hardware = in.hardware() != null ? hardware(in) : null;
         Lan lan = in.lan() != null ? lan(in.lan()) : null;
+        DnsChecks dnsChecks = hasDnsChecks(in) ? dnsChecks(in) : null;
         Dns dns = in.dnsHealth() != null && !in.dnsHealth().isEmpty() ? dns(in) : null;
         DiagnosisReport.Interference interference = in.interference() != null ? interference(in) : null;
         DiagnosisReport.Topology topology = !topoSubnets.isEmpty()
                 ? new DiagnosisReport.Topology(in.topology().updatedAt(), topoSubnets) : null;
+        PortScan portScan = in.portScan() != null && in.portScanAt() > 0 ? portScan(in) : null;
+        EffectiveSettings settings = in.settings() != null ? settings(in) : null;
+        EventHistory events = in.events() != null ? events(in) : null;
 
         String dir = System.getProperty("nexus.logdir", "logs");
         String file = System.getProperty("nexus.logfile", "nexus-diagnosis");
         LogExcerpt log = logExcerpt(Path.of(dir, file + ".log"), in.now(), MAX_LOG_BYTES);
 
-        return new DiagnosisReport(meta, identity, localConfig, ping, trace, bufferbloat, bandwidth, pmtu,
-                dualStack, hardware, lan, dns, interference, topology, log);
+        return new DiagnosisReport(meta, identity, multiWan, localConfig, ping, trace, bufferbloat, bandwidth, pmtu,
+                dualStack, hardware, lan, dnsChecks, dns, interference, topology, portScan, settings, events, log);
+    }
+
+    private static MultiWanAnalysis multiWan(ReportInput in) {
+        List<WanPath> paths = new ArrayList<>(in.multiWan().paths().size());
+        for (MultiWan.Path path: in.multiWan().paths()) {
+            MultiWan.Candidate candidate = path.candidate();
+            List<WanExit> exits = new ArrayList<>(path.exits().size());
+            for (MultiWan.Exit exit: path.exits()) exits.add(new WanExit(exit.publicIp(), exit.flows()));
+            paths.add(new WanPath(candidate.interfaceName(), candidate.guid(), candidate.ifIndex(),
+                    candidate.localIp(), candidate.gateway(), path.attempted(), path.answered(), path.destinations(),
+                    path.confirmedCount(), path.sufficient(), path.multipleEgress(), List.copyOf(exits)));
+        }
+        return new MultiWanAnalysis(in.multiWanAt(), List.copyOf(paths));
+    }
+
+    private static EventHistory events(ReportInput in) {
+        List<EventEntry> entries = new ArrayList<>(in.events().size());
+        for (EventLog.Entry entry: in.events()) {
+            entries.add(new EventEntry(entry.id(), entry.at(), entry.updatedAt(),
+                    entry.state() != null ? entry.state().name() : null, entry.title(), entry.detail(),
+                    entry.active(), entry.incidentId(), entry.durationMs(), entry.symptoms()));
+        }
+        return new EventHistory(in.now(), List.copyOf(entries));
     }
 
     // ===================== IDENTIDAD =====================
@@ -253,7 +298,7 @@ public final class ReportCollector {
         String counterState = PathVerdict.counterState(nh.inErrorsPerSec(), nh.outErrorsPerSec(),
                 nh.inDiscardsPerSec(), nh.outDiscardsPerSec(),
                 Math.max(0, inErr), Math.max(0, outErr), Math.max(0, inDisc), Math.max(0, outDisc)).name();
-        return new Nic(n.description(), n.friendly(), n.category().name(), n.up(), n.txSpeed(), media,
+        return new Nic(n.description(), n.friendly(), n.category().name(), n.up(), n.txSpeed(), n.rxSpeed(), media,
                 PathVerdict.mediaState(media).name(), d != null ? d.driverProvider() : null,
                 d != null ? d.driverVersion() : null, date, PathVerdict.driverYear(date),
                 "AMBER".equals(driverState), driverState, d != null ? d.problemCode() : -1,
@@ -264,13 +309,21 @@ public final class ReportCollector {
     private static DiagnosisReport.Wifi wifi(WifiState w) {
         WifiLink l = w.link();
         int channel = l != null ? l.channel() : 0;
-        List<WifiAp> scan = new ArrayList<>(w.scan().size());
-        for (WifiScan sc: w.scan()) scan.add(new WifiAp(sc.ssid(), sc.bssid(), sc.rssiDbm(), sc.channel(), sc.band()));
+        List<WifiAp> scan = new ArrayList<>();
+        for (WifiState.AccessPoint point: w.accessPoints()) {
+            List<WifiBand> bands = new ArrayList<>(point.bands().size());
+            for (WifiState.BandSignal band: point.bands())
+                bands.add(new WifiBand(band.band(), band.rssiDbm(), band.channels()));
+            scan.add(new WifiAp(point.ssids(), point.bssids(), point.rssiDbm(), bands));
+        }
+        Integer currentRssi = l == null ? null : w.rssi(l.bssid());
+        int contention = w.currentContention();
         return new DiagnosisReport.Wifi(w.present(), w.connected(), l != null ? l.ssid() : null,
-                l != null ? l.bssid() : null, l != null ? l.phy() : null, l != null ? l.signalPct() : 0,
+                l != null ? l.bssid() : null, l != null ? l.phy() : null,
+                currentRssi != null ? WifiState.signalPercent(currentRssi) : l != null ? l.signalPct() : 0,
                 l != null ? l.rxKbps() : 0, l != null ? l.txKbps() : 0, l != null ? l.auth() : null,
-                l != null ? l.cipher() : null, channel, l != null ? l.band() : null, w.overlap24(),
-                PathVerdict.congestionState(w.overlap24()).name(), l != null ? w.coChannel(channel) : 0, scan);
+                l != null ? l.cipher() : null, channel, l != null ? l.band() : null, contention,
+                (w.connected() ? PathVerdict.congestionState(contention) : State.NEUTRAL).name(), scan);
     }
 
     // ===================== ANOMALIAS DE LA LAN =====================
@@ -340,6 +393,39 @@ public final class ReportCollector {
     }
 
     // ===================== DNS =====================
+
+    private static DnsChecks dnsChecks(ReportInput in) {
+        Map<String, DnsAggregate> aggregates = in.dnsAggregates();
+        Map<String, Long> stamps = in.dnsAt() == null ? Map.of() : in.dnsAt();
+        Map<String, String> names = new LinkedHashMap<>();
+        List<String> ips = new ArrayList<>();
+        Set<String> seen = new HashSet<>();
+        for (Settings.Resolver resolver: in.settings().resolvers) {
+            names.put(resolver.ip(), resolver.name());
+            if (aggregates.containsKey(resolver.ip()) && seen.add(resolver.ip())) ips.add(resolver.ip());
+        }
+        aggregates.keySet().stream().filter(seen::add).sorted().forEach(ips::add);
+
+        long latest = 0;
+        List<DnsMeasurement> resolvers = new ArrayList<>(ips.size());
+        for (String ip: ips) {
+            DnsAggregate measured = aggregates.get(ip);
+            long at = stamps.getOrDefault(ip, 0L);
+            if (measured == null || at <= 0) continue;
+            latest = Math.max(latest, at);
+            Double average = measured.ok() > 0 ? measured.sumMs() / measured.ok() : null;
+            resolvers.add(new DnsMeasurement(at, names.get(ip), ip, measured.ok(), measured.total(), average,
+                    measured.dnssecMs(), measured.ad(), measured.dnssecFail()));
+        }
+        return new DnsChecks(latest, in.settings().dnsHostname, List.copyOf(resolvers));
+    }
+
+    private static boolean hasDnsChecks(ReportInput in) {
+        if (in.dnsAggregates() == null || in.dnsAggregates().isEmpty() || in.dnsAt() == null) return false;
+        for (Map.Entry<String, DnsAggregate> entry: in.dnsAggregates().entrySet())
+            if (entry.getValue() != null && in.dnsAt().getOrDefault(entry.getKey(), 0L) > 0) return true;
+        return false;
+    }
 
     private static Dns dns(ReportInput in) {
         List<DnsHealth> hs = in.dnsHealth();
@@ -439,6 +525,71 @@ public final class ReportCollector {
         return new Roots(InterferenceVerdict.rootsOverall(a).name(), InterferenceVerdict.rootsText(a), a.lmTotal(),
                 a.cuTotal(), a.userInstalled().size(), a.outsideBaseline().size(), a.suspicious().size(),
                 a.expired(), suspicious);
+    }
+
+    // ===================== ESCANEO DE PUERTOS Y AJUSTES =====================
+
+    private static PortScan portScan(ReportInput in) {
+        PortScanner.Summary scan = in.portScan();
+        List<Integer> ports = in.openPorts() == null ? List.of() : List.copyOf(in.openPorts());
+        return new PortScan(in.portScanAt(), scan.address(), scan.firstPort(), scan.lastPort(), scan.started(),
+                scan.tested(), scan.open(), scan.closed(), scan.errors(), scan.cancelled(), ports);
+    }
+
+    private static EffectiveSettings settings(ReportInput in) {
+        Settings settings = in.settings();
+        List<SettingGroup> groups = new ArrayList<>();
+        groups.add(new SettingGroup("Ping", List.of(
+                setting("ping.host", "Destino", settings.pingHost, ""),
+                setting("ping.count", "Cantidad", settings.pingCount, "sondas"),
+                setting("ping.interval.ms", "Intervalo", settings.pingIntervalMs, "ms"),
+                setting("ping.timeout.ms", "Tiempo de espera", settings.pingTimeoutMs, "ms"),
+                setting("ping.family", "Familia IP", settings.pingFamily, ""))));
+        groups.add(new SettingGroup("Traceroute", List.of(
+                setting("traceroute.host", "Destino", settings.traceHost, ""),
+                setting("traceroute.maxhops", "Máximo de saltos", settings.traceMaxHops, "saltos"),
+                setting("traceroute.resolve", "Resolver nombres", yesNo(settings.traceResolve), ""),
+                setting("traceroute.family", "Familia IP", settings.traceFamily, ""))));
+
+        String server = Settings.bwLabel(settings.bwServer) + " [" + settings.bwServer + "]";
+        groups.add(new SettingGroup("Ancho de banda", List.of(
+                setting("bandwidth.server", "Servidor", server, ""),
+                setting("bandwidth.duration.s", "Duración", settings.bwDurationSec, "s"),
+                setting("bandwidth.family", "Familia IP", settings.bwFamily, ""),
+                setting("bandwidth.custom.host", "Host personalizado", settings.bwCustomHost, ""),
+                setting("bandwidth.custom.protocol", "Protocolo personalizado", settings.bwCustomProtocol, ""),
+                setting("bandwidth.consent", "Pruebas automáticas autorizadas", yesNo(settings.bwConsent), ""),
+                setting("bandwidth.lastrun.epoch.ms", "Última prueba automática", settings.bwLastRunAt, "epoch-ms"))));
+        groups.add(new SettingGroup("Wi-Fi", List.of(
+                setting("wifi.refresh.interval.s", "Intervalo de actualización", settings.wifiRefreshSeconds, "s"))));
+
+        List<SettingValue> dns = new ArrayList<>();
+        dns.add(setting("dns.hostname", "Nombre de host", settings.dnsHostname, ""));
+        dns.add(setting("dns.records", "Registros", String.join(", ", settings.dnsRecords), ""));
+        int resolverIndex = 1;
+        for (Settings.Resolver resolver: settings.resolvers) {
+            dns.add(setting("dns.resolver." + resolverIndex, "Resolver " + resolverIndex + " · " + resolver.name(),
+                    resolver.ip(), ""));
+            resolverIndex++;
+        }
+        groups.add(new SettingGroup("DNS", List.copyOf(dns)));
+
+        Map<String, List<SettingValue>> timingGroups = new LinkedHashMap<>();
+        for (Timing timing: Timing.values()) {
+            timingGroups.computeIfAbsent(timing.group(), ignored -> new ArrayList<>()).add(
+                    setting(timing.key(), timing.label(), settings.timing(timing), timing.unit()));
+        }
+        for (Map.Entry<String, List<SettingValue>> group: timingGroups.entrySet())
+            groups.add(new SettingGroup(group.getKey(), List.copyOf(group.getValue())));
+        return new EffectiveSettings(in.now(), List.copyOf(groups));
+    }
+
+    private static SettingValue setting(String key, String label, Object value, String unit) {
+        return new SettingValue(key, label, value == null ? "" : String.valueOf(value), unit);
+    }
+
+    private static String yesNo(boolean value) {
+        return value ? "sí" : "no";
     }
 
     // ===================== EXTRACTO DE LOG =====================

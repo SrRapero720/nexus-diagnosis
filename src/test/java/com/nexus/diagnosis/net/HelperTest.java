@@ -1,6 +1,8 @@
 package com.nexus.diagnosis.net;
 
 import org.junit.jupiter.api.Test;
+import java.util.Map;
+import static com.nexus.diagnosis.config.Timing.ETW_SAMPLE;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -13,6 +15,14 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * todo lo demas (malformado, sobredimensionado, no-hex, tipo ruta) se rechaza.
  */
 class HelperTest {
+    @Test
+    void elevatedAnalysisRejectsUnboundedOrMalformedDurations() {
+        assertEquals(2500, Helper.analysisTime(Map.of(ETW_SAMPLE.key(), 2500L), ETW_SAMPLE));
+        assertEquals(-1, Helper.analysisTime(null, ETW_SAMPLE));
+        for (Object value: new Object[]{0L, -1L, Long.MAX_VALUE, 2500.5, "2500", Double.NaN})
+            assertEquals(-1, Helper.analysisTime(Map.of(ETW_SAMPLE.key(), value), ETW_SAMPLE));
+    }
+
 
     private static String hex32() {
         return "0123456789abcdef0123456789ABCDEF";   // 32 HEX, MEZCLA DE MAYUS/MINUS

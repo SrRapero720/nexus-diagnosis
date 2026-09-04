@@ -49,9 +49,9 @@ public final class InterferenceVerdict {
         if (s == null) return "neutral";
         return switch (s) {
             case CLEAN -> "neutral";
-            case ANCHOR_GAP -> "caution";
+            case ANCHOR_GAP -> "precaución";
             case DISTRUSTED_BY_WINDOWS -> "neutral";
-            case INTERCEPTED, UNTRUSTED_INTERCEPTOR -> "alarm";
+            case INTERCEPTED, UNTRUSTED_INTERCEPTOR -> "alarma";
             case UNREACHABLE -> "neutral";
         };
     }
@@ -186,7 +186,7 @@ public final class InterferenceVerdict {
     }
 
     public static String etwText(Etw.EtwCapability cap, Etw.Sample proven) {
-        if (proven != null && proven.started()) return "Seguimiento profundo disponible (vía helper elevado)";
+        if (proven != null && proven.started()) return "Seguimiento profundo disponible (mediante servicio auxiliar elevado)";
         if (cap == null) return "Sin datos de capacidad ETW";
         if (cap.available()) return "Seguimiento profundo disponible";
         return "Seguimiento profundo requiere elevación";
@@ -230,7 +230,7 @@ public final class InterferenceVerdict {
         if (f.total() == 0 && f.code() != 0) return "Filtros ALE no legibles · código " + f.code() + " (requiere elevación)";
         if (f.total() == 0) return "Sin filtros en las capas ALE de autorización";
         StringBuilder b = new StringBuilder();
-        b.append(f.blocking()).append(" BLOCK de ").append(f.total()).append(" filtros ALE");
+        b.append(f.blocking()).append(" bloqueos de ").append(f.total()).append(" filtros ALE");
         if (f.code() != 0) b.append(" · lectura parcial, código ").append(f.code());
         if (f.capped()) b.append(" (tope alcanzado)");
         if (!f.providers().isEmpty()) {
@@ -255,7 +255,7 @@ public final class InterferenceVerdict {
         if (!s.started()) return "Sesión ETW no iniciada · código " + s.code() + " (requiere elevación)";
         String prov = s.providerEnabled() ? "proveedor TCPIP activo" : "proveedor no enlazado";
         return "Sesión ETW " + s.elapsedMs() + " ms · " + prov + " · " + s.buffersWritten()
-                + " buffers, " + s.eventsLost() + " eventos perdidos";
+                + " búferes, " + s.eventsLost() + " eventos perdidos";
     }
 
     // ===================== EVENTOS ETW =====================

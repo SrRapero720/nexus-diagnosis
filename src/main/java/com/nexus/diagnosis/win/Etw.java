@@ -1,5 +1,8 @@
 package com.nexus.diagnosis.win;
 
+import static com.nexus.diagnosis.config.Timing.ETW_SAMPLE;
+import static com.nexus.diagnosis.config.Timing.ETW_EVENTS;
+
 import java.lang.foreign.Arena;
 import java.lang.foreign.FunctionDescriptor;
 import java.lang.foreign.Linker;
@@ -46,9 +49,7 @@ public final class Etw {
     // NOMBRE FIJO DE LA SESION: UNA CORRIDA PREVIA COLGADA SE PARA POR NOMBRE ANTES DE ARRANCAR
     private static final String SESSION = "NexusDiagnosis-ETW";
     // VENTANA ACOTADA DE MUESTREO; CABE HOLGADAMENTE EN EL TOPE DE VIDA DE ~180s DEL HELPER
-    private static final int SAMPLE_MS = 2500;
     // CONSUMIDOR POR EVENTO: VENTANA DE CONSUMO (<=5s) Y ESPERA ACOTADA A QUE ProcessTrace RETORNE TRAS EL STOP
-    private static final int EVENTS_MS = 3000;
     private static final long CONSUMER_JOIN_MS = 4000;
     // FRENO POR VOLUMEN EN BufferCallback ANTE UNA TORMENTA DE EVENTOS
     private static final long EVENTS_CAP = 2_000_000;
@@ -200,11 +201,11 @@ public final class Etw {
     public static EtwCapability probe() {
         EtwCapability cap;
         if (Privilege.elevated()) {
-            cap = new EtwCapability(true, "process is elevated");
+            cap = new EtwCapability(true, "el proceso está elevado");
         } else if (Privilege.memberOf(PERF_LOG_USERS)) {
-            cap = new EtwCapability(true, "member of Performance Log Users (S-1-5-32-559)");
+            cap = new EtwCapability(true, "miembro de Usuarios del registro de rendimiento (S-1-5-32-559)");
         } else {
-            cap = new EtwCapability(false, "not elevated and not in Performance Log Users; real-time ETW consumption runs only in the elevated helper");
+            cap = new EtwCapability(false, "sin elevación ni pertenencia a Usuarios del registro de rendimiento; ETW en tiempo real solo funciona mediante el servicio auxiliar elevado");
         }
         LOGGER.info(IT, "ETW capability: available={} ({})", cap.available(), cap.reason());
         return cap;
@@ -216,7 +217,8 @@ public final class Etw {
      * devuelve {@code ERROR_ACCESS_DENIED} y la muestra sale honesta (started=false con el codigo). La sesion se
      * para siempre, incluso ante fallo.
      */
-    public static Sample sample() {
+    public static Sample sample(int durationMs) {
+        if (durationMs != ETW_SAMPLE.clamp(durationMs)) throw new IllegalArgumentException("invalid ETW sample duration");
         if (!available()) return new Sample(false, false, -1, 0, 0, 0, 0, 0);
         armReaper();
         try (Arena ar = Arena.ofConfined()) {
@@ -251,7 +253,7 @@ public final class Etw {
                 if (!providerEnabled) LOGGER.debug(IT, "EnableTraceEx2 rc={}", re);
 
                 long t0 = System.nanoTime();
-                sleepBounded(SAMPLE_MS);
+                sleepBounded(durationMs);
                 elapsed = (int) ((System.nanoTime() - t0) / 1_000_000L);
 
                 MemorySegment q = freshProps(ar);
@@ -293,7 +295,8 @@ public final class Etw {
      * Sin elevacion ni pertenencia a Performance Log Users la sesion no arranca y el resumen sale honesto
      * (started=false con el codigo). La sesion se para siempre, incluso ante fallo.
      */
-    public static Events events() {
+    public static Events events(int durationMs) {
+        if (durationMs != ETW_EVENTS.clamp(durationMs)) throw new IllegalArgumentException("invalid ETW event duration");
         if (!eventsAvailable()) return new Events(false, -1, 0, 0, List.of(), false, 0, 0, 0, 0);
         armReaper();
         try (Arena ar = Arena.ofConfined()) {
@@ -330,7 +333,7 @@ public final class Etw {
                 Thread ct = ThreadTool.daemon("nexus-etw-consumer").newThread(consumer);
                 ct.start();
 
-                sleepBounded(EVENTS_MS);   // VENTANA ACOTADA DE CONSUMO
+                sleepBounded(durationMs);
 
                 // FRENO 1: STOP DE LA SESION HACE QUE ProcessTrace RETORNE. FRENO 2: BufferCallback DEVUELVE FALSE
                 consumer.stop = true;

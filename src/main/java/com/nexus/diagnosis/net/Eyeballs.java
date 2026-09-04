@@ -1,5 +1,10 @@
 package com.nexus.diagnosis.net;
 
+import com.nexus.diagnosis.config.Settings;
+import static com.nexus.diagnosis.config.Timing.EYE_BUDGET;
+import static com.nexus.diagnosis.config.Timing.EYE_CONNECT_TIMEOUT;
+import static com.nexus.diagnosis.config.Timing.EYE_TLS_TIMEOUT;
+
 import java.io.IOException;
 import java.net.Inet4Address;
 import java.net.Inet6Address;
@@ -11,6 +16,9 @@ import java.net.UnknownHostException;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.ExecutionException;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
@@ -37,8 +45,6 @@ public final class Eyeballs {
     // ANCLAS ESTABLES DE DOBLE PILA: LAS TRES PUBLICAN A Y AAAA Y RARA VEZ ESTAN CAIDAS A LA VEZ
     static final String[] ANCHORS = {"google.com", "cloudflare.com", "wikipedia.org"};
     private static final int PORT = 443;
-    private static final int CONNECT_MS = 3000, TLS_MS = 4000;
-    private static final long BUDGET_NS = 10_000_000_000L;
     // v6 SE MARCA LENTA SI SU CONNECT MEDIO DUPLICA AL DE v4 O LO SUPERA POR ESTE MARGEN FIJO
     private static final int SLOW_MS = 100;
 
@@ -58,22 +64,31 @@ public final class Eyeballs {
 
     // CORRE LA CARRERA COMPLETA; hasGlobalV6 EVITA INTENTAR AAAA CUANDO NO HAY IPv6 GLOBAL. BLOQUEANTE, FUERA DEL HILO FX
     public static Report run(boolean hasGlobalV6) {
-        long deadline = System.nanoTime() + BUDGET_NS;
+        return run(hasGlobalV6, InetAddress::getAllByName);
+    }
+
+    interface Resolver {
+        InetAddress[] resolve(String host) throws UnknownHostException;
+    }
+
+    static Report run(boolean hasGlobalV6, Resolver resolver) {
+        Settings settings = Settings.get();
+        long deadline = System.nanoTime() + settings.millis(EYE_BUDGET) * 1_000_000L;
+        int connectTimeout = settings.timing(EYE_CONNECT_TIMEOUT);
+        int tlsTimeout = settings.timing(EYE_TLS_TIMEOUT);
+        // CADA RONDA TIENE SU PROPIO POOL: UN DNS DEL SISTEMA QUE IGNORA interrupt NO PUEDE ENCOLAR LA SIGUIENTE.
+        ExecutorService probes = Executors.newFixedThreadPool(6, ThreadTool.daemon("nexus-eyeballs"));
         List<Future<Leg>> v4futs = new ArrayList<>(ANCHORS.length), v6futs = new ArrayList<>(ANCHORS.length);
+        List<CloseableProbe> v4probes = new ArrayList<>(ANCHORS.length), v6probes = new ArrayList<>(ANCHORS.length);
         for (String host: ANCHORS) {
-            InetAddress a4 = null, a6 = null;
-            try {
-                // RESOLUCION POR LA RUTA DEL SISTEMA (getAllByName): LA MISMA QUE VE EL NAVEGADOR, NO UN RESOLVER FIJO
-                for (InetAddress a: InetAddress.getAllByName(host)) {
-                    if (a4 == null && a instanceof Inet4Address) a4 = a;
-                    if (a6 == null && a instanceof Inet6Address) a6 = a;
-                }
-            } catch (UnknownHostException e) {
-                LOGGER.debug(IT, "anchor {} did not resolve", host, e);
-            }
-            InetAddress f4 = a4, f6 = hasGlobalV6 ? a6 : null;
-            v4futs.add(ThreadTool.sweep().submit(() -> leg(host, f4)));
-            v6futs.add(ThreadTool.sweep().submit(() -> leg(host, f6)));
+            // DNS FORMA PARTE DEL PRESUPUESTO; UNA RESOLUCION BLOQUEADA NO RETIENE EL MONITOR.
+            CloseableProbe v4 = new CloseableProbe(host, false, deadline, connectTimeout, tlsTimeout, resolver);
+            v4probes.add(v4);
+            v4futs.add(probes.submit(v4));
+            CloseableProbe v6 = hasGlobalV6 ? new CloseableProbe(host, true, deadline, connectTimeout, tlsTimeout, resolver) : null;
+            v6probes.add(v6);
+            v6futs.add(v6 != null ? probes.submit(v6)
+                    : CompletableFuture.completedFuture(new Leg(false, null, false, -1, false, -1, false)));
         }
 
         List<Race> races = new ArrayList<>(ANCHORS.length);
@@ -81,7 +96,7 @@ public final class Eyeballs {
         long v4Sum = 0, v6Sum = 0;
         boolean anyStall = false;
         for (int i = 0; i < ANCHORS.length; i++) {
-            Leg v4 = await(v4futs.get(i), deadline), v6 = await(v6futs.get(i), deadline);
+            Leg v4 = await(v4futs.get(i), v4probes.get(i), deadline), v6 = await(v6futs.get(i), v6probes.get(i), deadline);
             races.add(new Race(ANCHORS[i], v4, v6));
             if (v4.connected()) { v4Ok++; v4Sum += v4.connectMs(); }
             if (v6.resolved()) {
@@ -90,6 +105,9 @@ public final class Eyeballs {
                 if (v6.connected() && !v6.tls() && v6.tlsStall()) anyStall = true;
             }
         }
+        for (CloseableProbe probe: v4probes) probe.close();
+        for (CloseableProbe probe: v6probes) if (probe != null) probe.close();
+        probes.shutdownNow();
         int v4Avg = v4Ok > 0 ? (int) (v4Sum / v4Ok) : -1;
         int v6Avg = v6Ok > 0 ? (int) (v6Sum / v6Ok) : -1;
         Verdict verdict = verdict(hasGlobalV6, v4Ok, v6Resolved, v6Ok, anyStall, v4Avg, v6Avg);
@@ -109,19 +127,34 @@ public final class Eyeballs {
     }
 
     // UNA PIERNA: connect TCP:443 CRONOMETRADO Y, SI ABRE, HANDSHAKE TLS CON VALIDACION POR DEFECTO Y SNI
-    private static Leg leg(String host, InetAddress addr) {
+    private static Leg probe(String host, boolean ipv6, long deadline, int connectTimeout, int tlsTimeout, Resolver resolver,
+                             CloseableProbe owner) {
+        InetAddress addr = null;
+        try {
+            for (InetAddress candidate: resolver.resolve(host)) {
+                if (ipv6 ? candidate instanceof Inet6Address : candidate instanceof Inet4Address) {
+                    addr = candidate;
+                    break;
+                }
+            }
+        } catch (UnknownHostException e) {
+            LOGGER.debug(IT, "anchor {} did not resolve", host, e);
+        }
         if (addr == null) return new Leg(false, null, false, -1, false, -1, false);
+        if (Thread.currentThread().isInterrupted() || System.nanoTime() >= deadline)
+            return new Leg(true, addr.getHostAddress(), false, -1, false, -1, false);
         boolean connected = false, tls = false, stall = false;
         int connectMs = -1, tlsMs = -1;
         Socket sock = new Socket();
+        owner.socket = sock;
         try {
             long t0 = System.nanoTime();
-            sock.connect(new InetSocketAddress(addr, PORT), CONNECT_MS);
+            sock.connect(new InetSocketAddress(addr, PORT), remainingTimeout(connectTimeout, deadline));
             connectMs = (int) ((System.nanoTime() - t0) / 1_000_000);
             connected = true;
-            sock.setSoTimeout(TLS_MS);
             SSLSocket ssl = null;
             try {
+                sock.setSoTimeout(remainingTimeout(tlsTimeout, deadline));
                 ssl = (SSLSocket) TLS.createSocket(sock, host, PORT, true);
                 SSLParameters p = ssl.getSSLParameters();
                 p.setServerNames(List.of(new SNIHostName(host)));
@@ -150,22 +183,55 @@ public final class Eyeballs {
     }
 
     // ESPERA UNA PIERNA HASTA EL PRESUPUESTO GLOBAL; SI SE AGOTA, LA DA POR PERDIDA (RED DEMASIADO LENTA)
-    private static Leg await(Future<Leg> f, long deadline) {
+    private static Leg await(Future<Leg> f, CloseableProbe probe, long deadline) {
         try {
             long ms = Math.max(0, (deadline - System.nanoTime()) / 1_000_000);
             return f.get(ms, TimeUnit.MILLISECONDS);
         } catch (TimeoutException | ExecutionException e) {
             f.cancel(true);
+            if (probe != null) probe.close();
             return new Leg(true, null, false, -1, false, -1, false);
         } catch (InterruptedException e) {
+            f.cancel(true);
+            if (probe != null) probe.close();
             Thread.currentThread().interrupt();
             return new Leg(true, null, false, -1, false, -1, false);
         }
+    }
+
+    private static int remainingTimeout(int timeout, long deadline) throws SocketTimeoutException {
+        long remaining = (deadline - System.nanoTime()) / 1_000_000L;
+        if (remaining <= 0) throw new SocketTimeoutException("round budget exhausted");
+        return (int) Math.min(timeout, remaining);
     }
 
     private static void closeQuiet(Socket s) {
         try {
             if (s != null) s.close();
         } catch (IOException ignored) {}
+    }
+
+    private static final class CloseableProbe implements java.util.concurrent.Callable<Leg> {
+        private final String host;
+        private final boolean ipv6;
+        private final long deadline;
+        private final int connectTimeout, tlsTimeout;
+        private final Resolver resolver;
+        private volatile Socket socket;
+
+        private CloseableProbe(String host, boolean ipv6, long deadline, int connectTimeout, int tlsTimeout, Resolver resolver) {
+            this.host = host;
+            this.ipv6 = ipv6;
+            this.deadline = deadline;
+            this.connectTimeout = connectTimeout;
+            this.tlsTimeout = tlsTimeout;
+            this.resolver = resolver;
+        }
+
+        @Override public Leg call() {
+            return probe(host, ipv6, deadline, connectTimeout, tlsTimeout, resolver, this);
+        }
+
+        private void close() { closeQuiet(socket); }
     }
 }

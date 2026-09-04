@@ -87,11 +87,11 @@ public final class Slot {
 
     /** Deriva la GUA conservando el prefijo delegado antes de la diagonal. */
     public String gua(String prefix) {
-        if (prefix == null || prefix.isBlank()) throw new IllegalArgumentException("prefix must not be blank");
+        if (prefix == null || prefix.isBlank()) throw new IllegalArgumentException("el prefijo no puede estar vacío");
         String base = prefix.trim();
         int slash = base.indexOf('/');
         if (slash >= 0) base = base.substring(0, slash);
-        if (base.isEmpty()) throw new IllegalArgumentException("prefix must not be blank");
+        if (base.isEmpty()) throw new IllegalArgumentException("el prefijo no puede estar vacío");
         if (!base.endsWith("::")) base += base.endsWith(":") ? ":" : "::";
         return base + Integer.toHexString(octet);
     }

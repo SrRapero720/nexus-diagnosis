@@ -120,7 +120,7 @@ class NexusTransportTest {
 
             UUID id = UUID.randomUUID();
             Assignment assignment = new Assignment(id, client.sid(), "cliente-uno", "192.168.10.20", 24,
-                    "192.168.10.1", "fe80::14", "2001:db8::14", List.of("1.1.1.1", "1.0.0.1"),
+                    "192.168.10.1", "fe80::14", "2001:db8::14", 64, true, List.of("1.1.1.1", "1.0.0.1"),
                     List.of("2606:4700:4700::1111", "2606:4700:4700::1001"));
             assertTrue(server.assign(assignment));
             assertTrue(staged.await(5, TimeUnit.SECONDS), "ASSIGN no llego");
@@ -155,7 +155,7 @@ class NexusTransportTest {
     void assignmentRoundTripRejectsBrokenFieldsAndDefensivelyCopiesDns() {
         List<String> dns = new ArrayList<>(List.of("1.1.1.1"));
         Assignment a = new Assignment(UUID.randomUUID(), 7, "pc", "10.0.0.7", 24, "10.0.0.1", "fe80::7", "",
-                dns, List.of());
+                0, false, dns, List.of());
         dns.add("8.8.8.8");
         Assignment decoded = Assignment.fromJson(a.json());
         assertEquals(a, decoded);
@@ -163,13 +163,16 @@ class NexusTransportTest {
         assertNull(Assignment.fromJson("{}"));
         assertNull(Assignment.fromJson("not-json"));
         assertThrows(IllegalArgumentException.class, () -> new Assignment(UUID.randomUUID(), 7, "bad name",
-                "10.0.0.7", 24, "10.0.0.1", "fe80::7", "", List.of(), List.of()));
+                "10.0.0.7", 24, "10.0.0.1", "fe80::7", "", 0, false, List.of(), List.of()));
         assertThrows(IllegalArgumentException.class, () -> new Assignment(UUID.randomUUID(), 7, "pc",
-                "10.0.0.7", 24, "10.0.1.1", "fe80::7", "", List.of(), List.of()));
+                "10.0.0.7", 24, "10.0.1.1", "fe80::7", "", 0, false, List.of(), List.of()));
         assertThrows(IllegalArgumentException.class, () -> new Assignment(UUID.randomUUID(), 7, "pc",
-                "10.0.0.7", 24, "10.0.0.1", "2001:db8::7", "", List.of(), List.of()));
+                "10.0.0.1", 24, "10.0.0.1", "fe80::7", "", 0, false, List.of(), List.of()));
         assertThrows(IllegalArgumentException.class, () -> new Assignment(UUID.randomUUID(), 7, "pc",
-                "10.0.0.7", 24, "10.0.0.1", "fe80::7", "", List.of("2001:db8::53"), List.of()));
+                "10.0.0.7", 24, "10.0.0.1", "2001:db8::7", "", 0, false, List.of(), List.of()));
+        assertThrows(IllegalArgumentException.class, () -> new Assignment(UUID.randomUUID(), 7, "pc",
+                "10.0.0.7", 24, "10.0.0.1", "fe80::7", "", 0, false,
+                List.of("2001:db8::53"), List.of()));
     }
 
     @Test
@@ -190,7 +193,7 @@ class NexusTransportTest {
 
             UUID id = UUID.randomUUID();
             Assignment assignment = new Assignment(id, sid, "client", "10.0.0.2", 24, "10.0.0.1",
-                    "fe80::2", "", List.of(), List.of());
+                    "fe80::2", "", 0, false, List.of(), List.of());
             assertTrue(server.assign(assignment));
             assertFalse(server.apply(sid, id), "un sid no debe aceptar dos ordenes fiables simultaneas");
 

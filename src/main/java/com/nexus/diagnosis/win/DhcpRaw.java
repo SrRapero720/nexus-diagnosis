@@ -1,5 +1,8 @@
 package com.nexus.diagnosis.win;
 
+import static com.nexus.diagnosis.config.Timing.DHCP_WINDOW;
+import static com.nexus.diagnosis.config.Timing.DHCP_RETRY;
+
 import java.lang.foreign.Arena;
 import java.lang.foreign.FunctionDescriptor;
 import java.lang.foreign.Linker;
@@ -38,7 +41,7 @@ public final class DhcpRaw {
     private static final int SOL_SOCKET = 0xFFFF, SO_BROADCAST = 0x0020, SO_SNDTIMEO = 0x1005, SO_RCVTIMEO = 0x1006;
     private static final int SIO_RCVALL = (int) 0x98000001L, RCVALL_OFF = 0, RCVALL_IPLEVEL = 3;
     private static final int SOCKET_ERROR = -1, WSAETIMEDOUT = 10060, WSAEWOULDBLOCK = 10035, WSAEINTR = 10004;
-    private static final long INVALID_SOCKET = -1L, WINDOW_MS = 4_000, RETRY_MS = 800;
+    private static final long INVALID_SOCKET = -1L;
     private static final int RECEIVE_MS = 180, PACKET_CAP = 50_000, IF_TYPE_LOOPBACK = 24, IF_TYPE_TUNNEL = 131;
 
     /** Descriptores FFM puros para el registro anticipado de native-image. */
@@ -105,8 +108,10 @@ public final class DhcpRaw {
      * Audita el adaptador identificado por GUID e IPv4. Ambos deben coincidir con la misma interfaz activa; la
      * operacion exige elevacion y termina en menos de cinco segundos aun si no llega ninguna respuesta.
      */
-    public static DhcpScan audit(String ifGuid, String localV4) {
-        long startedAt = System.nanoTime(), deadline = startedAt + WINDOW_MS * 1_000_000L;
+    public static DhcpScan audit(String ifGuid, String localV4, int windowMs, int retryMs) {
+        if (windowMs != DHCP_WINDOW.clamp(windowMs) || retryMs != DHCP_RETRY.clamp(retryMs) || retryMs >= windowMs)
+            throw new IllegalArgumentException("invalid DHCP observation timing");
+        long startedAt = System.nanoTime(), deadline = startedAt + windowMs * 1_000_000L;
         if (!Privilege.elevated()) return failed(false, "La sonda DHCP raw requiere elevacion");
         if (!available()) return failed(false, "Winsock raw no esta disponible");
         IphlpAdapter adapter = target(ifGuid, localV4);
@@ -165,7 +170,7 @@ public final class DhcpRaw {
             if ((int) SEND_TO.invokeExact(sendSocket, wire, request.length, 0, destination, 16) != request.length)
                 return failed(true, error("primer DHCPINFORM"));
 
-            long retryAt = System.nanoTime() + RETRY_MS * 1_000_000L;
+            long retryAt = System.nanoTime() + retryMs * 1_000_000L;
             boolean retried = false;
             int packets = 0;
             MemorySegment buffer = arena.allocate(65_535, 1);
@@ -210,7 +215,7 @@ public final class DhcpRaw {
                 }
             }
             arena.close();
-            if (attempted && System.nanoTime() - startedAt > 5_000_000_000L)
+            if (attempted && System.nanoTime() - startedAt > (windowMs + 1000L) * 1_000_000L)
                 LOGGER.warn(IT, "DHCP raw audit exceeded its absolute five-second contract");
         }
     }

@@ -561,7 +561,7 @@ public final class NexusTransport {
             }
             if (activeType != null) return;
             if (staged == null || !same(staged.id(), frame.applyId())) {
-                ack(Type.APPLY_ACK, frame, false, "no existe staged");
+                ack(Type.APPLY_ACK, frame, false, "no existe una asignación preparada");
                 return;
             }
             Assignment assignment = staged;
@@ -580,7 +580,7 @@ public final class NexusTransport {
             }
             if (activeType != null) return;
             if (applied == null || !same(applied.id(), frame.applyId())) {
-                ack(Type.REVERT_ACK, frame, false, "no existe applied");
+                ack(Type.REVERT_ACK, frame, false, "no existe una configuración aplicada");
                 return;
             }
             Assignment assignment = applied;

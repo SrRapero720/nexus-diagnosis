@@ -1,6 +1,7 @@
 package com.nexus.diagnosis.net;
 
 import com.nexus.diagnosis.data.Asn;
+import com.nexus.diagnosis.config.Settings;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -30,14 +31,14 @@ class CymruTest {
 
     @Test
     void privateAndInvalidYieldNull() {
-        assertNull(Cymru.lookup("192.168.1.1"));
-        assertNull(Cymru.lookup("10.0.0.1"));
-        assertNull(Cymru.lookup("100.64.0.1"));
+        assertNull(Cymru.lookup("192.168.1.1", Settings.get()));
+        assertNull(Cymru.lookup("10.0.0.1", Settings.get()));
+        assertNull(Cymru.lookup("100.64.0.1", Settings.get()));
     }
 
     @Test
     void lookupCloudflareResolvesAsn() {
-        Asn a = Cymru.lookup("1.1.1.1");
+        Asn a = Cymru.lookup("1.1.1.1", Settings.get());
         assumeTrue(a != null, "Cymru unreachable (offline?) — skipped");
         assertEquals(13335, a.number(), "1.1.1.1 must map to AS13335");
         assumeTrue(a.name() != null, "AS name lookup did not resolve (offline?) — number checked, name skipped");

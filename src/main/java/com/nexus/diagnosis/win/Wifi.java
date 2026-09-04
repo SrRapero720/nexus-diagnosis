@@ -35,6 +35,7 @@ public final class Wifi {
     private static final int OPCODE_CURRENT_CONNECTION = 7;   // wlan_intf_opcode_current_connection
     private static final int DOT11_BSS_TYPE_ANY = 3;
     private static final int WLAN_STATE_CONNECTED = 1;        // wlan_interface_state_connected
+    private static final int MAX_BSS_ITEMS = 4096, MAX_IE_SIZE = 2324, MAX_BSS_LIST_BYTES = 16 * 1024 * 1024;
 
     // WLAN_INTERFACE_INFO_LIST: NumItems@0, Index@4, filas@8. WLAN_INTERFACE_INFO x64 (532): Guid@0, State@528
     private static final long WLAN_LIST_ROWS = 8, IFINFO_SIZE = 532, OFF_IF_GUID = 0, OFF_IF_STATE = 528;
@@ -46,7 +47,7 @@ public final class Wifi {
     // WLAN_BSS_LIST: TotalSize@0, NumItems@4, filas@8. WLAN_BSS_ENTRY x64 (360): SSID@0, BSSID@40, PHY@52,
     // lRssi@56 (LONG con signo, dBm), LinkQuality@60, ChCenterFrequency@92 (ULONG, kHz)
     private static final long BSS_LIST_ROWS = 8, BSS_ENTRY_SIZE = 360, OFF_B_SSID_LEN = 0, OFF_B_BSSID = 40,
-            OFF_B_RSSI = 56, OFF_B_FREQ = 92;
+            OFF_B_RSSI = 56, OFF_B_FREQ = 92, OFF_B_IE_OFFSET = 352, OFF_B_IE_SIZE = 356;
 
     // DESCRIPTORES FFM PUROS — SEPARADOS PARA QUE ForeignFeature LOS LEA SIN DISPARAR CARGA DE DLL
     public static final class Desc {
@@ -205,17 +206,27 @@ public final class Wifi {
         if (listAddr.address() == 0) return out;
         try {
             MemorySegment hdr = listAddr.reinterpret(BSS_LIST_ROWS);
-            int total = hdr.get(JAVA_INT, 0);
+            long total = Integer.toUnsignedLong(hdr.get(JAVA_INT, 0));
             int num = hdr.get(JAVA_INT, 4);
             if (num <= 0) return out;
-            MemorySegment blob = listAddr.reinterpret(BSS_LIST_ROWS + (long) num * BSS_ENTRY_SIZE);
-            // AUTO-VALIDACION: dwTotalSize DEBE CUBRIR AL MENOS LA CABECERA MAS LAS num ENTRADAS FIJAS
-            if (total < BSS_LIST_ROWS + (long) num * BSS_ENTRY_SIZE) {
-                LOGGER.warn(IT, "WLAN_BSS_LIST total={} < header+{}*{} — layout mismatch", total, num, BSS_ENTRY_SIZE);
+            long fixedEnd = BSS_LIST_ROWS + (long) num * BSS_ENTRY_SIZE;
+            // dwTotalSize VIENE DE WINDOWS, PERO LOS IE PROCEDEN DE BEACONS NO CONFIABLES: TODO SE LIMITA ANTES DE reinterpret
+            if (num > MAX_BSS_ITEMS || total < fixedEnd || total > MAX_BSS_LIST_BYTES) {
+                LOGGER.warn(IT, "Rejected WLAN_BSS_LIST total={} items={} fixedEnd={}", total, num, fixedEnd);
+                return out;
             }
+            MemorySegment blob = listAddr.reinterpret(total);
             for (int i = 0; i < num; i++) {
-                MemorySegment e = blob.asSlice(BSS_LIST_ROWS + (long) i * BSS_ENTRY_SIZE, BSS_ENTRY_SIZE);
+                long entryOffset = BSS_LIST_ROWS + (long) i * BSS_ENTRY_SIZE;
+                MemorySegment e = blob.asSlice(entryOffset, BSS_ENTRY_SIZE);
                 int khz = e.get(JAVA_INT, OFF_B_FREQ);
+                long ieOffset = Integer.toUnsignedLong(e.get(JAVA_INT, OFF_B_IE_OFFSET));
+                long ieSize = Integer.toUnsignedLong(e.get(JAVA_INT, OFF_B_IE_SIZE));
+                if (!validBssLayout(total, entryOffset, ieOffset, ieSize)) {
+                    LOGGER.warn(IT, "Rejected BSS entry {}/{} with IE offset={} size={} total={}",
+                            i + 1, num, ieOffset, ieSize, total);
+                    continue;
+                }
                 out.add(new WifiScan(ssidAt(e, OFF_B_SSID_LEN), mac6(e, OFF_B_BSSID),
                         e.get(JAVA_INT, OFF_B_RSSI), channelFromKhz(khz), bandFromKhz(khz)));
             }
@@ -223,6 +234,15 @@ public final class Wifi {
             freeMem(listAddr);
         }
         return out;
+    }
+
+    // LIMITES DEL BLOB IE RELATIVO A SU ENTRADA; NO SE LEE EL CONTENIDO, SOLO SE IMPIDE CONFIAR EN RANGOS IMPOSIBLES
+    static boolean validBssLayout(long total, long entryOffset, long ieOffset, long ieSize) {
+        if (total < BSS_LIST_ROWS || entryOffset < BSS_LIST_ROWS || entryOffset > total - BSS_ENTRY_SIZE) return false;
+        if (ieSize > MAX_IE_SIZE) return false;
+        if (ieSize == 0) return ieOffset == 0 || ieOffset >= BSS_ENTRY_SIZE && ieOffset <= total - entryOffset;
+        return ieOffset >= BSS_ENTRY_SIZE && ieOffset <= total - entryOffset
+                && ieSize <= total - entryOffset - ieOffset;
     }
 
     // ===================== CONVERSIONES PURAS =====================
@@ -263,27 +283,27 @@ public final class Wifi {
     }
 
     // DOT11_AUTH_ALGORITHM -> NOMBRE DE AUTENTICACION
-    private static String authName(int a) {
+    static String authName(int a) {
         return switch (a) {
-            case 1 -> "Open";
-            case 2 -> "Shared";
+            case 1 -> "Abierta";
+            case 2 -> "Compartida";
             case 3 -> "WPA";
             case 4 -> "WPA-PSK";
-            case 5 -> "WPA-None";
-            case 6 -> "WPA2-Enterprise";
+            case 5 -> "WPA (ninguna)";
+            case 6 -> "WPA2-Empresarial";
             case 7 -> "WPA2-PSK";
-            case 8 -> "WPA3-Enterprise-192";
+            case 8 -> "WPA3-Empresarial-192";
             case 9 -> "WPA3-SAE";
             case 10 -> "OWE";
-            case 11 -> "WPA3-Enterprise";
-            default -> "Auth " + a;
+            case 11 -> "WPA3-Empresarial";
+            default -> "Autenticación " + a;
         };
     }
 
     // DOT11_CIPHER_ALGORITHM -> NOMBRE DE CIFRADO
-    private static String cipherName(int c) {
+    static String cipherName(int c) {
         return switch (c) {
-            case 0x00 -> "None";
+            case 0x00 -> "Ninguna";
             case 0x01 -> "WEP-40";
             case 0x02 -> "TKIP";
             case 0x04 -> "CCMP (AES)";
@@ -292,9 +312,9 @@ public final class Wifi {
             case 0x08 -> "GCMP";
             case 0x09 -> "GCMP-256";
             case 0x0a -> "CCMP-256";
-            case 0x100 -> "Use group";
+            case 0x100 -> "Cifrado de grupo";
             case 0x101 -> "WEP";
-            default -> "Cipher 0x" + Integer.toHexString(c);
+            default -> "Cifrado 0x" + Integer.toHexString(c);
         };
     }
 

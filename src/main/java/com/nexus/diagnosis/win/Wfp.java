@@ -294,7 +294,7 @@ public final class Wfp {
         }
 
         List<ProviderBlock> providers = new ArrayList<>();
-        if (noProvider > 0) providers.add(new ProviderBlock("(no provider)", noProvider));
+        if (noProvider > 0) providers.add(new ProviderBlock("(sin proveedor)", noProvider));
         int resolved = 0;
         for (Map.Entry<String, int[]> e: counts.entrySet()) {
             if (resolved++ >= MAX_PROVIDERS_RESOLVED) break;

@@ -2,17 +2,26 @@ package com.nexus.diagnosis.ui;
 
 import java.io.IOException;
 import java.io.InputStream;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
 
 import com.nexus.diagnosis.net.DeviceKind;
 import com.nexus.diagnosis.report.State;
 import javafx.animation.PauseTransition;
+import javafx.beans.binding.Bindings;
 import javafx.geometry.Insets;
 import javafx.geometry.Pos;
 import javafx.scene.Node;
 import javafx.scene.control.Label;
+import javafx.scene.control.Button;
+import javafx.scene.control.ContentDisplay;
 import javafx.scene.control.ScrollPane;
 import javafx.scene.control.TextField;
 import javafx.scene.control.Tooltip;
+import javafx.scene.image.Image;
+import javafx.scene.image.ImageView;
 import javafx.scene.input.Clipboard;
 import javafx.scene.input.ClipboardContent;
 import javafx.scene.input.KeyCode;
@@ -32,16 +41,18 @@ import org.apache.logging.log4j.MarkerManager;
 import static com.nexus.diagnosis.NexusDiagnosis.LOGGER;
 
 /**
- * Fabrica de nodos con el lenguaje visual Fluent/WinUI 3: tarjetas, iconos Fluent, tags y etiquetas.
+ * Fabrica de componentes Nexus con paleta Fluent e iconos Font Awesome.
  * Es la fuente unica de la paleta: expone cada color como constante y como token {@code -nx-*} via {@link #tokens()}.
  */
 public final class Fluent {
     private static final Marker IT = MarkerManager.getMarker(Fluent.class.getSimpleName());
-    private static final String ICON_RESOURCE = "/fonts/FluentSystemIcons-Filled.ttf";
+    private static final Object POPUPS = new Object();
+    private record PopupState(Map<Node, Boolean> disabled, List<StackPane> layers, Node focus) {}
 
-    // TIPOGRAFIAS: TEXTO DEL SISTEMA E ICONOS FLUENT FILLED EMPAQUETADOS
+    // TIPOGRAFIAS: TEXTO DEL SISTEMA E ICONOS FONT AWESOME SOLID EMPAQUETADOS
     static final String MONO_FONT = "Consolas";
-    static final String ICON_FONT = iconFamily();
+    static final String ICON_FONT = iconFamily("/fonts/fa-solid-900.ttf");
+    static final String BRAND_FONT = iconFamily("/fonts/fa-brands-400.ttf");
 
     // ESCALA TIPOGRAFICA (ARGUMENTOS Java DE TAMANO): LOS MISMOS NUMEROS VIVEN EN LAS CLASES nx-* DE nexus.css
     public static final double SCALE_VALUE = 15;   // VALORES PRINCIPALES: NOMBRES, IPs, UNIDADES
@@ -51,54 +62,46 @@ public final class Fluent {
 
     // ===================== PALETA (FUENTE UNICA) =====================
     // BASE
-    static final String BG = "#0f141c";
-    static final String SURFACE = "#17202b";
-    static final String CARD = "#18212c";
-    public static final String TEXT = "#f3f6fa";
+    static final String BG = "#202020";
+    static final String SURFACE = "#262626";
+    static final String CARD = "#2b2b2b";
+    public static final String TEXT = "#ffffff";
     // RAMPA NEUTRA
-    static final String N100 = "#e8eef5";
-    static final String N300 = "#c5d0dc";
-    public static final String N400 = "#9eacba";
-    public static final String N500 = "#7d8b99";
-    static final String N600 = "#62707e";
-    static final String N700 = "#46525e";
-    static final String N800 = "#2d3843";
-    static final String N900 = "#202a34";
-    // ACENTO AZUL FLUENT
-    static final String ACCENT = "#4f9fdf";
-    static final String ACCENT_200 = "#b7ddf7";
-    public static final String ACCENT_300 = "#7fc1ed";
-    static final String ACCENT_400 = "#62afe5";
-    static final String ACCENT_600 = "#347bb3";
-    static final String ACCENT_700 = "#285f89";
-    static final String ACCENT_800 = "#204866";
-    static final String ACCENT_900 = "#173247";
+    static final String N300 = "rgba(255,255,255,0.85)";
+    public static final String N400 = "rgba(255,255,255,0.65)";
+    public static final String N500 = "rgba(255,255,255,0.50)";
+    static final String N600 = N500;
+    static final String N700 = "rgba(255,255,255,0.12)";
+    static final String N800 = "rgba(255,255,255,0.07)";
+    static final String N900 = "#1c1c1c";
+    // ACENTO MORADO NEXUS: BASE, HOVER, PRESIONADO Y PRIMER PLANO
+    static final String ACCENT = "#8C5DC4";
+    static final String ACCENT_200 = "#C8A6EE";
+    public static final String ACCENT_300 = ACCENT_200;
+    static final String ACCENT_400 = "#976BCE";
+    static final String ACCENT_600 = "#7E4FB5";
+    static final String ACCENT_800 = "rgba(140,93,196,0.30)";
+    static final String ACCENT_900 = "rgba(140,93,196,0.16)";
     // SEMANTICOS FUERA DE LA RAMPA
-    static final String GREEN = "#66c98c";
-    static final String AMBER = "#d9a441";
-    public static final String RED = "#e06c75";
-    static final String GOOD_SURFACE = "#18272a";
-    static final String WARN_SURFACE = "#2c2518";
-    static final String BAD_SURFACE = "#2d1d23";
-    static final String GOOD_BORDER = "#315f47";
-    static final String WARN_BORDER = "#735824";
-    static final String BAD_BORDER = "#79343e";
-    static final String PURPLE = "#a78bfa";
-    // SUPERFICIES DECORATIVAS DE UN SOLO USO (GRADIENTES, RELLENOS Y PILDORAS)
-    static final String BG_1 = "#12202b";
-    static final String BG_2 = "#0e171f";
-    static final String BG_3 = "#0b1118";
-    static final String TITLE_1 = "#192430";
-    static final String TITLE_2 = "#121b25";
-    static final String BTN = "#202c38";
-    static final String RULE = "#26323d";
-    public static final String INK = "#0b1a26";
-    static final String TAB_ACTIVE = "#1c2b3a";
-    static final String TAB_IDLE = "#20222e";
-    // TRIO DEL DEGRADADO DE SUBIDA DEL VELOCIMETRO (SOLO CANVAS)
-    static final String UP_0 = "#5f50b8";
-    static final String UP_1 = "#9184d9";
-    static final String UP_2 = "#cfc8f0";
+    static final String GREEN = "#86D996";
+    static final String AMBER = "#F4D35E";
+    public static final String RED = "#FF99A4";
+    static final String GOOD_SURFACE = "rgba(91,166,107,0.12)";
+    static final String WARN_SURFACE = "rgba(224,180,0,0.10)";
+    static final String BAD_SURFACE = "rgba(196,43,28,0.12)";
+    static final String GOOD_BORDER = "rgba(91,166,107,0.25)";
+    static final String WARN_BORDER = "rgba(224,180,0,0.22)";
+    static final String BAD_BORDER = "rgba(196,43,28,0.28)";
+    static final String INFO_FG = "#7CC0E0";
+    static final String SUCCESS = "#5BA66B";
+    static final String WARNING = "#E0B400";
+    static final String DANGER = "#C42B1C";
+    static final String INFO = "#3A8EBA";
+    static final String SIDE = "#1a1a1a";
+    static final String CARD_HOVER = "#323232";
+    static final String FILL = "rgba(255,255,255,0.06)";
+    static final String FILL_STRONG = "rgba(255,255,255,0.10)";
+    public static final String INK = TEXT;
 
     // COLORES PRECALCULADOS PARA CANVAS (Sparkline, Gauge): EVITAN REPARSEAR HEX POR FOTOGRAMA
     public static final Color C_ACCENT = Color.web(ACCENT);
@@ -107,45 +110,43 @@ public final class Fluent {
     static final Color C_ACCENT_600 = Color.web(ACCENT_600);
     public static final Color C_GREEN = Color.web(GREEN);
     public static final Color C_AMBER = Color.web(AMBER);
-    static final Color C_PURPLE = Color.web(PURPLE);
+    static final Color C_INFO = Color.web(INFO_FG);
     static final Color C_N500 = Color.web(N500);
     public static final Color C_N800 = Color.web(N800);
     static final Color C_SURFACE = Color.web(SURFACE);
-    static final Color C_UP_0 = Color.web(UP_0);
-    static final Color C_UP_1 = Color.web(UP_1);
-    static final Color C_UP_2 = Color.web(UP_2);
+    static final Color C_INFO_BASE = Color.web(INFO);
 
-    // GLIFOS DE FluentSystemIcons-Filled.ttf (MICROSOFT, MIT); UN SOLO PUNTO DE EMISION PARA TODA LA UI
-    public static final String I_SETTING = "\uF6B2", I_REFRESH = "\uF13D", I_GLOBE = "\uF45E",
-            I_NETWORK = "\uE872", I_CITY = "\uE21F",
-            I_UNLOCK = "\uE7A3", I_SHIELD = "\uF6C7", I_HEART = "\uF47D", I_ROUTE = "\uF365",
-            I_SPEED = "\uF4D1", I_CHECK_C = "\uF298", I_X_C = "\uF36D", I_WARN = "\uF881",
-            I_CERT = "\uF27E", I_UP = "\uF19B", I_DOWN = "\uF148", I_DEVICES = "\uF875",
-            I_LAPTOP = "\uF4CD", I_PHONE = "\uF5EA", I_PC = "\uF359", I_TV = "\uEDC2",
-            I_PRINT = "\uF634", I_CONSOLE = "\uEE6F", I_SPEAKER = "\uEB4B", I_BULB = "\uF4E0",
-            I_VIDEO = "\uF864", I_HDD = "\uE6F0", I_BACK = "\uF15B", I_WATCH = "\uF78D",
-            I_ADD = "\uF109", I_DELETE = "\uF34C", I_CHECK = "\uF294", I_STREAM = "\uEBBE",
-            I_EDIT = "\uF3DC", I_SCAN = "\uF695", I_POWER = "\uF618", I_TARGET = "\uF799";
+    // GLIFOS DE FONT AWESOME FREE 5.15.3 SOLID (SIL OFL); LA MISMA FAMILIA VISUAL DE NEXUS
+    public static final String I_SETTING = "\uF013", I_REFRESH = "\uF2F1", I_GLOBE = "\uF0AC",
+            I_NETWORK = "\uF6FF", I_CITY = "\uF64F",
+            I_UNLOCK = "\uF09C", I_SHIELD = "\uF3ED", I_HEART = "\uF21E", I_ROUTE = "\uF4D7",
+            I_SPEED = "\uF3FD", I_CHECK_C = "\uF058", I_X_C = "\uF057", I_WARN = "\uF071",
+            I_CERT = "\uF0A3", I_UP = "\uF062", I_DOWN = "\uF063", I_DEVICES = "\uF6FF",
+            I_LAPTOP = "\uF109", I_PHONE = "\uF3CD", I_PC = "\uF108", I_TV = "\uF26C",
+            I_PRINT = "\uF02F", I_CONSOLE = "\uF11B", I_SPEAKER = "\uF028", I_BULB = "\uF0EB",
+            I_VIDEO = "\uF03D", I_HDD = "\uF0A0", I_BACK = "\uF060", I_WATCH = "\uF2F2",
+            I_ADD = "\uF067", I_DELETE = "\uF2ED", I_CHECK = "\uF00C", I_STREAM = "\uF550",
+            I_EDIT = "\uF044", I_SCAN = "\uF002", I_POWER = "\uF011", I_TARGET = "\uF05B";
 
-    static final String I_MORE = "\uE832";
-    static final String I_WIFI = "\uF8CA", I_BLUETOOTH = "\uE702";
-    public static final String I_SAVE = "\uF689";
+    static final String I_MORE = "\uF141", I_EYE = "\uF06E", I_TABLET = "\uF3FA";
+    static final String I_WIFI = "\uF1EB", I_BLUETOOTH = "\uF293";
+    public static final String I_SAVE = "\uF0C7";
 
     private Fluent() {}
 
-    private static String iconFamily() {
-        try (InputStream in = Fluent.class.getResourceAsStream(ICON_RESOURCE)) {
+    private static String iconFamily(String resource) {
+        try (InputStream in = Fluent.class.getResourceAsStream(resource)) {
             if (in == null) throw new IOException("recurso ausente");
             Font loaded = Font.loadFont(in, 16);
             if (loaded == null) throw new IOException("JavaFX rechazo la fuente");
             return loaded.getFamily();
         } catch (IOException | RuntimeException e) {
-            LOGGER.error(IT, "No se pudo cargar la fuente de iconos obligatoria {}", ICON_RESOURCE, e);
+            LOGGER.error(IT, "No se pudo cargar la fuente de iconos obligatoria {}", resource, e);
             throw new IllegalStateException("No se pudo cargar la fuente de iconos", e);
         }
     }
 
-    // BLOQUE DE ESTILO INLINE CON LA PALETA COMO COLORES BUSCABLES -nx-*; SE APLICA UNA VEZ A LA RAIZ
+    // COLORES BUSCABLES -nx-* PARA LA HOJA DE PALETA QUE SE APLICA A CADA ESCENA
     private static final String TOKENS = buildTokens();
 
     static String tokens() {
@@ -154,19 +155,20 @@ public final class Fluent {
 
     private static String buildTokens() {
         StringBuilder b = new StringBuilder(720);
-        tok(b, "bg", BG); tok(b, "surface", SURFACE); tok(b, "card", CARD); tok(b, "text", TEXT);
-        tok(b, "n100", N100); tok(b, "n300", N300); tok(b, "n400", N400);
-        tok(b, "n500", N500); tok(b, "n600", N600); tok(b, "n700", N700); tok(b, "n800", N800); tok(b, "n900", N900);
-        tok(b, "accent", ACCENT); tok(b, "accent-200", ACCENT_200);
-        tok(b, "accent-300", ACCENT_300); tok(b, "accent-400", ACCENT_400); tok(b, "accent-600", ACCENT_600);
-        tok(b, "accent-700", ACCENT_700); tok(b, "accent-800", ACCENT_800); tok(b, "accent-900", ACCENT_900);
-        tok(b, "green", GREEN); tok(b, "amber", AMBER); tok(b, "red", RED); tok(b, "purple", PURPLE);
+        tok(b, "bg", BG); tok(b, "text", TEXT); tok(b, "ink", INK);
+        tok(b, "accent", ACCENT); tok(b, "accent-border", ACCENT_800); tok(b, "accent-surface", ACCENT_900);
         tok(b, "good-surface", GOOD_SURFACE); tok(b, "warn-surface", WARN_SURFACE); tok(b, "bad-surface", BAD_SURFACE);
         tok(b, "good-border", GOOD_BORDER); tok(b, "warn-border", WARN_BORDER); tok(b, "bad-border", BAD_BORDER);
-        tok(b, "bg-1", BG_1); tok(b, "bg-2", BG_2); tok(b, "bg-3", BG_3);
-        tok(b, "title-1", TITLE_1); tok(b, "title-2", TITLE_2);
-        tok(b, "btn", BTN); tok(b, "rule", RULE); tok(b, "ink", INK);
-        tok(b, "tab-active", TAB_ACTIVE); tok(b, "tab-idle", TAB_IDLE);
+        tok(b, "bg-side", SIDE); tok(b, "bg-card", CARD); tok(b, "bg-cardh", CARD_HOVER);
+        tok(b, "bg-modal", SURFACE); tok(b, "bg-inset", N900);
+        tok(b, "text-muted", N400); tok(b, "text-subtle", N500);
+        tok(b, "border", N800); tok(b, "border-strong", N700);
+        tok(b, "fill", FILL); tok(b, "fill-strong", FILL_STRONG);
+        tok(b, "accent-hi", ACCENT_400); tok(b, "accent-lo", ACCENT_600); tok(b, "accent-fg", ACCENT_300);
+        tok(b, "success", SUCCESS); tok(b, "success-fg", GREEN);
+        tok(b, "warning", WARNING); tok(b, "warning-fg", AMBER);
+        tok(b, "danger", DANGER); tok(b, "danger-fg", RED);
+        tok(b, "info", INFO); tok(b, "info-fg", INFO_FG);
         return b.toString();
     }
 
@@ -177,20 +179,151 @@ public final class Fluent {
     // GLIFO SIN COLOR INLINE: EL TONO LO FIJA UNA CLASE CSS DE ESTADO (PILDORAS CONMUTABLES)
     static Label glyph(String glyph, double size) {
         Label l = new Label(glyph);
-        l.setFont(Font.font(ICON_FONT, size));
+        l.setFont(Font.font(I_BLUETOOTH.equals(glyph) ? BRAND_FONT : ICON_FONT, size));
+        l.getStyleClass().add("nx-glyph");
+        if (I_BLUETOOTH.equals(glyph)) l.getStyleClass().add("nx-brand-glyph");
+        l.setStyle("-fx-font-size: " + size + "px;");
         return l;
     }
 
-    // ICONO FLUENT CON TAMANO Y COLOR INLINE
+    // ICONO NEXUS CON TAMANO Y COLOR INLINE
     public static Label icon(String glyph, double size, String color) {
         Label l = glyph(glyph, size);
-        l.setStyle("-fx-text-fill: " + color + ";");
+        l.setStyle(l.getStyle() + "-fx-text-fill: " + color + ";");
         return l;
     }
 
-    // CHIP CUADRADO 32x32 DEL ENCABEZADO DE TARJETA
+    public static Button button(String text, String glyph, boolean accent) {
+        Button button = new Button(text);
+        if (glyph != null) button.setGraphic(glyph(glyph, 18));
+        button.getStyleClass().add("nx-btn");
+        if (accent) button.getStyleClass().add("nx-btn-accent");
+        return button;
+    }
+
+    public static Button iconButton(String glyph, String tooltip, Runnable action) {
+        Label graphic = glyph(glyph, 20);
+        graphic.setMinSize(Region.USE_PREF_SIZE, Region.USE_PREF_SIZE);
+        return iconButton(graphic, tooltip, action);
+    }
+
+    public static Button iconButton(Node graphic, String tooltip, Runnable action) {
+        Button button = button("", null, false);
+        button.setGraphic(graphic);
+        button.setContentDisplay(ContentDisplay.GRAPHIC_ONLY);
+        button.getStyleClass().add("nx-btn-icon");
+        button.setAccessibleText(tooltip);
+        button.setTooltip(new Tooltip(tooltip));
+        button.setOnAction(event -> action.run());
+        return button;
+    }
+
+    public static ImageView nexusLogo() {
+        return new ImageView(new Image(Fluent.class.getResource("/ui/icon.png").toExternalForm(), 28, 28, true, true));
+    }
+
+    public static HBox toolbar(Node leading, Node... options) {
+        HBox actions = new HBox(10, options);
+        actions.setAlignment(Pos.CENTER_RIGHT);
+        actions.setMinWidth(Region.USE_PREF_SIZE);
+        HBox bar = new HBox(16, leading, hgrow(), actions);
+        bar.getStyleClass().add("nx-toolbar");
+        return bar;
+    }
+
+    static VBox dialogPanel(String title, String subtitle, Region body, Button... buttons) {
+        VBox heading = new VBox(4, styled(title, "nx-card-title-lg"));
+        if (subtitle != null && !subtitle.isBlank()) {
+            Label detail = styled(subtitle, "nx-sub");
+            detail.setWrapText(true);
+            heading.getChildren().add(detail);
+        }
+        heading.setMinHeight(Region.USE_PREF_SIZE);
+        HBox actions = new HBox(10, buttons);
+        actions.getStyleClass().add("nx-dialog-actions");
+        body.setMinSize(0, 0);
+        VBox.setVgrow(body, Priority.ALWAYS);
+        VBox panel = card(12, heading, body, actions);
+        panel.getStyleClass().add("nx-dialog");
+        return panel;
+    }
+
+    static Runnable message(StackPane owner, State state, String title, String message) {
+        Label description = styled(message, "nx-body");
+        description.setWrapText(true);
+        description.setMaxWidth(Double.MAX_VALUE);
+        ScrollPane content = new ScrollPane(description);
+        content.setFitToWidth(true);
+        content.getStyleClass().add("nx-edge-scroll");
+        Button accept = button("Aceptar", null, false);
+        VBox panel = dialogPanel(title, null, content, accept);
+        panel.setId("message-popup");
+        boxState(panel, state);
+        Runnable dismiss = popup(owner, panel, 600, 280, () -> {});
+        accept.setOnAction(event -> dismiss.run());
+        accept.requestFocus();
+        return dismiss;
+    }
+
+    static Region sectionDivider() {
+        Region divider = new Region();
+        divider.getStyleClass().add("nx-section-divider");
+        divider.setMouseTransparent(true);
+        return divider;
+    }
+
+    // SOLO LA ULTIMA CAPA RECIBE ENTRADA; UN RESULTADO ASINCRONO PUEDE CERRAR UNA CAPA ANTERIOR.
+    static Runnable popup(StackPane owner, Region panel, double width, double height, Runnable onClose) {
+        Node focused = owner.getScene() == null ? null : owner.getScene().getFocusOwner();
+        PopupState state = (PopupState) owner.getProperties().computeIfAbsent(POPUPS, key -> {
+            Map<Node, Boolean> disabled = new LinkedHashMap<>();
+            for (Node child: owner.getChildren()) {
+                disabled.put(child, child.isDisable());
+                child.setDisable(true);
+            }
+            return new PopupState(disabled, new ArrayList<>(), focused);
+        });
+        if (!state.layers().isEmpty()) state.layers().getLast().setDisable(true);
+        panel.setMinSize(0, 0);
+        panel.setPrefSize(width, height);
+        panel.maxWidthProperty().bind(Bindings.min(width, Bindings.max(0, owner.widthProperty().subtract(40))));
+        panel.maxHeightProperty().bind(Bindings.min(height, Bindings.max(0, owner.heightProperty().subtract(40))));
+        StackPane overlay = new StackPane(panel);
+        overlay.getStyleClass().add("nx-overlay");
+        overlay.setPadding(new Insets(20));
+        overlay.setFocusTraversable(true);
+        state.layers().add(overlay);
+        Runnable dismiss = () -> {
+            if (!owner.getChildren().remove(overlay)) return;
+            boolean top = state.layers().getLast() == overlay;
+            state.layers().remove(overlay);
+            if (state.layers().isEmpty()) {
+                state.disabled().forEach(Node::setDisable);
+                owner.getProperties().remove(POPUPS);
+                if (state.focus() != null && state.focus().getScene() == owner.getScene()) state.focus().requestFocus();
+            } else if (top) {
+                StackPane previous = state.layers().getLast();
+                previous.setDisable(false);
+                if (focused != null && !focused.isDisabled() && focused.getScene() == owner.getScene()) focused.requestFocus();
+                else previous.requestFocus();
+            }
+            onClose.run();
+        };
+        overlay.setOnMouseClicked(event -> { if (event.getTarget() == overlay) dismiss.run(); });
+        overlay.setOnKeyPressed(event -> {
+            if (event.getCode() == KeyCode.ESCAPE) {
+                dismiss.run();
+                event.consume();
+            }
+        });
+        owner.getChildren().add(overlay);
+        overlay.requestFocus();
+        return dismiss;
+    }
+
+    // CHIP CUADRADO 40x40 DEL ENCABEZADO DE TARJETA
     public static StackPane iconChip(String glyph) {
-        StackPane chip = new StackPane(icon(glyph, 18, ACCENT_300));
+        StackPane chip = new StackPane(icon(glyph, 24, ACCENT_300));
         chip.getStyleClass().add("nx-icon-chip");
         return chip;
     }
@@ -222,10 +355,10 @@ public final class Fluent {
     // CELDA MONOESPACIADA COPIABLE PARA TABLAS: CLIC COPIA AL PORTAPAPELES Y PARPADEA "Copiado"
     static Label copyCell(String text, double size, String color) {
         Label l = mono(text, size, color);
-        l.getStyleClass().add("nx-clickable");
+        l.getStyleClass().addAll("nx-clickable", "nx-copy");
         l.setFocusTraversable(true);
         l.setAccessibleText("Copiar " + text);
-        Tooltip.install(l, new Tooltip("Clic o Enter para copiar"));
+        Tooltip.install(l, new Tooltip("Clic o Intro para copiar"));
         Runnable copy = () -> {
             ClipboardContent cc = new ClipboardContent();
             cc.putString(text);
@@ -255,6 +388,7 @@ public final class Fluent {
     public enum BadgeVariant {
         AMBER("nx-badge-amber"),
         GREEN("nx-badge-green"),
+        BLUE("nx-badge-blue"),
         RED("nx-badge-red");
 
         private final String styleClass;
@@ -287,6 +421,7 @@ public final class Fluent {
             case LAPTOP -> I_LAPTOP;
             case DESKTOP -> I_PC;
             case PHONE -> I_PHONE;
+            case ANDROID -> I_TABLET;
             case WATCH -> I_WATCH;
             case TV -> I_TV;
             case PRINTER -> I_PRINT;
@@ -303,6 +438,7 @@ public final class Fluent {
     public static VBox card(double spacing, Region... children) {
         VBox v = new VBox(spacing, children);
         v.getStyleClass().add("nx-card");
+        v.setMinWidth(0);
         return v;
     }
 
@@ -357,6 +493,7 @@ public final class Fluent {
                 l.getStyleClass().add(cls);
             }
             tip.setText(tipText);
+            node.setAccessibleText(tipText);
         }
     }
 
@@ -400,7 +537,7 @@ public final class Fluent {
         });
     }
 
-    static void badgeState(Region badge, State state) {
+    public static void badgeState(Region badge, State state) {
         if (!badge.getStyleClass().contains("nx-state-badge")) badge.getStyleClass().add("nx-state-badge");
         badge.getStyleClass().removeAll("nx-state-good", "nx-state-warn", "nx-state-bad", "nx-state-neutral");
         badge.getStyleClass().add(stateSurfaceClass(state));
@@ -411,7 +548,7 @@ public final class Fluent {
     }
 
     static Label statusIcon(State state, String message) {
-        Label icon = glyph(stateGlyph(state), 16);
+        Label icon = glyph(stateGlyph(state), 18);
         icon.getStyleClass().addAll("nx-status-glyph", stateClass(state), stateSurfaceClass(state));
         Tooltip.install(icon, new Tooltip(message));
         icon.setAccessibleText(message);
@@ -419,7 +556,7 @@ public final class Fluent {
     }
 
     static VLine vline() {
-        Label g = glyph(stateGlyph(State.NEUTRAL), 16);
+        Label g = glyph(stateGlyph(State.NEUTRAL), 18);
         Label v = styled("—", "nx-verdict-val");
         HBox box = new HBox(6, g, v);
         box.setAlignment(Pos.CENTER_LEFT);
@@ -451,14 +588,19 @@ public final class Fluent {
     }
 
     // ENCABEZADO DE TARJETA CON SUBTITULO MUTABLE Y ACCESORIO OPCIONAL
-    static HBox head(String glyph, String title, Label sub, Node trailing) {
+    public static HBox head(String glyph, String title, Label sub, Node trailing) {
         VBox texts = new VBox(styled(title, "nx-card-title"));
+        texts.setMinWidth(0);
         if (sub != null) texts.getChildren().add(sub);
         HBox.setHgrow(texts, Priority.ALWAYS);
         HBox h = new HBox(10, iconChip(glyph), texts);
-        h.setAlignment(Pos.CENTER_LEFT);
+        h.getStyleClass().add("nx-card-header");
         if (trailing != null) h.getChildren().add(trailing);
         return h;
+    }
+
+    public static HBox head(String glyph, String title, String subtitle) {
+        return head(glyph, title, subtitle == null ? null : styled(subtitle, "nx-sub"), null);
     }
 
     // FILA CLAVE-VALOR COMPACTA DENTRO DE UNA TARJETA (LA CLAVE NO SE ENCOGE)

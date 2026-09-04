@@ -1,5 +1,9 @@
 package com.nexus.diagnosis.net;
 
+import static com.nexus.diagnosis.config.Timing.*;
+
+import com.nexus.diagnosis.config.Settings;
+
 import java.net.DatagramPacket;
 import java.net.DatagramSocket;
 import java.net.InetAddress;
@@ -33,7 +37,6 @@ public final class LanName {
     private static final Marker IT = MarkerManager.getMarker(LanName.class.getSimpleName());
 
     private static final int NBNS_PORT = 137, MDNS_PORT = 5353;
-    private static final int NBNS_TIMEOUT_MS = 400, MDNS_TIMEOUT_MS = 400;
     // QU BIT (RESPUESTA UNICAST): BIT ALTO DE LA CLASE EN LA PREGUNTA mDNS, PARA QUE LA RESPUESTA LLEGUE A NUESTRO PUERTO
     private static final int MDNS_UNICAST = 0x8000;
     // SUFIJO 0x00 = SERVICIO WORKSTATION; EL NOMBRE UNICO CON ESE SUFIJO ES EL DEL EQUIPO (LOS DE GRUPO LLEVAN EL BIT G)
@@ -48,8 +51,11 @@ public final class LanName {
 
     private LanName() {}
 
+    public static void invalidate() { CACHE.clear(); }
+
     /** Mejor nombre local anunciado para la IP (NBNS y si no mDNS), o "" si nadie responde. Puede bloquear. */
-    public static String of(String ip) {
+    public static String of(String ip, Settings config) {
+        if (Thread.currentThread().isInterrupted()) return "";
         if (ip == null || ip.isBlank()) return "";
         String[] hit = CACHE.get(ip);
         long now = System.currentTimeMillis();
@@ -57,8 +63,9 @@ public final class LanName {
 
         // NBNS ES UNICAST: SOLO A IPv4 PRIVADA (NUNCA A UNA WAN). mDNS ES MULTICAST LINK-LOCAL, SEGURO EN CUALQUIER IP
         String name = "";
-        if (ip.indexOf(':') < 0 && IpTools.isPrivate(ip)) name = nbns(ip);
-        if (name.isEmpty()) name = mdns(ip);
+        int timeout = config.timing(NAME_TIMEOUT);
+        if (ip.indexOf(':') < 0 && IpTools.isPrivate(ip)) name = nbns(ip, timeout);
+        if (name.isEmpty() && !Thread.currentThread().isInterrupted()) name = mdns(ip, timeout);
 
         if (CACHE.size() >= CACHE_MAX) CACHE.clear();
         CACHE.put(ip, new String[]{name, Long.toString(now + (name.isEmpty() ? MISS_TTL_MS : HIT_TTL_MS))});
@@ -66,9 +73,9 @@ public final class LanName {
     }
 
     // NODE STATUS REQUEST A <ip>:137 Y LECTURA DE LA LISTA DE NOMBRES: EL UNICO CON SUFIJO 0x00 ES EL NOMBRE DEL EQUIPO
-    private static String nbns(String ip) {
+    private static String nbns(String ip, int timeout) {
         try (DatagramSocket sock = new DatagramSocket()) {
-            sock.setSoTimeout(NBNS_TIMEOUT_MS);
+            sock.setSoTimeout(timeout);
             InetAddress addr = InetAddress.getByName(ip);
             sock.send(new DatagramPacket(NBSTAT_REQUEST, NBSTAT_REQUEST.length, new InetSocketAddress(addr, NBNS_PORT)));
             byte[] buf = new byte[576];
@@ -103,10 +110,10 @@ public final class LanName {
     }
 
     // PTR INVERSO POR mDNS CON EL BIT QU: LA RESPUESTA LLEGA UNICAST A NUESTRO PUERTO EFIMERO SIN UNIRNOS AL GRUPO
-    private static String mdns(String ip) {
+    private static String mdns(String ip, int timeout) {
         boolean v6 = ip.indexOf(':') >= 0;
         try (DatagramSocket sock = new DatagramSocket()) {
-            sock.setSoTimeout(MDNS_TIMEOUT_MS);
+            sock.setSoTimeout(timeout);
             InetAddress addr = InetAddress.getByName(IpTools.stripZone(ip));
             Name rev = ReverseMap.fromAddress(addr);
             Message query = Message.newQuery(Record.newRecord(rev, Type.PTR, DClass.IN | MDNS_UNICAST));

@@ -90,7 +90,7 @@ class PathVerdictTest {
         Eyeballs.Leg noConn = new Eyeballs.Leg(true, "1.2.3.4", false, -1, false, -1, false);
         Eyeballs.Leg unres = new Eyeballs.Leg(false, null, false, -1, false, -1, false);
         assertEquals(State.GOOD, PathVerdict.legState(ok));
-        assertTrue(PathVerdict.legText(ok).contains("TLS ok"));
+        assertTrue(PathVerdict.legText(ok).contains("TLS correcto"));
         assertEquals(State.BAD, PathVerdict.legState(stall));
         assertTrue(PathVerdict.legText(stall).contains("atasco"));
         assertEquals(State.BAD, PathVerdict.legState(noConn));

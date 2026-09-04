@@ -1,12 +1,9 @@
 package com.nexus.diagnosis.nexus;
 
 import java.io.IOException;
-import java.net.DatagramPacket;
-import java.net.DatagramSocket;
 import java.net.Inet4Address;
 import java.net.Inet6Address;
 import java.net.InetAddress;
-import java.net.InetSocketAddress;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -14,7 +11,11 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.Callable;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 
@@ -22,14 +23,16 @@ import javafx.application.Platform;
 import javafx.beans.binding.Bindings;
 import javafx.beans.value.ChangeListener;
 import javafx.css.PseudoClass;
-import javafx.geometry.Insets;
 import javafx.geometry.Pos;
 import javafx.scene.Cursor;
 import javafx.scene.Node;
 import javafx.scene.control.Button;
+import javafx.scene.control.CheckBox;
 import javafx.scene.control.Label;
 import javafx.scene.control.ScrollPane;
 import javafx.scene.control.TextField;
+import javafx.scene.control.TextFormatter;
+import javafx.scene.control.Tooltip;
 import javafx.scene.input.ClipboardContent;
 import javafx.scene.input.Dragboard;
 import javafx.scene.input.TransferMode;
@@ -44,7 +47,6 @@ import javafx.scene.layout.VBox;
 import org.apache.logging.log4j.Marker;
 import org.apache.logging.log4j.MarkerManager;
 
-import com.nexus.diagnosis.config.Settings;
 import com.nexus.diagnosis.boot.CrashReporter;
 import com.nexus.diagnosis.net.AdapterFacts;
 import com.nexus.diagnosis.net.HelperPipe;
@@ -59,6 +61,7 @@ import com.nexus.diagnosis.nexus.NexusTransport.Orchestrator;
 import com.nexus.diagnosis.nexus.NexusTransport.Remote;
 import com.nexus.diagnosis.nexus.Slot.Occupancy;
 import com.nexus.diagnosis.ui.Fluent;
+import com.nexus.diagnosis.report.State;
 import com.nexus.diagnosis.win.Iphlp;
 import com.nexus.diagnosis.win.Privilege;
 
@@ -74,14 +77,17 @@ import static com.nexus.diagnosis.ui.Fluent.I_REFRESH;
 import static com.nexus.diagnosis.ui.Fluent.I_SAVE;
 import static com.nexus.diagnosis.ui.Fluent.N400;
 import static com.nexus.diagnosis.ui.Fluent.N500;
-import static com.nexus.diagnosis.ui.Fluent.RED;
 import static com.nexus.diagnosis.ui.Fluent.TEXT;
 import static com.nexus.diagnosis.ui.Fluent.card;
 import static com.nexus.diagnosis.ui.Fluent.hgrow;
-import static com.nexus.diagnosis.ui.Fluent.icon;
 import static com.nexus.diagnosis.ui.Fluent.iconChip;
 import static com.nexus.diagnosis.ui.Fluent.mono;
 import static com.nexus.diagnosis.ui.Fluent.styled;
+import static com.nexus.diagnosis.ui.Fluent.button;
+import static com.nexus.diagnosis.ui.Fluent.iconButton;
+import static com.nexus.diagnosis.ui.Fluent.head;
+import static com.nexus.diagnosis.ui.Fluent.nexusLogo;
+import static com.nexus.diagnosis.ui.Fluent.badgeState;
 
 /** Editor autoritario de asignaciones Nexus con modelos persistentes y transporte UDP automatico. */
 public final class OrchestratorView implements AutoCloseable {
@@ -95,15 +101,18 @@ public final class OrchestratorView implements AutoCloseable {
     private final VBox root = new VBox();
     private final VBox groupsBox = new VBox(12);
     private final VBox unassignedBox = new VBox(7);
-    private final Label localAddress = mono("Detectando red local…", Fluent.SCALE_TAG, TEXT);
     private final Label delegated = styled("Prefijo IPv6: verificando…", "nx-sub");
-    private final Label serviceStatus = styled("Iniciando orquestador UDP…", "nx-sub");
-    private final Label dispatchStatus = styled("Sin asignaciones pendientes", "nx-sub");
+    private final Label serviceStatus = styled("Iniciando…", "nx-overview-state");
+    private final Label dispatchStatus = styled("Sin asignaciones", "nx-sub");
+    private final Label groupBase = mono("Detectando…", Fluent.SCALE_TAG, N400);
+    private final Tooltip serviceTooltip = new Tooltip("Preparando el servicio Nexus");
+    private final CheckBox temporaryIpv6All = new CheckBox("IPv6 temporal para todos");
     private final TextField[] dnsV4 = {dnsField("DNS IPv4 primario"), dnsField("DNS IPv4 alternativo")};
     private final TextField[] dnsV6 = {dnsField("DNS IPv6 primario"), dnsField("DNS IPv6 alternativo")};
     private final TextField groupRange = new TextField();
-    private final Button saveButton = action("Guardar asignaciones", I_SAVE, true);
-    private final Button applyButton = action("Aplicar en clientes", I_NETWORK, true);
+    private final Button saveButton = iconButton(I_SAVE, "Guardar asignaciones", () -> {});
+    private final Button applyButton = iconButton(I_NETWORK, "Aplicar en clientes", () -> {});
+    private final Button addGroupButton = button("Crear grupo", I_ADD, false);
     private final List<Group> groups = new ArrayList<>();
     private final Map<Long, Device> devices = new LinkedHashMap<>();
     private final Map<Long, DeviceTile> looseTiles = new HashMap<>();
@@ -116,9 +125,14 @@ public final class OrchestratorView implements AutoCloseable {
 
     private volatile Orchestrator orchestrator;
     private Dispatch dispatch;
-    private String localHost = "", localV4 = "", gatewayV4 = "", delegatedPrefix = "";
+    private String localHost = "", localV4 = "", gatewayV4 = "", delegatedPrefix = "", subnetBase = "";
     private int lanIfIndex;
     private volatile List<String> occupancyTargets = List.of();
+    private volatile Set<String> reservedV4 = Set.of();
+    private boolean networkRefreshRunning, occupancyRescanRequested;
+    private int connectedClients, pendingOccupancyScans;
+    private long networkGeneration, assignedNetworkGeneration = -1;
+    private NetworkKey assignedNetwork;
     private volatile boolean closed;
 
     /** Construye la vista e inicia inmediatamente el orquestador en la LAN. */
@@ -134,46 +148,36 @@ public final class OrchestratorView implements AutoCloseable {
     }
 
     private void build() {
-        root.getStyleClass().add("nx-nexus-view");
+        root.getStyleClass().add("nx-page");
         root.setFocusTraversable(true);
-        HBox header = header();
+        GridPane header = header();
 
-        VBox unassignedCard = card(9, sectionHead(I_DEVICES, "Sin asignar",
+        VBox unassignedCard = card(9, head(I_DEVICES, "Sin asignar",
                 "Arrastra un cliente a cualquier slot IPv4"), unassignedBox);
-        unassignedCard.getStyleClass().add("nx-nexus-section");
         acceptRelease(unassignedCard);
 
         VBox dnsCard = dnsSection();
         VBox groupForm = groupForm();
-        VBox serviceCard = serviceSection();
-        HBox actions = new HBox(10, dispatchStatus, hgrow(), saveButton, applyButton);
-        actions.setAlignment(Pos.CENTER_RIGHT);
-        actions.getStyleClass().add("nx-nexus-actions");
         applyButton.setDisable(true);
         saveButton.setDisable(true);
         saveButton.setOnAction(e -> saveAssignments());
-        applyButton.setOnAction(e -> {
-            Dispatch current = dispatch;
-            if (current != null) current.apply();
-        });
+        applyButton.setOnAction(e -> applyAssignments());
 
-        groupsBox.getStyleClass().add("nx-nexus-groups");
+        groupsBox.setMinWidth(0);
         GridPane body = new GridPane();
-        body.setHgap(16);
-        body.setVgap(16);
-        body.setPadding(new Insets(20));
-        reflowBody(body, serviceCard, dnsCard, groupForm, unassignedCard, groupsBox, actions, 0);
+        body.getStyleClass().add("nx-page-grid");
+        reflowBody(body, dnsCard, groupForm, unassignedCard, groupsBox, 0);
         ScrollPane scroll = new ScrollPane(body);
         scroll.setFitToWidth(true);
         scroll.getStyleClass().add("nx-edge-scroll");
         scroll.viewportBoundsProperty().addListener((property, oldBounds, bounds) ->
-                reflowBody(body, serviceCard, dnsCard, groupForm, unassignedCard, groupsBox, actions, bounds.getWidth()));
+                reflowBody(body, dnsCard, groupForm, unassignedCard, groupsBox, bounds.getWidth()));
         VBox.setVgrow(scroll, Priority.ALWAYS);
         root.getChildren().addAll(header, scroll);
     }
 
-    private static void reflowBody(GridPane body, Node service, Node dns, Node groupForm, Node unassigned,
-            Node groups, Node actions, double width) {
+    private static void reflowBody(GridPane body, Node dns, Node groupForm, Node unassigned, Node groups,
+            double width) {
         body.getChildren().clear();
         body.getColumnConstraints().clear();
         int columns = width >= 980 ? 2 : 1;
@@ -183,45 +187,55 @@ public final class OrchestratorView implements AutoCloseable {
             column.setHgrow(Priority.ALWAYS);
             body.getColumnConstraints().add(column);
         }
-        body.add(service, 0, 0, columns, 1);
-        body.add(dns, 0, 1);
-        body.add(groupForm, columns == 2 ? 1 : 0, columns == 2 ? 1 : 2);
-        int detailsRow = columns == 2 ? 2 : 3;
+        body.add(dns, 0, 0);
+        body.add(groupForm, columns == 2 ? 1 : 0, columns == 2 ? 0 : 1);
+        int detailsRow = columns == 2 ? 1 : 2;
         body.add(unassigned, 0, detailsRow, columns, 1);
         body.add(groups, 0, detailsRow + 1, columns, 1);
-        body.add(actions, 0, detailsRow + 2, columns, 1);
-        for (Node section: List.of(service, dns, groupForm, unassigned, groups, actions)) {
+        for (Node section: List.of(dns, groupForm, unassigned, groups)) {
             GridPane.setHgrow(section, Priority.ALWAYS);
             section.setManaged(true);
         }
     }
 
-    private HBox header() {
-        Button leave = action("Salir", I_BACK, false);
-        leave.setOnAction(e -> {
+    private GridPane header() {
+        Button leave = iconButton(I_BACK, "Volver al diagnóstico", () -> {
             close();
             onExit.run();
         });
-        VBox title = new VBox(3, styled("Modo Nexus · Orquestador", "nx-card-title-lg"),
-                styled("Prepara y despacha la configuración de los clientes de la LAN", "nx-sub"));
-        HBox h = new HBox(14, iconChip(I_GLOBE), title, hgrow(), leave);
-        h.setAlignment(Pos.CENTER_LEFT);
-        h.setPadding(new Insets(14, 20, 14, 20));
-        h.getStyleClass().addAll("nx-nexus-header", "nx-config-header");
-        return h;
-    }
+        Label titleText = styled("Modo Nexus · Orquestador", "nx-toolbar-title");
+        HBox title = new HBox(10, nexusLogo(), titleText);
+        title.setAlignment(Pos.CENTER_LEFT);
+        Label serviceName = styled("SERVICIO NEXUS", "nx-kicker");
+        HBox service = new HBox(7, iconChip(I_NETWORK), serviceName, serviceStatus);
+        service.setId("nexus-service");
+        service.setAlignment(Pos.CENTER);
+        service.getStyleClass().addAll("nx-card", "nx-overview", "nx-nexus-service");
+        Tooltip.install(service, serviceTooltip);
+        HBox actions = new HBox(10, saveButton, applyButton, leave);
+        actions.setAlignment(Pos.CENTER_RIGHT);
 
-    private VBox serviceSection() {
-        VBox endpoint = new VBox(3, styled("Este orquestador", "nx-kicker"), localAddress);
-        VBox transport = new VBox(3, styled("Servicio UDP", "nx-kicker"), serviceStatus);
-        VBox trust = new VBox(3, styled("Ámbito", "nx-kicker"),
-                styled("LAN de confianza · sin autenticación", "nx-nexus-warning"));
-        endpoint.getStyleClass().add("nx-nexus-summary-item");
-        transport.getStyleClass().add("nx-nexus-summary-item");
-        trust.getStyleClass().addAll("nx-nexus-summary-item", "nx-nexus-summary-last");
-        FlowPane summary = new FlowPane(22, 8, endpoint, transport, trust);
-        summary.setAlignment(Pos.CENTER_LEFT);
-        return card(10, sectionHead(I_NETWORK, "Servicio Nexus", "Descubrimiento y control de equipos"), summary);
+        GridPane bar = new GridPane();
+        bar.getStyleClass().add("nx-toolbar");
+        for (int index = 0; index < 3; index++) {
+            ColumnConstraints column = new ColumnConstraints();
+            column.setPercentWidth(100.0 / 3);
+            column.setHgrow(Priority.ALWAYS);
+            bar.getColumnConstraints().add(column);
+        }
+        bar.add(title, 0, 0);
+        bar.add(service, 1, 0);
+        bar.add(actions, 2, 0);
+        GridPane.setHgrow(title, Priority.ALWAYS);
+        GridPane.setHgrow(actions, Priority.ALWAYS);
+        bar.widthProperty().addListener((property, oldWidth, width) -> {
+            boolean compact = width.doubleValue() < 760;
+            titleText.setVisible(!compact);
+            titleText.setManaged(!compact);
+            serviceName.setVisible(!compact);
+            serviceName.setManaged(!compact);
+        });
+        return bar;
     }
 
     private VBox dnsSection() {
@@ -235,44 +249,103 @@ public final class OrchestratorView implements AutoCloseable {
                 "2001:4860:4860::8844");
         Button adguard = preset("AdGuard", "94.140.14.14", "94.140.15.15", "2a10:50c0::ad1:ff",
                 "2a10:50c0::ad2:ff");
-        HBox presets = new HBox(8, styled("Presets", "nx-sub"), cloudflare, google, adguard);
+        temporaryIpv6All.setDisable(true);
+        temporaryIpv6All.setId("nexus-temporary-ipv6-all");
+        temporaryIpv6All.setTooltip(new Tooltip("Activa IPv6 temporal en todos los dispositivos y bloquea sus controles individuales."));
+        temporaryIpv6All.selectedProperty().addListener((property, oldValue, value) -> {
+            for (DeviceTile tile: looseTiles.values()) tile.refreshTemporaryIpv6();
+            for (SlotPane pane: slotPanes.values()) pane.refreshAddresses();
+            invalidatePreparedAssignments();
+        });
+        FlowPane presets = new FlowPane(8, 8, styled("Preajustes", "nx-sub"), cloudflare, google, adguard);
         presets.setAlignment(Pos.CENTER_LEFT);
         HBox columns = new HBox(18, v4, v6);
-        columns.getStyleClass().add("nx-nexus-fields");
-        VBox card = card(10, sectionHead(I_GLOBE, "DNS global", "Dos resolvers por stack"), delegated, presets, columns);
-        card.getStyleClass().add("nx-nexus-section");
+        columns.setMinWidth(0);
+        VBox card = card(10, head(I_GLOBE, "DNS e IPv6 global", "Valores compartidos por los dispositivos"),
+                delegated, temporaryIpv6All, presets, columns);
+
         return card;
     }
 
     private VBox groupForm() {
         TextField name = new TextField();
         name.setPromptText("Nombre del grupo");
-        groupRange.setPromptText("192.168.0.20-30");
+        groupRange.setPromptText("20-30");
+        groupRange.setId("nexus-group-range");
         groupRange.getStyleClass().add("nx-mono");
+        groupRange.setTextFormatter(new TextFormatter<>(change -> change.getControlNewText()
+                .matches("\\d{0,3}(?:-\\d{0,3})?") ? change : null));
+        groupRange.setPrefColumnCount(7);
+        groupRange.setDisable(true);
         HBox.setHgrow(name, Priority.ALWAYS);
         HBox.setHgrow(groupRange, Priority.ALWAYS);
         Label error = styled("", "nx-sub");
-        error.setStyle("-fx-text-fill: " + RED + ';');
-        Button add = action("Crear grupo", I_ADD, false);
-        add.setOnAction(e -> {
+        error.getStyleClass().add("nx-bad");
+        addGroupButton.setId("nexus-add-group");
+        addGroupButton.setDisable(true);
+        addGroupButton.setOnAction(e -> {
+            networkRefreshRunning = true;
+            updateActionButtons();
             try {
-                Group group = parseGroup(name.getText(), groupRange.getText());
-                for (Group existing: groups) {
-                    if (existing.base().equals(group.base()) && existing.lo() <= group.hi() && group.lo() <= existing.hi())
-                        throw new IllegalArgumentException("El rango se solapa con " + existing.name());
-                }
-                addGroup(group);
-                name.clear();
-                groupRange.clear();
-                error.setText("");
-            } catch (IllegalArgumentException ex) {
-                error.setText(ex.getMessage());
+                scheduler.execute(() -> {
+                    AdapterFacts.Snapshot captured;
+                    try {
+                        captured = stableNetwork();
+                    } catch (RuntimeException ex) {
+                        LOGGER.warn(IT, "Could not refresh the local network before creating a Nexus group", ex);
+                        Platform.runLater(() -> {
+                            if (closed) return;
+                            networkRefreshRunning = false;
+                            error.setText("No se pudo actualizar la red local");
+                            updateActionButtons();
+                        });
+                        return;
+                    }
+                    if (captured == null) {
+                        Platform.runLater(() -> {
+                            if (closed) return;
+                            networkRefreshRunning = false;
+                            error.setText("La red local está cambiando; inténtalo otra vez");
+                            updateActionButtons();
+                        });
+                        return;
+                    }
+                    Platform.runLater(() -> {
+                        if (closed) return;
+                        try {
+                            refreshNetworkContext(captured);
+                            Group group = parseGroup(name.getText(), groupRange.getText());
+                            for (Group existing: groups) {
+                                if (existing.base().equals(group.base()) && existing.lo() <= group.hi()
+                                        && group.lo() <= existing.hi())
+                                    throw new IllegalArgumentException("El rango se solapa con " + existing.name());
+                            }
+                            addGroup(group);
+                            name.clear();
+                            groupRange.clear();
+                            error.setText("");
+                        } catch (IllegalArgumentException ex) {
+                            error.setText(ex.getMessage());
+                        } finally {
+                            networkRefreshRunning = false;
+                            updateActionButtons();
+                        }
+                    });
+                });
+            } catch (RejectedExecutionException ex) {
+                networkRefreshRunning = false;
+                error.setText("No se pudo actualizar la red local");
+                updateActionButtons();
             }
         });
-        HBox row = new HBox(8, name, groupRange, add);
+        HBox address = new HBox(3, groupBase, groupRange);
+        address.setAlignment(Pos.CENTER_LEFT);
+        HBox row = new HBox(8, name, address, addGroupButton);
         row.setAlignment(Pos.CENTER_LEFT);
-        VBox card = card(9, sectionHead(I_ADD, "Grupos IPv4", "Rango A.B.C.lo-hi; IPv6 se deriva automáticamente"), row, error);
-        card.getStyleClass().add("nx-nexus-section");
+        VBox card = card(9, head(I_ADD, "Grupos IPv4",
+                "Indica solo el rango del último octeto; la subred /24 se detecta automáticamente"), row, error,
+                dispatchStatus);
+
         return card;
     }
 
@@ -282,10 +355,10 @@ public final class OrchestratorView implements AutoCloseable {
         name.textProperty().bindBidirectional(group.nameProperty());
         name.getStyleClass().add("nx-nexus-group-name");
         Label range = mono(group.base() + '.' + group.lo() + '-' + group.hi(), Fluent.SCALE_TAG, ACCENT_300);
-        Button remove = action("", I_DELETE, false);
-        remove.getStyleClass().add("nx-btn-sm");
+        Button remove = iconButton(I_DELETE, "Eliminar grupo", () -> {});
         VBox rows = new VBox(6);
         for (Slot slot: group.slots()) {
+            if (reservedV4.contains(slot.ipv4())) slot.occupancy(Occupancy.OCCUPIED);
             SlotPane pane = new SlotPane(slot);
             slotPanes.put(slot, pane);
             rows.getChildren().add(pane.node);
@@ -310,10 +383,11 @@ public final class OrchestratorView implements AutoCloseable {
         HBox head = new HBox(10, iconChip(I_DEVICES), name, range, hgrow(), remove);
         head.setAlignment(Pos.CENTER_LEFT);
         VBox node = card(10, head, rows);
-        node.getStyleClass().add("nx-nexus-group");
+
         groupNodes.put(group, node);
         groupsBox.getChildren().add(node);
         refreshOccupancyTargets();
+        requestOccupancyScan();
     }
 
     private void start() {
@@ -358,29 +432,126 @@ public final class OrchestratorView implements AutoCloseable {
         }
         localHost = local.identity().host();
         localV4 = local.identity().ipv4();
-        gatewayV4 = local.facts().gatewayV4();
-        AdapterFacts.Snapshot adapters = AdapterFacts.capture();
-        for (AdapterFacts.Nic nic: adapters.nics()) for (var address: nic.unicastV4()) {
-            if (localV4.equals(address.ip())) lanIfIndex = nic.ifIndex();
-        }
-        delegatedPrefix = local.facts().delegatedPrefixV6() == null ? "" : local.facts().delegatedPrefixV6();
-        localAddress.setText((localHost.isBlank() ? "Host local" : localHost) + " · "
-                + (localV4.isBlank() ? "sin IPv4" : localV4));
-        int gatewayDot = gatewayV4.lastIndexOf('.');
-        if (gatewayDot > 0) groupRange.setPromptText(gatewayV4.substring(0, gatewayDot) + ".20-30");
-        delegated.setText(delegatedPrefix.isBlank() ? "Sin prefijo delegado · GUA no disponible"
-                : "Prefijo delegado actual: " + delegatedPrefix);
-        for (SlotPane pane: slotPanes.values()) pane.refreshAddresses();
-        int connected = started.devices().size();
-        serviceStatus.setText("UDP activo · " + connected + (connected == 1 ? " cliente" : " clientes"));
+        refreshNetworkContext(local.adapters());
+        connectedClients = started.devices().size();
+        updateServiceStatus();
         initialDns(local.facts().dnsServers());
         dispatch = new Dispatch(started, this::dispatchChanged);
-        saveButton.setDisable(false);
-        scheduler.scheduleAtFixedRate(() -> {
-            if (closed) return;
-            OccupancyScan arp = scanOccupancy();
-            Platform.runLater(() -> updateOccupancy(arp));
-        }, 0, OCCUPANCY_SCAN_S, TimeUnit.SECONDS);
+        updateActionButtons();
+        try {
+            scheduler.scheduleAtFixedRate(() -> {
+                if (!closed) Platform.runLater(() -> {
+                    if (!closed) requestOccupancyScan();
+                });
+            }, 0, OCCUPANCY_SCAN_S, TimeUnit.SECONDS);
+        } catch (RejectedExecutionException ex) {
+            if (!closed) LOGGER.warn(IT, "Could not schedule Nexus occupancy scans", ex);
+        }
+    }
+
+    private boolean refreshNetworkContext(AdapterFacts.Snapshot adapters) {
+        AdapterFacts.Nic active = adapters == null ? null : adapters.primary();
+        if (active == null || active.unicastV4().isEmpty() || active.gatewayV4() == null
+                || active.gatewayV4().isBlank()) {
+            boolean unchanged = lanIfIndex <= 0 && localV4.isBlank() && gatewayV4.isBlank()
+                    && delegatedPrefix.isBlank() && subnetBase.isBlank() && reservedV4.isEmpty();
+            if (!unchanged) networkGeneration++;
+            lanIfIndex = 0;
+            localV4 = "";
+            gatewayV4 = "";
+            delegatedPrefix = "";
+            subnetBase = "";
+            reservedV4 = Set.of();
+            groupBase.setText("Sin red");
+            groupRange.setDisable(true);
+            temporaryIpv6All.setSelected(false);
+            temporaryIpv6All.setDisable(true);
+            delegated.setText("Sin prefijo delegado · GUA no disponible");
+            serviceTooltip.setText("Red local no disponible");
+            for (DeviceTile tile: looseTiles.values()) tile.refreshTemporaryIpv6();
+            for (SlotPane pane: slotPanes.values()) pane.refreshAddresses();
+            updateServiceStatus();
+            return unchanged;
+        }
+
+        String address = active.unicastV4().getFirst().ip();
+        for (var candidate: active.unicastV4()) if (candidate.ip().equals(localV4)) {
+            address = candidate.ip();
+            break;
+        }
+        String gateway = active.gatewayV4();
+        String prefix = active.guaPrefix();
+        Set<String> reserved = new HashSet<>();
+        for (var localAddress: active.unicastV4()) reserved.add(localAddress.ip());
+        reserved.add(gateway);
+        String base = IpTools.block24(gateway);
+        if (IpTools.v4Int(gateway) < 0 || base.split("\\.", -1).length != 3) base = "";
+
+        boolean unchanged = lanIfIndex == active.ifIndex() && localV4.equals(address)
+                && gatewayV4.equals(gateway) && delegatedPrefix.equals(prefix) && reservedV4.equals(reserved);
+        if (!unchanged) networkGeneration++;
+        lanIfIndex = active.ifIndex();
+        localV4 = address;
+        gatewayV4 = gateway;
+        delegatedPrefix = prefix;
+        subnetBase = base;
+        reservedV4 = Set.copyOf(reserved);
+        groupBase.setText(base.isBlank() ? "Sin red" : base + '.');
+        groupRange.setDisable(base.isBlank());
+        temporaryIpv6All.setDisable(prefix.isBlank());
+        if (prefix.isBlank()) temporaryIpv6All.setSelected(false);
+        delegated.setText(prefix.isBlank() ? "Sin prefijo delegado · GUA no disponible"
+                : "Prefijo delegado actual: " + prefix);
+        serviceTooltip.setText((localHost.isBlank() ? "Host local" : localHost) + " · " + address
+                + "\nLAN de confianza · sin autenticación");
+        for (DeviceTile tile: looseTiles.values()) tile.refreshTemporaryIpv6();
+        for (SlotPane pane: slotPanes.values()) pane.refreshAddresses();
+        updateServiceStatus();
+        return unchanged;
+    }
+
+    private static AdapterFacts.Snapshot stableNetwork() {
+        AdapterFacts.Snapshot first = AdapterFacts.capture();
+        AdapterFacts.Snapshot second = AdapterFacts.capture();
+        return networkKey(first).equals(networkKey(second)) ? second : null;
+    }
+
+    private static NetworkKey networkKey(AdapterFacts.Snapshot adapters) {
+        AdapterFacts.Nic active = adapters == null ? null : adapters.primary();
+        if (active == null) return new NetworkKey("", 0, Set.of(), "", "");
+        Set<String> addresses = new HashSet<>();
+        for (var address: active.unicastV4()) addresses.add(address.ip());
+        return new NetworkKey(active.guid() == null ? "" : active.guid(), active.ifIndex(), addresses,
+                active.gatewayV4() == null ? "" : active.gatewayV4(), active.guaPrefix());
+    }
+
+    private record NetworkKey(String guid, int interfaceIndex, Set<String> ipv4, String gateway, String guaPrefix) {
+        private NetworkKey {
+            ipv4 = ipv4 == null ? Set.of() : Set.copyOf(ipv4);
+            gateway = gateway == null ? "" : gateway;
+            guaPrefix = guaPrefix == null ? "" : guaPrefix;
+        }
+    }
+
+    private boolean networkReady() {
+        return lanIfIndex > 0 && !localV4.isBlank() && !gatewayV4.isBlank() && !subnetBase.isBlank();
+    }
+
+    private void updateServiceStatus() {
+        if (!networkReady()) {
+            serviceStatus.setText("Red local no disponible");
+            return;
+        }
+        serviceStatus.setText("Activo · " + connectedClients + (connectedClients == 1 ? " cliente" : " clientes"));
+    }
+
+    private void updateActionButtons() {
+        boolean waiting = networkRefreshRunning || pendingOccupancyScans > 0;
+        addGroupButton.setDisable(waiting || !networkReady());
+        groupRange.setDisable(waiting || !networkReady());
+        saveButton.setDisable(waiting || !networkReady() || dispatch == null || !dispatch.canAssign());
+        applyButton.setDisable(waiting || !networkReady() || dispatch == null || !dispatch.status().canApply()
+                || assignedNetwork == null || assignedNetworkGeneration != networkGeneration);
     }
 
     private void updateRegistry(List<Remote> remotes) {
@@ -405,11 +576,16 @@ public final class OrchestratorView implements AutoCloseable {
                     true, device.hasHelper(), localHost, device.stagedSummary(), device.appliedSummary(), device.lastSeen());
             if (missingSince.putIfAbsent(device.sid(), now) == null) {
                 long sid = device.sid();
-                scheduler.schedule(() -> Platform.runLater(() -> removeExpired(sid, now)), OFFLINE_GRACE_MS,
-                        TimeUnit.MILLISECONDS);
+                try {
+                    scheduler.schedule(() -> Platform.runLater(() -> removeExpired(sid, now)), OFFLINE_GRACE_MS,
+                            TimeUnit.MILLISECONDS);
+                } catch (RejectedExecutionException ex) {
+                    if (!closed) LOGGER.warn(IT, "Could not schedule Nexus device expiration", ex);
+                }
             }
         }
-        serviceStatus.setText("UDP activo · " + remotes.size() + (remotes.size() == 1 ? " cliente" : " clientes"));
+        connectedClients = remotes.size();
+        updateServiceStatus();
     }
 
     private void attach(Device device) {
@@ -459,54 +635,62 @@ public final class OrchestratorView implements AutoCloseable {
     }
 
     private void updateOccupancy(OccupancyScan scan) {
-        if (closed) return;
-        Map<String, Set<String>> current = scan == null ? Map.of() : scan.macs();
+        if (closed || scan == null || scan.generation() != networkGeneration) return;
         for (Group group: groups) for (Slot slot: group.slots()) {
+            Iphlp.NeighborResolution resolution = scan.resolutions().get(slot.ipv4());
+            if (resolution == null) continue;
             Device occupant = slot.occupant();
-            Set<String> observed = current.getOrDefault(slot.ipv4(), Set.of());
-            String observedMac = observed.size() == 1 ? observed.iterator().next() : "";
+            String observedMac = resolution.mac();
             slot.observedMac(observedMac);
             Occupancy state;
-            if (scan == null || !scan.known()) state = Occupancy.UNKNOWN;
-            else if (slot.ipv4().equals(localV4)) state = Occupancy.OWN;
-            else if (observed.isEmpty()) state = Occupancy.FREE_NO_EVIDENCE;
-            else if (occupant != null && observed.size() == 1 && observedMac.equalsIgnoreCase(occupant.mac()))
+            if (!slot.group().base().equals(subnetBase) || reservedV4.contains(slot.ipv4()))
+                state = Occupancy.OCCUPIED;
+            else if (!resolution.checked()) state = Occupancy.UNKNOWN;
+            else if (observedMac.isBlank()) state = Occupancy.FREE_NO_EVIDENCE;
+            else if (occupant != null && observedMac.equalsIgnoreCase(occupant.mac()))
                 state = Occupancy.OWN;
             else state = Occupancy.OCCUPIED;
             slot.occupancy(state);
         }
     }
 
-    private OccupancyScan scanOccupancy() {
-        if (lanIfIndex <= 0 || !Iphlp.available()) return new OccupancyScan(false, Map.of());
-        byte[] probe = {0};
-        try (DatagramSocket socket = new DatagramSocket(new InetSocketAddress(localV4, 0))) {
-            for (String address: occupancyTargets) {
-                if (closed || Thread.currentThread().isInterrupted()) break;
-                socket.send(new DatagramPacket(probe, probe.length,
-                        new InetSocketAddress(address, Settings.NEXUS_PORT)));
-                Thread.sleep(15);
-            }
-            Map<String, Set<String>> observed = new LinkedHashMap<>();
-            for (int sample = 0; sample < 3; sample++) {
-                Thread.sleep(sample == 0 ? 250 : 300);
-                Iphlp.NeighborSnapshot neighbors = Iphlp.neighborSnapshot();
-                if (!neighbors.ok()) return new OccupancyScan(false, Map.of());
-                for (Iphlp.Neighbor neighbor: neighbors.neighbors()) {
-                    if (neighbor.ifIndex() != lanIfIndex || neighbor.ip().indexOf(':') >= 0) continue;
-                    observed.computeIfAbsent(neighbor.ip(), ignored -> new HashSet<>()).add(neighbor.mac());
+    private OccupancyScan scanOccupancy(long generation, int interfaceIndex, List<String> targets) {
+        Map<String, Iphlp.NeighborResolution> resolutions = new LinkedHashMap<>();
+        if (interfaceIndex <= 0 || !Iphlp.available()) {
+            for (String target: targets) resolutions.put(target, new Iphlp.NeighborResolution(false, "", -1));
+            return new OccupancyScan(generation, resolutions);
+        }
+        List<Callable<Map.Entry<String, Iphlp.NeighborResolution>>> probes = new ArrayList<>(targets.size());
+        for (String target: targets)
+            probes.add(() -> Map.entry(target, Iphlp.resolveNeighbor(interfaceIndex, target)));
+        try {
+            List<Future<Map.Entry<String, Iphlp.NeighborResolution>>> results = ThreadTool.sweep().invokeAll(probes);
+            for (Future<Map.Entry<String, Iphlp.NeighborResolution>> result: results) {
+                try {
+                    Map.Entry<String, Iphlp.NeighborResolution> entry = result.get();
+                    resolutions.put(entry.getKey(), entry.getValue());
+                } catch (ExecutionException e) {
+                    LOGGER.debug(IT, "Nexus occupancy probe failed", e.getCause());
                 }
             }
-            return new OccupancyScan(true, observed);
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
-        } catch (IOException | RuntimeException e) {
-            LOGGER.debug(IT, "Nexus occupancy probe could not complete", e);
         }
-        return new OccupancyScan(false, Map.of());
+        for (String target: targets) resolutions.putIfAbsent(target, new Iphlp.NeighborResolution(false, "", -1));
+        return new OccupancyScan(generation, resolutions);
     }
 
-    private record OccupancyScan(boolean known, Map<String, Set<String>> macs) {}
+    private static OccupancyScan unknownScan(long generation, List<String> targets) {
+        Map<String, Iphlp.NeighborResolution> resolutions = new LinkedHashMap<>();
+        for (String target: targets) resolutions.put(target, new Iphlp.NeighborResolution(false, "", -1));
+        return new OccupancyScan(generation, resolutions);
+    }
+
+    private record OccupancyScan(long generation, Map<String, Iphlp.NeighborResolution> resolutions) {
+        private OccupancyScan {
+            resolutions = resolutions == null ? Map.of() : Map.copyOf(resolutions);
+        }
+    }
 
     private void refreshOccupancyTargets() {
         List<String> targets = new ArrayList<>();
@@ -514,14 +698,193 @@ public final class OrchestratorView implements AutoCloseable {
         occupancyTargets = List.copyOf(targets);
     }
 
+    private void requestOccupancyScan() {
+        if (closed || orchestrator == null) return;
+        if (pendingOccupancyScans > 0) {
+            occupancyRescanRequested = true;
+            return;
+        }
+        long generation = networkGeneration;
+        int interfaceIndex = lanIfIndex;
+        List<String> targets = occupancyTargets;
+        pendingOccupancyScans++;
+        updateActionButtons();
+        try {
+            scheduler.execute(() -> {
+                OccupancyScan scan;
+                try {
+                    scan = scanOccupancy(generation, interfaceIndex, targets);
+                } catch (RuntimeException ex) {
+                    LOGGER.warn(IT, "Nexus occupancy scan failed", ex);
+                    scan = unknownScan(generation, targets);
+                }
+                OccupancyScan completed = scan;
+                Platform.runLater(() -> {
+                    pendingOccupancyScans = Math.max(0, pendingOccupancyScans - 1);
+                    if (!closed && completed.generation() == networkGeneration) updateOccupancy(completed);
+                    if (closed) return;
+                    boolean rescan = occupancyRescanRequested;
+                    occupancyRescanRequested = false;
+                    if (rescan) requestOccupancyScan();
+                    else updateActionButtons();
+                });
+            });
+        } catch (RejectedExecutionException ex) {
+            pendingOccupancyScans = Math.max(0, pendingOccupancyScans - 1);
+            occupancyRescanRequested = false;
+            updateActionButtons();
+        }
+    }
+
     private void saveAssignments() {
         Dispatch current = dispatch;
         if (current == null) return;
+        networkRefreshRunning = true;
+        dispatchStatus.setText("Actualizando la red local…");
+        updateActionButtons();
         try {
-            current.assign(List.copyOf(devices.values()), dns(dnsV4), dns(dnsV6), gatewayV4, delegatedPrefix);
+            scheduler.execute(() -> {
+                AdapterFacts.Snapshot captured;
+                try {
+                    captured = stableNetwork();
+                } catch (RuntimeException ex) {
+                    LOGGER.warn(IT, "Could not refresh the local network before saving Nexus assignments", ex);
+                    Platform.runLater(() -> {
+                        if (closed) return;
+                        networkRefreshRunning = false;
+                        dispatchStatus.setText("No se pudo actualizar la red local");
+                        updateActionButtons();
+                    });
+                    return;
+                }
+                if (captured == null) {
+                    Platform.runLater(() -> {
+                        if (closed) return;
+                        networkRefreshRunning = false;
+                        dispatchStatus.setText("La red local está cambiando; inténtalo otra vez");
+                        updateActionButtons();
+                    });
+                    return;
+                }
+                Platform.runLater(() -> finishSave(current, captured));
+            });
+        } catch (RejectedExecutionException ex) {
+            networkRefreshRunning = false;
+            dispatchStatus.setText("No se pudo actualizar la red local");
+            updateActionButtons();
+        }
+    }
+
+    private void applyAssignments() {
+        Dispatch current = dispatch;
+        if (current == null || !current.status().canApply() || assignedNetwork == null
+                || assignedNetworkGeneration != networkGeneration) return;
+        NetworkKey expected = assignedNetwork;
+        networkRefreshRunning = true;
+        dispatchStatus.setText("Verificando la red local…");
+        updateActionButtons();
+        try {
+            scheduler.execute(() -> {
+                AdapterFacts.Snapshot captured;
+                try {
+                    captured = stableNetwork();
+                } catch (RuntimeException ex) {
+                    LOGGER.warn(IT, "Could not refresh the local network before applying Nexus assignments", ex);
+                    Platform.runLater(() -> {
+                        if (closed) return;
+                        networkRefreshRunning = false;
+                        dispatchStatus.setText("No se pudo verificar la red local");
+                        updateActionButtons();
+                    });
+                    return;
+                }
+                if (captured == null) {
+                    Platform.runLater(() -> {
+                        if (closed) return;
+                        networkRefreshRunning = false;
+                        dispatchStatus.setText("La red local está cambiando; inténtalo otra vez");
+                        updateActionButtons();
+                    });
+                    return;
+                }
+                if (!expected.equals(networkKey(captured))) {
+                    Platform.runLater(() -> {
+                        if (closed) return;
+                        refreshNetworkContext(captured);
+                        networkRefreshRunning = false;
+                        dispatchStatus.setText("La red local cambió; guarda las asignaciones otra vez");
+                        invalidateOccupancy();
+                        updateActionButtons();
+                    });
+                    return;
+                }
+                if (closed) return;
+                boolean applied = current.apply();
+                Platform.runLater(() -> {
+                    if (closed) return;
+                    networkRefreshRunning = false;
+                    if (!applied) dispatchStatus.setText(current.status().detail());
+                    updateActionButtons();
+                });
+            });
+        } catch (RejectedExecutionException ex) {
+            networkRefreshRunning = false;
+            dispatchStatus.setText("No se pudo verificar la red local");
+            updateActionButtons();
+        }
+    }
+
+    private void finishSave(Dispatch current, AdapterFacts.Snapshot captured) {
+        if (closed) return;
+        boolean unchanged = refreshNetworkContext(captured);
+        networkRefreshRunning = false;
+        if (!unchanged || lanIfIndex <= 0 || gatewayV4.isBlank() || subnetBase.isBlank()) {
+            dispatchStatus.setText(lanIfIndex <= 0 || gatewayV4.isBlank() || subnetBase.isBlank()
+                    ? "La red local no está disponible"
+                    : "La red local cambió; verificando otra vez");
+            invalidateOccupancy();
+            updateActionButtons();
+            return;
+        }
+        for (Device device: devices.values()) {
+            Slot slot = device.slot();
+            if (slot != null && !slot.group().base().equals(subnetBase)) {
+                dispatchStatus.setText("La subred cambió; elimina el grupo anterior y crea uno nuevo");
+                updateActionButtons();
+                return;
+            }
+        }
+        assignedNetworkGeneration = -1;
+        assignedNetwork = null;
+        try {
+            boolean sent = current.assign(List.copyOf(devices.values()), dns(dnsV4), dns(dnsV6), gatewayV4,
+                    delegatedPrefix, temporaryIpv6All.isSelected());
+            if (sent) {
+                assignedNetworkGeneration = networkGeneration;
+                assignedNetwork = networkKey(captured);
+            }
         } catch (IllegalArgumentException e) {
             dispatchStatus.setText(e.getMessage());
         }
+        updateActionButtons();
+    }
+
+    private void invalidateOccupancy() {
+        for (Group group: groups) for (Slot slot: group.slots()) {
+            slot.observedMac("");
+            slot.occupancy(subnetBase.isBlank() || slot.group().base().equals(subnetBase)
+                    ? Occupancy.UNKNOWN : Occupancy.OCCUPIED);
+        }
+        if (networkReady()) requestOccupancyScan();
+    }
+
+    private void invalidatePreparedAssignments() {
+        boolean prepared = assignedNetwork != null;
+        assignedNetwork = null;
+        assignedNetworkGeneration = -1;
+        if (prepared && dispatch != null && dispatch.status().canApply())
+            dispatchStatus.setText("La configuración IPv6 cambió; guarda las asignaciones otra vez");
+        updateActionButtons();
     }
 
     private void acceptDelivery(Delivery delivery) {
@@ -546,12 +909,14 @@ public final class OrchestratorView implements AutoCloseable {
             Platform.runLater(() -> dispatchChanged(status));
             return;
         }
-        dispatchStatus.setText(status.detail());
         boolean busy = status.state() == Dispatch.State.ASSIGNING || status.state() == Dispatch.State.APPLYING
                 || status.state() == Dispatch.State.REVERTING;
+        String detail = status.detail();
+        if (!busy && dispatch != null && !dispatch.canAssign())
+            detail += " · Revierte los clientes aplicados antes de guardar otro lote";
+        dispatchStatus.setText(detail);
         if (busy && (saveButton.isFocused() || applyButton.isFocused())) root.requestFocus();
-        saveButton.setDisable(busy || dispatch == null);
-        applyButton.setDisable(!status.canApply());
+        updateActionButtons();
     }
 
     private void acceptRelease(Region target) {
@@ -600,16 +965,17 @@ public final class OrchestratorView implements AutoCloseable {
 
     private Group parseGroup(String name, String text) {
         String value = text == null ? "" : text.trim();
-        int dot = value.lastIndexOf('.'), dash = value.lastIndexOf('-');
-        if (dot <= 0 || dash <= dot + 1 || dash == value.length() - 1)
-            throw new IllegalArgumentException("Rango IPv4 inválido; usa A.B.C.lo-hi");
+        int dash = value.indexOf('-');
+        if (subnetBase.isBlank()) throw new IllegalArgumentException("La subred local aún no está disponible");
+        if (dash <= 0 || dash == value.length() - 1 || value.indexOf('-', dash + 1) >= 0)
+            throw new IllegalArgumentException("Rango IPv4 inválido; usa el formato 20-30");
         try {
-            int lo = Integer.parseInt(value.substring(dot + 1, dash));
+            int lo = Integer.parseInt(value.substring(0, dash));
             int hi = Integer.parseInt(value.substring(dash + 1));
             String title = name == null || name.isBlank() ? "Grupo " + (groups.size() + 1) : name.trim();
-            return new Group(title, value.substring(0, dot), lo, hi);
+            return new Group(title, subnetBase, lo, hi);
         } catch (NumberFormatException e) {
-            throw new IllegalArgumentException("Rango IPv4 inválido; usa A.B.C.lo-hi");
+            throw new IllegalArgumentException("Rango IPv4 inválido; usa el formato 20-30");
         }
     }
 
@@ -625,7 +991,7 @@ public final class OrchestratorView implements AutoCloseable {
     }
 
     private Button preset(String name, String v41, String v42, String v61, String v62) {
-        Button button = action(name, I_GLOBE, false);
+        Button button = button(name, I_GLOBE, false);
         button.getStyleClass().add("nx-btn-sm");
         button.setOnAction(e -> {
             dnsV4[0].setText(v41);
@@ -636,26 +1002,11 @@ public final class OrchestratorView implements AutoCloseable {
         return button;
     }
 
-    private HBox sectionHead(String glyph, String title, String subtitle) {
-        VBox labels = new VBox(2, styled(title, "nx-card-title"), styled(subtitle, "nx-sub"));
-        HBox head = new HBox(10, iconChip(glyph), labels);
-        head.setAlignment(Pos.CENTER_LEFT);
-        return head;
-    }
-
     private static TextField dnsField(String prompt) {
         TextField field = new TextField();
         field.setPromptText(prompt);
         field.getStyleClass().add("nx-mono");
         return field;
-    }
-
-    private static Button action(String text, String glyph, boolean accent) {
-        Button button = new Button(text);
-        button.setGraphic(icon(glyph, 13, accent ? Fluent.INK : TEXT));
-        button.getStyleClass().add("nx-btn");
-        if (accent) button.getStyleClass().add("nx-btn-accent");
-        return button;
     }
 
     private static List<String> dns(TextField[] fields) {
@@ -670,10 +1021,11 @@ public final class OrchestratorView implements AutoCloseable {
 
     private static Local local() {
         SystemInfo.Facts facts = SystemInfo.facts();
-        AdapterFacts.Nic primary = AdapterFacts.capture().primary();
+        AdapterFacts.Snapshot adapters = AdapterFacts.capture();
+        AdapterFacts.Nic primary = adapters.primary();
         String mac = primary == null ? "" : primary.mac();
         boolean helper = Privilege.elevated() || HelperPipe.available();
-        return new Local(facts, new Identity(facts.hostName(), facts.localV4(), mac, helper));
+        return new Local(facts, new Identity(facts.hostName(), facts.localV4(), mac, helper), adapters);
     }
 
     /** Detiene el barrido y libera el socket UDP; es seguro llamarlo mas de una vez. */
@@ -686,18 +1038,20 @@ public final class OrchestratorView implements AutoCloseable {
         if (current != null) current.close();
     }
 
-    private record Local(SystemInfo.Facts facts, Identity identity) {}
+    private record Local(SystemInfo.Facts facts, Identity identity, AdapterFacts.Snapshot adapters) {}
 
     private final class DeviceTile {
         private final Device device;
         private final VBox node;
-        private final TextField name = new TextField();
+        private final TextField name = hostNameField();
         private final Label host = styled("", "nx-sub");
         private final Label ipv4 = mono("", Fluent.SCALE_TAG, N400);
         private final Label online = styled("", "nx-micro");
         private final Label helper = styled("", "nx-micro");
         private final Label applied = styled("", "nx-micro");
-        private final Button revert = action("Revertir", I_REFRESH, false);
+        private final Button revert = button("Revertir", I_REFRESH, false);
+        private final CheckBox temporaryIpv6 = new CheckBox("IPv6 temporal");
+        private final Tooltip temporaryIpv6Tooltip = new Tooltip();
         private final ChangeListener<Boolean> onlineListener;
 
         private DeviceTile(Device device) {
@@ -705,15 +1059,27 @@ public final class OrchestratorView implements AutoCloseable {
             name.textProperty().bindBidirectional(device.assignedNameProperty());
             name.setPromptText("Nombre asignado");
             name.getStyleClass().add("nx-nexus-name");
+            name.setMaxWidth(Double.MAX_VALUE);
+            HBox.setHgrow(name, Priority.ALWAYS);
+            temporaryIpv6.getStyleClass().add("nx-nexus-device-temporary-ipv6");
+            temporaryIpv6.setMinWidth(Region.USE_PREF_SIZE);
+            temporaryIpv6.setTooltip(temporaryIpv6Tooltip);
+            temporaryIpv6.setOnAction(event -> {
+                device.temporaryIpv6(temporaryIpv6.isSelected());
+                SlotPane pane = slotPanes.get(device.slot());
+                if (pane != null) pane.refreshAddresses();
+                invalidatePreparedAssignments();
+            });
+            refreshTemporaryIpv6();
             host.textProperty().bind(device.hostProperty());
             ipv4.textProperty().bind(device.ipv4Property());
             online.textProperty().bind(Bindings.when(device.onlineProperty()).then("En línea").otherwise("Sin conexión"));
-            helper.textProperty().bind(Bindings.when(device.hasHelperProperty()).then("Helper disponible")
-                    .otherwise("Sin helper"));
-            host.getStyleClass().add("nx-nexus-device-host");
-            ipv4.getStyleClass().add("nx-nexus-device-ip");
-            online.getStyleClass().add("nx-nexus-device-state");
-            helper.getStyleClass().add("nx-nexus-device-helper");
+            helper.textProperty().bind(Bindings.when(device.hasHelperProperty()).then("Asistente disponible")
+                    .otherwise("Sin asistente"));
+            host.getStyleClass().add("nx-sub");
+            ipv4.getStyleClass().add("nx-sub");
+            badgeState(online, device.online() ? State.GOOD : State.AMBER);
+            badgeState(helper, State.NEUTRAL);
             FlowPane facts = new FlowPane(8, 4, host, ipv4, online, helper);
             facts.setAlignment(Pos.CENTER_LEFT);
             facts.getStyleClass().add("nx-nexus-device-facts");
@@ -725,12 +1091,27 @@ public final class OrchestratorView implements AutoCloseable {
             });
             HBox appliedRow = new HBox(8, applied, hgrow(), revert);
             appliedRow.setAlignment(Pos.CENTER_LEFT);
-            node = new VBox(4, name, facts, appliedRow);
-            node.getStyleClass().add("nx-nexus-device");
+            HBox nameRow = new HBox(10, name, temporaryIpv6);
+            nameRow.setAlignment(Pos.CENTER_LEFT);
+            node = new VBox(4, nameRow, facts, appliedRow);
+            node.getStyleClass().addAll("nx-panel", "nx-nexus-device");
             node.pseudoClassStateChanged(OFFLINE, !device.online());
-            onlineListener = (property, oldValue, value) -> node.pseudoClassStateChanged(OFFLINE, !value);
+            onlineListener = (property, oldValue, value) -> {
+                node.pseudoClassStateChanged(OFFLINE, !value);
+                badgeState(online, value ? State.GOOD : State.AMBER);
+            };
             device.onlineProperty().addListener(onlineListener);
             beginDrag(node, device);
+        }
+
+        private void refreshTemporaryIpv6() {
+            boolean available = !delegatedPrefix.isBlank();
+            boolean global = available && temporaryIpv6All.isSelected();
+            temporaryIpv6.setSelected(available && (global || device.temporaryIpv6()));
+            temporaryIpv6.setDisable(!available || global);
+            temporaryIpv6Tooltip.setText(!available ? "No hay un prefijo IPv6 público delegado"
+                    : global ? "Activada y bloqueada por el ajuste global"
+                    : "Genera una GUA aleatoria para este dispositivo hasta reiniciar");
         }
 
         private void dispose() {
@@ -741,8 +1122,16 @@ public final class OrchestratorView implements AutoCloseable {
             helper.textProperty().unbind();
             applied.textProperty().unbind();
             revert.disableProperty().unbind();
+            temporaryIpv6.setOnAction(null);
             device.onlineProperty().removeListener(onlineListener);
         }
+    }
+
+    private static TextField hostNameField() {
+        TextField field = new TextField();
+        field.setTextFormatter(new TextFormatter<>(change ->
+                IpTools.validHostNameEdit(change.getControlNewText()) ? change : null));
+        return field;
     }
 
     private final class SlotPane {
@@ -750,8 +1139,8 @@ public final class OrchestratorView implements AutoCloseable {
         private final VBox node = new VBox(6);
         private final VBox occupant = new VBox();
         private final Label ipv6 = mono("", Fluent.SCALE_TAG, N500);
-        private final Label empty = styled("", "nx-sub");
         private final Label occupied = styled("", "nx-nexus-occupied");
+        private final Tooltip occupancyTooltip = new Tooltip();
         private final ChangeListener<Device> occupantListener;
         private final ChangeListener<Occupancy> occupiedListener;
         private DeviceTile tile;
@@ -766,7 +1155,9 @@ public final class OrchestratorView implements AutoCloseable {
             HBox addresses = new HBox(10, v4, ipv6, occupied);
             addresses.setAlignment(Pos.CENTER_LEFT);
             addresses.getStyleClass().add("nx-nexus-slot-addresses");
-            node.getStyleClass().add("nx-nexus-slot");
+            node.getStyleClass().addAll("nx-panel", "nx-nexus-slot");
+            occupied.getStyleClass().add("nx-nexus-slot-state");
+            occupied.setTooltip(occupancyTooltip);
             node.getChildren().addAll(addresses, occupant);
             occupantListener = (property, oldValue, value) -> render(value);
             occupiedListener = (property, oldValue, value) -> external(value);
@@ -780,8 +1171,6 @@ public final class OrchestratorView implements AutoCloseable {
         private void render(Device device) {
             occupant.getChildren().clear();
             if (device == null) {
-                empty.setText(occupancyText(slot.occupancy()));
-                occupant.getChildren().add(empty);
                 tile = null;
             } else {
                 tile = looseTiles.get(device.sid());
@@ -789,31 +1178,44 @@ public final class OrchestratorView implements AutoCloseable {
                 unassignedBox.getChildren().remove(tile.node);
                 occupant.getChildren().add(tile.node);
             }
+            refreshAddresses();
+            external(slot.occupancy());
         }
 
         private void external(Occupancy value) {
-            node.pseudoClassStateChanged(EXTERNAL, value == Occupancy.OCCUPIED);
+            Device device = slot.occupant();
+            boolean nexusOwn = device != null && !slot.observedMac().isBlank()
+                    && slot.observedMac().equalsIgnoreCase(device.mac());
+            boolean blocked = value == Occupancy.OCCUPIED && !nexusOwn || value == Occupancy.OWN && !nexusOwn;
+            node.pseudoClassStateChanged(EXTERNAL, blocked);
             occupied.setText(switch (value) {
-                case OCCUPIED -> "OCUPADO";
-                case OWN -> "PROPIO";
                 case UNKNOWN -> "SIN VERIFICAR";
-                case FREE_NO_EVIDENCE -> "";
+                case FREE_NO_EVIDENCE -> "LIBRE";
+                case OWN, OCCUPIED -> nexusOwn ? "LIBRE" : "BLOQUEADO";
             });
-            if (slot.occupant() == null) empty.setText(occupancyText(value));
-        }
-
-        private String occupancyText(Occupancy value) {
-            return switch (value) {
-                case OCCUPIED -> "Dirección ocupada fuera de Nexus";
-                case OWN -> slot.ipv4().equals(localV4) ? "Dirección local del orquestador" : "Cliente Nexus observado";
-                case UNKNOWN -> "Sin verificar · puedes preparar el slot, no despacharlo";
-                case FREE_NO_EVIDENCE -> "Sin respuesta observada · suelta aquí un dispositivo";
+            badgeState(occupied, switch (value) {
+                case UNKNOWN -> State.NEUTRAL;
+                case FREE_NO_EVIDENCE -> State.GOOD;
+                case OWN, OCCUPIED -> nexusOwn ? State.GOOD : State.AMBER;
+            });
+            String tip = switch (value) {
+                case UNKNOWN -> "Verificación de disponibilidad en curso";
+                case FREE_NO_EVIDENCE -> "Dirección disponible";
+                case OWN, OCCUPIED -> nexusOwn ? "Dirección utilizada por este cliente Nexus"
+                        : slot.ipv4().equals(gatewayV4) ? "Puerta de enlace de la red"
+                        : reservedV4.contains(slot.ipv4()) ? "Dirección local del orquestador"
+                        : !slot.group().base().equals(subnetBase) ? "El grupo pertenece a una subred anterior"
+                        : "Bloqueado por un dispositivo que no está en modo Nexus";
             };
+            occupancyTooltip.setText(tip);
         }
 
         private void refreshAddresses() {
             String text = "LL " + slot.linkLocal();
-            if (!delegatedPrefix.isBlank()) text += " · GUA " + slot.gua(delegatedPrefix);
+            Device device = slot.occupant();
+            boolean temporary = temporaryIpv6All.isSelected() || device != null && device.temporaryIpv6();
+            if (!delegatedPrefix.isBlank()) text += temporary
+                    ? " · GUA temporal aleatoria" : " · GUA " + slot.gua(delegatedPrefix);
             else text += " · GUA no disponible";
             ipv6.setText(text);
         }
@@ -821,16 +1223,11 @@ public final class OrchestratorView implements AutoCloseable {
         private void accept() {
             node.setOnDragOver(e -> {
                 Device device = dragged(e.getDragboard());
-                boolean own = device != null && slot.occupancy() == Occupancy.OWN
-                        && slot.observedMac().equalsIgnoreCase(device.mac());
-                boolean placeable = slot.occupancy() == Occupancy.UNKNOWN
-                        || slot.occupancy() == Occupancy.FREE_NO_EVIDENCE || slot.occupant() == device || own;
-                if (device != null && placeable)
-                    e.acceptTransferModes(TransferMode.MOVE);
+                if (placeable(device)) e.acceptTransferModes(TransferMode.MOVE);
                 e.consume();
             });
             node.setOnDragEntered(e -> {
-                if (dragged(e.getDragboard()) != null) node.getStyleClass().add("nx-drag-over");
+                if (placeable(dragged(e.getDragboard()))) node.getStyleClass().add("nx-drag-over");
             });
             node.setOnDragExited(e -> node.getStyleClass().remove("nx-drag-over"));
             node.setOnDragDropped(e -> {
@@ -838,11 +1235,17 @@ public final class OrchestratorView implements AutoCloseable {
                 boolean done = device != null && slot.group().assign(device, slot);
                 if (device != null) CrashReporter.breadcrumb("Nexus drag drop sid=" + device.sid() + " slot="
                         + slot.ipv4() + " occupancy=" + slot.occupancy() + " done=" + done);
-                if (!done && device != null) dispatchStatus.setText("El slot está ocupado por otro equipo");
+                if (!done && device != null) dispatchStatus.setText("El slot aún no está libre");
                 e.setDropCompleted(done);
                 node.getStyleClass().remove("nx-drag-over");
                 e.consume();
             });
+        }
+
+        private boolean placeable(Device device) {
+            return device != null && (slot.occupancy() == Occupancy.FREE_NO_EVIDENCE
+                    || slot.occupant() == device || !slot.observedMac().isBlank()
+                    && slot.observedMac().equalsIgnoreCase(device.mac()));
         }
 
         private void dispose() {

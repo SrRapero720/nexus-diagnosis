@@ -12,14 +12,21 @@ import javafx.geometry.Pos;
 import javafx.scene.Node;
 import javafx.scene.control.Button;
 import javafx.scene.control.Label;
+import javafx.scene.control.ScrollPane;
 import javafx.scene.control.Tooltip;
 import javafx.scene.layout.FlowPane;
 import javafx.scene.layout.GridPane;
 import javafx.scene.layout.HBox;
+import javafx.scene.layout.Priority;
+import javafx.scene.layout.Region;
+import javafx.scene.layout.StackPane;
 import javafx.scene.layout.VBox;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.function.Consumer;
+import java.time.ZoneId;
+import java.time.format.DateTimeFormatter;
 
 import static com.nexus.diagnosis.ui.Fluent.*;
 
@@ -49,6 +56,8 @@ final class InterferenceView {
     // RAICES: CONTEOS Y DESGLOSE
     private VLine rootsV;
     private Label rootsOutside, rootsExpired, rootsUser, rootsSuspicious;
+    private Button rootsDetails;
+    private RootStore.Audit rootsAudit;
     // PROXY: WinINET + WinHTTP + WPAD
     private VLine wpadV;
     private VBox proxyConfigs;
@@ -79,9 +88,7 @@ final class InterferenceView {
         itfGrid.setVgap(14);
         reflow(1300);
 
-        HBox title = new HBox(9, icon(I_SHIELD, 17, ACCENT_300), styled("Interferencia", "nx-section-title"));
-        title.setAlignment(Pos.CENTER_LEFT);
-        root = new VBox(12, title, itfGrid);
+        root = new VBox(18, sectionDivider(), itfGrid);
     }
 
     Node node() { return root; }
@@ -128,12 +135,62 @@ final class InterferenceView {
 
     private VBox rootsCard() {
         rootsV = vline();
-        rootsOutside = styled("Fuera del baseline: —", "nx-sub");
+        rootsOutside = styled("Fuera de referencia: —", "nx-sub");
         rootsExpired = styled("Caducadas: —", "nx-sub");
         rootsUser = styled("Instaladas por usuario: —", "nx-sub");
         rootsSuspicious = styled("Sospechosas: —", "nx-sub");
+        rootsDetails = iconButton(I_EYE, "Ver certificados sospechosos", () -> {});
+        rootsDetails.setId("root-certificates-button");
         VBox body = new VBox(6, rootsV.pill().node, rootsOutside, rootsExpired, rootsUser, rootsSuspicious);
-        return card(12, head(I_CERT, "Almacén de raíces", styled("Auditoría ROOT de LocalMachine y CurrentUser", "nx-sub"), null), body);
+        return card(12, head(I_CERT, "Almacén de raíces", styled("Auditoría ROOT de LocalMachine y CurrentUser", "nx-sub"), rootsDetails), body);
+    }
+
+    void setRootsAction(Consumer<RootStore.Audit> action) {
+        rootsDetails.setOnAction(event -> action.accept(rootsAudit));
+    }
+
+    static void showRoots(StackPane owner, RootStore.Audit audit) {
+        Button close = button("Cerrar", null, false);
+        close.setId("root-certificates-close");
+        VBox certificates = new VBox(12);
+        certificates.setMinWidth(0);
+        if (audit == null || audit.suspicious().isEmpty()) {
+            certificates.getChildren().add(hint(audit == null ? "Auditoría de raíces pendiente"
+                    : "No se detectaron certificados sospechosos."));
+        } else {
+            DateTimeFormatter date = DateTimeFormatter.ofPattern("dd/MM/yyyy").withZone(ZoneId.systemDefault());
+            for (RootStore.RootCert certificate: audit.suspicious()) {
+                Label title = styled(certificate.subjectCn(), "nx-card-title");
+                title.setWrapText(true);
+                title.setMinHeight(Region.USE_PREF_SIZE);
+                VBox details = card(8, title, styled("ROOT · " + certificate.store(), "nx-sub"),
+                        styled("Validez: " + date.format(certificate.notBefore()) + " — " + date.format(certificate.notAfter())
+                                + (certificate.expired() ? " · Caducado" : ""), "nx-sub"));
+                String[][] fields = {{"Sujeto", certificate.subject()}, {"Emisor", certificate.issuer()},
+                        {"Huella SHA-1", certificate.thumbprint()}, {"Clave pública SHA-256 (SPKI)", certificate.spki()}};
+                for (String[] field: fields) {
+                    Label value = copyCell(field[1], SCALE_TAG, TEXT);
+                    value.setWrapText(true);
+                    value.setMinSize(0, Region.USE_PREF_SIZE);
+                    value.setMaxWidth(Double.MAX_VALUE);
+                    details.getChildren().add(new VBox(3, styled(field[0], "nx-field-label"), value));
+                }
+                details.setMinWidth(0);
+                certificates.getChildren().add(details);
+            }
+        }
+        ScrollPane scroll = new ScrollPane(certificates);
+        scroll.setFitToWidth(true);
+        scroll.setMinSize(0, 0);
+        scroll.getStyleClass().add("nx-edge-scroll");
+        VBox.setVgrow(scroll, Priority.ALWAYS);
+        String count = audit == null ? "Sin datos de auditoría" : audit.suspicious().size()
+                + (audit.suspicious().size() == 1 ? " certificado sospechoso" : " certificados sospechosos");
+        VBox panel = dialogPanel("Certificados sospechosos", count, scroll, close);
+        panel.setId("root-certificates-popup");
+        Runnable dismiss = popup(owner, panel, 760, 650, () -> {});
+        close.setOnAction(event -> dismiss.run());
+        close.requestFocus();
     }
 
     private VBox proxyCard() {
@@ -160,18 +217,18 @@ final class InterferenceView {
         etwSampleV = vline();
         etwEventsV = vline();
         etwV = vline();
-        // BOTON Y LINEA DE RESULTADO YA CREADOS EN MainController; SE INYECTAN POR setDeepControls
+        // LA LINEA DE PROGRESO SE ACTUALIZA DESDE EL CONTROLADOR.
         VBox body = new VBox(6, deepV.pill().node, metric("Filtros WFP", filtersV.pill().node),
                 metric("Muestra ETW", etwSampleV.pill().node), metric("Eventos ETW", etwEventsV.pill().node),
                 metric("Capacidad ETW", etwV.pill().node));
         return card(12, head(I_UNLOCK, "Diagnóstico profundo", styled("Sonda elevada: motor WFP, filtros ALE y muestra ETW", "nx-sub"), null), body);
     }
 
-    // INYECTA EL BOTON Y LA LINEA DE RESULTADO DEL DIAGNOSTICO PROFUNDO (CREADOS EN MainController)
-    void setDeepControls(Button btn, Label result) {
-        if (cardDeep == null) return;
+    void setDeepResult(Label result) {
         VBox body = (VBox) cardDeep.getChildren().get(1);
-        body.getChildren().add(0, new HBox(12, btn, result));
+        result.setWrapText(true);
+        result.managedProperty().bind(result.textProperty().isNotEmpty());
+        body.getChildren().add(0, result);
     }
 
     // ---- ACTUALIZACIONES ----
@@ -218,9 +275,10 @@ final class InterferenceView {
     }
 
     private void updateRoots(RootStore.Audit a, long stamp) {
+        rootsAudit = a;
         if (a == null) {
             setV(rootsV, State.NEUTRAL, "sin datos", "Auditoría de raíces sin datos");
-            rootsOutside.setText("Fuera del baseline: —");
+            rootsOutside.setText("Fuera de referencia: —");
             rootsExpired.setText("Caducadas: —");
             rootsUser.setText("Instaladas por usuario: —");
             rootsSuspicious.setText("Sospechosas: —");
@@ -234,9 +292,9 @@ final class InterferenceView {
                         + " · sospechosas=" + a.suspicious().size() + " · usuario=" + a.userInstalled().size()
                         + " · caducadas=" + a.expired());
         // BUCKET NEUTRAL: LAS RAICES FUERA DEL BASELINE SON LEGACY DE WINDOWS, NO UN HALLAZGO
-        rootsOutside.setText("Legacy: " + a.outsideBaseline().size());
+        rootsOutside.setText("Heredadas: " + a.outsideBaseline().size());
         badgeState(rootsOutside, State.NEUTRAL);
-        Tooltip.install(rootsOutside, new Tooltip("Fuera del baseline JDK cacerts; raíces legacy de Windows"));
+        Tooltip.install(rootsOutside, new Tooltip("Fuera de la referencia de cacerts del JDK; raíces heredadas de Windows"));
         // CADUCADAS: NEUTRAL A MENOS QUE ALGUNA SEA SOSPECHOSA
         State expSt = InterferenceVerdict.expiredState(a.suspicious());
         rootsExpired.setText("Caducadas: " + a.expired());

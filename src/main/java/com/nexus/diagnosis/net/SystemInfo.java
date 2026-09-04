@@ -1,5 +1,9 @@
 package com.nexus.diagnosis.net;
 
+import com.nexus.diagnosis.config.Settings;
+import static com.nexus.diagnosis.config.Timing.NIC_SAMPLE;
+import static com.nexus.diagnosis.config.Timing.DNS_TIMEOUT;
+
 import java.net.Inet6Address;
 import java.net.InetAddress;
 import java.util.ArrayList;
@@ -7,6 +11,11 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.Semaphore;
 
 import com.nexus.diagnosis.data.IphlpAdapter;
 import com.nexus.diagnosis.data.IphlpRoute;
@@ -29,7 +38,6 @@ public final class SystemInfo {
     private static final Marker IT = MarkerManager.getMarker(SystemInfo.class.getSimpleName());
     private static final int DNS_FLAT_CAP = 6;
     // VENTANA DE MUESTREO DE LA TASA DE ERRORES/DESCARTES: DOS LECTURAS DE CONTADORES SEPARADAS POR ESTA PAUSA
-    private static final long ERROR_SAMPLE_MS = 1000;
 
     private SystemInfo() {}
 
@@ -120,8 +128,8 @@ public final class SystemInfo {
     }
 
     // FOTO DE HARDWARE: NIC ACTIVO (HECHOS + CONTADORES + DRIVER + TASA DE ERRORES) Y RADIO WIFI.
-    // MUESTREA LOS CONTADORES DOS VECES CON UNA PAUSA DE ~1s: DEBE LLAMARSE FUERA DEL HILO DE JAVAFX
-    public static Hardware hardware() {
+    // MUESTREA LOS CONTADORES DOS VECES CON LA PAUSA CONFIGURADA, FUERA DEL HILO DE JAVAFX.
+    public static Hardware hardware(Settings config) {
         AdapterFacts.Nic primary = AdapterFacts.capture().primary();
         WifiState wifi = Wifi.capture();
         if (primary == null) return new Hardware(null, wifi);
@@ -129,16 +137,18 @@ public final class SystemInfo {
         // CORRELACION POR DESCRIPCION NDIS (COMUN A GetAdaptersAddresses Y GetIfTable2); DRIVER POR NOMBRE DE DISPOSITIVO
         String desc = primary.description();
         Iphlp.IfStats s0 = statsFor(Iphlp.ifStats(), desc);
+        long started = System.nanoTime();
         try {
-            Thread.sleep(ERROR_SAMPLE_MS);
+            Thread.sleep(config.millis(NIC_SAMPLE));
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
         }
         Iphlp.IfStats s1 = statsFor(Iphlp.ifStats(), desc);
+        long elapsedMs = Math.max(1, (System.nanoTime() - started) / 1_000_000L);
         Iphlp.IfStats stats = s1 != null ? s1 : s0;
         // DELTA POR SEGUNDO ENTRE AMBAS LECTURAS; LOS CONTADORES SON MONOTONOS, ASI QUE EL DELTA NUNCA ES NEGATIVO
-        long inErr = perSec(s0, s1, true, true), outErr = perSec(s0, s1, false, true);
-        long inDisc = perSec(s0, s1, true, false), outDisc = perSec(s0, s1, false, false);
+        long inErr = perSec(s0, s1, true, true, elapsedMs), outErr = perSec(s0, s1, false, true, elapsedMs);
+        long inDisc = perSec(s0, s1, true, false, elapsedMs), outDisc = perSec(s0, s1, false, false, elapsedMs);
         NicHardware.NicDevice device = NicHardware.forName(desc);
         return new Hardware(new NicHealth(primary, stats, device, inErr, outErr, inDisc, outDisc), wifi);
     }
@@ -151,12 +161,12 @@ public final class SystemInfo {
     }
 
     // TASA POR SEGUNDO DE UN CONTADOR ENTRE DOS MUESTRAS: in/out (inbound) Y error/discard (errors), 0 SI FALTAN
-    private static long perSec(Iphlp.IfStats a, Iphlp.IfStats b, boolean inbound, boolean errors) {
+    private static long perSec(Iphlp.IfStats a, Iphlp.IfStats b, boolean inbound, boolean errors, long elapsedMs) {
         if (a == null || b == null) return 0;
         long v0 = errors ? (inbound ? a.inErrors() : a.outErrors()) : (inbound ? a.inDiscards() : a.outDiscards());
         long v1 = errors ? (inbound ? b.inErrors() : b.outErrors()) : (inbound ? b.inDiscards() : b.outDiscards());
         long delta = v1 - v0;
-        return delta <= 0 ? 0 : delta * 1000 / ERROR_SAMPLE_MS;
+        return delta <= 0 ? 0 : delta * 1000 / elapsedMs;
     }
 
     // VECINOS DE LA LAN DESDE LA TABLA ARP/NDP (iphlpapi): IP Y MAC RESUELTAS
@@ -180,21 +190,39 @@ public final class SystemInfo {
     private static final long PTR_TTL_MS = 30 * 60_000L, PTR_MISS_TTL_MS = 10 * 60_000L;
     private static final int PTR_CACHE_MAX = 1024;
     private static final Map<String, String[]> PTR_CACHE = new ConcurrentHashMap<>();
+    private static final ExecutorService NAMES = Executors.newVirtualThreadPerTaskExecutor();
+    private static final Semaphore NAME_LIMIT = new Semaphore(64);
+
+    public static void invalidateNames() { PTR_CACHE.clear(); }
 
     /**
      * Nombre del host por DNS inverso (PTR), o null si no resuelve. Cacheado con TTL porque el barrido reconsulta
      * las mismas IP cada minuto. Puede bloquear en un fallo de cache: llamar fuera del hilo de JavaFX.
      */
-    public static String reverseName(String ip) {
+    public static String reverseName(String ip, Settings config) {
         String[] hit = PTR_CACHE.get(ip);
         long now = System.currentTimeMillis();
         if (hit != null && now < Long.parseLong(hit[1])) return hit[0];
         String host = null;
+        // WINDOWS PUEDE IGNORAR LA INTERRUPCION DNS; SE ACOTAN LAS CONSULTAS NATIVAS QUE SIGUEN PENDIENTES.
+        Future<String> query = NAMES.submit(() -> {
+            if (!NAME_LIMIT.tryAcquire()) return null;
+            try {
+                return InetAddress.getByName(ip).getCanonicalHostName();
+            } finally {
+                NAME_LIMIT.release();
+            }
+        });
         try {
-            String r = InetAddress.getByName(ip).getCanonicalHostName();
+            String r = query.get(config.millis(DNS_TIMEOUT), TimeUnit.MILLISECONDS);
+            if (r == null) return null;
             if (r != null && !r.equals(ip)) host = r;
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
         } catch (Exception e) {
             LOGGER.debug(IT, "reverse DNS failed for {}", ip, e);
+        } finally {
+            query.cancel(true);
         }
         // TOPE DURO: EN UNA RED GRANDE ESTO CRECERIA SIN FRENO; SE VACIA ENTERO ANTES QUE ARRASTRAR UNA FUGA
         if (PTR_CACHE.size() >= PTR_CACHE_MAX) PTR_CACHE.clear();

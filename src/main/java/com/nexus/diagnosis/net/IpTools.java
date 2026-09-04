@@ -19,10 +19,22 @@ public final class IpTools {
         if (name.charAt(0) == '-' || name.charAt(name.length() - 1) == '-') return "nombre empieza o acaba en guion";
         for (int i = 0; i < name.length(); i++) {
             char c = name.charAt(i);
-            boolean ok = c >= 'A' && c <= 'Z' || c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == '-';
-            if (!ok) return "nombre con caracter invalido";
+            if (!hostNameChar(c)) return "nombre con caracter invalido";
         }
         return null;
+    }
+
+    /** Valida el estado intermedio editable de un hostname; permite un guion final mientras se completa el nombre. */
+    public static boolean validHostNameEdit(String name) {
+        if (name == null || name.length() > 15 || !name.isEmpty() && name.charAt(0) == '-') return false;
+        for (int i = 0; i < name.length(); i++) if (!hostNameChar(name.charAt(i))) return false;
+        return true;
+    }
+
+    /** Compara dos literales IP por sus bytes, independientemente de la representacion textual IPv6. */
+    public static boolean sameIp(String first, String second) {
+        InetAddress a = parseIp(first), b = parseIp(second);
+        return a != null && a.equals(b);
     }
 
     // LITERAL IPv4 PUNTEADO a.b.c.d (SIN VALIDAR RANGO DE OCTETO, SUFICIENTE PARA DISTINGUIR DE UN NOMBRE)
@@ -161,5 +173,9 @@ public final class IpTools {
         } catch (NumberFormatException e) {
             return -1;
         }
+    }
+
+    private static boolean hostNameChar(char c) {
+        return c >= 'A' && c <= 'Z' || c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == '-';
     }
 }

@@ -1,5 +1,7 @@
 package com.nexus.diagnosis.report;
 
+import com.nexus.diagnosis.data.HostEvidence;
+
 import java.util.List;
 
 /**
@@ -10,10 +12,12 @@ import java.util.List;
  * en español (es de cara al usuario, como la UI); los identificadores y las claves JSON son en ingles. Los
  * campos de estado ({@code *State}) llevan el nombre del veredicto de los mapeadores GUI-free, no texto de la UI.
  */
-public record DiagnosisReport(ReportMeta meta, Identity identity, LocalConfig localConfig, Ping ping,
+public record DiagnosisReport(ReportMeta meta, Identity identity, MultiWanAnalysis multiWan,
+                              LocalConfig localConfig, Ping ping,
                               Trace trace, Bufferbloat bufferbloat, Bandwidth bandwidth, Pmtu pmtu,
-                              DualStack dualStack, Hardware hardware, Lan lan, Dns dns, Interference interference,
-                              Topology topology, LogExcerpt log) {
+                              DualStack dualStack, Hardware hardware, Lan lan, DnsChecks dnsChecks, Dns dns,
+                              Interference interference, Topology topology, PortScan portScan,
+                              EffectiveSettings settings, EventHistory events, LogExcerpt log) {
 
     /** Metadatos de generacion y entorno; siempre presente (el reporte siempre tiene instante y equipo). */
     public record ReportMeta(long at, String app, String version, String host, String os, String arch, String java) {}
@@ -26,6 +30,17 @@ public record DiagnosisReport(ReportMeta meta, Identity identity, LocalConfig lo
 
     /** Un criterio CGNAT que disparo, con su codigo y su texto en español del mapeador. */
     public record CgnatReason(String code, String text) {}
+
+    /** Evidencia Multi-WAN independiente por conexión local y salida pública observada. */
+    public record MultiWanAnalysis(long at, List<WanPath> paths) {}
+
+    /** Una conexión candidata, su cobertura de sondeo y las salidas confirmadas para sus flujos. */
+    public record WanPath(String interfaceName, String guid, int ifIndex, String localIp, String gateway,
+                          int attempted, int answered, int destinations, int confirmed, boolean sufficient,
+                          boolean multipleEgress, List<WanExit> exits) {}
+
+    /** Una IP pública observada y el número de flujos que conservaron ese mapeo. */
+    public record WanExit(String publicIp, int flows) {}
 
     /** Configuracion local: adaptador activo, puertas de enlace, MTU por familia, DNS y la tabla de rutas. */
     public record LocalConfig(long at, String primaryAdapter, String gatewayV4, String gatewayV6, int mtuV4,
@@ -81,20 +96,23 @@ public record DiagnosisReport(ReportMeta meta, Identity identity, LocalConfig lo
     public record Hardware(long at, Nic nic, Wifi wifi) {}
 
     /** Salud del NIC activo: enlace, medio, driver (con antiguedad), problema del nodo y contadores/tasas. */
-    public record Nic(String description, String friendly, String category, boolean up, long txSpeed,
+    public record Nic(String description, String friendly, String category, boolean up, long txSpeed, long rxSpeed,
                       int mediaConnectState, String mediaState, String driverProvider, String driverVersion,
                       String driverDate, int driverYear, boolean driverOutdated, String driverState,
                       int problemCode, String problemText, long inErrors, long outErrors, long inDiscards,
                       long outDiscards, long inErrorsPerSec, long outErrorsPerSec, long inDiscardsPerSec,
                       long outDiscardsPerSec, String counterState) {}
 
-    /** Radio Wi-Fi: conexion actual (si la hay) y la congestion 2.4GHz derivada del escaneo. */
+    /** Radio Wi-Fi: conexion actual, ocupacion estimada del canal y BSSID consolidados entre bandas. */
     public record Wifi(boolean present, boolean connected, String ssid, String bssid, String phy, int signalPct,
                        long rxKbps, long txKbps, String auth, String cipher, int channel, String band,
-                       int overlap24, String congestionState, int coChannel, List<WifiAp> scan) {}
+                       int contention, String congestionState, List<WifiAp> scan) {}
 
-    /** Un BSS visible del escaneo Wi-Fi. */
-    public record WifiAp(String ssid, String bssid, int rssiDbm, int channel, String band) {}
+    /** Un BSSID visible consolidado con el promedio equitativo de sus bandas. */
+    public record WifiAp(List<String> ssids, List<String> bssids, int rssiDbm, List<WifiBand> bands) {}
+
+    /** Una banda observada para un BSSID, con señal promedio y canales. */
+    public record WifiBand(String band, int rssiDbm, List<Integer> channels) {}
 
     /** Anomalias observadas en la LAN: respondedores DHCP, trafico non-unicast y conflictos de direcciones. */
     public record Lan(long at, String level, List<LanAccess> access, Dhcp dhcp, List<LanTraffic> traffic,
@@ -129,6 +147,13 @@ public record DiagnosisReport(ReportMeta meta, Identity identity, LocalConfig lo
     /** Salud DNS por resolver, con los agregados del peor caso y si hubo manipulacion. */
     public record Dns(long at, String hostname, boolean manipulation, String dohAggregate, String dotAggregate,
                       String dnssecAggregate, String leaksAggregate, List<DnsResolver> resolvers) {}
+
+    /** Última comprobación DNS ordinaria, separada del barrido de seguridad y agrupada por resolver. */
+    public record DnsChecks(long at, String hostname, List<DnsMeasurement> resolvers) {}
+
+    /** Contadores y latencias crudas de la comprobación de registros y de su consulta DNSSEC. */
+    public record DnsMeasurement(long at, String name, String ip, int ok, int total, Double averageMs,
+                                 double dnssecMs, boolean ad, boolean dnssecFail) {}
 
     /** Salud de un resolver: secuestro, divergencia, DNSSEC, DoT/DoH y sombreado por hosts, con sus estados. */
     public record DnsResolver(long at, String name, String ip, boolean hijack, boolean divergent,
@@ -188,14 +213,35 @@ public record DiagnosisReport(ReportMeta meta, Identity identity, LocalConfig lo
     public record Topology(long at, List<SubnetNode> subnets) {}
 
     /** Una subred del mapa: CIDR o etiqueta, icono y sus dispositivos. */
-    public record SubnetNode(String cidr, String label, String glyph, List<TopologyDevice> devices) {}
+    public record SubnetNode(String cidr, String label, String glyph, List<TopologyDevice> devices, String coverage) {}
 
     /**
-     * Un dispositivo de la topologia con su enriquecimiento, su estado de conexion y sus IPv6 (NDP). {@code name}
-     * es el PTR (DNS inverso) y {@code hostname} el nombre anunciado en la LAN (NBNS/mDNS); anulables si faltan.
+     * Un dispositivo con su enriquecimiento, estado, IPv6 observada o verificada y evidencia de identidad.
+     * {@code name} es el PTR y {@code hostname} el nombre anunciado en la LAN; son anulables si faltan.
      */
     public record TopologyDevice(String ip, String mac, boolean router, boolean online, String name,
-                                 String kindLabel, String vendor, String v6, String v6Local, String hostname) {}
+                                 String kindLabel, String vendor, String v6, String v6Local, String hostname,
+                                 HostEvidence evidence) {}
+
+    /** Resumen completo del último escaneo TCP y los puertos abiertos conservados por la interfaz. */
+    public record PortScan(long at, String address, int firstPort, int lastPort, int started, int tested,
+                           int open, int closed, int errors, boolean cancelled, List<Integer> openPorts) {}
+
+    /** Foto agrupada de los ajustes efectivos usados por las sondas al generar el reporte. */
+    public record EffectiveSettings(long at, List<SettingGroup> groups) {}
+
+    /** Grupo visual y semántico de ajustes relacionados. */
+    public record SettingGroup(String name, List<SettingValue> values) {}
+
+    /** Ajuste individual con clave estable, etiqueta española, valor efectivo y unidad. */
+    public record SettingValue(String key, String label, String value, String unit) {}
+
+    /** Foto del historial de incidentes y notas disponible al generar el reporte. */
+    public record EventHistory(long at, List<EventEntry> entries) {}
+
+    /** Evento completo del historial, incluidos correlacion, duracion y estado de observacion. */
+    public record EventEntry(long id, long at, long updatedAt, String state, String title, String detail,
+                             boolean active, long incidentId, long durationMs, int symptoms) {}
 
     /** Extracto acotado del fichero de log activo: la ruta, el tamaño total y el trozo final incluido. */
     public record LogExcerpt(long at, String path, long totalBytes, int includedBytes, boolean truncated,

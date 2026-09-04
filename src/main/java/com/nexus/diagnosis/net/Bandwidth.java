@@ -1,5 +1,9 @@
 package com.nexus.diagnosis.net;
 
+import static com.nexus.diagnosis.config.Timing.*;
+
+import com.nexus.diagnosis.config.Settings;
+
 import java.io.IOException;
 import java.io.InputStream;
 import java.net.InetAddress;
@@ -7,6 +11,14 @@ import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpResponse;
 import java.time.Duration;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
+import java.util.concurrent.atomic.AtomicLong;
+import java.util.concurrent.atomic.AtomicReference;
 
 import com.nexus.diagnosis.data.BandwidthResult;
 import org.apache.logging.log4j.Marker;
@@ -22,6 +34,7 @@ import static com.nexus.diagnosis.NexusDiagnosis.LOGGER;
 public final class Bandwidth {
     private static final Marker IT = MarkerManager.getMarker(Bandwidth.class.getSimpleName());
     private static final long TICK_NS = 250_000_000L;
+    private static final long MIN_REQUEST_MS = 50;
 
     /** Recibe el progreso instantaneo y el resultado; el controlador lo lleva al hilo FX. */
     public interface Listener {
@@ -40,29 +53,31 @@ public final class Bandwidth {
 
     private Bandwidth() {}
 
-    public static void run(Listener l, Target target, int durationSec, boolean ipv6) {
+    public static void run(Listener l, Target target, int durationSec, boolean ipv6, Settings settings) {
+        if (settings == null) throw new IllegalArgumentException("settings is null");
+        int connectTimeout = settings.timing(BW_CONNECT_TIMEOUT);
         try {
             if (target.mode() == Mode.IPERF) {
                 BandwidthResult r = Iperf3.run(target.host(), target.port(), durationSec, ipv6, new Iperf3.Listener() {
                     @Override public void phase(boolean upload) { l.phase(upload); }
                     @Override public void progress(boolean upload, double mbps) { l.progress(upload, mbps); }
                     @Override public void settle(boolean upload, boolean nextPhase) { l.settle(upload, nextPhase); }
-                });
+                }, settings);
                 l.finished(r.dlMbps(), r.ulMbps(), r.jitterMs());
                 return;
             }
-            // HTTP: 60% DEL PRESUPUESTO A DESCARGA; LA SUBIDA ARBITRARIA NO ES VIABLE -> ul=0
-            long dlMs = Math.max(2000, Math.round(durationSec * 1000 * 0.6));
+            // HTTP SOLO MIDE DESCARGA: TODA LA DURACION CONFIGURADA ES VENTANA DE TRANSFERENCIA.
+            long dlMs = Math.max(1, durationSec * 1000L);
             String url = url(target.host());
             // CLIENTE PROPIO (NO EL COMPARTIDO): localAddress FUERZA LA FAMILIA v4/v6 SIN ROMPER SNI/TLS;
             // SE CIERRA AL TERMINAR PARA NO FILTRAR SU SELECTOR/EXECUTOR EN CADA MEDICION
             try (HttpClient c = HttpClient.newBuilder()
-                    .connectTimeout(Duration.ofSeconds(6)).version(HttpClient.Version.HTTP_2)
+                    .connectTimeout(Duration.ofMillis(connectTimeout)).version(HttpClient.Version.HTTP_2)
                     .localAddress(InetAddress.getByName(ipv6 ? "::" : "0.0.0.0")).build()) {
                 l.phase(false);
                 double dl = download(c, l, url, dlMs);
                 l.settle(false, false);
-                l.finished(dl, 0, jitter(URI.create(url).getHost(), ipv6));
+                l.finished(dl, 0, jitter(URI.create(url).getHost(), ipv6, settings.timing(BLOAT_TIMEOUT)));
             }
         } catch (IOException e) {
             LOGGER.warn(IT, "bandwidth test failed", e);
@@ -77,28 +92,59 @@ public final class Bandwidth {
         }
     }
 
-    private static double download(HttpClient c, Listener l, String url, long budgetMs) throws IOException, InterruptedException {
-        long start = System.nanoTime(), lastTick = start, lastBytes = 0, bytes = 0;
-        long deadline = System.currentTimeMillis() + budgetMs;
-        while (System.currentTimeMillis() < deadline) {
-            HttpResponse<InputStream> resp = c.send(Http.request(url).GET().build(),
-                    HttpResponse.BodyHandlers.ofInputStream());
-            try (InputStream in = resp.body()) {
-                byte[] buf = new byte[65536];
-                int n;
-                while ((n = in.read(buf)) >= 0) {
-                    bytes += n;
-                    long t = System.nanoTime();
-                    if (t - lastTick >= TICK_NS) {
-                        l.progress(false, Text.mbps(bytes - lastBytes, t - lastTick));
-                        lastTick = t;
-                        lastBytes = bytes;
+    static double download(HttpClient c, Listener l, String url, long budgetMs) throws IOException, InterruptedException {
+        long start = System.nanoTime();
+        AtomicLong bytes = new AtomicLong();
+        AtomicReference<InputStream> body = new AtomicReference<>();
+        ExecutorService reader = Executors.newSingleThreadExecutor(ThreadTool.daemon("nexus-bandwidth-http"));
+        try {
+            Future<Long> transfer = reader.submit(() -> {
+                long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(budgetMs);
+                long lastTick = System.nanoTime(), lastBytes = 0;
+                while (System.nanoTime() < deadline) {
+                    long remaining = TimeUnit.NANOSECONDS.toMillis(deadline - System.nanoTime());
+                    if (remaining < MIN_REQUEST_MS) break;
+                    HttpResponse<InputStream> resp = c.send(Http.request(url).timeout(Duration.ofMillis(remaining)).GET().build(),
+                            HttpResponse.BodyHandlers.ofInputStream());
+                    InputStream in = resp.body();
+                    try (in) {
+                        body.set(in);
+                        int n;
+                        byte[] buf = new byte[65536];
+                        while ((n = in.read(buf)) >= 0) {
+                            long total = bytes.addAndGet(n);
+                            long t = System.nanoTime();
+                            if (t - lastTick >= TICK_NS) {
+                                l.progress(false, Text.mbps(total - lastBytes, t - lastTick));
+                                lastTick = t;
+                                lastBytes = total;
+                            }
+                        }
+                    } finally {
+                        body.compareAndSet(in, null);
                     }
-                    if (System.currentTimeMillis() >= deadline) break;
                 }
+                return bytes.get();
+            });
+            try {
+                transfer.get(budgetMs, TimeUnit.MILLISECONDS);
+            } catch (TimeoutException e) {
+                InputStream in = body.getAndSet(null);
+                if (in != null) try { in.close(); } catch (IOException ignored) {}
+                transfer.cancel(true);
+                if (bytes.get() == 0) throw new IOException("HTTP download timed out without response data", e);
+            } catch (ExecutionException e) {
+                Throwable cause = e.getCause();
+                if (cause instanceof IOException io) throw io;
+                throw new IOException("HTTP download failed", cause);
             }
+            if (bytes.get() == 0) throw new IOException("HTTP download returned no data");
+        } finally {
+            InputStream in = body.getAndSet(null);
+            if (in != null) try { in.close(); } catch (IOException ignored) {}
+            reader.shutdownNow();
         }
-        return Text.mbps(bytes, System.nanoTime() - start);
+        return Text.mbps(bytes.get(), System.nanoTime() - start);
     }
 
     // ANTEPONE http:// SI EL OBJETIVO NO TRAE ESQUEMA
@@ -107,13 +153,18 @@ public final class Bandwidth {
     }
 
     // JITTER REAL: RESUELVE EL HOST A LA FAMILIA PEDIDA Y REUSA LA DISPERSION DE RTT DE Iperf3
-    private static double jitter(String host, boolean ipv6) {
+    private static double jitter(String host, boolean ipv6, int timeoutMs) {
         if (host == null) return 0;
-        try {
-            InetAddress addr = IpTools.isV4Literal(host) ? InetAddress.getByName(host) : IpTools.resolve(host, ipv6);
-            return Iperf3.jitter(addr);
-        } catch (IOException e) {
-            return 0;
+        double min = Double.MAX_VALUE, max = 0;
+        int ok = 0;
+        for (int i = 0; i < 8; i++) {
+            double rtt = PingProbe.rtt(host, ipv6, timeoutMs);
+            if (rtt >= 0) {
+                min = Math.min(min, rtt);
+                max = Math.max(max, rtt);
+                ok++;
+            }
         }
+        return ok >= 2 ? (max - min) / 2 : 0;
     }
 }

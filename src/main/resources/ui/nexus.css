@@ -1,453 +1,431 @@
-/*
- * Nexus Diagnosis — Fluent/WinUI 3 dark theme.
- * The palette is sourced once from Fluent.tokens() as -nx-* looked-up colors on the scene root,
- * so no literal hex lives in this stylesheet; every rule resolves those tokens.
- */
+/* NEXUS: PALETA COMPARTIDA CON FLUENT.TOKENS(), CONTROLES NATIVOS E ICONOS FONT AWESOME. */
 
-.root {
-    -fx-font-family: "Segoe UI";
-    -fx-font-size: 14px;
-    -fx-background-color: -nx-bg;
-}
-
-/* TEXTO CLARO POR DEFECTO: EL NEGRO DE MODENA ES ILEGIBLE SOBRE EL TEMA OSCURO */
+.root { -fx-font-family: "Segoe UI", "Segoe UI Variable Text", system-ui, sans-serif; -fx-font-size: 14px; -fx-background-color: -nx-bg; }
 .label { -fx-text-fill: -nx-text; }
-.label .text { -fx-fill: -nx-text; }
-
-/* FONDO DE LA APLICACION: DEGRADADO DIAGONAL DEL MOCK */
-.nx-app-bg {
-    -fx-background-color: linear-gradient(from 0% 0% to 35% 100%, -nx-bg-1 0%, -nx-bg-2 60%, -nx-bg-3 100%);
-}
-
-/* SCROLLPANE TRANSPARENTE PARA QUE EL DEGRADADO ATRAVIESE */
-.nx-edge-scroll, .nx-edge-scroll > .viewport { -fx-background-color: transparent; }
-.nx-edge-scroll { -fx-background-insets: 0; -fx-padding: 0; }
-.nx-inline-scroll, .nx-inline-scroll > .viewport {
-    -fx-background-color: transparent;
-    -fx-background-insets: 0;
-}
-.nx-inline-scroll { -fx-padding: 0; -fx-min-width: 0; }
-
-/* BARRA DE TITULO INTERNA */
-.nx-titlebar {
-    -fx-background-color: linear-gradient(to bottom, -nx-title-1, -nx-title-2);
-    -fx-border-color: transparent transparent -nx-n800 transparent;
+.nx-glyph { -fx-font-family: "Font Awesome 5 Free Solid"; -fx-font-smoothing-type: gray; -fx-text-fill: -nx-text-muted; }
+.nx-glyph.nx-brand-glyph { -fx-font-family: "Font Awesome 5 Brands Regular"; }
+.nx-app-bg, .nx-window-frame, .nx-page { -fx-background-color: -nx-bg-side; }
+.nx-edge-scroll, .nx-edge-scroll > .viewport, .nx-inline-scroll, .nx-inline-scroll > .viewport { -fx-background-color: transparent; -fx-background-insets: 0; }
+.nx-edge-scroll, .nx-inline-scroll { -fx-padding: 0; -fx-min-width: 0; }
+.nx-toolbar {
+    -fx-alignment: center-left;
+    -fx-background-color: -nx-bg;
+    -fx-border-color: transparent transparent -nx-border transparent;
     -fx-border-width: 0 0 1 0;
-    -fx-padding: 8 18 8 18;
+    -fx-padding: 10 18;
 }
-
-/* MARCO GENERAL: LLENA LA VENTANA DE BORDE A BORDE (SIN ISLA FLOTANTE) */
-.nx-window-frame {
-    -fx-background-color: transparent;
-}
-
-/* ===== TARJETA ===== */
-.nx-card {
-    -fx-background-color: -nx-card;
+.nx-toolbar-title { -fx-font-family: "Segoe UI Semibold"; -fx-font-size: 14px; -fx-text-fill: -nx-text; }
+.nx-card-header, .nx-dialog-actions { -fx-alignment: center-left; }
+.nx-dialog-actions { -fx-alignment: center-right; }
+.nx-page-grid { -fx-padding: 20; -fx-hgap: 14; -fx-vgap: 14; }
+.nx-card.nx-dialog { -fx-padding: 20; -fx-background-color: -nx-bg-modal; }
+.nx-panel, .nx-adapter-panel {
+    -fx-background-color: -nx-bg-inset;
     -fx-background-radius: 10;
-    /* BORDE SUPERIOR MAS CLARO: BISEL FLUENT */
-    -fx-border-color: -nx-n700 -nx-n800 -nx-n800 -nx-n800;
+    -fx-border-color: -nx-border;
+    -fx-border-radius: 10;
+    -fx-border-width: 1;
+    -fx-padding: 10 12;
+    -fx-min-width: 0;
+}
+.nx-card {
+    -fx-background-color: -nx-bg-card;
+    -fx-background-radius: 10;
+    -fx-border-color: -nx-border;
     -fx-border-width: 1;
     -fx-border-radius: 10;
-    -fx-padding: 18;
-    -fx-effect: dropshadow(gaussian, rgba(0,0,0,0.25), 4, 0, 0, 1);
+    -fx-padding: 18 20;
 }
-.nx-card.nx-box-good { -fx-background-color: -nx-card; -fx-border-color: -nx-good-border; }
+.nx-card.nx-box-good { -fx-border-color: -nx-good-border; }
 .nx-card.nx-box-warn { -fx-background-color: -nx-warn-surface; -fx-border-color: -nx-warn-border; }
 .nx-card.nx-box-bad { -fx-background-color: -nx-bad-surface; -fx-border-color: -nx-bad-border; }
-.nx-card.nx-box-neutral { -fx-background-color: -nx-card; -fx-border-color: -nx-n800; }
-/* ESTADO GENERAL EN HEADER: CAPSULA DELGADA, OCULTA CUANDO NO HAY ADVERTENCIAS */
-.nx-overview {
-    -fx-padding: 3 7 3 7;
-    -fx-background-radius: 8;
-    -fx-border-radius: 8;
-    -fx-effect: none;
+.nx-card.nx-box-neutral { -fx-border-color: -nx-border; }
+.nx-card.nx-jump-target, .nx-card.nx-drag-over { -fx-border-color: -nx-accent; }
+.nx-overview { -fx-padding: 5 9; -fx-background-radius: 8; -fx-border-radius: 8; -fx-max-height: 44; }
+.nx-overview-icon, .nx-status-glyph {
+    -fx-min-width: 24;
+    -fx-min-height: 24;
+    -fx-max-width: 24;
+    -fx-max-height: 24;
+    -fx-alignment: center;
+    -fx-background-color: transparent;
+    -fx-border-width: 0;
 }
-.nx-overview-icon {
-    -fx-min-width: 22; -fx-min-height: 22;
-    -fx-max-width: 22; -fx-max-height: 22;
-    -fx-background-color: -nx-n900;
-    -fx-background-radius: 11;
-    -fx-border-width: 1;
-    -fx-border-radius: 11;
-}
-.nx-overview-warn { -fx-border-color: -nx-amber; }
-.nx-overview-warn .label { -fx-text-fill: -nx-amber; }
-.nx-overview-bad { -fx-border-color: -nx-red; }
-.nx-overview-bad .label { -fx-text-fill: -nx-red; }
-.nx-overview-state { -fx-font-family: "Segoe UI Semibold"; -fx-font-size: 12px; -fx-text-fill: -nx-text; }
+.nx-overview-warn .label { -fx-text-fill: -nx-warning-fg; }
+.nx-overview-bad .label { -fx-text-fill: -nx-danger-fg; }
+.nx-overview-state { -fx-font-family: "Segoe UI Semibold"; -fx-font-size: 12px; }
 .nx-overview-notices { -fx-spacing: 6; }
-.nx-overview-notice {
+.button.nx-overview-notice {
     -fx-background-radius: 6;
     -fx-border-radius: 6;
+    -fx-border-width: 1;
+    -fx-min-height: 32;
+    -fx-pref-height: 32;
+    -fx-max-height: 32;
     -fx-padding: 2 6 2 5;
     -fx-font-family: "Segoe UI Semibold";
     -fx-font-size: 11.5px;
-    -fx-text-fill: -nx-text;
-    -fx-content-display: left;
     -fx-cursor: hand;
 }
 .nx-overview-notice.nx-state-warn { -fx-background-color: -nx-warn-surface; -fx-border-color: -nx-warn-border; }
 .nx-overview-notice.nx-state-bad { -fx-background-color: -nx-bad-surface; -fx-border-color: -nx-bad-border; }
 .nx-overview-notice:hover, .nx-overview-notice:focused { -fx-border-color: -nx-accent; }
-
-/* PANEL DE UN ADAPTADOR: OCHO METRICAS EQUIREPARTIDAS QUE REFLUYEN 4/2/1 SIN TABLA COMPRIMIDA */
-.nx-adapter-panel {
-    -fx-background-color: -nx-n900;
-    -fx-background-radius: 10;
-    -fx-border-color: -nx-n800;
-    -fx-border-radius: 10;
-    -fx-padding: 8;
-}
+.nx-adapter-panel { -fx-padding: 8; }
 .nx-adapter-metric {
-    -fx-background-color: -nx-card;
+    -fx-background-color: -nx-bg-card;
     -fx-background-radius: 7;
-    -fx-border-color: -nx-n800;
+    -fx-border-color: -nx-border;
     -fx-border-radius: 7;
-    -fx-padding: 10 12 10 12;
+    -fx-padding: 10 12;
     -fx-min-height: 76;
 }
-
-/* GRUPOS IP COMPACTOS SIN REGLAS: TITULO A LA IZQUIERDA Y VALORES A LA DERECHA */
-.nx-ip-group { -fx-padding: 3 0 3 0; }
+.nx-ip-group { -fx-padding: 3 0; }
 .nx-ip-values { -fx-padding: 0 0 0 10; }
-.nx-ip-value-row { -fx-padding: 2 0 2 0; }
-/* ESTADO COMUN: BADGE DE TEXTO + ICONO CIRCULAR; EL MENSAJE COMPLETO SIEMPRE QUEDA EN TOOLTIP */
+.nx-ip-value-row { -fx-padding: 2 0; }
 .nx-state-badge {
-    -fx-padding: 4 8 4 5;
-    -fx-background-radius: 12;
-    -fx-border-radius: 12;
-    -fx-border-width: 1;
-}
-.nx-state-badge.nx-state-good { -fx-background-color: -nx-good-surface; -fx-border-color: -nx-good-border; }
-.nx-state-badge.nx-state-warn { -fx-background-color: -nx-warn-surface; -fx-border-color: -nx-warn-border; }
-.nx-state-badge.nx-state-bad { -fx-background-color: -nx-bad-surface; -fx-border-color: -nx-bad-border; }
-.nx-state-badge.nx-state-neutral { -fx-background-color: -nx-n900; -fx-border-color: -nx-n800; }
-.nx-state-badge.nx-icon-only {
-    -fx-background-color: transparent;
-    -fx-border-color: transparent;
-    -fx-padding: 0;
-}
-.nx-status-glyph {
-    -fx-min-width: 22; -fx-min-height: 22;
-    -fx-max-width: 22; -fx-max-height: 22;
-    -fx-alignment: center;
+    -fx-font-size: 12px;
+    -fx-padding: 3 10 3 5;
     -fx-background-radius: 11;
     -fx-border-radius: 11;
     -fx-border-width: 1;
 }
-.nx-status-glyph.nx-state-good { -fx-background-color: -nx-good-surface; -fx-border-color: -nx-good-border; }
-.nx-status-glyph.nx-state-warn { -fx-background-color: -nx-warn-surface; -fx-border-color: -nx-warn-border; }
-.nx-status-glyph.nx-state-bad { -fx-background-color: -nx-bad-surface; -fx-border-color: -nx-bad-border; }
-.nx-status-glyph.nx-state-neutral { -fx-background-color: -nx-n900; -fx-border-color: -nx-n700; }
-
-/* PULSO BREVE AL NAVEGAR DESDE EL BANNER */
-.nx-card.nx-jump-target { -fx-border-color: -nx-accent; -fx-border-width: 2; }
-
-/* ESCALA TIPOGRAFICA: MISMOS NUMEROS QUE Fluent.SCALE_* (VALUE 15 / LABEL 13.5 / TAG 12.5 / MICRO 11.5), MAS
-   TITULO 18 / TITULO-LG 19.5 / SUB 13 SOLO-CSS. AJUSTAR AMBOS LADOS A LA VEZ. */
-.nx-card-title { -fx-font-family: "Segoe UI Semibold"; -fx-font-size: 18px; }
-.nx-card-title-lg { -fx-font-family: "Segoe UI Semibold"; -fx-font-size: 19.5px; }
-.nx-sub { -fx-font-size: 13px; -fx-text-fill: -nx-n400; }
-.nx-kicker { -fx-font-size: 12.5px; -fx-font-weight: bold; -fx-text-fill: -nx-n400; }
-
-/* CHIP DE ICONO DEL ENCABEZADO */
+.nx-state-badge.nx-state-good { -fx-background-color: -nx-good-surface; -fx-border-color: -nx-good-border; -fx-text-fill: -nx-success-fg; }
+.nx-state-badge.nx-state-warn { -fx-background-color: -nx-warn-surface; -fx-border-color: -nx-warn-border; -fx-text-fill: -nx-warning-fg; }
+.nx-state-badge.nx-state-bad { -fx-background-color: -nx-bad-surface; -fx-border-color: -nx-bad-border; -fx-text-fill: -nx-danger-fg; }
+.nx-state-badge.nx-state-neutral { -fx-background-color: -nx-fill; -fx-border-color: -nx-border; -fx-text-fill: -nx-text-muted; }
+.nx-state-badge.nx-icon-only { -fx-background-color: transparent; -fx-border-color: transparent; -fx-padding: 0; }
+.nx-card-title { -fx-font-size: 14px; -fx-font-weight: bold; -fx-text-fill: -nx-text; }
+.nx-card-title-lg { -fx-font-size: 20px; -fx-font-weight: bold; -fx-text-fill: -nx-text; }
+.nx-sub, .nx-field-label { -fx-font-size: 13px; -fx-text-fill: -nx-text-muted; }
+.nx-field-label { -fx-font-size: 12px; }
+.nx-body { -fx-font-size: 14px; -fx-text-fill: -nx-text; }
+.nx-value-title { -fx-font-family: "Segoe UI Semibold"; -fx-font-size: 15px; }
+.nx-kicker, .nx-table-head { -fx-font-size: 11.5px; -fx-font-weight: bold; -fx-text-fill: -nx-text-muted; }
+.nx-icon-chip, .nx-dev-icon { -fx-background-color: -nx-accent-surface; -fx-background-radius: 7; -fx-alignment: center; }
 .nx-icon-chip {
-    -fx-background-color: -nx-accent-900;
-    -fx-background-radius: 7;
-    -fx-min-width: 32; -fx-min-height: 32;
-    -fx-max-width: 32; -fx-max-height: 32;
-    -fx-alignment: center;
+    -fx-min-width: 40;
+    -fx-min-height: 40;
+    -fx-max-width: 40;
+    -fx-max-height: 40;
 }
-
-/* ===== BOTONES ===== */
-.nx-btn {
-    -fx-background-color: -nx-btn;
-    -fx-background-radius: 6;
-    -fx-border-color: -nx-n700;
-    -fx-border-radius: 6;
+.nx-dev-icon {
+    -fx-min-width: 36;
+    -fx-min-height: 36;
+    -fx-max-width: 36;
+    -fx-max-height: 36;
+}
+.button, .nx-btn {
+    -fx-background-color: -nx-fill;
+    -fx-background-radius: 5;
+    -fx-border-color: -nx-border-strong;
+    -fx-border-radius: 5;
+    -fx-border-width: 1;
     -fx-text-fill: -nx-text;
     -fx-font-size: 14px;
-    -fx-padding: 7 13 7 13;
+    -fx-padding: 0 18;
+    -fx-min-height: 42;
+    -fx-pref-height: 42;
     -fx-cursor: hand;
     -fx-graphic-text-gap: 7;
 }
-.nx-btn:hover { -fx-background-color: -nx-n800; }
-.nx-btn:pressed { -fx-opacity: 0.85; }
-.nx-btn-sm { -fx-font-size: 13px; -fx-padding: 5 10 5 10; }
+.button:hover, .nx-btn:hover { -fx-background-color: -nx-fill-strong; }
+.button:pressed, .nx-btn:pressed { -fx-background-color: -nx-bg-inset; }
+.button:disabled, .nx-btn:disabled {
+    -fx-opacity: 1;
+    -fx-background-color: -nx-fill;
+    -fx-border-color: -nx-border;
+    -fx-text-fill: -nx-text-subtle;
+    -fx-cursor: default;
+}
 .nx-btn-accent {
     -fx-background-color: -nx-accent;
-    -fx-border-color: transparent;
+    -fx-border-color: -nx-accent;
     -fx-text-fill: -nx-ink;
     -fx-font-family: "Segoe UI Semibold";
-    -fx-effect: innershadow(gaussian, rgba(0,0,0,0.28), 2, 0, 0, -1.5);
 }
-.nx-btn-accent:hover { -fx-background-color: -nx-accent-400; }
-
-/* ===== TAGS ===== */
-.nx-tag {
-    -fx-font-size: 11px;
-    -fx-padding: 2 8 2 8;
-    -fx-background-radius: 6;
+.nx-btn-accent:hover { -fx-background-color: -nx-accent-hi; -fx-border-color: -nx-accent-hi; }
+.nx-btn-accent:pressed { -fx-background-color: -nx-accent-lo; -fx-border-color: -nx-accent-lo; }
+.nx-btn-accent .label { -fx-text-fill: -nx-ink; }
+.nx-btn-sm { -fx-font-size: 14px; -fx-padding: 0 12; -fx-min-height: 38; -fx-pref-height: 38; }
+.nx-btn.nx-btn-icon {
+    -fx-padding: 0;
+    -fx-graphic-text-gap: 0;
+    -fx-min-width: 44;
+    -fx-pref-width: 44;
+    -fx-max-width: 44;
+    -fx-min-height: 44;
+    -fx-pref-height: 44;
+    -fx-max-height: 44;
 }
-.nx-tag-neutral { -fx-background-color: -nx-n800; -fx-text-fill: -nx-n100; }
-.nx-tag-outline {
+.nx-btn-icon {
     -fx-background-color: transparent;
-    -fx-border-color: -nx-accent; -fx-border-radius: 6;
-    -fx-text-fill: -nx-accent;
-}
-
-/* PILDORA RESUMEN DE SEGURIDAD DNS (DoH / DoT / DNSSEC / FUGAS): FONDO NEUTRO, EL ESTADO LO DA EL COLOR GLIFO+TEXTO */
-.nx-sec-pill { -fx-background-color: -nx-n800; -fx-background-radius: 5; -fx-padding: 2 7 2 7; }
-.nx-sec-pill .label { -fx-font-size: 12px; }
-
-/* BADGE COMPACTA: AMBAR POR DEFECTO; LAS VARIANTES SOLO CAMBIAN EL TONO */
-.nx-badge {
-    -fx-font-size: 9.5px;
-    -fx-font-family: "Segoe UI Semibold";
-    -fx-text-fill: -nx-amber;
-    -fx-border-color: -nx-amber;
-    -fx-border-radius: 4;
-    -fx-padding: 0 5 0 5;
-}
-/* VARIANTE VERDE: ESTADO POSITIVO O CONFIGURACION FIJA */
-.nx-badge.nx-badge-green {
-    -fx-text-fill: -nx-green;
-    -fx-border-color: -nx-green;
-}
-/* VARIANTE ROJA: AUSENCIA O ESTADO NO DISPONIBLE */
-.nx-badge.nx-badge-red {
-    -fx-text-fill: -nx-red;
-    -fx-border-color: -nx-red;
-}
-
-/* VALOR EN NEGRITA DE LOS PIES DE ESTADISTICA (min/prom/max/jitter) */
-.nx-bold-value { -fx-font-size: 11px; -fx-text-fill: -nx-text; -fx-font-weight: bold; }
-
-/* CUADRO DE ICONO DE FILA DE DISPOSITIVO */
-.nx-dev-icon {
-    -fx-background-color: -nx-n900;
-    -fx-background-radius: 7;
-    -fx-min-width: 30; -fx-min-height: 30;
-    -fx-max-width: 30; -fx-max-height: 30;
-}
-
-/* PESTAÑA DE SUBRED: :active MARCA LA SELECCIONADA */
-.nx-subnet-tab {
-    -fx-background-color: -nx-tab-idle;
+    -fx-border-color: transparent;
     -fx-background-radius: 6;
-    -fx-border-color: -nx-n800;
     -fx-border-radius: 6;
-    -fx-padding: 8 13 8 13;
+}
+.nx-btn-icon:hover { -fx-background-color: -nx-fill-strong; }
+.nx-btn-accent.nx-btn-icon { -fx-background-color: -nx-accent; }
+.nx-btn-accent.nx-btn-icon:hover { -fx-background-color: -nx-accent-hi; }
+.nx-btn-accent.nx-btn-icon:pressed { -fx-background-color: -nx-accent-lo; }
+.nx-btn-accent.nx-btn-icon:disabled { -fx-background-color: -nx-fill; }
+.nx-btn:disabled .nx-glyph { -fx-text-fill: -nx-text-subtle; }
+.nx-btn:focused, .button:focused, .nx-seg .toggle-button:focused { -fx-border-color: -nx-accent-fg; }
+.nx-tag, .nx-badge {
+    -fx-font-family: "Segoe UI Semibold";
+    -fx-font-size: 11px;
+    -fx-padding: 2 8;
+    -fx-background-radius: 11;
+    -fx-border-radius: 11;
+    -fx-border-width: 1;
+}
+.nx-tag-neutral { -fx-background-color: -nx-fill; -fx-border-color: -nx-border; -fx-text-fill: -nx-text-muted; }
+.nx-tag-outline { -fx-background-color: transparent; -fx-border-color: -nx-accent-border; -fx-text-fill: -nx-accent-fg; }
+.nx-sec-pill { -fx-background-color: -nx-fill; -fx-background-radius: 5; -fx-padding: 2 7; }
+.nx-sec-pill .label { -fx-font-size: 12px; }
+.nx-badge { -fx-font-size: 9.5px; -fx-text-fill: -nx-warning-fg; -fx-border-color: -nx-warn-border; }
+.nx-badge.nx-badge-green { -fx-text-fill: -nx-success-fg; -fx-border-color: -nx-good-border; }
+.nx-badge.nx-badge-blue { -fx-text-fill: -nx-info-fg; -fx-border-color: rgba(58,142,186,0.50); }
+.nx-badge.nx-badge-red { -fx-text-fill: -nx-danger-fg; -fx-border-color: -nx-bad-border; }
+.nx-badge.nx-badge-wifi-24-5, .nx-badge.nx-badge-wifi-24-5-6, .nx-badge.nx-badge-wifi-24-6, .nx-badge.nx-badge-wifi-5-6 { -fx-text-fill: -nx-text; -fx-border-color: -nx-border-strong; }
+.nx-subnet-tab, .nx-branch-tab {
+    -fx-background-color: -nx-fill;
+    -fx-background-radius: 6;
+    -fx-border-color: -nx-border;
+    -fx-border-radius: 6;
+    -fx-padding: 8 13;
     -fx-cursor: hand;
 }
-.nx-subnet-tab:active { -fx-background-color: -nx-tab-active; -fx-border-color: -nx-accent; }
-.nx-branch-list {
-    -fx-padding: 0 0 2 26;
-    -fx-border-color: transparent transparent transparent -nx-n700;
-    -fx-border-width: 0 0 0 1;
-}
-.nx-branch-tab { -fx-background-color: -nx-surface; }
-
-/* NUMERO CENTRAL DEL VELOCIMETRO: :upload LO TIÑE DE MORADO EN LA FASE DE SUBIDA */
-.nx-bw-value { -fx-font-family: "Segoe UI Semibold"; -fx-font-size: 34px; -fx-text-fill: -nx-accent-300; }
-.nx-bw-value:upload { -fx-text-fill: -nx-purple; }
-
-/* REGLA HORIZONTAL DE FILA DE TABLA */
-.nx-row-rule { -fx-border-color: transparent transparent -nx-rule transparent; -fx-border-width: 0 0 1 0; }
-.nx-table-head { -fx-font-size: 11.5px; -fx-font-weight: bold; -fx-text-fill: -nx-n400; }
-
-/* CAMPO DE VALOR SELECCIONABLE: TextField DE SOLO LECTURA CON ASPECTO DE ETIQUETA.
-   DOBLE CLASE PARA GANAR A LA REGLA .text-field DE LOS INPUTS DE CONFIG */
-.text-field.nx-value-field, .text-field.nx-value-field:focused {
+.nx-subnet-tab:hover, .nx-branch-tab:hover { -fx-background-color: -nx-fill-strong; }
+.nx-subnet-tab:active { -fx-background-color: -nx-accent-surface; -fx-border-color: -nx-accent; }
+.nx-branch-list { -fx-padding: 0 0 2 26; -fx-border-color: transparent transparent transparent -nx-border; -fx-border-width: 0 0 0 1; }
+.nx-bw-value { -fx-font-family: "Segoe UI Semibold"; -fx-font-size: 34px; -fx-text-fill: -nx-accent-fg; }
+.nx-bw-value:upload { -fx-text-fill: -nx-info-fg; }
+.nx-row-rule { -fx-border-color: transparent transparent -nx-border transparent; -fx-border-width: 0 0 1 0; }
+.nx-value-field, .text-field.nx-value-field, .text-field.nx-value-field:focused {
     -fx-background-color: transparent;
     -fx-background-insets: 0;
     -fx-border-color: transparent;
     -fx-border-width: 0;
     -fx-padding: 0;
     -fx-min-height: 0;
-    -fx-highlight-fill: -nx-accent-700;
-    -fx-highlight-text-fill: -nx-text;
+    -fx-highlight-fill: -nx-accent;
+    -fx-highlight-text-fill: -nx-ink;
     -fx-cursor: text;
 }
-
-/* CELDA COPIABLE Y CUALQUIER ETIQUETA CLICABLE: CURSOR DE MANO */
 .nx-clickable { -fx-cursor: hand; }
-.nx-clickable:focused { -fx-border-color: transparent transparent -nx-accent transparent; -fx-border-width: 0 0 1 0; }
-
-/* ===== ESTADOS DINAMICOS DE COLOR (latencia y DNS) =====
-   nx-good/nx-warn/nx-bad van al final para ganar a la clase base de la celda */
+/* EL BORDE DE FOCO YA OCUPA SU ESPACIO ANTES DE ACTIVARSE. */
+.nx-copy { -fx-border-color: transparent; -fx-border-width: 0 0 1 0; }
+.nx-copy:focused { -fx-border-color: transparent transparent -nx-accent transparent; }
+.nx-tag.nx-clickable:focused { -fx-border-color: -nx-accent; }
 .nx-big-num { -fx-font-family: "Segoe UI Semibold"; -fx-font-size: 44px; -fx-text-fill: -nx-text; }
-.nx-bold { -fx-font-weight: bold; }
-/* LATENCIA DNS: NEGRITA PARA QUE EL GRIS TENUE SE LEA SOBRE EL FONDO OSCURO (CELDA DE ANCHO FIJO, NO DESBORDA) */
-.nx-dns-ms { -fx-font-family: "Consolas"; -fx-font-size: 13px; -fx-font-weight: bold; -fx-text-fill: -nx-n500; }
-.nx-loss { -fx-font-size: 12px; -fx-text-fill: -nx-green; }
-.nx-loss:warn { -fx-text-fill: -nx-amber; }
-.nx-good { -fx-text-fill: -nx-green; }
-.nx-warn { -fx-text-fill: -nx-amber; }
-.nx-bad { -fx-text-fill: -nx-red; }
-/* NEUTRO: PILDORA O VALOR AUN NO SONDEADO (NUNCA VERDE) */
-.nx-neutral { -fx-text-fill: -nx-n500; }
-
-/* ===== RUTA Y ENLACE ===== */
-/* TITULO DE SECCION SOBRE EL GRID DE TARJETAS DE RUTA Y ENLACE */
-.nx-section-title { -fx-font-family: "Segoe UI Semibold"; -fx-font-size: 17px; -fx-text-fill: -nx-text; }
-/* VALOR DE UNA LINEA DE VEREDICTO: EL COLOR LO FIJA LA CLASE DE ESTADO (nx-good/warn/bad/neutral) */
-.nx-verdict-val { -fx-font-family: "Segoe UI Semibold"; -fx-font-size: 14.5px; }
-/* NOTA DIMINUTA PARA DETALLES SECUNDARIOS Y PIES DE TARJETA */
-.nx-micro { -fx-font-size: 11.5px; -fx-text-fill: -nx-n500; }
-/* CELDA DE TABLA COMPACTA (PIERNAS DE HAPPY EYEBALLS); EL COLOR LO DA LA CLASE DE ESTADO */
+.nx-bold, .nx-bold-value { -fx-font-weight: bold; }
+.nx-bold-value { -fx-font-size: 11px; }
+.nx-dns-ms {
+    -fx-font-family: "Consolas", "Cascadia Mono", monospace;
+    -fx-font-size: 13px;
+    -fx-font-weight: bold;
+    -fx-text-fill: -nx-text-muted;
+}
+.nx-loss, .nx-good { -fx-text-fill: -nx-success-fg; }
+.nx-loss:warn, .nx-warn { -fx-text-fill: -nx-warning-fg; }
+.nx-bad, .nx-banner { -fx-text-fill: -nx-danger-fg; }
+.nx-neutral, .nx-micro { -fx-text-fill: -nx-text-muted; }
+.nx-micro { -fx-font-size: 11.5px; }
 .nx-cell { -fx-font-size: 13px; }
-/* BANNER DE AVISO (PROBLEMA DE DISPOSITIVO / CONFLICTO DE RUTA POR DEFECTO) */
-.nx-banner { -fx-font-size: 12px; -fx-font-weight: bold; -fx-text-fill: -nx-red; }
-/* BARRA DEL HISTOGRAMA DE CANALES WIFI; -hot RESALTA EL CANAL ACTUAL */
-.nx-wifi-bar { -fx-background-color: -nx-accent-700; -fx-background-radius: 3; }
-.nx-wifi-bar-hot { -fx-background-color: -nx-accent; -fx-background-radius: 3; }
-
-/* ===== CAMPOS (CONFIG) ===== */
-.nx-field-label { -fx-font-size: 12px; -fx-text-fill: -nx-n400; }
-.nx-input, .text-field, .combo-box, .spinner .text-field {
-    -fx-background-color: -nx-surface;
-    -fx-background-radius: 8;
-    -fx-border-color: -nx-n800;
-    -fx-border-radius: 8;
+.nx-banner { -fx-font-size: 12px; -fx-font-weight: bold; }
+.nx-section-divider {
+    -fx-min-height: 1;
+    -fx-pref-height: 1;
+    -fx-max-height: 1;
+    -fx-background-color: -nx-border-strong;
+}
+.nx-verdict-val { -fx-font-size: 12px; -fx-font-weight: bold; }
+.nx-input, .text-field, .text-area, .combo-box, .spinner .text-field {
+    -fx-background-color: -nx-fill;
+    -fx-background-radius: 5;
+    -fx-border-color: -nx-border;
+    -fx-border-radius: 5;
+    -fx-border-width: 1;
     -fx-text-fill: -nx-text;
-    -fx-prompt-text-fill: -nx-n600;
-    -fx-highlight-fill: -nx-accent-800;
-    -fx-padding: 6 10 6 10;
+    -fx-prompt-text-fill: -nx-text-subtle;
+    -fx-highlight-fill: -nx-accent;
+    -fx-highlight-text-fill: -nx-ink;
+    -fx-padding: 6 10;
 }
-.text-field:focused, .combo-box:focused { -fx-border-color: -nx-accent; }
+.text-area .content { -fx-background-color: transparent; }
+#port-scan-results,
+#port-scan-results .scroll-pane,
+#port-scan-results .scroll-pane > .viewport,
+#port-scan-results .content { -fx-background-color: -nx-fill; }
+.text-field:focused, .text-area:focused, .combo-box:focused, .spinner:focused { -fx-border-color: -nx-accent-hi; }
 .combo-box .list-cell { -fx-text-fill: -nx-text; -fx-background-color: transparent; }
-.combo-box-popup .list-view {
-    -fx-background-color: -nx-surface;
-    -fx-border-color: -nx-n800;
+.combo-box { -fx-padding: 0 6; -fx-pref-height: 34; }
+.combo-box-popup .list-view, .context-menu {
+    -fx-background-color: -nx-bg-modal;
+    -fx-border-color: -nx-border-strong;
+    -fx-border-radius: 7;
+    -fx-background-radius: 7;
+    -fx-padding: 4;
 }
-.combo-box-popup .list-cell:filled:hover { -fx-background-color: -nx-n800; }
-/* FUENTE MONOESPACIADA PARA INPUTS DE IP */
-.nx-mono { -fx-font-family: "Consolas"; }
-
-/* CABECERA DE LA PANTALLA DE CONFIGURACION */
-.nx-config-header { -fx-border-color: transparent transparent -nx-n800 transparent; -fx-border-width: 0 0 1 0; }
-.nx-config-page { -fx-background-color: transparent; }
-.nx-config-grid { -fx-background-color: transparent; }
-.nx-config-card { -fx-padding: 16; }
-
-/* SEGMENTED CONTROL (ICMP/UDP/TCP, HTTP/iperf3) */
-.nx-seg { -fx-background-color: -nx-surface; -fx-background-radius: 8; -fx-border-color: -nx-n800; -fx-border-radius: 8; }
+.combo-box-popup .list-cell:filled:hover, .combo-box-popup .list-cell:filled:selected, .menu-item:focused { -fx-background-color: -nx-fill-strong; -fx-text-fill: -nx-text; }
+.menu-item .label { -fx-text-fill: -nx-text; }
+.nx-mono { -fx-font-family: "Consolas", "Cascadia Mono", monospace; }
+.nx-seg {
+    -fx-background-color: -nx-fill;
+    -fx-background-radius: 8;
+    -fx-border-color: -nx-border;
+    -fx-border-radius: 8;
+    -fx-padding: 3;
+}
 .nx-seg .toggle-button {
-    -fx-background-color: transparent; -fx-background-radius: 0;
-    -fx-text-fill: -nx-n300; -fx-font-size: 13px; -fx-padding: 6 12 6 12; -fx-cursor: hand;
+    -fx-background-color: transparent;
+    -fx-background-radius: 5;
+    -fx-border-color: transparent;
+    -fx-border-radius: 5;
+    -fx-text-fill: -nx-text-muted;
+    -fx-font-size: 13px;
+    -fx-padding: 6 12;
+    -fx-cursor: hand;
 }
-.nx-seg .toggle-button:selected { -fx-text-fill: -nx-accent; -fx-border-color: -nx-accent; -fx-border-width: 1; -fx-border-radius: 6; }
-
-/* CHECKBOX / RADIO OSCUROS */
+.nx-seg .toggle-button:hover { -fx-background-color: -nx-fill-strong; -fx-text-fill: -nx-text; }
+.nx-seg .toggle-button:selected { -fx-background-color: -nx-accent; -fx-border-color: -nx-accent; -fx-text-fill: -nx-ink; }
 .check-box .text, .radio-button .text { -fx-fill: -nx-text; }
-.check-box > .box, .radio-button > .radio { -fx-background-color: -nx-surface; -fx-border-color: -nx-n700; }
+.check-box > .box, .radio-button > .radio { -fx-background-color: -nx-fill; -fx-border-color: -nx-border-strong; }
 .check-box:selected > .box, .radio-button:selected > .radio { -fx-background-color: -nx-accent; -fx-border-color: -nx-accent; }
-
-/* SCROLLBAR SUTIL */
+.check-box:selected > .box > .mark, .radio-button:selected > .radio > .dot { -fx-background-color: -nx-ink; }
+.progress-bar > .track { -fx-background-color: -nx-fill; -fx-background-radius: 6; }
+.progress-bar > .bar { -fx-background-color: -nx-accent; -fx-background-radius: 6; -fx-background-insets: 0; }
 .scroll-bar { -fx-background-color: transparent; }
-.scroll-bar .thumb { -fx-background-color: -nx-n800; -fx-background-radius: 6; }
-.scroll-bar .thumb:hover { -fx-background-color: -nx-n700; }
+.scroll-bar .thumb { -fx-background-color: -nx-fill-strong; -fx-background-radius: 6; }
+.scroll-bar .thumb:hover { -fx-background-color: -nx-border-strong; }
 .scroll-bar .track { -fx-background-color: transparent; }
 .scroll-bar .increment-button, .scroll-bar .decrement-button { -fx-opacity: 0; -fx-padding: 0; }
-
-/* ===== MODO NEXUS ===== */
-/* OVERLAY DEL SELECTOR DE ROL: VELO OSCURO CENTRADO SOBRE LA RAIZ */
-.nx-overlay { -fx-background-color: rgba(11,16,26,0.72); -fx-alignment: center; }
-
-/* INDICADOR VISUAL DE DESTINO DE ARRASTRE */
-.nx-card.nx-drag-over { -fx-border-color: -nx-accent; -fx-border-width: 2; }
-
-/* VISTAS UDP AUTORITARIAS: HEADER PROPIO Y CONTENIDO ESTABLE BAJO LA CABECERA EXTERIOR OCULTA */
-.nx-nexus-view { -fx-background-color: transparent; }
-.nx-nexus-header {
-    -fx-background-color: linear-gradient(to right, -nx-title-1, -nx-title-2);
-    -fx-padding: 15 20 15 20;
+.tooltip {
+    -fx-background-color: -nx-bg-modal;
+    -fx-background-radius: 6;
+    -fx-border-color: -nx-border-strong;
+    -fx-border-radius: 6;
+    -fx-text-fill: -nx-text;
+    -fx-font-size: 12px;
+    -fx-padding: 7 9;
 }
-.nx-nexus-warning { -fx-font-size: 11px; -fx-text-fill: -nx-amber; }
-
-/* RESUMEN OPERATIVO: EL CONTEXTO DE LA SESION VA PRIMERO, COMO EN EL DASHBOARD PRINCIPAL. */
-.nx-nexus-hero {
-    -fx-background-color: linear-gradient(to right, -nx-card, -nx-title-2);
-    -fx-border-color: -nx-accent-700;
-    -fx-padding: 16 18 16 18;
+.nx-wifi-tabs .toggle-button { -fx-padding: 7 10; }
+.nx-wifi-ap-scroll { -fx-background-color: transparent; }
+.nx-wifi-ap-current { -fx-background-color: -nx-accent-surface; -fx-background-radius: 5; }
+.nx-wifi-current-text { -fx-font-size: 13px; -fx-font-weight: bold; -fx-text-fill: -nx-accent-fg; }
+.nx-wifi-band-title { -fx-font-family: "Segoe UI Semibold"; -fx-font-size: 13px; }
+.nx-wifi-channel-bar { -fx-pref-height: 10; }
+.nx-wifi-channel-bar > .track, .nx-wifi-signal-meter > .track { -fx-background-color: -nx-fill; -fx-background-radius: 9; }
+.nx-wifi-channel-bar > .bar { -fx-background-color: -nx-accent-lo; -fx-background-insets: 0; -fx-background-radius: 5; }
+.nx-wifi-channel-current > .bar { -fx-background-color: -nx-accent; }
+.nx-wifi-channel-worst > .bar { -fx-background-color: -nx-danger; }
+.nx-wifi-signal-value { -fx-font-family: "Segoe UI Semibold"; -fx-font-size: 32px; }
+.nx-wifi-signal-dbm { -fx-font-family: "Consolas", "Cascadia Mono", monospace; -fx-font-size: 16px; -fx-text-fill: -nx-text-muted; }
+.nx-wifi-signal-quality { -fx-font-family: "Segoe UI Semibold"; -fx-font-size: 14px; }
+.nx-wifi-signal-meter { -fx-pref-height: 18; }
+.nx-wifi-signal-meter > .bar { -fx-background-insets: 0; -fx-background-radius: 9; }
+.nx-wifi-signal-meter.nx-state-good > .bar { -fx-background-color: -nx-success; }
+.nx-wifi-signal-meter.nx-state-warn > .bar { -fx-background-color: -nx-warning; }
+.nx-wifi-signal-meter.nx-state-bad > .bar { -fx-background-color: -nx-danger; }
+.nx-wifi-signal-meter.nx-state-neutral > .bar { -fx-background-color: -nx-text-muted; }
+.nx-overlay { -fx-background-color: rgba(0,0,0,0.60); -fx-alignment: center; }
+.nx-overlay > .nx-card { -fx-background-color: -nx-bg-modal; }
+.nx-event-list, .nx-event-list .virtual-flow, .nx-event-list .list-cell { -fx-background-color: transparent; -fx-background-insets: 0; -fx-padding: 0; }
+.nx-event-list .list-cell { -fx-padding: 0 0 10 0; }
+.nx-event-list .list-cell:filled:selected .nx-event-row { -fx-border-color: -nx-accent; }
+.nx-event-row {
+    -fx-padding: 14;
+    -fx-background-color: -nx-bg-card;
+    -fx-background-radius: 8;
+    -fx-border-radius: 8;
+    -fx-border-width: 1;
+    -fx-border-color: -nx-border;
 }
-.nx-nexus-section { -fx-min-width: 0; }
+.nx-event-row.nx-state-bad { -fx-background-color: -nx-bad-surface; -fx-border-color: -nx-bad-border; }
+.nx-event-row.nx-state-warn { -fx-background-color: -nx-warn-surface; -fx-border-color: -nx-warn-border; }
+.nx-event-row.nx-state-good { -fx-background-color: -nx-good-surface; -fx-border-color: -nx-good-border; }
+.nx-event-row.nx-state-neutral { -fx-background-color: -nx-fill; -fx-border-color: -nx-border; }
+.nx-event-date { -fx-font-size: 11.5px; -fx-text-fill: -nx-text-muted; }
 .nx-nexus-summary-item {
     -fx-min-width: 170;
     -fx-padding: 4 14 4 0;
-    -fx-border-color: transparent -nx-n800 transparent transparent;
+    -fx-border-color: transparent -nx-border transparent transparent;
     -fx-border-width: 0 1 0 0;
 }
 .nx-nexus-summary-last { -fx-border-width: 0; }
-.nx-nexus-actions {
-    -fx-padding: 10 12 10 12;
-    -fx-background-color: -nx-surface;
-    -fx-background-radius: 8;
-    -fx-border-color: -nx-n800;
-    -fx-border-radius: 8;
-}
-.nx-nexus-fields { -fx-min-width: 0; }
-.nx-nexus-groups { -fx-min-width: 0; }
-.nx-nexus-group { -fx-background-color: -nx-card; }
-
-/* DISPOSITIVO ENLAZADO: LOS REFRESCOS CAMBIAN PROPIEDADES, NO RECONSTRUYEN SU NODO */
-.nx-nexus-device {
-    -fx-background-color: -nx-surface;
-    -fx-background-radius: 7;
-    -fx-border-color: -nx-n800;
-    -fx-border-radius: 7;
-    -fx-padding: 10 12 10 12;
-}
 .nx-nexus-device:offline { -fx-opacity: 0.55; }
-.nx-nexus-name, .nx-nexus-group-name {
-    -fx-font-family: "Segoe UI Semibold";
-    -fx-padding: 3 7 3 7;
-}
+.nx-nexus-name, .nx-nexus-group-name { -fx-font-family: "Segoe UI Semibold"; -fx-padding: 3 7; }
 .nx-nexus-name {
     -fx-background-color: transparent;
-    -fx-border-color: transparent transparent -nx-n700 transparent;
+    -fx-border-color: transparent transparent -nx-border-strong transparent;
     -fx-background-radius: 0;
     -fx-border-radius: 0;
 }
 .nx-nexus-group-name { -fx-pref-width: 210; }
-.nx-nexus-device-facts { -fx-padding: 1 0 1 0; }
-.nx-nexus-device-host { -fx-text-fill: -nx-n300; }
-.nx-nexus-device-ip { -fx-text-fill: -nx-n400; }
+.nx-nexus-device-facts, .nx-nexus-metric { -fx-padding: 4 0; -fx-min-width: 0; }
+.nx-nexus-slot.nx-drag-over { -fx-border-color: -nx-accent; }
+.nx-nexus-slot:external { -fx-border-color: -nx-warning; }
+.nx-nexus-occupied { -fx-font-size: 10.5px; -fx-font-weight: bold; }
+.nx-nexus-service { -fx-padding: 5 9; }
+.nx-nexus-slot-addresses { -fx-padding: 0 0 3 0; }
+.tab-pane > .tab-header-area > .tab-header-background { -fx-background-color: transparent; -fx-border-color: transparent transparent -nx-border-strong transparent; -fx-border-width: 0 0 1 0; }
+.tab-pane > .tab-header-area > .headers-region > .tab {
+    -fx-background-color: transparent;
+    -fx-background-radius: 0;
+    -fx-border-color: transparent;
+    -fx-border-width: 0 0 2 0;
+    -fx-padding: 8 14;
+}
+.tab-pane > .tab-header-area > .headers-region > .tab .tab-label { -fx-text-fill: -nx-text-muted; }
+.tab-pane > .tab-header-area > .headers-region > .tab:selected { -fx-border-color: transparent transparent -nx-accent transparent; }
+.tab-pane > .tab-header-area > .headers-region > .tab:selected .tab-label { -fx-text-fill: -nx-text; }
+.tab-pane > .tab-content-area { -fx-background-color: transparent; }
+.table-view {
+    -fx-background-color: -nx-bg-card;
+    -fx-border-color: -nx-border;
+    -fx-border-radius: 9;
+    -fx-background-radius: 9;
+}
+.table-view .column-header-background, .table-view .column-header { -fx-background-color: -nx-fill; }
+.table-view .column-header { -fx-border-color: transparent transparent -nx-border transparent; }
+.table-view .column-header .label { -fx-text-fill: -nx-text-muted; -fx-font-size: 11px; -fx-font-weight: bold; }
+.table-view .table-row-cell { -fx-background-color: -nx-bg-card; -fx-table-cell-border-color: -nx-border; }
+.table-view .table-row-cell:filled:hover, .table-view .table-row-cell:filled:selected { -fx-background-color: -nx-fill; }
+.table-view .table-cell { -fx-text-fill: -nx-text; -fx-border-color: transparent; }
+.nx-nexus-warning { -fx-font-size: 11px; -fx-text-fill: -nx-warning-fg; }
+.nx-nexus-hero {
+    -fx-background-color: -nx-bg-card;
+    -fx-border-color: -nx-accent-border;
+    -fx-background-radius: 10;
+    -fx-border-radius: 10;
+    -fx-border-width: 1;
+    -fx-padding: 16 18;
+}
+.nx-nexus-actions, .nx-nexus-group, .nx-nexus-device, .nx-nexus-slot {
+    -fx-background-color: -nx-bg-inset;
+    -fx-background-radius: 8;
+    -fx-border-color: -nx-border;
+    -fx-border-radius: 8;
+    -fx-border-width: 1;
+    -fx-padding: 10 12;
+}
+.nx-nexus-device-host { -fx-text-fill: -nx-text; }
+.nx-nexus-device-ip, .nx-nexus-device-helper { -fx-text-fill: -nx-text-muted; }
 .nx-nexus-device-state, .nx-nexus-device-helper {
     -fx-font-size: 10.5px;
-    -fx-padding: 2 6 2 6;
-    -fx-background-color: -nx-n800;
+    -fx-padding: 2 6;
+    -fx-background-color: -nx-fill;
     -fx-background-radius: 5;
 }
-.nx-nexus-device-state { -fx-text-fill: -nx-green; }
-.nx-nexus-device-helper { -fx-text-fill: -nx-n400; }
-
-/* SLOT INDIVIDUAL: ES EL DESTINO DE DROP Y MARCA OCUPACION ARP AJENA SIN MOVER SUS HIJOS */
-.nx-nexus-slot {
-    -fx-background-color: -nx-n900;
-    -fx-background-radius: 7;
-    -fx-border-color: -nx-n800;
-    -fx-border-radius: 7;
-    -fx-padding: 10 12 10 12;
-}
-.nx-nexus-slot.nx-drag-over { -fx-border-color: -nx-accent; -fx-border-width: 2; }
-.nx-nexus-slot:external { -fx-border-color: -nx-amber; }
-.nx-nexus-occupied { -fx-font-size: 10.5px; -fx-font-weight: bold; -fx-text-fill: -nx-amber; }
-.nx-nexus-slot-addresses { -fx-padding: 0 0 3 0; }
-
-/* PANEL DEL CLIENTE: METRICAS FIJAS Y ESTADO STAGED/READY EXPLICITO */
-.nx-nexus-metric { -fx-min-width: 0; -fx-padding: 4 0 4 0; }
+.nx-nexus-device-state { -fx-text-fill: -nx-success-fg; }
 .nx-nexus-phase {
     -fx-font-family: "Segoe UI Semibold";
-    -fx-text-fill: -nx-accent-300;
-    -fx-padding: 6 8 6 8;
-    -fx-background-color: -nx-accent-900;
+    -fx-text-fill: -nx-accent-fg;
+    -fx-padding: 6 8;
+    -fx-background-color: -nx-accent-surface;
     -fx-background-radius: 6;
 }
-.nx-nexus-phase.nx-state-neutral { -fx-text-fill: -nx-n300; -fx-background-color: -nx-n800; }
-.nx-nexus-phase.nx-state-good { -fx-text-fill: -nx-green; -fx-background-color: -nx-good-surface; }
-.nx-nexus-phase.nx-state-warn { -fx-text-fill: -nx-amber; -fx-background-color: -nx-warn-surface; }
-.nx-nexus-phase.nx-state-bad { -fx-text-fill: -nx-red; -fx-background-color: -nx-bad-surface; }
-.nx-nexus-view .nx-btn:disabled { -fx-opacity: 0.42; }
+.nx-nexus-phase.nx-state-neutral { -fx-text-fill: -nx-text-muted; -fx-background-color: -nx-fill; }
+.nx-nexus-phase.nx-state-good { -fx-text-fill: -nx-success-fg; -fx-background-color: -nx-good-surface; }
+.nx-nexus-phase.nx-state-warn { -fx-text-fill: -nx-warning-fg; -fx-background-color: -nx-warn-surface; }
+.nx-nexus-phase.nx-state-bad { -fx-text-fill: -nx-danger-fg; -fx-background-color: -nx-bad-surface; }

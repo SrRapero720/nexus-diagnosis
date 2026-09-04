@@ -1,5 +1,9 @@
 package com.nexus.diagnosis.net;
 
+import static com.nexus.diagnosis.config.Timing.*;
+
+import com.nexus.diagnosis.config.Settings;
+
 import java.io.IOException;
 import java.net.Inet4Address;
 import java.net.InetSocketAddress;
@@ -101,7 +105,7 @@ public final class PortScanner implements AutoCloseable {
     }
 
     public Handle scan(String address, Scope scope, Consumer<Result> onResult) {
-        return scan(address, scope, MIN_PORT, MAX_PORT, DEFAULT_TIMEOUT_MS, onResult);
+        return scan(address, scope, MIN_PORT, MAX_PORT, Settings.get().timing(PORT_TIMEOUT), onResult);
     }
 
     /** Valida sin abrir sockets que el destino pertenece al alcance privado autorizado. */
@@ -123,7 +127,7 @@ public final class PortScanner implements AutoCloseable {
             long broadcast = networkValue | (~mask & 0xFFFFFFFFL);
             if ((targetValue & mask) == networkValue && targetValue != networkValue && targetValue != broadcast) return null;
         }
-        return "destino IPv4 no observado ni on-link";
+        return "destino IPv4 no observado ni perteneciente al enlace local";
     }
 
     private void probe(ScanState state, int port) {

@@ -19,7 +19,7 @@ public final class Group {
     /** Crea un grupo sobre una base A.B.C y un rango inclusivo de hosts. */
     public Group(String name, String base, int lo, int hi) {
         this.base = validBase(base);
-        if (lo < 1 || hi > 254 || lo > hi) throw new IllegalArgumentException("invalid host range");
+        if (lo < 1 || hi > 254 || lo > hi) throw new IllegalArgumentException("rango de hosts inválido");
         this.name = new SimpleStringProperty(this, "name", name == null ? "" : name);
         this.lo = lo;
         this.hi = hi;
@@ -67,7 +67,7 @@ public final class Group {
     public boolean assign(Device device, Slot target) {
         if (device == null) throw new NullPointerException("device");
         if (target == null) throw new NullPointerException("target");
-        if (target.group() != this) throw new IllegalArgumentException("target belongs to another group");
+        if (target.group() != this) throw new IllegalArgumentException("el slot pertenece a otro grupo");
 
         synchronized (ASSIGN_LOCK) {
             Slot source = device.slot();
@@ -82,7 +82,7 @@ public final class Group {
             if (displaced != null && displaced.slot() != target)
                 throw new IllegalStateException("occupant and target slot disagree");
             boolean targetOwn = !target.observedMac().isBlank() && target.observedMac().equalsIgnoreCase(device.mac());
-            boolean targetBlocked = target.occupancy() == Occupancy.OCCUPIED || target.occupancy() == Occupancy.OWN;
+            boolean targetBlocked = target.occupancy() != Occupancy.FREE_NO_EVIDENCE;
             if (targetBlocked && displaced != device && !targetOwn) return false;
             if (source != null && displaced != null && source.occupancy() == Occupancy.OCCUPIED
                     && source.occupant() != displaced) return false;
@@ -131,13 +131,13 @@ public final class Group {
     }
 
     private static String validBase(String base) {
-        if (base == null) throw new IllegalArgumentException("base must not be null");
+        if (base == null) throw new IllegalArgumentException("la base IPv4 es obligatoria");
         String[] parts = base.split("\\.", -1);
-        if (parts.length != 3) throw new IllegalArgumentException("base must be A.B.C");
+        if (parts.length != 3) throw new IllegalArgumentException("la base IPv4 debe usar A.B.C");
         for (String part: parts) {
-            if (!part.matches("0|[1-9]\\d{0,2}")) throw new IllegalArgumentException("invalid base octet");
+            if (!part.matches("0|[1-9]\\d{0,2}")) throw new IllegalArgumentException("octeto de base inválido");
             int value = Integer.parseInt(part);
-            if (value > 255) throw new IllegalArgumentException("invalid base octet");
+            if (value > 255) throw new IllegalArgumentException("octeto de base inválido");
         }
         return base;
     }

@@ -1,8 +1,10 @@
 package com.nexus.diagnosis.net;
 
 import java.io.File;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.TimeUnit;
 
 import org.junit.jupiter.api.Test;
@@ -18,6 +20,8 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
+import static com.nexus.diagnosis.config.Timing.ETW_EVENTS;
+import static com.nexus.diagnosis.config.Timing.ETW_SAMPLE;
 import com.nexus.diagnosis.win.Etw;
 import com.nexus.diagnosis.win.Wfp;
 
@@ -89,7 +93,8 @@ class HelperPipeTest {
                 assertNotNull(filters, "the filter summary payload must decode");
 
                 // MUESTRA ETW ACOTADA: PAYLOAD FIJO DE 26 BYTES; SIN ELEVAR StartTraceW DENIEGA (started=false)
-                HelperProtocol.writeRequest(peer, Op.ETW_SAMPLE, null);
+                HelperProtocol.writeRequest(peer, Op.ETW_SAMPLE, Json.write(Map.of(ETW_SAMPLE.key(),
+                        ETW_SAMPLE.initial())).getBytes(StandardCharsets.UTF_8));
                 Response es = HelperProtocol.readResponse(peer);
                 assertNotNull(es, "helper must answer the ETW sample");
                 assertEquals(Status.OK, es.status(), "ETW sample always replies OK; the verdict is in the payload");
@@ -97,7 +102,8 @@ class HelperPipeTest {
                 assertNotNull(sample, "the ETW sample payload must decode");
 
                 // RESUMEN DE EVENTOS ETW POR EL CANAL REAL: DISPATCH DEL HELPER + DECODE ESTRICTO HACEN ROUND-TRIP
-                HelperProtocol.writeRequest(peer, Op.ETW_EVENTS, null);
+                HelperProtocol.writeRequest(peer, Op.ETW_EVENTS, Json.write(Map.of(ETW_EVENTS.key(),
+                        ETW_EVENTS.initial())).getBytes(StandardCharsets.UTF_8));
                 Response ev = HelperProtocol.readResponse(peer);
                 assertNotNull(ev, "helper must answer the ETW events");
                 assertEquals(Status.OK, ev.status(), "ETW events always replies OK; the verdict is in the payload");

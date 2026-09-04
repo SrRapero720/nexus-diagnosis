@@ -31,9 +31,9 @@ final class NexusApply implements Configurator {
     @Override public synchronized ConfigResult apply(Assignment assignment, Runnable rehome, CountDownLatch rehomed) {
         AdapterFacts.Nic nic = localNic();
         if (nic == null || !NetConfig.validGuid(nic.guid()))
-            return new ConfigResult(false, false, "no se encontro el adaptador de la sesion Nexus");
+            return new ConfigResult(false, false, "no se encontró el adaptador de la sesión Nexus");
         Target target = new Target(nic.ifIndex(), nic.guid());
-        String preflight = conflict(target, nic, assignment.ipv4());
+        String preflight = conflict(target, nic, assignment.ipv4(), assignment.gatewayV4());
         if (preflight != null) return new ConfigResult(false, false, preflight);
         List<Apply> operations = new ArrayList<>(5);
         operations.add(new Apply(Op.SET_IPV4, target.ifIndex(), target.ifGuid(), 4, assignment.ipv4(),
@@ -42,8 +42,9 @@ final class NexusApply implements Configurator {
         operations.add(new Apply(Op.SET_IPV6, target.ifIndex(), target.ifGuid(), 6, assignment.ipv6LinkLocal(), "", 64,
                 NetConfig.LIFETIME_INFINITE, NetConfig.LIFETIME_INFINITE, List.of(), "", false));
         if (!assignment.ipv6Global().isBlank()) {
-            operations.add(new Apply(Op.SET_IPV6, target.ifIndex(), target.ifGuid(), 6, assignment.ipv6Global(), "", 64,
-                    NetConfig.LIFETIME_INFINITE, NetConfig.LIFETIME_INFINITE, List.of(), "", false));
+            operations.add(new Apply(Op.SET_IPV6, target.ifIndex(), target.ifGuid(), 6, assignment.ipv6Global(), "",
+                    assignment.ipv6PrefixLength(), NetConfig.LIFETIME_INFINITE, NetConfig.LIFETIME_INFINITE, List.of(),
+                    "", assignment.temporaryIpv6()));
         }
         List<String> dns = new ArrayList<>(assignment.dnsV4());
         dns.addAll(assignment.dnsV6());
@@ -74,7 +75,7 @@ final class NexusApply implements Configurator {
     }
 
     private ConfigResult restore(Target target) {
-        if (target == null) return new ConfigResult(false, false, "no se encontro el adaptador de la instantanea");
+        if (target == null) return new ConfigResult(false, false, "no se encontró el adaptador de la instantánea");
         BatchResult result = NetConfig.revertViaHelper(target);
         if (result.reverted()) {
             appliedId = null;
@@ -108,7 +109,7 @@ final class NexusApply implements Configurator {
     }
 
     // EL CLIENTE HACE LA DECISION AUTORITARIA JUSTO ANTES DEL UAC; LA OCUPACION DEL ORQUESTADOR ES SOLO INFORMATIVA
-    private static String conflict(Target target, AdapterFacts.Nic nic, String ipv4) {
+    private static String conflict(Target target, AdapterFacts.Nic nic, String ipv4, String gatewayV4) {
         boolean dad = false;
         for (Iphlp.IfRow row: Iphlp.interfaces()) {
             if (row.family() == 2 && row.ifIndex() == target.ifIndex()) {
@@ -116,19 +117,23 @@ final class NexusApply implements Configurator {
                 break;
             }
         }
-        if (!dad) return "DAD IPv4 esta deshabilitado; no es seguro aplicar la direccion";
+        if (!dad) return "DAD IPv4 está deshabilitado; no es seguro aplicar la dirección";
         boolean current = false;
         for (var address: nic.unicastV4()) {
             if (!ipv4.equals(address.ip())) continue;
-            if (address.duplicate()) return "Windows detecto que la IPv4 local esta duplicada";
+            if (address.duplicate()) return "Windows detectó que la IPv4 local está duplicada";
             current = true;
             break;
         }
         Iphlp.NeighborResolution resolution = Iphlp.resolveNeighbor(target.ifIndex(), ipv4);
         if (!resolution.checked() && !current)
-            return "no se pudo verificar por ARP si la IPv4 asignada esta libre (codigo " + resolution.code() + ')';
+            return "no se pudo verificar por ARP si la IPv4 asignada está libre (código " + resolution.code() + ')';
         if (!resolution.mac().isBlank() && !resolution.mac().equalsIgnoreCase(nic.mac()))
-            return "IPv4 ocupada por " + resolution.mac() + "; no se abrio UAC";
+            return "IPv4 ocupada por " + resolution.mac() + "; no se abrió UAC";
+        Iphlp.NeighborResolution gateway = Iphlp.resolveNeighbor(target.ifIndex(), gatewayV4);
+        if (!gateway.checked())
+            return "no se pudo verificar la puerta de enlace por ARP (código " + gateway.code() + ')';
+        if (gateway.mac().isBlank()) return "la puerta de enlace IPv4 no responde por ARP";
         return null;
     }
 
@@ -137,6 +142,6 @@ final class NexusApply implements Configurator {
         for (ApplyResult operation: result.results()) {
             if (!operation.ok() && operation.reason() != null && !operation.reason().isBlank()) return operation.reason();
         }
-        return result.committed() ? "aplicada" : result.reverted() ? "revertida" : "operacion incompleta";
+        return result.committed() ? "aplicada" : result.reverted() ? "revertida" : "operación incompleta";
     }
 }

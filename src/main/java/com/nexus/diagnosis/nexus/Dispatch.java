@@ -3,6 +3,8 @@ package com.nexus.diagnosis.nexus;
 import java.net.Inet4Address;
 import java.net.Inet6Address;
 import java.net.InetAddress;
+import java.net.UnknownHostException;
+import java.security.SecureRandom;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.LinkedHashMap;
@@ -11,6 +13,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.random.RandomGenerator;
 
 import com.nexus.diagnosis.net.IpTools;
 import com.nexus.diagnosis.nexus.NexusProtocol.Type;
@@ -19,6 +22,7 @@ import com.nexus.diagnosis.nexus.NexusTransport.Orchestrator;
 
 /** Coordina el lote ASSIGN/APPLY y no permite aplicar hasta cerrar el barrier de asignaciones. */
 public final class Dispatch {
+    private static final SecureRandom IPV6_RANDOM = new SecureRandom();
     /** Estado agregado del lote actual. */
     public enum State { IDLE, ASSIGNING, READY, APPLYING, APPLIED, REVERTING, FAILED }
 
@@ -72,17 +76,19 @@ public final class Dispatch {
     }
 
     /**
-     * Construye y envia ASSIGN para cada dispositivo colocado en un slot. El prefijo IPv4 es /24 y las
-     * direcciones IPv6 se derivan del slot; una GUA solo se emite cuando existe prefijo delegado.
+     * Construye y envia una asignacion para cada dispositivo colocado en un slot. El prefijo IPv4 es /24 y una
+     * GUA solo se emite cuando existe prefijo delegado; puede usar un identificador estable o uno temporal aleatorio.
      */
     public boolean assign(Collection<Device> devices, List<String> dnsV4, List<String> dnsV6, String gatewayV4,
-                          String delegatedPrefix) {
+                          String delegatedPrefix, boolean temporaryIpv6All) {
         List<String> v4 = dns(dnsV4, false), v6 = dns(dnsV6, true);
         InetAddress gateway = IpTools.parseIp(gatewayV4);
-        if (!(gateway instanceof Inet4Address)) throw new IllegalArgumentException("puerta de enlace IPv4 invalida");
+        if (!(gateway instanceof Inet4Address)) throw new IllegalArgumentException("puerta de enlace IPv4 inválida");
+        Ipv6Prefix ipv6Prefix = ipv6Prefix(delegatedPrefix);
 
         List<Assignment> assignments = new ArrayList<>();
         Set<String> assignedIps = new LinkedHashSet<>();
+        Set<String> assignedIpv6 = new LinkedHashSet<>();
         if (devices != null) {
             for (Device device: devices) {
                 if (device == null || device.slot() == null) continue;
@@ -90,14 +96,28 @@ public final class Dispatch {
                 boolean own = !slot.observedMac().isBlank() && slot.observedMac().equalsIgnoreCase(device.mac());
                 if (slot.occupancy() == Slot.Occupancy.UNKNOWN)
                     throw new IllegalArgumentException("IPv4 sin verificar: " + slot.ipv4());
+                if (slot.ipv4().equals(gateway.getHostAddress()))
+                    throw new IllegalArgumentException("IPv4 reservada para la puerta de enlace: " + slot.ipv4());
                 if ((slot.occupancy() == Slot.Occupancy.OCCUPIED || slot.occupancy() == Slot.Occupancy.OWN) && !own)
                     throw new IllegalArgumentException("IPv4 ocupada externamente: " + slot.ipv4());
                 if (!assignedIps.add(slot.ipv4()))
                     throw new IllegalArgumentException("IPv4 repetida en el lote: " + slot.ipv4());
-                String gua = delegatedPrefix == null || delegatedPrefix.isBlank() ? "" : slot.gua(delegatedPrefix);
+                String gua = "";
+                boolean temporaryIpv6 = temporaryIpv6All || device.temporaryIpv6();
+                if (ipv6Prefix != null) {
+                    if (temporaryIpv6) {
+                        do gua = temporaryGua(ipv6Prefix, IPV6_RANDOM);
+                        while (!assignedIpv6.add(gua));
+                    } else {
+                        gua = slot.gua(delegatedPrefix);
+                        if (!assignedIpv6.add(gua))
+                            throw new IllegalArgumentException("IPv6 repetida en el lote: " + gua);
+                    }
+                }
                 String name = device.assignedName().isBlank() ? device.host() : device.assignedName();
                 assignments.add(new Assignment(UUID.randomUUID(), device.sid(), name, slot.ipv4(), 24,
-                        gateway.getHostAddress(), slot.linkLocal(), gua, v4, v6));
+                        gateway.getHostAddress(), slot.linkLocal(), gua, ipv6Prefix == null ? 0 : ipv6Prefix.length(),
+                        temporaryIpv6 && ipv6Prefix != null, v4, v6));
             }
         }
 
@@ -105,6 +125,7 @@ public final class Dispatch {
         synchronized (this) {
             if (status.state() == State.ASSIGNING || status.state() == State.APPLYING || status.state() == State.REVERTING)
                 return false;
+            if (appliedCount() > 0) return false;
             batch.clear();
             applyDone.clear();
             reverting.clear();
@@ -123,7 +144,7 @@ public final class Dispatch {
 
         for (Assignment assignment: assignments) {
             if (!sender.assign(assignment)) {
-                fail("No se pudo enviar ASSIGN a " + assignment.hostName());
+                fail("No se pudo enviar la asignación a " + assignment.hostName());
                 return false;
             }
         }
@@ -141,7 +162,7 @@ public final class Dispatch {
             if (status.state() == State.ASSIGNING && delivery.request() == Type.ASSIGN) {
                 if (!delivery.ok()) {
                     status = new Status(State.FAILED, assignedCount(), batch.size(),
-                            "ASSIGN rechazado por " + label(entry) + detail(delivery));
+                            "Asignación rechazada por " + label(entry) + detail(delivery));
                 } else if (!entry.assigned()) {
                     batch.put(delivery.sid(), entry.markAssigned());
                     int done = assignedCount();
@@ -155,7 +176,7 @@ public final class Dispatch {
                     if (delivery.ok()) batch.put(delivery.sid(), entry.markApplied());
                     else {
                         rollbackMode = true;
-                        rollbackReason = "APPLY rechazado por " + label(entry) + detail(delivery);
+                        rollbackReason = "Aplicación rechazada por " + label(entry) + detail(delivery);
                     }
                 }
                 if (rollbackMode) {
@@ -171,7 +192,7 @@ public final class Dispatch {
                     int done = applyDone.size();
                     status = done == batch.size()
                             ? new Status(State.APPLIED, done, batch.size(), "Configuración aplicada en todos los clientes")
-                            : new Status(State.APPLYING, done, batch.size(), "Ordenes recibidas " + done + '/' + batch.size());
+                            : new Status(State.APPLYING, done, batch.size(), "Órdenes recibidas " + done + '/' + batch.size());
                 }
                 changed = status;
             } else if (delivery.request() == Type.REVERT && (status.state() == State.REVERTING
@@ -180,12 +201,12 @@ public final class Dispatch {
                 if (delivery.ok() && entry.applied()) batch.put(delivery.sid(), entry.markReverted());
                 if (!delivery.ok()) {
                     status = new Status(State.FAILED, appliedCount(), batch.size(),
-                            "REVERT rechazado por " + label(entry) + detail(delivery));
+                            "Reversión rechazada por " + label(entry) + detail(delivery));
                 } else if (rollbackMode) {
                     status = rollbackFinished()
                             ? new Status(State.FAILED, applyDone.size(), batch.size(), rollbackReason + " · cambios revertidos")
                             : new Status(State.REVERTING, batch.size() - appliedCount(), batch.size(),
-                            rollbackReason + " · esperando rollback");
+                            rollbackReason + " · esperando la reversión");
                 } else {
                     int remaining = appliedCount();
                     status = remaining == 0
@@ -211,7 +232,7 @@ public final class Dispatch {
             reverting.clear();
             rollbackMode = false;
             rollbackReason = "";
-            status = new Status(State.APPLYING, 0, batch.size(), "Enviando orden de aplicacion");
+            status = new Status(State.APPLYING, 0, batch.size(), "Enviando orden de aplicación");
             applying = status;
         }
         listener.changed(applying);
@@ -222,7 +243,7 @@ public final class Dispatch {
                 Status changed;
                 synchronized (this) {
                     rollbackMode = true;
-                    rollbackReason = "No se pudo enviar APPLY a " + assignment.hostName();
+                    rollbackReason = "No se pudo enviar la aplicación a " + assignment.hostName();
                     for (int j = i; j < assignments.size(); j++) applyDone.add(assignments.get(j).deviceSid());
                     for (Map.Entry<Long, Entry> candidate: batch.entrySet()) {
                         if (candidate.getValue().applied() && reverting.add(candidate.getKey()))
@@ -257,7 +278,7 @@ public final class Dispatch {
         listener.changed(revertingStatus);
         if (sender.revert(sid, assignment.id())) return true;
         synchronized (this) { reverting.remove(sid); }
-        fail("No se pudo enviar REVERT a " + assignment.hostName());
+        fail("No se pudo enviar la reversión a " + assignment.hostName());
         return false;
     }
 
@@ -266,6 +287,12 @@ public final class Dispatch {
         Entry entry = batch.get(sid);
         return (status.state() == State.APPLIED || status.state() == State.FAILED)
                 && entry != null && entry.applied() && !reverting.contains(sid);
+    }
+
+    /** Indica si un lote nuevo puede sustituir al actual sin abandonar configuraciones ya aplicadas. */
+    public synchronized boolean canAssign() {
+        return status.state() != State.ASSIGNING && status.state() != State.APPLYING
+                && status.state() != State.REVERTING && appliedCount() == 0;
     }
 
     /** Devuelve una copia del lote por sid. */
@@ -310,20 +337,68 @@ public final class Dispatch {
     private void sendRevert(Assignment assignment) {
         if (sender.revert(assignment.deviceSid(), assignment.id())) return;
         synchronized (this) { reverting.remove(assignment.deviceSid()); }
-        fail("No se pudo enviar REVERT a " + assignment.hostName());
+        fail("No se pudo enviar la reversión a " + assignment.hostName());
     }
 
     private static List<String> dns(List<String> values, boolean ipv6) {
         Set<String> clean = new LinkedHashSet<>();
         if (values != null) for (String value: values) if (value != null && !value.isBlank()) clean.add(value.trim());
-        if (clean.size() > 2) throw new IllegalArgumentException("maximo dos DNS por familia");
+        if (clean.size() > 2) throw new IllegalArgumentException("máximo dos DNS por familia");
         for (String value: clean) {
             InetAddress address = IpTools.parseIp(value);
             if (ipv6 && !(address instanceof Inet6Address) || !ipv6 && !(address instanceof Inet4Address))
-                throw new IllegalArgumentException("DNS " + (ipv6 ? "IPv6" : "IPv4") + " invalido: " + value);
+                throw new IllegalArgumentException("DNS " + (ipv6 ? "IPv6" : "IPv4") + " inválido: " + value);
         }
         return List.copyOf(clean);
     }
+
+    static String temporaryGua(String delegatedPrefix, RandomGenerator random) {
+        Ipv6Prefix prefix = ipv6Prefix(delegatedPrefix);
+        if (prefix == null) throw new IllegalArgumentException("prefijo IPv6 delegado requerido");
+        return temporaryGua(prefix, random);
+    }
+
+    private static String temporaryGua(Ipv6Prefix prefix, RandomGenerator random) {
+        if (random == null) throw new NullPointerException("random");
+        byte[] address = prefix.address().clone(), entropy = new byte[16];
+        random.nextBytes(entropy);
+        boolean nonzero = false;
+        for (int bit = prefix.length(); bit < 128; bit++) {
+            int mask = 1 << (7 - (bit & 7));
+            if ((entropy[bit >>> 3] & mask) == 0) address[bit >>> 3] &= (byte) ~mask;
+            else {
+                address[bit >>> 3] |= (byte) mask;
+                nonzero = true;
+            }
+        }
+        if (!nonzero) address[15] |= 1;
+        try {
+            return InetAddress.getByAddress(address).getHostAddress();
+        } catch (UnknownHostException e) {
+            throw new IllegalArgumentException("prefijo IPv6 delegado inválido", e);
+        }
+    }
+
+    private static Ipv6Prefix ipv6Prefix(String text) {
+        if (text == null || text.isBlank()) return null;
+        String value = text.trim();
+        int slash = value.indexOf('/');
+        String addressText = slash < 0 ? value : value.substring(0, slash);
+        int length;
+        try {
+            length = slash < 0 ? 64 : Integer.parseInt(value.substring(slash + 1));
+        } catch (NumberFormatException e) {
+            throw new IllegalArgumentException("prefijo IPv6 delegado inválido");
+        }
+        InetAddress address = IpTools.parseIp(addressText);
+        if (!(address instanceof Inet6Address) || !IpTools.isGlobalV6(addressText) || length < 1 || length >= 128)
+            throw new IllegalArgumentException("prefijo IPv6 delegado inválido");
+        byte[] network = address.getAddress();
+        for (int bit = length; bit < 128; bit++) network[bit >>> 3] &= (byte) ~(1 << (7 - (bit & 7)));
+        return new Ipv6Prefix(network, length);
+    }
+
+    private record Ipv6Prefix(byte[] address, int length) {}
 
     private static String label(Entry entry) {
         String host = entry.assignment().hostName();

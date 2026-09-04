@@ -40,8 +40,24 @@ class NetServicesTest {
             assumeTrue(s != null && s.startType() >= 0, "SCM did not resolve start type for " + name);
             String ps = TestShell.ps("(Get-Service " + name + ").StartType").trim();
             assumeTrue(!ps.isBlank(), "Get-Service reported no StartType for " + name);
-            assertEquals(ps, s.startTypeText(), name + " start type must match Get-Service StartType");
+            int expected = switch (ps.toLowerCase()) {
+                case "automatic" -> 2;
+                case "manual" -> 3;
+                case "disabled" -> 4;
+                default -> -1;
+            };
+            assumeTrue(expected >= 0, "Get-Service returned an unsupported StartType: " + ps);
+            assertEquals(expected, s.startType(), name + " start type must match Get-Service StartType");
         }
+    }
+
+    @Test
+    void visibleServiceStatesAreInSpanish() {
+        assertEquals("Detenido", new NetServices.Service("x", "x", 1, 2).stateText());
+        assertEquals("En ejecución", new NetServices.Service("x", "x", 4, 2).stateText());
+        assertEquals("Desconocido", new NetServices.Service("x", "x", -1, -1).stateText());
+        assertEquals("Automático", new NetServices.Service("x", "x", 4, 2).startTypeText());
+        assertEquals("Deshabilitado", new NetServices.Service("x", "x", 1, 4).startTypeText());
     }
 
     @Test

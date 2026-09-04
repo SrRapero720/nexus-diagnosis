@@ -10,11 +10,14 @@ import java.lang.foreign.StructLayout;
 import java.lang.foreign.SymbolLookup;
 import java.lang.invoke.MethodHandle;
 import java.lang.invoke.VarHandle;
+import java.net.Inet4Address;
 import java.net.Inet6Address;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.net.Socket;
 import java.net.UnknownHostException;
+import java.util.ArrayList;
+import java.util.List;
 
 import org.apache.logging.log4j.Marker;
 import org.apache.logging.log4j.MarkerManager;
@@ -43,6 +46,7 @@ public final class IcmpEcho {
     private static final short PAYLOAD = 32;   // MISMOS 32 BYTES DE DATOS QUE tracert
     private static final int TTL_REACH = 128;  // TTL ALTO PARA QUE EL ECO DF LLEGUE AL DESTINO, NO EXPIRE EN RUTA
     private static final int IP_FLAG_DF = 0x02;    // IP_OPTION_INFORMATION.Flags: NO FRAGMENTAR
+    private static final int RR_SIZE = 39;
     private static final int REPLY_HDR = 48;       // COTA HOLGADA DE ICMP(V6)_ECHO_REPLY EN x64; + payload + ERROR ICMP
 
     // DESCRIPTORES FFM PUROS — SEPARADOS PARA QUE ForeignFeature LOS LEA SIN DISPARAR CARGA DE DLL
@@ -50,19 +54,20 @@ public final class IcmpEcho {
         public static final FunctionDescriptor CREATE = FunctionDescriptor.of(ADDRESS);
         public static final FunctionDescriptor CLOSE = FunctionDescriptor.of(JAVA_INT, ADDRESS);
         public static final FunctionDescriptor SEND4 = FunctionDescriptor.of(JAVA_INT, ADDRESS, JAVA_INT, ADDRESS, JAVA_SHORT, ADDRESS, ADDRESS, JAVA_INT, JAVA_INT);
+        public static final FunctionDescriptor SEND4_EX = FunctionDescriptor.of(JAVA_INT, ADDRESS, ADDRESS, ADDRESS, ADDRESS, JAVA_INT, JAVA_INT, ADDRESS, JAVA_SHORT, ADDRESS, ADDRESS, JAVA_INT, JAVA_INT);
         public static final FunctionDescriptor SEND6 = FunctionDescriptor.of(JAVA_INT, ADDRESS, ADDRESS, ADDRESS, ADDRESS, ADDRESS, ADDRESS, ADDRESS, JAVA_SHORT, ADDRESS, ADDRESS, JAVA_INT, JAVA_INT);
         public static final Linker.Option CAPTURE = Linker.Option.captureCallState("GetLastError");
         private Desc() {}
     }
 
     private static final Linker LINKER = Linker.nativeLinker();
-    private static final MethodHandle CREATE4, CREATE6, CLOSE, SEND4, SEND4_CAP, SEND6;
+    private static final MethodHandle CREATE4, CREATE6, CLOSE, SEND4, SEND4_CAP, SEND4_EX, SEND6;
     // CAPTURA DE GetLastError EN LA SONDA DF: DISTINGUE IP_PACKET_TOO_BIG (PPPoE/TUNEL) DE UN TIMEOUT (AGUJERO NEGRO)
     private static final StructLayout CAP_LAYOUT = Linker.Option.captureStateLayout();
     private static final VarHandle LAST_ERROR = CAP_LAYOUT.varHandle(MemoryLayout.PathElement.groupElement("GetLastError"));
 
     static {
-        MethodHandle create4 = null, create6 = null, close = null, send4 = null, send4cap = null, send6 = null;
+        MethodHandle create4 = null, create6 = null, close = null, send4 = null, send4cap = null, send4ex = null, send6 = null;
         try {
             SymbolLookup ip = SymbolLookup.libraryLookup("iphlpapi.dll", Arena.global());
             create4 = LINKER.downcallHandle(ip.findOrThrow("IcmpCreateFile"), Desc.CREATE);
@@ -75,11 +80,20 @@ public final class IcmpEcho {
         } catch (Throwable t) {
             LOGGER.warn(IT, "Native ICMP unavailable, iphlpapi not bound: {}", t.toString());
         }
+        if (create4 != null && close != null) {
+            try {
+                SymbolLookup ip = SymbolLookup.libraryLookup("iphlpapi.dll", Arena.global());
+                send4ex = LINKER.downcallHandle(ip.findOrThrow("IcmpSendEcho2Ex"), Desc.SEND4_EX, Desc.CAPTURE);
+            } catch (Throwable t) {
+                LOGGER.warn(IT, "Source-bound ICMP unavailable: {}", t.toString());
+            }
+        }
         CREATE4 = create4;
         CREATE6 = create6;
         CLOSE = close;
         SEND4 = send4;
         SEND4_CAP = send4cap;
+        SEND4_EX = send4ex;
         SEND6 = send6;
     }
 
@@ -100,6 +114,13 @@ public final class IcmpEcho {
         }
     }
 
+    /** Resultado ICMP y ruta IPv4 registrada por los routers que aceptaron la opcion Record Route. */
+    public record RouteReply(Reply reply, List<InetAddress> route) {
+        public RouteReply {
+            route = List.copyOf(route);
+        }
+    }
+
     /** Indica si el binding contra iphlpapi quedo enlazado y las sondas son invocables. */
     public static boolean available() {
         return SEND4 != null && SEND6 != null;
@@ -107,15 +128,38 @@ public final class IcmpEcho {
 
     // UNA SONDA ICMP CON EL TTL DADO; DELEGA POR FAMILIA. MIDE SOLO LA LLAMADA NATIVA CON nanoTime
     public static Reply probe(InetAddress dest, int ttl, int timeoutMs) {
-        return dest instanceof Inet6Address v6 ? send6(v6, ttl, PAYLOAD, timeoutMs)
-                : send4(dest, ttl, false, PAYLOAD & 0xFFFF, timeoutMs);
+        return dest instanceof Inet6Address v6 ? send6(null, v6, ttl, PAYLOAD, timeoutMs)
+                : send4(null, dest, ttl, false, PAYLOAD & 0xFFFF, timeoutMs, false).reply();
+    }
+
+    /** Sondea un destino desde una direccion concreta de la misma familia, sin sustituir el origen por la ruta predeterminada. */
+    public static Reply probe(InetAddress source, InetAddress dest, int ttl, int timeoutMs) {
+        if (source instanceof Inet6Address src6 && dest instanceof Inet6Address dst6) {
+            validateSourceProbe(source, dest, ttl, timeoutMs);
+            return send6(src6, dst6, ttl, PAYLOAD, timeoutMs);
+        }
+        if (!(source instanceof Inet4Address) || !(dest instanceof Inet4Address))
+            throw new IllegalArgumentException("Source and destination must use the same IP family");
+        if (ttl < 1 || ttl > 255 || timeoutMs < 1)
+            throw new IllegalArgumentException("TTL must be 1..255 and timeout must be positive");
+        if (source.isAnyLocalAddress()) throw new IllegalArgumentException("Source must be a specific address");
+        if (SEND4_EX == null) throw new IllegalStateException("Source-bound native ICMP is unavailable");
+        return send4(source, dest, ttl, false, PAYLOAD & 0xFFFF, timeoutMs, false).reply();
+    }
+
+    /** Registra hasta nueve saltos IPv4 desde una direccion de origen concreta. */
+    public static RouteReply route(InetAddress source, InetAddress dest, int timeoutMs) {
+        if (!(source instanceof Inet4Address) || !(dest instanceof Inet4Address))
+            throw new IllegalArgumentException("Record Route requires IPv4 source and destination");
+        validateSourceProbe(source, dest, TTL_REACH, timeoutMs);
+        return send4(source, dest, TTL_REACH, false, PAYLOAD & 0xFFFF, timeoutMs, true);
     }
 
     // SONDA CON DON'T-FRAGMENT Y payload ELEGIDO POR EL LLAMADOR (SONDEO DE PMTU); TTL ALTO PARA LLEGAR AL DESTINO
     public static Reply probeDf(InetAddress dest, int payload, int timeoutMs) {
         // IPv6 NUNCA FRAGMENTA EN RUTA: EL PAYLOAD GRANDE PROVOCA "Packet Too Big" SIN NECESIDAD DEL BIT DF
-        return dest instanceof Inet6Address v6 ? send6(v6, TTL_REACH, payload, timeoutMs)
-                : send4(dest, TTL_REACH, true, payload, timeoutMs);
+        return dest instanceof Inet6Address v6 ? send6(null, v6, TTL_REACH, payload, timeoutMs)
+                : send4(null, dest, TTL_REACH, true, payload, timeoutMs, false).reply();
     }
 
     /**
@@ -142,30 +186,51 @@ public final class IcmpEcho {
         }
     }
 
-    private static Reply send4(InetAddress dest, int ttl, boolean df, int payload, int timeoutMs) {
+    private static RouteReply send4(InetAddress source, InetAddress dest, int ttl, boolean df, int payload,
+                                    int timeoutMs, boolean recordRoute) {
         byte[] a = dest.getAddress();
         // IPAddr VA EN ORDEN DE RED: EL DWORD LITTLE-ENDIAN DEBE TENER LOS OCTETOS a.b.c.d EN MEMORIA
         int dw = (a[0] & 0xFF) | ((a[1] & 0xFF) << 8) | ((a[2] & 0xFF) << 16) | ((a[3] & 0xFF) << 24);
+        int src = 0;
+        if (source != null) {
+            byte[] s = source.getAddress();
+            src = (s[0] & 0xFF) | ((s[1] & 0xFF) << 8) | ((s[2] & 0xFF) << 16) | ((s[3] & 0xFF) << 24);
+        }
         MemorySegment h;
         try {
             h = (MemorySegment) CREATE4.invokeExact();
         } catch (Throwable t) {
             throw new IllegalStateException("IcmpCreateFile failed", t);
         }
-        if (h.address() == -1L) return new Reply(IP_REQ_TIMED_OUT, null, 0);  // INVALID_HANDLE_VALUE
+        if (h.address() == -1L) return new RouteReply(new Reply(IP_REQ_TIMED_OUT, null, 0), List.of());
         int size = Math.max(0, payload);
         try (Arena ar = Arena.ofConfined()) {
-            MemorySegment opt = ar.allocate(16);       // IP_OPTION_INFORMATION: Ttl@0, Flags@2 (DF), RESTO A CERO
+            long optionPointer = ADDRESS.byteSize() == Long.BYTES ? 8 : 4;
+            MemorySegment opt = ar.allocate(optionPointer + ADDRESS.byteSize());
             opt.set(JAVA_BYTE, 0, (byte) ttl);
             if (df) opt.set(JAVA_BYTE, 2, (byte) IP_FLAG_DF);
+            if (recordRoute) {
+                MemorySegment routeMemory = ar.allocate(RR_SIZE);
+                routeMemory.set(JAVA_BYTE, 0, (byte) 7);
+                routeMemory.set(JAVA_BYTE, 1, (byte) RR_SIZE);
+                routeMemory.set(JAVA_BYTE, 2, (byte) 4);
+                opt.set(JAVA_BYTE, 3, (byte) RR_SIZE);
+                opt.set(ADDRESS, optionPointer, routeMemory);
+            }
             MemorySegment req = ar.allocate(Math.max(1, size));
-            int cap = REPLY_HDR + size + 8;
+            // IcmpSendEcho2Ex RESERVA TAMBIEN UN IO_STATUS_BLOCK DE DOS CAMPOS DEL TAMANO DE UN PUNTERO.
+            int cap = REPLY_HDR + size + RR_SIZE + 8 + (source == null ? 0 : (int) (2 * ADDRESS.byteSize()));
             MemorySegment reply = ar.allocate(cap);
             long t0 = System.nanoTime();
             int n;
             int lastErr = 0;
             // LA SONDA DF NECESITA GetLastError: SI n==0, EL MOTIVO (TOO_BIG vs TIMEOUT) SOLO VIVE AHI
-            if (df && SEND4_CAP != null) {
+            if (source != null) {
+                MemorySegment capSeg = ar.allocate(CAP_LAYOUT);
+                n = (int) SEND4_EX.invokeExact(capSeg, h, MemorySegment.NULL, MemorySegment.NULL, MemorySegment.NULL,
+                        src, dw, req, (short) size, opt, reply, cap, timeoutMs);
+                if (n == 0) lastErr = (int) LAST_ERROR.get(capSeg, 0L);
+            } else if (df && SEND4_CAP != null) {
                 MemorySegment capSeg = ar.allocate(CAP_LAYOUT);
                 n = (int) SEND4_CAP.invokeExact(capSeg, h, dw, req, (short) size, opt, reply, cap, timeoutMs);
                 if (n == 0) lastErr = (int) LAST_ERROR.get(capSeg, 0L);
@@ -173,20 +238,68 @@ public final class IcmpEcho {
                 n = (int) SEND4.invokeExact(h, dw, req, (short) size, opt, reply, cap, timeoutMs);
             }
             double ms = (System.nanoTime() - t0) / 1_000_000.0;
-            if (n == 0) return new Reply(lastErr != 0 ? lastErr : IP_REQ_TIMED_OUT, null, ms);
+            if (n == 0) return new RouteReply(new Reply(lastErr != 0 ? lastErr : IP_REQ_TIMED_OUT, null, ms), List.of());
             // ICMP_ECHO_REPLY: Address(IPAddr)@0, Status@4 — SOLO LA CABECERA, ASI EL PUNTERO 32/64-bit NO ESTORBA
             byte[] ip = new byte[4];
             MemorySegment.copy(reply, 0, MemorySegment.ofArray(ip), 0, 4);
             int status = reply.get(JAVA_INT, 4);
-            return new Reply(status, addr(ip), ms);
+            Reply result = new Reply(status, addr(ip), ms);
+            if (!recordRoute) return new RouteReply(result, List.of());
+            byte[] raw = reply.toArray(JAVA_BYTE);
+            return new RouteReply(result, parseRoute(raw, reply.address()));
         } catch (Throwable t) {
-            throw new IllegalStateException("IcmpSendEcho failed", t);
+            throw new IllegalStateException(source == null ? "IcmpSendEcho failed" : "IcmpSendEcho2Ex failed", t);
         } finally {
             close(h);
         }
     }
 
-    private static Reply send6(Inet6Address dest, int ttl, int payload, int timeoutMs) {
+    static List<InetAddress> parseRoute(byte[] reply, long base) {
+        if (reply.length < 28) return List.of();
+        long pointer;
+        int optionSize;
+        if (ADDRESS.byteSize() == Long.BYTES) {
+            if (reply.length < 40) return List.of();
+            optionSize = Byte.toUnsignedInt(reply[27]);
+            pointer = 0;
+            for (int i = 0; i < Long.BYTES; i++) pointer |= (long) (reply[32 + i] & 0xFF) << (i * 8);
+        } else {
+            optionSize = Byte.toUnsignedInt(reply[23]);
+            pointer = Integer.toUnsignedLong((reply[24] & 0xFF) | ((reply[25] & 0xFF) << 8)
+                    | ((reply[26] & 0xFF) << 16) | ((reply[27] & 0xFF) << 24));
+            base = Integer.toUnsignedLong((int) base);
+        }
+        if (optionSize < 3) return List.of();
+        long offset = pointer - base;
+        if (offset < 0 || offset + 3 > reply.length) return List.of();
+        int start = (int) offset;
+        int type = Byte.toUnsignedInt(reply[start]);
+        int length = Byte.toUnsignedInt(reply[start + 1]);
+        int next = Byte.toUnsignedInt(reply[start + 2]);
+        if (type != 7 || length < 3 || length > RR_SIZE || start + length > reply.length
+                || next < 4 || next > length + 1 || (next - 4) % 4 != 0) return List.of();
+        int count = Math.min((next - 4) / 4, (length - 3) / 4);
+        List<InetAddress> route = new ArrayList<>(count);
+        for (int i = 0; i < count; i++) {
+            int at = start + 3 + i * 4;
+            byte[] ip = {reply[at], reply[at + 1], reply[at + 2], reply[at + 3]};
+            InetAddress address = addr(ip);
+            if (address != null && !address.isAnyLocalAddress()) route.add(address);
+        }
+        return route;
+    }
+
+    private static void validateSourceProbe(InetAddress source, InetAddress dest, int ttl, int timeoutMs) {
+        if (source == null || dest == null || source.isAnyLocalAddress()
+                || source instanceof Inet4Address != dest instanceof Inet4Address)
+            throw new IllegalArgumentException("Source and destination must be specific addresses of the same family");
+        if (ttl < 1 || ttl > 255 || timeoutMs < 1)
+            throw new IllegalArgumentException("TTL must be 1..255 and timeout must be positive");
+        if (source instanceof Inet4Address && SEND4_EX == null || source instanceof Inet6Address && SEND6 == null)
+            throw new IllegalStateException("Source-bound native ICMP is unavailable");
+    }
+
+    private static Reply send6(Inet6Address source, Inet6Address dest, int ttl, int payload, int timeoutMs) {
         MemorySegment h;
         try {
             h = (MemorySegment) CREATE6.invokeExact();
@@ -196,9 +309,13 @@ public final class IcmpEcho {
         if (h.address() == -1L) return new Reply(IP_REQ_TIMED_OUT, null, 0);
         int size = Math.max(0, payload);
         try (Arena ar = Arena.ofConfined()) {
-            // sockaddr_in6: family@0, port@2, flowinfo@4, addr@8 (16), scope_id@24. ORIGEN = in6addr_any (solo family)
+            // sockaddr_in6: family@0, port@2, flowinfo@4, addr@8 (16), scope_id@24.
             MemorySegment src = ar.allocate(28);
             src.set(JAVA_SHORT, 0, (short) AF_INET6);
+            if (source != null) {
+                MemorySegment.copy(MemorySegment.ofArray(source.getAddress()), 0, src, 8, 16);
+                src.set(JAVA_INT, 24, source.getScopeId());
+            }
             MemorySegment dst = ar.allocate(28);
             dst.set(JAVA_SHORT, 0, (short) AF_INET6);
             MemorySegment.copy(MemorySegment.ofArray(dest.getAddress()), 0, dst, 8, 16);

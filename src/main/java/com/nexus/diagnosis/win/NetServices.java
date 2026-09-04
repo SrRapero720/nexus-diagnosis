@@ -92,25 +92,25 @@ public final class NetServices {
 
         public String stateText() {
             return switch (state) {
-                case 1 -> "Stopped";
-                case 2 -> "Start pending";
-                case 3 -> "Stop pending";
-                case 4 -> "Running";
-                case 5 -> "Continue pending";
-                case 6 -> "Pause pending";
-                case 7 -> "Paused";
-                default -> "Unknown";
+                case 1 -> "Detenido";
+                case 2 -> "Inicio pendiente";
+                case 3 -> "Detención pendiente";
+                case 4 -> "En ejecución";
+                case 5 -> "Reanudación pendiente";
+                case 6 -> "Pausa pendiente";
+                case 7 -> "En pausa";
+                default -> "Desconocido";
             };
         }
 
         public String startTypeText() {
             return switch (startType) {
-                case 0 -> "Boot";
-                case 1 -> "System";
-                case 2 -> "Automatic";
+                case 0 -> "Arranque";
+                case 1 -> "Sistema";
+                case 2 -> "Automático";
                 case 3 -> "Manual";
-                case 4 -> "Disabled";
-                default -> "Unknown";
+                case 4 -> "Deshabilitado";
+                default -> "Desconocido";
             };
         }
     }

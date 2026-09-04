@@ -65,6 +65,31 @@ application {
     ]
 }
 
+def nativeIcon = layout.buildDirectory.file('generated/icon/nexus.res')
+
+tasks.register('compileIcon', Exec) {
+    group = 'native'
+    description = 'Compiles the application icon into a Windows linker resource'
+    inputs.files('src/main/native/nexus.rc', 'src/main/native/nexus.ico')
+    outputs.file(nativeIcon)
+    workingDir 'src/main/native'
+    doFirst {
+        def rc = providers.environmentVariable('PATH').getOrElse('').split(File.pathSeparator)
+                .collect { new File(it, 'rc.exe') }.find { it.isFile() }
+        if (rc == null) {
+            def sdk = providers.environmentVariable('WindowsSdkDir').getOrElse(
+                    "${System.getenv('ProgramFiles(x86)')}/Windows Kits/10")
+            rc = fileTree("$sdk/bin") { include '*/x64/rc.exe' }.files.max {
+                it.parentFile.parentFile.name.tokenize('.').collect { part -> part.padLeft(10, '0') }.join('.')
+            }
+        }
+        if (rc == null) throw new GradleException('Windows SDK rc.exe was not found. Install the Windows SDK or add rc.exe to PATH')
+        def resource = nativeIcon.get().asFile
+        resource.parentFile.mkdirs()
+        commandLine rc.absolutePath, '/nologo', '/fo', resource.absolutePath, 'nexus.rc'
+    }
+}
+
 // RECURSOS Y REFLEXION VAN EN src/main/resources/META-INF/native-image/: nexus-manual/ (curado A MANO,
 // SHADERS PRISM Y MODENA INCLUIDOS) MAS reachability-metadata.json CAPTURADO CON gradle -Pagent run
 graalvmNative {
@@ -94,6 +119,7 @@ graalvmNative {
             buildArgs.add('-H:+ReportExceptionStackTraces')
             buildArgs.add("--features=$native_feature")
             buildArgs.add("--initialize-at-run-time=$native_runtime_init")
+            buildArgs.add(nativeIcon.map { "-H:NativeLinkerOption=${it.asFile.absolutePath}" })
             if (!native_console.toBoolean()) {
                 // SUBSISTEMA GUI: SIN VENTANA DE CONSOLA; /ENTRY RESTAURA EL ARRANQUE DE CRT QUE ESPERA native-image
                 buildArgs.add('-H:NativeLinkerOption=/SUBSYSTEM:WINDOWS')
@@ -193,6 +219,8 @@ tasks.register('distNativeZip', Zip) {
 }
 
 tasks.named('nativeCompile') {
+    dependsOn 'compileIcon'
+    inputs.file(nativeIcon)
     finalizedBy 'compressExe'
     doFirst { task ->
         // native-image SE TOMA DEL GraalVM DE GRAALVM_HOME; SIN EL, LA BUILD NATIVA FALLA DE INMEDIATO
@@ -208,8 +236,8 @@ tasks.register('removeSemicolonSpace') {
     group = 'formatting'
     description = 'Removes the space before the enhanced-for colon across src/**/*.java'
     doLast {
-        // (?m) ANCHORS ^ PER LINE; [ \t] AND [^:\r\n] KEEP EACH MATCH INSIDE ONE LINE SO LINE ENDINGS SURVIVE
-        def regex = ~/(?m)(^[ \t]*for[ \t]*\([^:\r\n]*\w)[ \t]+:/
+        // EL PATRON SE LIMITA A LA DECLARACION DEL FOR; NO ALCANZA TERNARIOS NI OTROS CODIGOS EN SU CUERPO.
+        def regex = ~/(?m)(^[ \t]*for[ \t]*\([^:;)\r\n]*\w)[ \t]+:/
         fileTree(dir: 'src', include: '**/*.java').each { file ->
             def text = file.getText('UTF-8')
             def updated = text.replaceAll(regex, '$1:')

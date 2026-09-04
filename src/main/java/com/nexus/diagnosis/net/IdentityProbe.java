@@ -1,10 +1,15 @@
 package com.nexus.diagnosis.net;
 
+import static com.nexus.diagnosis.config.Timing.*;
+
+import com.nexus.diagnosis.config.Settings;
+
 import java.io.IOException;
 import java.net.http.HttpResponse;
 import java.time.Duration;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.Function;
 
 import com.nexus.diagnosis.data.Asn;
 import org.apache.logging.log4j.Marker;
@@ -34,11 +39,9 @@ public final class IdentityProbe {
     private static final String OPENDNS_V6 = "2620:119:35::35";
     private static final String CF_V4 = "1.1.1.1";
     private static final String CF_V6 = "2606:4700:4700::1111";
-    private static final int TIMEOUT = 2000;
 
-    // CACHE DE ASN COMPARTIDA (IDENTIDAD + SALTOS DE TOPOLOGIA); CENTINELA PORQUE ConcurrentHashMap NO ADMITE null
+    // SOLO LOS DATOS COMPLETOS SE RETIENEN; UN FALLO TEMPORAL DE DNS DEBE PODER RECUPERARSE.
     private static final Map<String, Asn> ASN_CACHE = new ConcurrentHashMap<>();
-    private static final Asn ASN_MISS = new Asn(0, null, null, null);
 
     private IdentityProbe() {}
 
@@ -53,13 +56,15 @@ public final class IdentityProbe {
     }
 
     // ARMA LA IDENTIDAD COMPLETA; BLOQUEANTE (DNS + HTTP), LLAMAR EN UN HILO DE FONDO
-    public static Identity identity() {
-        String v4 = publicV4();
-        String v6 = publicV6();
-        Asn asnV4 = asnOf(v4);
-        Asn asnV6 = asnOf(v6);
-        Rdap.Info rdap = v4 != null ? Rdap.of(v4) : null;
-        if (rdap == null && v6 != null) rdap = Rdap.of(v6);
+    /** Arma una identidad completa con una sola foto de timeouts. */
+    public static Identity identity(Settings settings) {
+        if (settings == null) throw new IllegalArgumentException("settings is null");
+        String v4 = publicV4(settings);
+        String v6 = publicV6(settings);
+        Asn asnV4 = asnOf(v4, settings);
+        Asn asnV6 = asnOf(v6, settings);
+        Rdap.Info rdap = v4 != null ? Rdap.of(v4, settings) : null;
+        if (rdap == null && v6 != null) rdap = Rdap.of(v6, settings);
         String rdapOrg = rdap != null ? rdap.best() : null;
         // MEJOR ROTULO ISP: ORG DE RDAP POR ENCIMA DEL NOMBRE DE AS (CYMRU)
         String cymruName = asnV4 != null ? asnV4.name() : asnV6 != null ? asnV6.name() : null;
@@ -76,41 +81,47 @@ public final class IdentityProbe {
      * ASN de una IP publica, cacheado por la sesion, via Team Cymru. Devuelve null para IPs privadas/CGNAT o
      * cuando ninguna fuente resuelve.
      */
-    public static Asn asnOf(String ip) {
+    /** Busca ASN con el timeout de la ronda, incluido cuando la topologia corre subtrabajos. */
+    public static Asn asnOf(String ip, Settings settings) {
+        if (settings == null) throw new IllegalArgumentException("settings is null");
+        return asnOf(ip, candidate -> Cymru.lookup(candidate, settings));
+    }
+
+    static Asn asnOf(String ip, Function<String, Asn> lookup) {
         if (ip == null || ip.isBlank() || IpTools.isPrivate(ip)) return null;
         Asn cached = ASN_CACHE.get(ip);
-        if (cached != null) return cached == ASN_MISS ? null : cached;
-        Asn found = Cymru.lookup(ip);
-        ASN_CACHE.put(ip, found == null ? ASN_MISS : found);
+        if (cached != null) return cached;
+        Asn found = lookup.apply(ip);
+        if (found != null && found.number() > 0 && found.name() != null && !found.name().isBlank()) ASN_CACHE.put(ip, found);
         return found;
     }
 
     // ===================== IP PUBLICA =====================
 
     // v4: OpenDNS myip PRIMERO, CROSS-CHECK CON whoami.cloudflare (CHAOS), HTTP (ipify) DE RESPALDO
-    private static String publicV4() {
-        String od = dnsAddr(OPENDNS_V4, "myip.opendns.com", "A");
-        String cf = chaosTxt(CF_V4, "whoami.cloudflare");
+    private static String publicV4(Settings settings) {
+        String od = dnsAddr(OPENDNS_V4, "myip.opendns.com", "A", settings);
+        String cf = chaosTxt(CF_V4, "whoami.cloudflare", settings);
         if (od != null && cf != null && !od.equals(cf)) {
             LOGGER.debug(IT, "public v4 mismatch OpenDNS={} Cloudflare={}", od, cf);
         }
         if (od != null && IpTools.isV4Literal(od)) return od;
         if (cf != null && IpTools.isV4Literal(cf)) return cf;
-        return httpIp("https://api.ipify.org", false);
+        return httpIp("https://api.ipify.org", false, settings);
     }
 
     // v6: whoami.cloudflare CHAOS SOBRE TRANSPORTE v6 (SOLO RESUELVE CON SALIDA v6), OpenDNS Y ipify DE RESPALDO
-    private static String publicV6() {
-        String cf = chaosTxt(CF_V6, "whoami.cloudflare");
+    private static String publicV6(Settings settings) {
+        String cf = chaosTxt(CF_V6, "whoami.cloudflare", settings);
         if (cf != null && cf.contains(":")) return cf;
-        String od = dnsAddr(OPENDNS_V6, "myip.opendns.com", "AAAA");
+        String od = dnsAddr(OPENDNS_V6, "myip.opendns.com", "AAAA", settings);
         if (od != null && od.contains(":")) return od;
-        return httpIp("https://api6.ipify.org", true);
+        return httpIp("https://api6.ipify.org", true, settings);
     }
 
     // RESUELVE A/AAAA CONTRA UN RESOLVER EXPLICITO Y DEVUELVE LA PRIMERA RESPUESTA QUE SEA UNA IP
-    private static String dnsAddr(String resolverIp, String name, String type) {
-        DnsCheck.Result r = DnsCheck.query(resolverIp, name, type, TIMEOUT);
+    private static String dnsAddr(String resolverIp, String name, String type, Settings settings) {
+        DnsCheck.Result r = DnsCheck.query(resolverIp, name, type, settings.timing(IDENTITY_DNS_TIMEOUT));
         if (r.status() == DnsCheck.Status.OK) {
             for (String a: r.answers()) if (IpTools.isIp(a)) return a;
         }
@@ -118,9 +129,9 @@ public final class IdentityProbe {
     }
 
     // CONSULTA TXT CLASE CHAOS (whoami.cloudflare DEVUELVE LA IP DE ORIGEN COMO TEXTO); null SI NO RESPONDE
-    private static String chaosTxt(String resolverIp, String name) {
+    private static String chaosTxt(String resolverIp, String name, Settings settings) {
         try {
-            SimpleResolver res = DnsCheck.resolver(resolverIp, TIMEOUT);
+            SimpleResolver res = DnsCheck.resolver(resolverIp, settings.timing(IDENTITY_DNS_TIMEOUT));
             Message q = Message.newQuery(Record.newRecord(Name.fromString(name, Name.root), Type.TXT, DClass.CH));
             Message resp = res.send(q);
             if (resp.getRcode() != Rcode.NOERROR) return null;
@@ -134,10 +145,10 @@ public final class IdentityProbe {
     }
 
     // RESPALDO HTTP CON EL CLIENTE COMPARTIDO; ACEPTA SOLO SI EL CUERPO CUADRA CON LA FAMILIA PEDIDA
-    private static String httpIp(String url, boolean v6) {
+    private static String httpIp(String url, boolean v6, Settings settings) {
         try {
             String s = Http.http().send(Http.request(url)
-                    .timeout(Duration.ofSeconds(3)).GET().build(), HttpResponse.BodyHandlers.ofString()).body().trim();
+                    .timeout(Duration.ofMillis(settings.millis(HTTP_TIMEOUT))).GET().build(), HttpResponse.BodyHandlers.ofString()).body().trim();
             if (v6 ? s.contains(":") : IpTools.isV4Literal(s)) return s;
         } catch (Exception e) {
             LOGGER.debug(IT, "HTTP public IP fallback {} failed", url, e);

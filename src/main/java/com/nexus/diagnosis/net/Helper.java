@@ -1,5 +1,11 @@
 package com.nexus.diagnosis.net;
 
+import com.nexus.diagnosis.config.Timing;
+import static com.nexus.diagnosis.config.Timing.DHCP_WINDOW;
+import static com.nexus.diagnosis.config.Timing.DHCP_RETRY;
+import static com.nexus.diagnosis.config.Timing.ETW_SAMPLE;
+import static com.nexus.diagnosis.config.Timing.ETW_EVENTS;
+
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.net.Inet4Address;
@@ -142,18 +148,24 @@ public final class Helper {
                     HelperProtocol.writeResponse(peer, st, encodeFilters(fs));
                 } else if (op == Op.ETW_SAMPLE) {
                     // SIEMPRE OK: EL PAYLOAD LLEVA EL VEREDICTO HONESTO (started + codigo); EL PADRE LO INTERPRETA
-                    HelperProtocol.writeResponse(peer, Status.OK, encodeEtw(Etw.sample()));
+                    int duration = analysisTime(Json.object(new String(req.payload(), StandardCharsets.UTF_8)), ETW_SAMPLE);
+                    if (duration < 0) HelperProtocol.writeResponse(peer, Status.BAD_REQUEST, bytes("invalid ETW duration"));
+                    else HelperProtocol.writeResponse(peer, Status.OK, encodeEtw(Etw.sample(duration)));
                 } else if (op == Op.ETW_EVENTS) {
                     // SIEMPRE OK: EL PAYLOAD LLEVA started + codigo + HISTOGRAMA CRUDO DE IDS; EL PADRE LO INTERPRETA
-                    HelperProtocol.writeResponse(peer, Status.OK, encodeEtwEvents(Etw.events()));
+                    int duration = analysisTime(Json.object(new String(req.payload(), StandardCharsets.UTF_8)), ETW_EVENTS);
+                    if (duration < 0) HelperProtocol.writeResponse(peer, Status.BAD_REQUEST, bytes("invalid ETW duration"));
+                    else HelperProtocol.writeResponse(peer, Status.OK, encodeEtwEvents(Etw.events(duration)));
                 } else if (op == Op.DHCP_AUDIT) {
                     Map<String, Object> body = Json.object(new String(req.payload(), StandardCharsets.UTF_8));
                     String guid = body == null ? null : Json.str(body, "ifGuid");
                     String ipv4 = body == null ? null : Json.str(body, "ipv4");
-                    if (!NetConfig.validGuid(guid) || !(IpTools.parseIp(ipv4) instanceof Inet4Address)) {
+                    int window = analysisTime(body, DHCP_WINDOW), retry = analysisTime(body, DHCP_RETRY);
+                    if (!NetConfig.validGuid(guid) || !(IpTools.parseIp(ipv4) instanceof Inet4Address)
+                            || window < 0 || retry < 0 || retry >= window) {
                         HelperProtocol.writeResponse(peer, Status.BAD_REQUEST, bytes("adaptador DHCP invalido"));
                     } else {
-                        HelperProtocol.writeResponse(peer, Status.OK, DhcpProbe.encode(DhcpRaw.audit(guid, ipv4)));
+                        HelperProtocol.writeResponse(peer, Status.OK, DhcpProbe.encode(DhcpRaw.audit(guid, ipv4, window, retry)));
                     }
                 } else if (op == Op.BEGIN_CONFIG) {
                     NetConfig.Target target = NetConfig.decodeTarget(req.payload());
@@ -256,6 +268,12 @@ public final class Helper {
 
     private static byte[] bytes(String value) {
         return (value == null ? "" : value).getBytes(StandardCharsets.UTF_8);
+    }
+
+    static int analysisTime(Map<String, Object> body, Timing timing) {
+        if (body == null || !(body.get(timing.key()) instanceof Number number)) return -1;
+        long value = number.longValue();
+        return value < timing.min() || value > timing.max() || number.doubleValue() != value ? -1 : (int) value;
     }
 
     // PAYLOAD DE WFP_ENGINE_PROBE: opened(1) + code(4, BE). EL PADRE SIEMPRE RECIBE EL CODIGO WIN32 EXACTO

@@ -70,18 +70,6 @@ Never act on the surface of a name, a comment or a sentence. Read what the thing
 * Investigate further on your own at the start of a task to enhance the implementation of the assigned task; this does not apply when the task itself is a search. Consider the entire panorama before acting.
     * Use Luna (`gpt-5.6-luna`) for the initial in-depth search, giving you a compact starting point and a transversal reading of the relevant code.
 * Run user-requested code searches and online searches using Luna; this only applies to research-exclusive tasks requested by the user.
-* For heavy tasks such as but not limited to big plans, global refactors, migrations and ports, ask to split the work across multiple agents and review their work at the end; on deny, work standalone; on accept, run with agents.
-    * Ask which agents to use for the task, giving "terra", "luna" and "all" as options. Sol is the active orchestrator and is therefore not a selectable worker.
-    * When all are selected, distribute the task across all listed agents with the next criteria.
-        * Roles are per operation: the deep search above and this split are different operations, so the same model can hold a different role in each.
-        * Sol (`gpt-5.6-sol`): Orchestrator, thinking, reasoning, planning and scheming, creates the verbose plan and runs the most complex tasks.
-        * Terra (`gpt-5.6-terra`): Supervisor and Auditor, ensures everything is implemented correctly, it is safe in terms of cybersecurity, it is efficient in performance, and it is permissible in terms of external integrations.
-          * Secondary task: Semantic supervisor, ensures that everything stated in AGENTS.md is done properly 
-          * Must report to the Orchestrator agent so it can decide what actions must be taken.
-          * Terra also acts as the extra thinker and worker for complex implementation fronts planned by Sol, and reports any recommendation or incident to it.
-          * After 2-3 rounds, launch fresh Terra workers with a compact, explicit context.
-        * Luna (`gpt-5.6-luna`): Search and assist, performs fast transversal research and handles small or well-bounded implementation fronts with low impact.
-    * When only some agents are selected, the roles left uncovered by the selection stay with Sol, except the Auditor: if Terra was not selected, run a separate Terra audit pass so the implementation never reviews itself.
 * Choose the simplest implementation that fully meets the current requirements. Avoid speculative abstractions, configuration and indirection.
 * Grow the system in layers. Start from the smallest version that works end to end and add each new capability or enhancement on top of code that already works.
 * Satisfy the intention, not the wording. When the literal reading of a request produces something that does not serve what the user is trying to achieve, the literal reading is the wrong one. Deliver what makes the goal work, and state the interpretation you took.

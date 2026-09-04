@@ -6,6 +6,7 @@ import javafx.animation.PauseTransition;
 import javafx.application.Application;
 import javafx.application.Platform;
 import javafx.scene.Scene;
+import javafx.scene.image.Image;
 import javafx.scene.image.PixelReader;
 import javafx.scene.image.WritableImage;
 import javafx.scene.layout.StackPane;
@@ -32,6 +33,7 @@ import static com.nexus.diagnosis.NexusDiagnosis.NAME;
 public final class DiagnosisApp extends Application {
     private static final Marker IT = MarkerManager.getMarker(DiagnosisApp.class.getSimpleName());
     private static final String THEME = "/ui/nexus.css";
+    private static final String ICON = "/ui/icon.png";
     private MainController controller;
 
     @Override
@@ -47,7 +49,7 @@ public final class DiagnosisApp extends Application {
         controller = new MainController();
         StackPane root = controller.node();
         // NEXUS_W/NEXUS_H PERMITEN DIMENSIONAR LA VENTANA PARA CAPTURAS DE VERIFICACION/SOPORTE
-        Scene scene = new Scene(root, envDim("NEXUS_W", 1320), envDim("NEXUS_H", 860), Color.web(Fluent.BG_3));
+        Scene scene = new Scene(root, envDim("NEXUS_W", 1320), envDim("NEXUS_H", 860), Color.web(Fluent.SIDE));
         // LA PALETA -nx-* VIAJA COMO HOJA data: ANTES DEL TEMA, NO INLINE: UN LOOKED-UP COLOR INLINE NO CONVIERTE A Paint
         // EN UNA REGLA DE HOJA (EL -fx-background-color DEL .root TIRABA ClassCastException). ASI SON COLORES TIPADOS
         String palette = ".root {" + Fluent.tokens() + "}";
@@ -55,6 +57,13 @@ public final class DiagnosisApp extends Application {
         scene.getStylesheets().add(theme.toExternalForm());
 
         stage.setTitle(NAME);
+        URL icon = DiagnosisApp.class.getResource(ICON);
+        if (icon == null) throw new IllegalStateException("Missing bundled application icon: " + ICON);
+        for (int size: new int[]{16, 24, 32, 48, 64, 128, 256}) {
+            Image image = new Image(icon.toExternalForm(), size, size, true, true);
+            if (image.isError()) throw new IllegalStateException("Cannot load bundled application icon", image.getException());
+            stage.getIcons().add(image);
+        }
         stage.setScene(scene);
         // MINIMOS BAJOS: LA UI ES RESPONSIVE Y SE REACOMODA AL ENCOGERLA
         stage.setMinWidth(560);

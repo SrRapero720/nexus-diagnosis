@@ -4,12 +4,12 @@ import java.io.IOException;
 import java.util.List;
 
 import javafx.application.Platform;
-import javafx.geometry.Insets;
 import javafx.geometry.Pos;
 import javafx.scene.Node;
 import javafx.scene.control.Button;
 import javafx.scene.control.Label;
 import javafx.scene.control.ScrollPane;
+import javafx.scene.control.Tooltip;
 import javafx.scene.layout.ColumnConstraints;
 import javafx.scene.layout.GridPane;
 import javafx.scene.layout.HBox;
@@ -41,11 +41,13 @@ import static com.nexus.diagnosis.ui.Fluent.I_REFRESH;
 import static com.nexus.diagnosis.ui.Fluent.N400;
 import static com.nexus.diagnosis.ui.Fluent.TEXT;
 import static com.nexus.diagnosis.ui.Fluent.card;
-import static com.nexus.diagnosis.ui.Fluent.hgrow;
-import static com.nexus.diagnosis.ui.Fluent.icon;
-import static com.nexus.diagnosis.ui.Fluent.iconChip;
 import static com.nexus.diagnosis.ui.Fluent.mono;
 import static com.nexus.diagnosis.ui.Fluent.styled;
+import static com.nexus.diagnosis.ui.Fluent.button;
+import static com.nexus.diagnosis.ui.Fluent.iconButton;
+import static com.nexus.diagnosis.ui.Fluent.iconChip;
+import static com.nexus.diagnosis.ui.Fluent.head;
+import static com.nexus.diagnosis.ui.Fluent.nexusLogo;
 
 /** Cliente Nexus automatico con estado de conexion y asignacion staged siempre visibles. */
 public final class ClientView implements AutoCloseable {
@@ -53,7 +55,7 @@ public final class ClientView implements AutoCloseable {
 
     private final Runnable onExit;
     private final VBox root = new VBox();
-    private final Label connection = styled("Buscando un orquestador en la red", "nx-card-title-lg");
+    private final Label connection = styled("Buscando orquestador", "nx-overview-state");
     private final Label connectionDetail = styled("Descubrimiento UDP automático · sin PIN", "nx-sub");
     private final Label localHost = styled("—", "nx-bold");
     private final Label localIp = mono("—", Fluent.SCALE_VALUE, TEXT);
@@ -61,7 +63,7 @@ public final class ClientView implements AutoCloseable {
     private final Label orchestratorIp = mono("—", Fluent.SCALE_VALUE, TEXT);
     private final Label sid = mono("—", Fluent.SCALE_TAG, N400);
     private final Label port = mono("—", Fluent.SCALE_TAG, N400);
-    private final Label phase = styled("Sin asignación recibida", "nx-nexus-phase");
+    private final Label phase = styled("Sin asignación recibida", "nx-state-badge");
     private final Label assignedName = styled("—", "nx-bold");
     private final Label ipv4 = mono("—", Fluent.SCALE_VALUE, TEXT);
     private final Label gateway = mono("—", Fluent.SCALE_VALUE, TEXT);
@@ -69,7 +71,7 @@ public final class ClientView implements AutoCloseable {
     private final Label gua = mono("—", Fluent.SCALE_TAG, N400);
     private final Label dnsV4 = mono("—", Fluent.SCALE_TAG, N400);
     private final Label dnsV6 = mono("—", Fluent.SCALE_TAG, N400);
-    private final Button restore = new Button("Restaurar configuración anterior");
+    private final Button restore = button("Restaurar configuración anterior", I_REFRESH, false);
     private final NexusApply nexusApply = new NexusApply(this::liveIdentity);
 
     private volatile Client client;
@@ -89,35 +91,27 @@ public final class ClientView implements AutoCloseable {
     }
 
     private void build() {
-        root.getStyleClass().add("nx-nexus-view");
+        root.getStyleClass().add("nx-page");
         root.setFocusTraversable(true);
-        HBox header = header();
-        VBox state = card(8, sectionHead(I_NETWORK, "Estado de conexión"), connection, connectionDetail);
-        state.getStyleClass().add("nx-nexus-hero");
-        VBox endpoints = card(12, sectionHead(I_DEVICES, "Extremos Nexus"), endpointGrid());
-        endpoints.getStyleClass().add("nx-nexus-section");
-        restore.setGraphic(icon(I_REFRESH, 13, TEXT));
-        restore.getStyleClass().add("nx-btn");
+        GridPane header = header();
+        VBox endpoints = card(12, head(I_DEVICES, "Extremos Nexus", null), endpointGrid());
         restore.setOnAction(e -> restoreLatest());
-        VBox assignment = card(12, sectionHead(I_GLOBE, "Configuración asignada"), phase, assignmentGrid(), restore);
-        assignment.getStyleClass().add("nx-nexus-section");
+        VBox assignment = card(12, head(I_GLOBE, "Configuración asignada", null), phase, assignmentGrid(), restore);
         phase.getStyleClass().add("nx-state-neutral");
 
         GridPane body = new GridPane();
-        body.setHgap(16);
-        body.setVgap(16);
-        body.setPadding(new Insets(20));
-        reflowBody(body, state, endpoints, assignment, 0);
+        body.getStyleClass().add("nx-page-grid");
+        reflowBody(body, endpoints, assignment, 0);
         ScrollPane scroll = new ScrollPane(body);
         scroll.setFitToWidth(true);
         scroll.getStyleClass().add("nx-edge-scroll");
         scroll.viewportBoundsProperty().addListener((property, oldBounds, bounds) ->
-                reflowBody(body, state, endpoints, assignment, bounds.getWidth()));
+                reflowBody(body, endpoints, assignment, bounds.getWidth()));
         VBox.setVgrow(scroll, Priority.ALWAYS);
         root.getChildren().addAll(header, scroll);
     }
 
-    private static void reflowBody(GridPane body, Node state, Node endpoints, Node assignment, double width) {
+    private static void reflowBody(GridPane body, Node endpoints, Node assignment, double width) {
         body.getChildren().clear();
         body.getColumnConstraints().clear();
         int columns = width >= 840 ? 2 : 1;
@@ -127,35 +121,62 @@ public final class ClientView implements AutoCloseable {
             column.setHgrow(Priority.ALWAYS);
             body.getColumnConstraints().add(column);
         }
-        body.add(state, 0, 0, columns, 1);
-        body.add(endpoints, 0, 1);
-        body.add(assignment, columns == 2 ? 1 : 0, columns == 2 ? 1 : 2);
-        for (Node section: List.of(state, endpoints, assignment)) {
+        body.add(endpoints, 0, 0);
+        body.add(assignment, columns == 2 ? 1 : 0, columns == 2 ? 0 : 1);
+        for (Node section: List.of(endpoints, assignment)) {
             GridPane.setHgrow(section, Priority.ALWAYS);
             section.setManaged(true);
         }
     }
 
-    private HBox header() {
-        Button leave = new Button("Salir");
-        leave.setGraphic(icon(I_BACK, 13, TEXT));
-        leave.getStyleClass().add("nx-btn");
-        leave.setOnAction(e -> {
+    private GridPane header() {
+        Button leave = iconButton(I_BACK, "Volver al diagnóstico", () -> {
             close();
             onExit.run();
         });
-        VBox title = new VBox(3, styled("Modo Nexus · Cliente", "nx-card-title-lg"),
-                styled("Recibe una asignación preparada por el orquestador de la LAN", "nx-sub"));
-        HBox h = new HBox(14, iconChip(I_GLOBE), title, hgrow(), leave);
-        h.setAlignment(Pos.CENTER_LEFT);
-        h.setPadding(new Insets(14, 20, 14, 20));
-        h.getStyleClass().addAll("nx-nexus-header", "nx-config-header");
-        return h;
+        Label titleText = styled("Modo Nexus · Cliente", "nx-toolbar-title");
+        HBox title = new HBox(10, nexusLogo(), titleText);
+        title.setAlignment(Pos.CENTER_LEFT);
+        Label serviceName = styled("CLIENTE NEXUS", "nx-kicker");
+        HBox service = new HBox(7, iconChip(I_NETWORK), serviceName, connection);
+        service.setId("nexus-client-service");
+        service.setAlignment(Pos.CENTER);
+        service.setMinWidth(0);
+        service.getStyleClass().addAll("nx-card", "nx-overview", "nx-nexus-service");
+        connection.setMinWidth(0);
+        Tooltip detail = new Tooltip();
+        detail.textProperty().bind(connectionDetail.textProperty());
+        Tooltip.install(service, detail);
+        HBox actions = new HBox(leave);
+        actions.setAlignment(Pos.CENTER_RIGHT);
+
+        GridPane bar = new GridPane();
+        bar.getStyleClass().add("nx-toolbar");
+        for (int index = 0; index < 3; index++) {
+            ColumnConstraints column = new ColumnConstraints();
+            column.setPercentWidth(100.0 / 3);
+            column.setHgrow(Priority.ALWAYS);
+            bar.getColumnConstraints().add(column);
+        }
+        bar.add(title, 0, 0);
+        bar.add(service, 1, 0);
+        bar.add(actions, 2, 0);
+        GridPane.setHgrow(title, Priority.ALWAYS);
+        GridPane.setHgrow(service, Priority.ALWAYS);
+        GridPane.setHgrow(actions, Priority.ALWAYS);
+        bar.widthProperty().addListener((property, oldWidth, width) -> {
+            boolean compact = width.doubleValue() < 760;
+            titleText.setVisible(!compact);
+            titleText.setManaged(!compact);
+            serviceName.setVisible(!compact);
+            serviceName.setManaged(!compact);
+        });
+        return bar;
     }
 
     private GridPane endpointGrid() {
         GridPane grid = grid();
-        grid.add(metric("Hostname local", localHost), 0, 0);
+        grid.add(metric("Nombre de host local", localHost), 0, 0);
         grid.add(metric("IPv4 local", localIp), 1, 0);
         grid.add(metric("Orquestador", orchestratorHost), 0, 1);
         grid.add(metric("IP orquestador", orchestratorIp), 1, 1);
@@ -169,7 +190,7 @@ public final class ClientView implements AutoCloseable {
         grid.add(metric("Nombre", assignedName), 0, 0);
         grid.add(metric("IPv4 / prefijo", ipv4), 1, 0);
         grid.add(metric("Puerta de enlace", gateway), 0, 1);
-        grid.add(metric("IPv6 link-local", linkLocal), 1, 1);
+        grid.add(metric("IPv6 de enlace local", linkLocal), 1, 1);
         grid.add(metric("IPv6 GUA", gua), 0, 2);
         grid.add(metric("DNS IPv4", dnsV4), 1, 2);
         grid.add(metric("DNS IPv6", dnsV6), 0, 3, 2, 1);
@@ -244,12 +265,12 @@ public final class ClientView implements AutoCloseable {
         if (closed) return;
         switch (state) {
             case SEARCHING -> {
-                connection.setText("Buscando un orquestador en la red");
+                connection.setText("Buscando orquestador");
                 connectionDetail.setText("Descubrimiento UDP automático · sin PIN");
             }
             case CONNECTED -> {
                 String host = identity == null ? "" : identity.host();
-                connection.setText("Conectado a " + (!host.isBlank() ? host : Text.dash(address)));
+                connection.setText("Conectado · " + (!host.isBlank() ? host : Text.dash(address)));
                 connectionDetail.setText("Canal UDP persistente · cambios en tiempo real");
             }
             case RECONNECTING -> {
@@ -257,7 +278,7 @@ public final class ClientView implements AutoCloseable {
                 connectionDetail.setText("Conservando SID, puerto local y configuración recibida");
             }
             case STOPPED -> {
-                connection.setText("Cliente Nexus detenido");
+                connection.setText("Cliente detenido");
                 connectionDetail.setText("");
             }
         }
@@ -273,7 +294,7 @@ public final class ClientView implements AutoCloseable {
         ipv4.setText(Text.dash(assignment.ipv4()) + '/' + assignment.prefixLength());
         gateway.setText(Text.dash(assignment.gatewayV4()));
         linkLocal.setText(Text.dash(assignment.ipv6LinkLocal()));
-        gua.setText(Text.dash(assignment.ipv6Global()));
+        gua.setText(globalAddress(assignment));
         dnsV4.setText(assignment.dnsV4().isEmpty() ? "—" : String.join(" / ", assignment.dnsV4()));
         dnsV6.setText(assignment.dnsV6().isEmpty() ? "—" : String.join(" / ", assignment.dnsV6()));
         Client current = client;
@@ -320,6 +341,13 @@ public final class ClientView implements AutoCloseable {
         return detail == null || detail.isBlank() ? "" : " · " + detail;
     }
 
+    static String globalAddress(Assignment assignment) {
+        String global = Text.dash(assignment.ipv6Global());
+        if (!assignment.ipv6Global().isBlank() && assignment.ipv6PrefixLength() > 0)
+            global += "/" + assignment.ipv6PrefixLength();
+        return assignment.temporaryIpv6() ? global + " · temporal" : global;
+    }
+
     private void restoreLatest() {
         root.requestFocus();
         restore.setDisable(true);
@@ -335,12 +363,6 @@ public final class ClientView implements AutoCloseable {
                 phaseState(result.ok() ? "nx-state-good" : "nx-state-bad");
             });
         }).start();
-    }
-
-    private HBox sectionHead(String glyph, String title) {
-        HBox head = new HBox(10, iconChip(glyph), styled(title, "nx-card-title"));
-        head.setAlignment(Pos.CENTER_LEFT);
-        return head;
     }
 
     private VBox metric(String key, Node value) {

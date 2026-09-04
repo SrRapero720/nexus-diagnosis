@@ -10,6 +10,7 @@ import java.util.concurrent.ConcurrentHashMap;
 
 import com.nexus.diagnosis.net.IpTools;
 import com.nexus.diagnosis.net.Topology;
+import com.nexus.diagnosis.data.HostEvidence;
 import com.nexus.diagnosis.report.DiagnosisReport.TopologyDevice;
 import com.nexus.diagnosis.report.DiagnosisReport.SubnetNode;
 
@@ -23,7 +24,16 @@ import com.nexus.diagnosis.report.DiagnosisReport.SubnetNode;
 public final class LiveTopology {
 
     /** Semilla de un dispositivo recien descubierto (sin enriquecer): IP, MAC, si es router, tipo base y sus IPv6. */
-    public record TopoSeed(String ip, String mac, boolean router, String baseKind, String v6, String v6Local) {}
+    public record TopoSeed(String ip, String mac, boolean router, String baseKind, String v6, String v6Local,
+                           HostEvidence evidence) {
+        public TopoSeed {
+            evidence = evidence == null ? HostEvidence.NONE : evidence;
+        }
+
+        public TopoSeed(String ip, String mac, boolean router, String baseKind, String v6, String v6Local) {
+            this(ip, mac, router, baseKind, v6, v6Local, HostEvidence.NONE);
+        }
+    }
 
     // UN DISPOSITIVO QUE LLEVA ESTE TIEMPO SIN RESPONDER SE OLVIDA: SI NO, UNA RED CON DHCP ROTATIVO CRECE SIN FRENO
     private static final long OFFLINE_TTL_MS = 30 * 60_000L;
@@ -43,6 +53,7 @@ public final class LiveTopology {
         volatile String hostname = "";
         volatile String v6 = "";
         volatile String v6Local = "";
+        volatile HostEvidence evidence = HostEvidence.NONE;
 
         Dev(String ip) { this.ip = ip; }
     }
@@ -50,6 +61,7 @@ public final class LiveTopology {
     private static final class Sub {
         volatile String label = "";
         volatile String glyph = "";
+        volatile String coverage = "";
         volatile Topology.Kind kind = Topology.Kind.PRIMARY_DHCP;
         volatile Topology.Layout layout = Topology.Layout.CHAIN;
         volatile int order;
@@ -62,10 +74,11 @@ public final class LiveTopology {
 
     // UPSERT DE UNA SUBRED (addSubnet): CONSERVA EL ENRIQUECIMIENTO PREVIO Y MARCA OFFLINE LOS AUSENTES DEL RESCAN
     public void upsert(String cidr, String label, String glyph, Topology.Kind kind, Topology.Layout layout, int order,
-                       List<TopoSeed> seeds) {
+                       List<TopoSeed> seeds, String coverage) {
         Sub s = subnets.computeIfAbsent(cidr, k -> new Sub());
         s.label = label;
         s.glyph = glyph;
+        s.coverage = coverage == null ? "" : coverage;
         s.kind = kind;
         s.layout = layout;
         s.order = order;
@@ -81,6 +94,7 @@ public final class LiveTopology {
                 d.hostname = "";
                 d.v6 = "";
                 d.v6Local = "";
+                d.evidence = HostEvidence.NONE;
             }
             d.mac = mac;
             d.router = seed.router();
@@ -91,6 +105,7 @@ public final class LiveTopology {
             // ESPEJO DE adoptFacts: LAS IPv6 DEL NDP SE ADOPTAN CUANDO LLEGAN, SIN BORRARSE EN UN RESCAN SIN NDP
             if (d.v6.isEmpty() && seed.v6() != null && !seed.v6().isEmpty()) d.v6 = seed.v6();
             if (d.v6Local.isEmpty() && seed.v6Local() != null && !seed.v6Local().isEmpty()) d.v6Local = seed.v6Local();
+            d.evidence = d.evidence.merge(seed.evidence());
         }
         // ESPEJO DE mergeRows: UN DISPOSITIVO YA CONOCIDO QUE NO RESPONDE EN EL RESCAN QUEDA DESCONECTADO Y, PASADO
         // EL TTL, SE OLVIDA; SI NO, EL REPORTE ACABA LISTANDO TODO LO QUE PASO POR LA RED EN TODA LA SESION
@@ -160,10 +175,10 @@ public final class LiveTopology {
             for (Dev d: s.devices.values()) {
                 devs.add(new TopologyDevice(d.ip, d.mac, d.router, d.online, d.name, d.kindLabel, d.vendor,
                         d.v6.isEmpty() ? null : d.v6, d.v6Local.isEmpty() ? null : d.v6Local,
-                        d.hostname.isEmpty() ? null : d.hostname));
+                        d.hostname.isEmpty() ? null : d.hostname, d.evidence));
             }
             devs.sort((first, second) -> IpTools.compareV4(first.ip(), second.ip()));
-            out.add(new SubnetNode(e.getKey(), s.label, s.glyph, devs));
+            out.add(new SubnetNode(e.getKey(), s.label, s.glyph, devs, s.coverage));
         }
         return out;
     }

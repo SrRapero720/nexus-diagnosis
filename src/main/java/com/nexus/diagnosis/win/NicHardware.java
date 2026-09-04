@@ -157,20 +157,20 @@ public final class NicHardware {
     /** Traduce un codigo CM_PROB_* de nodo de dispositivo a un texto legible; publico para pruebas. */
     public static String problemText(int code) {
         return switch (code) {
-            case 0 -> "OK";
-            case 1 -> "Not configured";
-            case 10 -> "Cannot start (failed start)";
-            case 14 -> "Restart required";
-            case 18 -> "Reinstall drivers";
-            case 19 -> "Registry corrupted";
-            case 22 -> "Disabled";
-            case 24 -> "Device not present";
-            case 28 -> "No driver installed";
-            case 31 -> "Driver failed to load";
-            case 43 -> "Device reported a problem (error 43)";
-            case 45 -> "Device not connected";
-            case -1 -> "Status unavailable";
-            default -> "Problem code " + code;
+            case 0 -> "Correcto";
+            case 1 -> "Sin configurar";
+            case 10 -> "No se puede iniciar (falló el inicio)";
+            case 14 -> "Reinicio requerido";
+            case 18 -> "Requiere reinstalar los controladores";
+            case 19 -> "Registro dañado";
+            case 22 -> "Deshabilitado";
+            case 24 -> "Dispositivo ausente";
+            case 28 -> "Sin controlador instalado";
+            case 31 -> "Falló la carga del controlador";
+            case 43 -> "El dispositivo informó un problema (error 43)";
+            case 45 -> "Dispositivo desconectado";
+            case -1 -> "Estado no disponible";
+            default -> "Código de problema " + code;
         };
     }
 

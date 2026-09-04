@@ -1,6 +1,9 @@
 package com.nexus.diagnosis.net;
 
 import org.junit.jupiter.api.Test;
+import com.nexus.diagnosis.config.Settings;
+import java.net.InetAddress;
+import static com.nexus.diagnosis.config.Timing.EYE_BUDGET;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
@@ -13,6 +16,50 @@ import static org.junit.jupiter.api.Assumptions.assumeTrue;
  * maquina de doble pila. La prueba de red se salta con mensaje cuando no hay salida IPv4.
  */
 class EyeballsTest {
+    @Test
+    void blockedDnsIsIncludedInTheRoundBudget() {
+        Settings settings = Settings.get();
+        int previous = settings.timing(EYE_BUDGET);
+        try {
+            settings.timing(EYE_BUDGET, 500);
+            long start = System.nanoTime();
+            Eyeballs.Report report = Eyeballs.run(false, host -> {
+                try {
+                    Thread.sleep(4000);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                }
+                return new InetAddress[0];
+            });
+            assertTrue((System.nanoTime() - start) / 1000000 < 2000, "DNS must not outlive the configured round budget");
+            assertEquals(0, report.v4Ok());
+            assertEquals(0, report.v6Resolved());
+        } finally {
+            settings.timing(EYE_BUDGET, previous);
+        }
+    }
+
+    @Test
+    void blockedRoundDoesNotQueueTheFollowingRound() {
+        Settings settings = Settings.get();
+        int previous = settings.timing(EYE_BUDGET);
+        try {
+            settings.timing(EYE_BUDGET, 500);
+            Eyeballs.run(false, host -> {
+                try {
+                    Thread.sleep(3000);
+                } catch (InterruptedException ignored) {}
+                return new InetAddress[0];
+            });
+            long start = System.nanoTime();
+            Eyeballs.run(false, host -> new InetAddress[0]);
+            assertTrue((System.nanoTime() - start) / 1_000_000 < 1000,
+                    "a DNS task from an expired round must not occupy the next round's executor");
+        } finally {
+            settings.timing(EYE_BUDGET, previous);
+        }
+    }
+
 
     @Test
     void noAaaaOrNoGlobalV6YieldsNoV6() {

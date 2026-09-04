@@ -18,16 +18,16 @@ import javafx.scene.text.TextAlignment;
 
 /**
  * Velocimetro de ancho de banda: arco de 245 grados con doble escala (0-1G en pasos de 100M y 1-10G en pasos de 1G),
- * aguja y color segun la fase (descarga en azul, subida en morado). Dibuja sobre el sistema logico 380x300 del mock
+ * aguja y color segun la fase (descarga en morado, subida en azul). Dibuja sobre el sistema logico 380x300 del mock
  * y lo escala uniformemente al tamano del canvas para conservar el circulo.
  */
 final class Gauge extends Pane {
     private static final double CX = 190, CY = 190, R = 150, START = -212.5, SWEEP = 245;
-    // DEGRADADOS CONSTANTES DEL ARCO (DESCARGA AZUL, SUBIDA MORADO): SE CONSTRUYEN UNA VEZ, NO POR FOTOGRAMA
+    // DEGRADADOS CONSTANTES DEL ARCO (DESCARGA MORADA, SUBIDA AZUL): SE CONSTRUYEN UNA VEZ, NO POR FOTOGRAMA
     private static final LinearGradient GRAD_DL = new LinearGradient(0, 0, 1, 0, true, CycleMethod.NO_CYCLE,
             new Stop(0, Fluent.C_ACCENT_600), new Stop(0.55, Fluent.C_ACCENT), new Stop(1, Fluent.C_ACCENT_200));
     private static final LinearGradient GRAD_UL = new LinearGradient(0, 0, 1, 0, true, CycleMethod.NO_CYCLE,
-            new Stop(0, Fluent.C_UP_0), new Stop(0.55, Fluent.C_UP_1), new Stop(1, Fluent.C_UP_2));
+            new Stop(0, Fluent.C_INFO_BASE), new Stop(1, Fluent.C_INFO));
     // COLORES, FUENTE Y ETIQUETAS DE LA ESCALA: CONSTANTES, NO SE RECONSTRUYEN EN CADA UNO DE LOS ~60 FOTOGRAMAS/s
     private static final Color TICK_MAJOR = Color.web(Fluent.N400, 0.85), TICK_MINOR = Color.web(Fluent.N400, 0.45);
     private static final Font LABEL_FONT = Font.font("Segoe UI", 11.5);
@@ -129,7 +129,7 @@ final class Gauge extends Pane {
         if (frac > 0.001) arc(g, 0, frac, upload ? GRAD_UL : GRAD_DL, 13);
         needle(g, frac);
 
-        Color hub = upload ? Fluent.C_PURPLE : Fluent.C_ACCENT_300;
+        Color hub = upload ? Fluent.C_INFO : Fluent.C_ACCENT_300;
         g.setFill(Fluent.C_SURFACE);
         g.fillOval(CX - 9, CY - 9, 18, 18);
         g.setStroke(hub);
@@ -189,7 +189,7 @@ final class Gauge extends Pane {
         g.translate(CX, CY);
         g.rotate(-122.5 + frac * SWEEP);
         g.translate(-CX, -CY);
-        g.setFill(upload ? Fluent.C_PURPLE : Fluent.C_ACCENT_300);
+        g.setFill(upload ? Fluent.C_INFO : Fluent.C_ACCENT_300);
         g.beginPath();
         g.moveTo(185.5, 196);
         g.lineTo(194.5, 196);

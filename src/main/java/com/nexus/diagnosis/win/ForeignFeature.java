@@ -38,6 +38,7 @@ public final class ForeignFeature implements Feature {
         RuntimeForeignAccess.registerForDowncall(IcmpEcho.Desc.CLOSE);
         RuntimeForeignAccess.registerForDowncall(IcmpEcho.Desc.SEND4);
         RuntimeForeignAccess.registerForDowncall(IcmpEcho.Desc.SEND4, IcmpEcho.Desc.CAPTURE);
+        RuntimeForeignAccess.registerForDowncall(IcmpEcho.Desc.SEND4_EX, IcmpEcho.Desc.CAPTURE);
         RuntimeForeignAccess.registerForDowncall(IcmpEcho.Desc.SEND6);
 
         // --- Iphlp (iphlpapi) ---
