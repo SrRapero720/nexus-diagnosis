@@ -1,14 +1,16 @@
 package com.nexus.diagnosis.report;
 
-import java.util.ArrayList;
-import java.util.List;
-
 import com.nexus.diagnosis.data.TlsChain;
-import com.nexus.diagnosis.net.*;
+import com.nexus.diagnosis.net.DeepDiagnosis;
+import com.nexus.diagnosis.net.ProxyConfig;
+import com.nexus.diagnosis.net.TlsInspect;
 import com.nexus.diagnosis.win.Etw;
 import com.nexus.diagnosis.win.NetServices;
 import com.nexus.diagnosis.win.RootStore;
 import com.nexus.diagnosis.win.Wfp;
+
+import java.util.ArrayList;
+import java.util.List;
 
 /**
  * Mapeo puro (sin JavaFX) de los veredictos de interferencia a estados de pildora y texto en español.
@@ -16,7 +18,8 @@ import com.nexus.diagnosis.win.Wfp;
  * fuera de la GUI para poder probarla sin arrancar el toolkit; DashboardView solo pinta lo que devuelve.
  */
 public final class InterferenceVerdict {
-    private InterferenceVerdict() {}
+    private InterferenceVerdict() {
+    }
 
     // ===================== TLS =====================
 
@@ -137,7 +140,11 @@ public final class InterferenceVerdict {
     public static String wpadText(ProxyConfig.ProxyState ps) {
         if (ps == null) return "Sin datos";
         boolean autoDetect = false;
-        for (ProxyConfig.Proxy p: ps.configs()) if (p.autoDetect()) autoDetect = true;
+        for (ProxyConfig.Proxy p: ps.configs())
+            if (p.autoDetect()) {
+                autoDetect = true;
+                break;
+            }
         if (!autoDetect) return "WPAD desactivado";
         if (ps.wpadResolves()) return "WPAD activo — algo contesta wpad en esta red (¿quién?)";
         return "WPAD activo — valor por defecto de Windows; sin respuesta WPAD en esta red";
@@ -186,7 +193,8 @@ public final class InterferenceVerdict {
     }
 
     public static String etwText(Etw.EtwCapability cap, Etw.Sample proven) {
-        if (proven != null && proven.started()) return "Seguimiento profundo disponible (mediante servicio auxiliar elevado)";
+        if (proven != null && proven.started())
+            return "Seguimiento profundo disponible (mediante servicio auxiliar elevado)";
         if (cap == null) return "Sin datos de capacidad ETW";
         if (cap.available()) return "Seguimiento profundo disponible";
         return "Seguimiento profundo requiere elevación";
@@ -227,7 +235,8 @@ public final class InterferenceVerdict {
     public static String filtersText(Wfp.FilterSummary f) {
         if (f == null) return "Sin resumen de filtros";
         if (!f.opened()) return "Motor WFP no abierto · código " + f.code() + " (requiere elevación)";
-        if (f.total() == 0 && f.code() != 0) return "Filtros ALE no legibles · código " + f.code() + " (requiere elevación)";
+        if (f.total() == 0 && f.code() != 0)
+            return "Filtros ALE no legibles · código " + f.code() + " (requiere elevación)";
         if (f.total() == 0) return "Sin filtros en las capas ALE de autorización";
         StringBuilder b = new StringBuilder();
         b.append(f.blocking()).append(" bloqueos de ").append(f.total()).append(" filtros ALE");

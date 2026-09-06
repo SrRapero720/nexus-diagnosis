@@ -1,7 +1,16 @@
 package com.nexus.diagnosis.net;
 
 import com.nexus.diagnosis.config.Settings;
-import static com.nexus.diagnosis.config.Timing.*;
+import com.nexus.diagnosis.data.LanAnomalies.DhcpScan;
+import com.nexus.diagnosis.net.HelperProtocol.Op;
+import com.nexus.diagnosis.net.HelperProtocol.Response;
+import com.nexus.diagnosis.net.HelperProtocol.Status;
+import com.nexus.diagnosis.win.DhcpRaw;
+import com.nexus.diagnosis.win.Etw;
+import com.nexus.diagnosis.win.Privilege;
+import com.nexus.diagnosis.win.Wfp;
+import org.apache.logging.log4j.Marker;
+import org.apache.logging.log4j.MarkerManager;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -9,19 +18,8 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 
-import org.apache.logging.log4j.Marker;
-import org.apache.logging.log4j.MarkerManager;
-
-import com.nexus.diagnosis.net.HelperProtocol.Op;
-import com.nexus.diagnosis.net.HelperProtocol.Response;
-import com.nexus.diagnosis.net.HelperProtocol.Status;
-import com.nexus.diagnosis.data.LanAnomalies.DhcpScan;
-
 import static com.nexus.diagnosis.NexusDiagnosis.LOGGER;
-import com.nexus.diagnosis.win.Etw;
-import com.nexus.diagnosis.win.DhcpRaw;
-import com.nexus.diagnosis.win.Privilege;
-import com.nexus.diagnosis.win.Wfp;
+import static com.nexus.diagnosis.config.Timing.*;
 
 /**
  * Entrada unica del diagnostico profundo. Si el proceso ya esta elevado corre las operaciones en el propio
@@ -33,10 +31,13 @@ import com.nexus.diagnosis.win.Wfp;
 public final class DeepDiagnosis {
     private static final Marker IT = MarkerManager.getMarker(DeepDiagnosis.class.getSimpleName());
 
-    private DeepDiagnosis() {}
+    private DeepDiagnosis() {
+    }
 
-    /** Estado del diagnostico profundo: datos (OK), o un estado honesto que se pinta sin que parezca un error. */
-    public enum State { OK, REQUIRES_ELEVATION, DECLINED, FAILED, UNAVAILABLE_IN_DEV }
+    /**
+     * Estado del diagnostico profundo: datos (OK), o un estado honesto que se pinta sin que parezca un error.
+     */
+    public enum State {OK, REQUIRES_ELEVATION, DECLINED, FAILED, UNAVAILABLE_IN_DEV}
 
     /**
      * Resultado del diagnostico profundo: estado, si el motor WFP se abrio y el codigo Win32 exacto, mas los
@@ -148,7 +149,8 @@ public final class DeepDiagnosis {
         return new DhcpTarget(primary.guid(), primary.unicastV4().getFirst().ip());
     }
 
-    private record DhcpTarget(String guid, String ipv4) {}
+    private record DhcpTarget(String guid, String ipv4) {
+    }
 
     // ===================== DECODE ESTRICTO DE PAYLOADS =====================
 

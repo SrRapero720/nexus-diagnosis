@@ -1,54 +1,68 @@
 package com.nexus.diagnosis.nexus;
 
-import java.net.Inet4Address;
-import java.net.Inet6Address;
-import java.net.InetAddress;
-import java.net.UnknownHostException;
-import java.security.SecureRandom;
-import java.util.ArrayList;
-import java.util.Collection;
-import java.util.LinkedHashMap;
-import java.util.LinkedHashSet;
-import java.util.List;
-import java.util.Map;
-import java.util.Set;
-import java.util.UUID;
-import java.util.random.RandomGenerator;
-
 import com.nexus.diagnosis.net.IpTools;
 import com.nexus.diagnosis.nexus.NexusProtocol.Type;
 import com.nexus.diagnosis.nexus.NexusTransport.Delivery;
 import com.nexus.diagnosis.nexus.NexusTransport.Orchestrator;
 
-/** Coordina el lote ASSIGN/APPLY y no permite aplicar hasta cerrar el barrier de asignaciones. */
+import java.net.Inet4Address;
+import java.net.Inet6Address;
+import java.net.InetAddress;
+import java.net.UnknownHostException;
+import java.security.SecureRandom;
+import java.util.*;
+import java.util.random.RandomGenerator;
+
+/**
+ * Coordina el lote ASSIGN/APPLY y no permite aplicar hasta cerrar el barrier de asignaciones.
+ */
 public final class Dispatch {
     private static final SecureRandom IPV6_RANDOM = new SecureRandom();
-    /** Estado agregado del lote actual. */
-    public enum State { IDLE, ASSIGNING, READY, APPLYING, APPLIED, REVERTING, FAILED }
 
-    /** Foto inmutable del progreso para la interfaz. */
+    /**
+     * Estado agregado del lote actual.
+     */
+    public enum State {IDLE, ASSIGNING, READY, APPLYING, APPLIED, REVERTING, FAILED}
+
+    /**
+     * Foto inmutable del progreso para la interfaz.
+     */
     public record Status(State state, int completed, int total, String detail) {
-        /** Indica si el barrier permite enviar APPLY. */
+        /**
+         * Indica si el barrier permite enviar APPLY.
+         */
         public boolean canApply() {
             return state == State.READY;
         }
     }
 
-    /** Observador ligero del progreso del lote. */
+    /**
+     * Observador ligero del progreso del lote.
+     */
     public interface Listener {
         void changed(Status status);
     }
 
     interface Sender {
         boolean assign(Assignment assignment);
+
         boolean apply(long sid, UUID applyId);
+
         boolean revert(long sid, UUID applyId);
     }
 
     private record Entry(Assignment assignment, boolean assigned, boolean applied) {
-        Entry markAssigned() { return new Entry(assignment, true, applied); }
-        Entry markApplied() { return new Entry(assignment, assigned, true); }
-        Entry markReverted() { return new Entry(assignment, assigned, false); }
+        Entry markAssigned() {
+            return new Entry(assignment, true, applied);
+        }
+
+        Entry markApplied() {
+            return new Entry(assignment, assigned, true);
+        }
+
+        Entry markReverted() {
+            return new Entry(assignment, assigned, false);
+        }
     }
 
     private final Sender sender;
@@ -59,20 +73,35 @@ public final class Dispatch {
     private boolean rollbackMode;
     private String rollbackReason = "";
 
-    /** Crea un coordinador sobre el socket del orquestador. */
+    /**
+     * Crea un coordinador sobre el socket del orquestador.
+     */
     public Dispatch(Orchestrator orchestrator, Listener listener) {
         if (orchestrator == null) throw new NullPointerException("orchestrator");
         this.sender = new Sender() {
-            @Override public boolean assign(Assignment assignment) { return orchestrator.assign(assignment); }
-            @Override public boolean apply(long sid, UUID applyId) { return orchestrator.apply(sid, applyId); }
-            @Override public boolean revert(long sid, UUID applyId) { return orchestrator.revert(sid, applyId); }
+            @Override
+            public boolean assign(Assignment assignment) {
+                return orchestrator.assign(assignment);
+            }
+
+            @Override
+            public boolean apply(long sid, UUID applyId) {
+                return orchestrator.apply(sid, applyId);
+            }
+
+            @Override
+            public boolean revert(long sid, UUID applyId) {
+                return orchestrator.revert(sid, applyId);
+            }
         };
-        this.listener = listener == null ? status -> {} : listener;
+        this.listener = listener == null ? status -> {
+        } : listener;
     }
 
     Dispatch(Sender sender, Listener listener) {
         this.sender = sender;
-        this.listener = listener == null ? status -> {} : listener;
+        this.listener = listener == null ? status -> {
+        } : listener;
     }
 
     /**
@@ -131,7 +160,8 @@ public final class Dispatch {
             reverting.clear();
             rollbackMode = false;
             rollbackReason = "";
-            for (Assignment assignment: assignments) batch.put(assignment.deviceSid(), new Entry(assignment, false, false));
+            for (Assignment assignment: assignments)
+                batch.put(assignment.deviceSid(), new Entry(assignment, false, false));
             if (batch.isEmpty()) {
                 status = new Status(State.FAILED, 0, 0, "No hay dispositivos colocados en slots");
             } else {
@@ -151,7 +181,9 @@ public final class Dispatch {
         return true;
     }
 
-    /** Consume un ACK fiable del transporte y avanza el barrier si pertenece al lote vigente. */
+    /**
+     * Consume un ACK fiable del transporte y avanza el barrier si pertenece al lote vigente.
+     */
     public void delivered(Delivery delivery) {
         if (delivery == null || delivery.applyId() == null) return;
         Status changed = null;
@@ -221,7 +253,9 @@ public final class Dispatch {
         for (Assignment assignment: rollback) sendRevert(assignment);
     }
 
-    /** Envia APPLY para los UUID staged solo cuando todos los ASSIGN_ACK fueron correctos. */
+    /**
+     * Envia APPLY para los UUID staged solo cuando todos los ASSIGN_ACK fueron correctos.
+     */
     public boolean apply() {
         List<Assignment> assignments;
         Status applying;
@@ -263,7 +297,9 @@ public final class Dispatch {
         return true;
     }
 
-    /** Revierte un cliente aplicado usando la instantanea firmada que guardo antes de escribir. */
+    /**
+     * Revierte un cliente aplicado usando la instantanea firmada que guardo antes de escribir.
+     */
     public boolean revert(long sid) {
         Assignment assignment;
         Status revertingStatus;
@@ -277,32 +313,42 @@ public final class Dispatch {
         }
         listener.changed(revertingStatus);
         if (sender.revert(sid, assignment.id())) return true;
-        synchronized (this) { reverting.remove(sid); }
+        synchronized (this) {
+            reverting.remove(sid);
+        }
         fail("No se pudo enviar la reversión a " + assignment.hostName());
         return false;
     }
 
-    /** Indica si el cliente tiene una asignacion aplicada que puede revertirse. */
+    /**
+     * Indica si el cliente tiene una asignacion aplicada que puede revertirse.
+     */
     public synchronized boolean canRevert(long sid) {
         Entry entry = batch.get(sid);
         return (status.state() == State.APPLIED || status.state() == State.FAILED)
                 && entry != null && entry.applied() && !reverting.contains(sid);
     }
 
-    /** Indica si un lote nuevo puede sustituir al actual sin abandonar configuraciones ya aplicadas. */
+    /**
+     * Indica si un lote nuevo puede sustituir al actual sin abandonar configuraciones ya aplicadas.
+     */
     public synchronized boolean canAssign() {
         return status.state() != State.ASSIGNING && status.state() != State.APPLYING
                 && status.state() != State.REVERTING && appliedCount() == 0;
     }
 
-    /** Devuelve una copia del lote por sid. */
+    /**
+     * Devuelve una copia del lote por sid.
+     */
     public synchronized Map<Long, Assignment> assignments() {
         Map<Long, Assignment> copy = new LinkedHashMap<>();
         for (Map.Entry<Long, Entry> entry: batch.entrySet()) copy.put(entry.getKey(), entry.getValue().assignment());
         return Map.copyOf(copy);
     }
 
-    /** Devuelve el estado actual del barrier. */
+    /**
+     * Devuelve el estado actual del barrier.
+     */
     public synchronized Status status() {
         return status;
     }
@@ -336,13 +382,15 @@ public final class Dispatch {
 
     private void sendRevert(Assignment assignment) {
         if (sender.revert(assignment.deviceSid(), assignment.id())) return;
-        synchronized (this) { reverting.remove(assignment.deviceSid()); }
+        synchronized (this) {
+            reverting.remove(assignment.deviceSid());
+        }
         fail("No se pudo enviar la reversión a " + assignment.hostName());
     }
 
     private static List<String> dns(List<String> values, boolean ipv6) {
         Set<String> clean = new LinkedHashSet<>();
-        if (values != null) for (String value: values) if (value != null && !value.isBlank()) clean.add(value.trim());
+        if (values != null) for (String value : values) if (value != null && !value.isBlank()) clean.add(value.trim());
         if (clean.size() > 2) throw new IllegalArgumentException("máximo dos DNS por familia");
         for (String value: clean) {
             InetAddress address = IpTools.parseIp(value);
@@ -398,7 +446,8 @@ public final class Dispatch {
         return new Ipv6Prefix(network, length);
     }
 
-    private record Ipv6Prefix(byte[] address, int length) {}
+    private record Ipv6Prefix(byte[] address, int length) {
+    }
 
     private static String label(Entry entry) {
         String host = entry.assignment().hostName();

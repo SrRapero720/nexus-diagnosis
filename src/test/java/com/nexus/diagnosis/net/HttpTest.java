@@ -19,7 +19,10 @@ import java.net.http.HttpTimeoutException;
 import java.nio.charset.StandardCharsets;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 /** Comprueba que un servidor que retiene cabeceras vence el timeout de la peticion y no inutiliza la siguiente. */
 class HttpTest {
@@ -82,6 +85,62 @@ class HttpTest {
             assertTrue((System.nanoTime() - start) / 1_000_000 < 700,
                     "a body that stops after headers must not outlive the transfer budget");
             worker.join(1200);
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(ints = {302, 404, 503})
+    void bandwidthRejectsErrorAndRedirectBodies(int status) throws Exception {
+        try (ServerSocket server = new ServerSocket(0); HttpClient client = HttpClient.newHttpClient()) {
+            server.setSoTimeout(1000);
+            Thread worker = ThreadTool.daemon("http-status-test").newThread(() -> {
+                while (!server.isClosed()) {
+                    try (Socket peer = server.accept(); OutputStream out = peer.getOutputStream()) {
+                        headers(peer);
+                        out.write(("HTTP/1.1 " + status + " Test\r\nContent-Length: 4\r\nConnection: close\r\n\r\nFAIL")
+                                .getBytes(StandardCharsets.US_ASCII));
+                    } catch (IOException e) { return; }
+                }
+            });
+            worker.start();
+            IOException failure = assertThrows(IOException.class,
+                    () -> Bandwidth.download(client, SILENT, "http://127.0.0.1:" + server.getLocalPort() + '/', 500));
+            assertTrue(failure.getMessage().contains(Integer.toString(status)), failure.getMessage());
+        }
+    }
+
+    @Test
+    void interruptedBandwidthClosesTheResponseBody() throws Exception {
+        try (ServerSocket server = new ServerSocket(0); HttpClient client = HttpClient.newHttpClient()) {
+            CountDownLatch bodySent = new CountDownLatch(1), disconnected = new CountDownLatch(1);
+            Thread peerThread = ThreadTool.daemon("http-interrupt-peer").newThread(() -> {
+                try (Socket peer = server.accept(); OutputStream out = peer.getOutputStream()) {
+                    headers(peer);
+                    out.write("HTTP/1.1 200 OK\r\nContent-Length: 1000000\r\nConnection: close\r\n\r\nx"
+                            .getBytes(StandardCharsets.US_ASCII));
+                    out.flush();
+                    bodySent.countDown();
+                    if (peer.getInputStream().read() == -1) disconnected.countDown();
+                } catch (IOException ignored) {}
+            });
+            peerThread.start();
+            AtomicReference<Throwable> failure = new AtomicReference<>();
+            Thread caller = ThreadTool.daemon("http-interrupt-caller").newThread(() -> {
+                try {
+                    Bandwidth.download(client, SILENT, "http://127.0.0.1:" + server.getLocalPort() + '/', 10000);
+                } catch (Throwable e) { failure.set(e); }
+            });
+            caller.start();
+            try {
+                assertTrue(bodySent.await(2, TimeUnit.SECONDS));
+                caller.interrupt();
+                caller.join(2000);
+                assertTrue(failure.get() instanceof InterruptedException, "interruption must reach the caller");
+                assertTrue(disconnected.await(2, TimeUnit.SECONDS), "cancellation must close the HTTP body");
+            } finally {
+                caller.interrupt();
+                peerThread.join(2000);
+            }
         }
     }
 

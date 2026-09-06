@@ -1,11 +1,14 @@
 package com.nexus.diagnosis.win;
 
+import com.nexus.diagnosis.net.Hex;
+import org.apache.logging.log4j.Marker;
+import org.apache.logging.log4j.MarkerManager;
+
+import javax.net.ssl.TrustManager;
+import javax.net.ssl.TrustManagerFactory;
+import javax.net.ssl.X509TrustManager;
 import java.io.ByteArrayInputStream;
-import java.lang.foreign.Arena;
-import java.lang.foreign.FunctionDescriptor;
-import java.lang.foreign.Linker;
-import java.lang.foreign.MemorySegment;
-import java.lang.foreign.SymbolLookup;
+import java.lang.foreign.*;
 import java.lang.invoke.MethodHandle;
 import java.security.GeneralSecurityException;
 import java.security.KeyStore;
@@ -14,26 +17,10 @@ import java.security.cert.CertificateFactory;
 import java.security.cert.X509Certificate;
 import java.time.Duration;
 import java.time.Instant;
-import java.util.ArrayList;
-import java.util.HashSet;
-import java.util.LinkedHashMap;
-import java.util.List;
-import java.util.Map;
-import java.util.Set;
-
-import javax.net.ssl.TrustManager;
-import javax.net.ssl.TrustManagerFactory;
-import javax.net.ssl.X509TrustManager;
-
-import org.apache.logging.log4j.Marker;
-import org.apache.logging.log4j.MarkerManager;
+import java.util.*;
 
 import static com.nexus.diagnosis.NexusDiagnosis.LOGGER;
-import static java.lang.foreign.ValueLayout.ADDRESS;
-import static java.lang.foreign.ValueLayout.JAVA_BYTE;
-import static java.lang.foreign.ValueLayout.JAVA_INT;
-import static java.lang.foreign.ValueLayout.JAVA_SHORT;
-import com.nexus.diagnosis.net.Hex;
+import static java.lang.foreign.ValueLayout.*;
 
 /**
  * Auditoria del almacen de certificados raiz via crypt32, sin privilegios de administrador. Enumera las
@@ -66,7 +53,9 @@ public final class RootStore {
         public static final FunctionDescriptor OPEN_STORE = FunctionDescriptor.of(ADDRESS, ADDRESS, JAVA_INT, ADDRESS, JAVA_INT, ADDRESS);
         public static final FunctionDescriptor ENUM_CERTS = FunctionDescriptor.of(ADDRESS, ADDRESS, ADDRESS);
         public static final FunctionDescriptor CLOSE_STORE = FunctionDescriptor.of(JAVA_INT, ADDRESS, JAVA_INT);
-        private Desc() {}
+
+        private Desc() {
+        }
     }
 
     private static final Linker LINKER = Linker.nativeLinker();
@@ -88,7 +77,8 @@ public final class RootStore {
         CLOSE_STORE = close;
     }
 
-    private RootStore() {}
+    private RootStore() {
+    }
 
     /**
      * Un certificado raiz de una tienda: tienda de origen, sujeto y emisor (DN), huella SHA-1, ventana de
@@ -119,7 +109,9 @@ public final class RootStore {
         }
     }
 
-    /** Indica si el binding contra crypt32 quedo enlazado y la enumeracion es invocable. */
+    /**
+     * Indica si el binding contra crypt32 quedo enlazado y la enumeracion es invocable.
+     */
     public static boolean available() {
         return OPEN_STORE != null && ENUM_CERTS != null;
     }
@@ -258,10 +250,11 @@ public final class RootStore {
     // SENAL DE APOYO QUE ELEVA UNA RAIZ FUERA-DE-BASELINE A SOSPECHOSA (RESUELVE EL ORIGEN Y DELEGA EN LA REGLA PURA)
     private static boolean suspiciousSignal(RootCert c, List<RootCert> userInstalled) {
         boolean ui = false;
-        for (RootCert u: userInstalled) if (u.thumbprint().equals(c.thumbprint())) {
-            ui = true;
-            break;
-        }
+        for (RootCert u: userInstalled)
+            if (u.thumbprint().equals(c.thumbprint())) {
+                ui = true;
+                break;
+            }
         return suspicious(c.subject(), c.issuer(), c.notBefore(), c.notAfter(), ui);
     }
 

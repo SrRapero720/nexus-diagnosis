@@ -1,10 +1,14 @@
 package com.nexus.diagnosis.net;
 
 import com.nexus.diagnosis.config.Timing;
-import static com.nexus.diagnosis.config.Timing.DHCP_WINDOW;
-import static com.nexus.diagnosis.config.Timing.DHCP_RETRY;
-import static com.nexus.diagnosis.config.Timing.ETW_SAMPLE;
-import static com.nexus.diagnosis.config.Timing.ETW_EVENTS;
+import com.nexus.diagnosis.net.HelperProtocol.Op;
+import com.nexus.diagnosis.net.HelperProtocol.Request;
+import com.nexus.diagnosis.net.HelperProtocol.Status;
+import com.nexus.diagnosis.win.DhcpRaw;
+import com.nexus.diagnosis.win.Etw;
+import com.nexus.diagnosis.win.Wfp;
+import org.apache.logging.log4j.Marker;
+import org.apache.logging.log4j.MarkerManager;
 
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
@@ -14,17 +18,8 @@ import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 
-import org.apache.logging.log4j.Marker;
-import org.apache.logging.log4j.MarkerManager;
-
-import com.nexus.diagnosis.net.HelperProtocol.Op;
-import com.nexus.diagnosis.net.HelperProtocol.Request;
-import com.nexus.diagnosis.net.HelperProtocol.Status;
-
 import static com.nexus.diagnosis.NexusDiagnosis.LOGGER;
-import com.nexus.diagnosis.win.Etw;
-import com.nexus.diagnosis.win.DhcpRaw;
-import com.nexus.diagnosis.win.Wfp;
+import static com.nexus.diagnosis.config.Timing.*;
 
 /**
  * Runtime del helper elevado (el mismo binario relanzado con {@code --helper=<id> --token=<secreto> --parent=<pid>}):
@@ -42,12 +37,18 @@ public final class Helper {
     // CODIGOS DE SALIDA DEL PROCESO HELPER
     private static final int EXIT_OK = 0, EXIT_NO_CONNECT = 3, EXIT_LIFETIME = 4, EXIT_UNAUTHORIZED = 5;
 
-    private Helper() {}
+    private Helper() {
+    }
 
-    /** Interruptores validados del helper: endpoint, secreto compartido y PID del padre que lo lanzo. */
-    public record Switches(String id, String token, long parentPid) {}
+    /**
+     * Interruptores validados del helper: endpoint, secreto compartido y PID del padre que lo lanzo.
+     */
+    public record Switches(String id, String token, long parentPid) {
+    }
 
-    /** Indica si hay un interruptor de helper en los argumentos (presente pero invalido es distinto de ausente). */
+    /**
+     * Indica si hay un interruptor de helper en los argumentos (presente pero invalido es distinto de ausente).
+     */
     public static boolean hasHelperSwitch(String[] args) {
         for (String a: args) {
             if (a.startsWith("--helper=") || a.startsWith("--token=") || a.startsWith("--parent=")) return true;
@@ -55,7 +56,9 @@ public final class Helper {
         return false;
     }
 
-    /** Valida un id/token: exactamente {@link #HEX_LEN} caracteres hexadecimales. Rechaza rutas, texto y longitudes raras. */
+    /**
+     * Valida un id/token: exactamente {@link #HEX_LEN} caracteres hexadecimales. Rechaza rutas, texto y longitudes raras.
+     */
     public static boolean validHex(String s) {
         if (s == null || s.length() != HEX_LEN) return false;
         for (int i = 0; i < s.length(); i++) {
@@ -90,7 +93,9 @@ public final class Helper {
         return new Switches(id, token, pid);
     }
 
-    /** Corre el bucle del helper para los interruptores ya validados; devuelve el codigo de salida del proceso. */
+    /**
+     * Corre el bucle del helper para los interruptores ya validados; devuelve el codigo de salida del proceso.
+     */
     public static int run(Switches sw) {
         if (!HelperPipe.available()) {
             LOGGER.warn(IT, "helper transport unavailable");
@@ -149,12 +154,14 @@ public final class Helper {
                 } else if (op == Op.ETW_SAMPLE) {
                     // SIEMPRE OK: EL PAYLOAD LLEVA EL VEREDICTO HONESTO (started + codigo); EL PADRE LO INTERPRETA
                     int duration = analysisTime(Json.object(new String(req.payload(), StandardCharsets.UTF_8)), ETW_SAMPLE);
-                    if (duration < 0) HelperProtocol.writeResponse(peer, Status.BAD_REQUEST, bytes("invalid ETW duration"));
+                    if (duration < 0)
+                        HelperProtocol.writeResponse(peer, Status.BAD_REQUEST, bytes("invalid ETW duration"));
                     else HelperProtocol.writeResponse(peer, Status.OK, encodeEtw(Etw.sample(duration)));
                 } else if (op == Op.ETW_EVENTS) {
                     // SIEMPRE OK: EL PAYLOAD LLEVA started + codigo + HISTOGRAMA CRUDO DE IDS; EL PADRE LO INTERPRETA
                     int duration = analysisTime(Json.object(new String(req.payload(), StandardCharsets.UTF_8)), ETW_EVENTS);
-                    if (duration < 0) HelperProtocol.writeResponse(peer, Status.BAD_REQUEST, bytes("invalid ETW duration"));
+                    if (duration < 0)
+                        HelperProtocol.writeResponse(peer, Status.BAD_REQUEST, bytes("invalid ETW duration"));
                     else HelperProtocol.writeResponse(peer, Status.OK, encodeEtwEvents(Etw.events(duration)));
                 } else if (op == Op.DHCP_AUDIT) {
                     Map<String, Object> body = Json.object(new String(req.payload(), StandardCharsets.UTF_8));
@@ -185,7 +192,7 @@ public final class Helper {
                 } else if (op == Op.COMMIT_CONFIG || op == Op.REVERT_CONFIG) {
                     NetConfig.Target target = NetConfig.decodeTarget(req.payload());
                     NetConfig.ConfigTransaction transaction = configs.current();
-                    if (transaction == null || target == null || !transaction.target().equals(target)) {
+                    if (transaction == null || !transaction.target().equals(target)) {
                         HelperProtocol.writeResponse(peer, Status.BAD_REQUEST, bytes("transaccion u objetivo ausente"));
                     } else if (op == Op.COMMIT_CONFIG) {
                         boolean ok = transaction.commit();

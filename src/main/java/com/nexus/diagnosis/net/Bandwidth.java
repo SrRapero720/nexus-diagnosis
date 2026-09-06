@@ -1,8 +1,9 @@
 package com.nexus.diagnosis.net;
 
-import static com.nexus.diagnosis.config.Timing.*;
-
 import com.nexus.diagnosis.config.Settings;
+import com.nexus.diagnosis.data.BandwidthResult;
+import org.apache.logging.log4j.Marker;
+import org.apache.logging.log4j.MarkerManager;
 
 import java.io.IOException;
 import java.io.InputStream;
@@ -11,20 +12,13 @@ import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpResponse;
 import java.time.Duration;
-import java.util.concurrent.ExecutionException;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
-import java.util.concurrent.Future;
-import java.util.concurrent.TimeUnit;
-import java.util.concurrent.TimeoutException;
+import java.util.concurrent.*;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
 
-import com.nexus.diagnosis.data.BandwidthResult;
-import org.apache.logging.log4j.Marker;
-import org.apache.logging.log4j.MarkerManager;
-
 import static com.nexus.diagnosis.NexusDiagnosis.LOGGER;
+import static com.nexus.diagnosis.config.Timing.BLOAT_TIMEOUT;
+import static com.nexus.diagnosis.config.Timing.BW_CONNECT_TIMEOUT;
 
 /**
  * Prueba de ancho de banda con dos rutas segun el objetivo elegido: iperf3 real (descarga + subida contra
@@ -36,22 +30,34 @@ public final class Bandwidth {
     private static final long TICK_NS = 250_000_000L;
     private static final long MIN_REQUEST_MS = 50;
 
-    /** Recibe el progreso instantaneo y el resultado; el controlador lo lleva al hilo FX. */
+    /**
+     * Recibe el progreso instantaneo y el resultado; el controlador lo lleva al hilo FX.
+     */
     public interface Listener {
         void phase(boolean upload);
+
         void progress(boolean upload, double mbps);
+
         void settle(boolean upload, boolean nextPhase);
+
         void finished(double dlMbps, double ulMbps, double jitterMs);
+
         void failed(String reason);
     }
 
-    /** Ruta de medicion: servidor iperf3 propio o descarga HTTP generica. */
-    public enum Mode { IPERF, HTTP }
+    /**
+     * Ruta de medicion: servidor iperf3 propio o descarga HTTP generica.
+     */
+    public enum Mode {IPERF, HTTP}
 
-    /** Objetivo de la prueba; el puerto solo aplica a {@link Mode#IPERF}. */
-    public record Target(Mode mode, String host, int port) {}
+    /**
+     * Objetivo de la prueba; el puerto solo aplica a {@link Mode#IPERF}.
+     */
+    public record Target(Mode mode, String host, int port) {
+    }
 
-    private Bandwidth() {}
+    private Bandwidth() {
+    }
 
     public static void run(Listener l, Target target, int durationSec, boolean ipv6, Settings settings) {
         if (settings == null) throw new IllegalArgumentException("settings is null");
@@ -59,9 +65,20 @@ public final class Bandwidth {
         try {
             if (target.mode() == Mode.IPERF) {
                 BandwidthResult r = Iperf3.run(target.host(), target.port(), durationSec, ipv6, new Iperf3.Listener() {
-                    @Override public void phase(boolean upload) { l.phase(upload); }
-                    @Override public void progress(boolean upload, double mbps) { l.progress(upload, mbps); }
-                    @Override public void settle(boolean upload, boolean nextPhase) { l.settle(upload, nextPhase); }
+                    @Override
+                    public void phase(boolean upload) {
+                        l.phase(upload);
+                    }
+
+                    @Override
+                    public void progress(boolean upload, double mbps) {
+                        l.progress(upload, mbps);
+                    }
+
+                    @Override
+                    public void settle(boolean upload, boolean nextPhase) {
+                        l.settle(upload, nextPhase);
+                    }
                 }, settings);
                 l.finished(r.dlMbps(), r.ulMbps(), r.jitterMs());
                 return;
@@ -94,24 +111,28 @@ public final class Bandwidth {
 
     static double download(HttpClient c, Listener l, String url, long budgetMs) throws IOException, InterruptedException {
         long start = System.nanoTime();
+        long deadline = start + TimeUnit.MILLISECONDS.toNanos(budgetMs);
         AtomicLong bytes = new AtomicLong();
         AtomicReference<InputStream> body = new AtomicReference<>();
+        InputStream closed = InputStream.nullInputStream();
         ExecutorService reader = Executors.newSingleThreadExecutor(ThreadTool.daemon("nexus-bandwidth-http"));
         try {
             Future<Long> transfer = reader.submit(() -> {
-                long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(budgetMs);
-                long lastTick = System.nanoTime(), lastBytes = 0;
-                while (System.nanoTime() < deadline) {
+                long lastTick = start, lastBytes = 0;
+                byte[] buf = new byte[65536];
+                while (!Thread.currentThread().isInterrupted() && System.nanoTime() < deadline) {
                     long remaining = TimeUnit.NANOSECONDS.toMillis(deadline - System.nanoTime());
                     if (remaining < MIN_REQUEST_MS) break;
                     HttpResponse<InputStream> resp = c.send(Http.request(url).timeout(Duration.ofMillis(remaining)).GET().build(),
                             HttpResponse.BodyHandlers.ofInputStream());
                     InputStream in = resp.body();
                     try (in) {
-                        body.set(in);
+                        // EL CENTINELA DE CIERRE IMPIDE REGISTRAR UN CUERPO QUE LLEGA DESPUES DE CANCELAR.
+                        if (!body.compareAndSet(null, in)) return bytes.get();
+                        if (resp.statusCode() < 200 || resp.statusCode() >= 300)
+                            throw new IOException("HTTP download returned status " + resp.statusCode());
                         int n;
-                        byte[] buf = new byte[65536];
-                        while ((n = in.read(buf)) >= 0) {
+                        while (!Thread.currentThread().isInterrupted() && System.nanoTime() < deadline && (n = in.read(buf)) >= 0) {
                             long total = bytes.addAndGet(n);
                             long t = System.nanoTime();
                             if (t - lastTick >= TICK_NS) {
@@ -127,10 +148,8 @@ public final class Bandwidth {
                 return bytes.get();
             });
             try {
-                transfer.get(budgetMs, TimeUnit.MILLISECONDS);
+                transfer.get(Math.max(0, deadline - System.nanoTime()), TimeUnit.NANOSECONDS);
             } catch (TimeoutException e) {
-                InputStream in = body.getAndSet(null);
-                if (in != null) try { in.close(); } catch (IOException ignored) {}
                 transfer.cancel(true);
                 if (bytes.get() == 0) throw new IOException("HTTP download timed out without response data", e);
             } catch (ExecutionException e) {
@@ -139,12 +158,15 @@ public final class Bandwidth {
                 throw new IOException("HTTP download failed", cause);
             }
             if (bytes.get() == 0) throw new IOException("HTTP download returned no data");
+            return Text.mbps(bytes.get(), System.nanoTime() - start);
         } finally {
-            InputStream in = body.getAndSet(null);
-            if (in != null) try { in.close(); } catch (IOException ignored) {}
+            InputStream in = body.getAndSet(closed);
+            if (in != null && in != closed) try {
+                in.close();
+            } catch (IOException ignored) {
+            }
             reader.shutdownNow();
         }
-        return Text.mbps(bytes.get(), System.nanoTime() - start);
     }
 
     // ANTEPONE http:// SI EL OBJETIVO NO TRAE ESQUEMA

@@ -7,48 +7,30 @@ import com.nexus.diagnosis.net.NetConfig;
 import javafx.geometry.Insets;
 import javafx.geometry.Pos;
 import javafx.scene.Node;
-import javafx.scene.control.Button;
-import javafx.scene.control.CheckBox;
-import javafx.scene.control.Label;
-import javafx.scene.control.ScrollPane;
-import javafx.scene.control.TextField;
-import javafx.scene.control.Tooltip;
-import javafx.scene.layout.GridPane;
-import javafx.scene.layout.HBox;
-import javafx.scene.layout.Priority;
-import javafx.scene.layout.Region;
-import javafx.scene.layout.StackPane;
-import javafx.scene.layout.VBox;
+import javafx.scene.control.*;
+import javafx.scene.layout.*;
 import javafx.scene.paint.Color;
 
+import java.net.Inet6Address;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.function.Consumer;
-import java.net.Inet6Address;
 
-import static com.nexus.diagnosis.ui.Fluent.ACCENT_300;
-import static com.nexus.diagnosis.ui.Fluent.AMBER;
-import static com.nexus.diagnosis.ui.Fluent.I_GLOBE;
-import static com.nexus.diagnosis.ui.Fluent.I_NETWORK;
-import static com.nexus.diagnosis.ui.Fluent.N400;
-import static com.nexus.diagnosis.ui.Fluent.RED;
-import static com.nexus.diagnosis.ui.Fluent.card;
-import static com.nexus.diagnosis.ui.Fluent.colored;
-import static com.nexus.diagnosis.ui.Fluent.head;
-import static com.nexus.diagnosis.ui.Fluent.popup;
-import static com.nexus.diagnosis.ui.Fluent.dialogPanel;
-import static com.nexus.diagnosis.ui.Fluent.button;
-import static com.nexus.diagnosis.ui.Fluent.styled;
+import static com.nexus.diagnosis.ui.Fluent.*;
 
-/** Popup WinUI que reúne una transacción de red sin ejecutar comandos ni solicitar elevación por sí mismo. */
+/**
+ * Popup WinUI que reúne una transacción de red sin ejecutar comandos ni solicitar elevación por sí mismo.
+ */
 final class IpConfigDialog {
-    private IpConfigDialog() {}
+    private IpConfigDialog() {
+    }
 
     record Request(boolean ipv4Changed, boolean dhcpV4, String ipv4, int ipv4Prefix, String gatewayV4,
                    boolean dnsChanged, boolean dnsAutomatic, List<String> dns,
                    boolean gatewayV6Changed, String gatewayV6, int gatewayV6Metric,
                    boolean addStableV6, String observedV6, int ipv6Prefix, String ipv6Suffix,
-                   boolean privacyChanged, boolean temporaryAddresses) {}
+                   boolean privacyChanged, boolean temporaryAddresses) {
+    }
 
     static void show(StackPane owner, AdapterFacts.Nic nic, NetConfig.TemporaryAddressState privacy,
                      Consumer<Request> onApply, Runnable onClose) {
@@ -78,7 +60,7 @@ final class IpConfigDialog {
         dhcp.selectedProperty().addListener((o, before, after) -> ipv4Mode.run());
         ipv4Mode.run();
         VBox ipv4Card = card(14, head(I_NETWORK, "IPv4 y puerta de enlace",
-                styled("La dirección estática debe conservar una puerta de enlace en el enlace local", "nx-sub"), null),
+                        styled("La dirección estática debe conservar una puerta de enlace en el enlace local", "nx-sub"), null),
                 dhcp, ipv4Grid);
 
         CheckBox dnsAuto = new CheckBox("Restablecer DNS automático (IPv4 e IPv6)");
@@ -86,7 +68,7 @@ final class IpConfigDialog {
         dns.setDisable(false);
         dnsAuto.selectedProperty().addListener((o, before, after) -> dns.setDisable(after));
         VBox dnsCard = card(14, head(I_GLOBE, "DNS",
-                styled("Acepta literales IPv4 e IPv6 separados por coma o punto y coma", "nx-sub"), null),
+                        styled("Acepta literales IPv4 e IPv6 separados por coma o punto y coma", "nx-sub"), null),
                 dnsAuto, labeled("Servidores", dns));
 
         CheckBox stable = new CheckBox("Añadir dirección IPv6 estable persistente");
@@ -126,7 +108,7 @@ final class IpConfigDialog {
         }
         Label global = colored("Opción global de Windows; afecta todas las interfaces", Fluent.SCALE_TAG, AMBER);
         VBox ipv6Card = card(14, head(I_GLOBE, "IPv6 estable y privacidad",
-                styled("El prefijo real permanece bloqueado; solo se editan sus bits de host", "nx-sub"), null),
+                        styled("El prefijo real permanece bloqueado; solo se editan sus bits de host", "nx-sub"), null),
                 labeled("Puerta de enlace IPv6", gateway6), stable, fixedPrefix,
                 labeled("Sufijo / IID", suffix), labeled("Vista previa", preview), temporary, global);
 
@@ -210,7 +192,7 @@ final class IpConfigDialog {
             return "La puerta de enlace IPv6 no es válida.";
         if (gateway6.getText().isBlank() && nic.gatewayV6() != null && !nic.gatewayV6().isBlank())
             return "La puerta de enlace IPv6 no puede quedar vacía; ingresa la nueva dirección.";
-        if (!dnsAuto.isSelected()) for (String server: dns(dns.getText()))
+        if (!dnsAuto.isSelected()) for (String server : dns(dns.getText()))
             if (IpTools.parseIp(server) == null) return "DNS inválido: " + server;
         if (stable.isSelected()) {
             if (currentV6 == null) return "No hay un prefijo IPv6 GUA que pueda conservarse.";
@@ -224,7 +206,7 @@ final class IpConfigDialog {
     }
 
     private static IphlpUnicast globalV6(List<IphlpUnicast> addresses) {
-        if (addresses != null) for (IphlpUnicast address: addresses)
+        if (addresses != null) for (IphlpUnicast address : addresses)
             if (address != null && IpTools.isGlobalV6(address.ip()) && address.prefix() > 0 && address.prefix() < 128)
                 return address;
         return null;

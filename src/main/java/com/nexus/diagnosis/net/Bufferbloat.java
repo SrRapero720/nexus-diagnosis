@@ -1,8 +1,10 @@
 package com.nexus.diagnosis.net;
 
-import static com.nexus.diagnosis.config.Timing.*;
-
 import com.nexus.diagnosis.config.Settings;
+import com.nexus.diagnosis.data.BufferbloatResult;
+import com.nexus.diagnosis.win.IcmpEcho;
+import org.apache.logging.log4j.Marker;
+import org.apache.logging.log4j.MarkerManager;
 
 import java.net.InetAddress;
 import java.net.UnknownHostException;
@@ -10,10 +12,8 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 
-import com.nexus.diagnosis.data.BufferbloatResult;
-import org.apache.logging.log4j.Marker;
-import org.apache.logging.log4j.MarkerManager;
-import com.nexus.diagnosis.win.IcmpEcho;
+import static com.nexus.diagnosis.config.Timing.BLOAT_INTERVAL;
+import static com.nexus.diagnosis.config.Timing.BLOAT_TIMEOUT;
 
 /**
  * Medicion de latencia bajo carga (bufferbloat) dentro de la ventana exclusiva del ancho de banda: un hilo
@@ -26,8 +26,10 @@ public final class Bufferbloat {
     private static final String ANCHOR = "1.1.1.1";
     private static final int TTL = 128;
 
-    /** Fase de la prueba que etiqueta cada muestra de latencia. */
-    public enum Phase { IDLE, DOWNLOAD, TRANSITION, UPLOAD, DONE }
+    /**
+     * Fase de la prueba que etiqueta cada muestra de latencia.
+     */
+    public enum Phase {IDLE, DOWNLOAD, TRANSITION, UPLOAD, DONE}
 
     private final InetAddress anchor;
     private final boolean disabled;
@@ -49,7 +51,9 @@ public final class Bufferbloat {
         this.intervalMs = intervalMs;
     }
 
-    /** Crea el medidor eligiendo el ancla: 1.1.1.1 si responde al eco, si no la puerta de enlace v4 dada. */
+    /**
+     * Crea el medidor eligiendo el ancla: 1.1.1.1 si responde al eco, si no la puerta de enlace v4 dada.
+     */
     public static Bufferbloat forAnchor(String gatewayV4, Settings settings) {
         if (settings == null) throw new IllegalArgumentException("settings is null");
         int timeoutMs = settings.timing(BLOAT_TIMEOUT);
@@ -79,12 +83,16 @@ public final class Bufferbloat {
         phase = p;
     }
 
-    /** Ultima muestra de latencia en ms, o -1 si aun no hay muestra (o no hay ICMP/ancla). */
+    /**
+     * Ultima muestra de latencia en ms, o -1 si aun no hay muestra (o no hay ICMP/ancla).
+     */
     public int lastMs() {
         return lastMs;
     }
 
-    /** Detiene el muestreador, espera su cierre y calcula el resultado; grade "N/A" si no hubo linea base. */
+    /**
+     * Detiene el muestreador, espera su cierre y calcula el resultado; grade "N/A" si no hubo linea base.
+     */
     public BufferbloatResult finish() {
         phase = Phase.DONE;
         running = false;

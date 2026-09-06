@@ -1,95 +1,40 @@
 package com.nexus.diagnosis.ui;
 
 import com.nexus.diagnosis.config.Settings;
-import static com.nexus.diagnosis.config.Timing.*;
 import com.nexus.diagnosis.data.*;
 import com.nexus.diagnosis.net.*;
-import com.nexus.diagnosis.report.DiagnosisReport;
-import com.nexus.diagnosis.report.LiveTopology;
+import com.nexus.diagnosis.nexus.ClientView;
+import com.nexus.diagnosis.nexus.OrchestratorView;
+import com.nexus.diagnosis.report.*;
 import com.nexus.diagnosis.report.LiveTopology.TopoSeed;
-import com.nexus.diagnosis.report.PdfReportRenderer;
-import com.nexus.diagnosis.report.ReportCollector;
-import com.nexus.diagnosis.report.ReportInput;
-import javafx.application.Platform;
+import com.nexus.diagnosis.win.*;
 import javafx.animation.KeyFrame;
 import javafx.animation.Timeline;
+import javafx.application.Platform;
 import javafx.geometry.Pos;
 import javafx.scene.Node;
 import javafx.scene.control.Button;
 import javafx.scene.control.Label;
 import javafx.scene.control.ProgressBar;
 import javafx.scene.control.TextArea;
-import javafx.scene.layout.HBox;
-import javafx.scene.layout.Priority;
-import javafx.scene.layout.Region;
-import javafx.scene.layout.StackPane;
-import javafx.scene.layout.VBox;
+import javafx.scene.layout.*;
 import javafx.stage.FileChooser;
 import javafx.util.Duration;
+import org.apache.logging.log4j.Marker;
+import org.apache.logging.log4j.MarkerManager;
 
 import java.io.File;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.time.Year;
-import java.util.ArrayDeque;
-import java.util.ArrayList;
-import java.util.Collections;
-import java.util.Deque;
-import java.util.HashSet;
-import java.util.List;
-import java.util.Map;
-import java.util.Set;
+import java.util.*;
+import java.util.concurrent.*;
 import java.util.concurrent.atomic.AtomicInteger;
-import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.CancellationException;
-import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.CopyOnWriteArrayList;
-import java.util.concurrent.Future;
-import java.util.concurrent.CountDownLatch;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
-import java.util.concurrent.ScheduledExecutorService;
-import java.util.concurrent.ScheduledFuture;
-import java.util.concurrent.TimeUnit;
 import java.util.function.BooleanSupplier;
 
-import org.apache.logging.log4j.Marker;
-import org.apache.logging.log4j.MarkerManager;
-
 import static com.nexus.diagnosis.NexusDiagnosis.LOGGER;
-import static com.nexus.diagnosis.ui.Fluent.ACCENT_300;
-import static com.nexus.diagnosis.ui.Fluent.AMBER;
-import static com.nexus.diagnosis.ui.Fluent.GREEN;
-import static com.nexus.diagnosis.ui.Fluent.I_GLOBE;
-import static com.nexus.diagnosis.ui.Fluent.I_NETWORK;
-import static com.nexus.diagnosis.ui.Fluent.I_ROUTE;
-import static com.nexus.diagnosis.ui.Fluent.I_SAVE;
-import static com.nexus.diagnosis.ui.Fluent.I_SETTING;
-import static com.nexus.diagnosis.ui.Fluent.I_SHIELD;
-import static com.nexus.diagnosis.ui.Fluent.I_STREAM;
-import static com.nexus.diagnosis.ui.Fluent.N300;
-import static com.nexus.diagnosis.ui.Fluent.N600;
-import static com.nexus.diagnosis.ui.Fluent.TEXT;
-import static com.nexus.diagnosis.ui.Fluent.icon;
-import static com.nexus.diagnosis.ui.Fluent.iconButton;
-import static com.nexus.diagnosis.ui.Fluent.popup;
-import static com.nexus.diagnosis.ui.Fluent.dialogPanel;
-import static com.nexus.diagnosis.ui.Fluent.button;
-import static com.nexus.diagnosis.ui.Fluent.toolbar;
-import static com.nexus.diagnosis.ui.Fluent.nexusLogo;
-import static com.nexus.diagnosis.ui.Fluent.message;
-import static com.nexus.diagnosis.ui.Fluent.I_SCAN;
-import com.nexus.diagnosis.report.State;
-import static com.nexus.diagnosis.ui.Fluent.styled;
-import com.nexus.diagnosis.nexus.ClientView;
-import com.nexus.diagnosis.nexus.OrchestratorView;
-import com.nexus.diagnosis.win.Etw;
-import com.nexus.diagnosis.win.Iphlp;
-import com.nexus.diagnosis.win.NetServices;
-import com.nexus.diagnosis.win.NicHardware;
-import com.nexus.diagnosis.win.RootStore;
-import com.nexus.diagnosis.win.Tcpip4199;
-import com.nexus.diagnosis.win.Wifi;
+import static com.nexus.diagnosis.config.Timing.*;
+import static com.nexus.diagnosis.ui.Fluent.*;
 
 /**
  * Controlador raiz: arma el marco de ventana, alterna dashboard/configuracion y orquesta las sondas
@@ -113,9 +58,9 @@ public final class MainController {
     private volatile Settings pingSettings = settings;
     private String pingOverride;
     private final StackPane views = new StackPane();
-    private Region bar;
-    private DashboardView dashboard;
-    private Node dashNode;
+    private final Region bar;
+    private final DashboardView dashboard;
+    private final Node dashNode;
     private Runnable configClose;
     private Node nexusNode;
     private Runnable nexusStop;
@@ -161,6 +106,7 @@ public final class MainController {
     // GATE DE EXCLUSIVIDAD: MIENTRAS MIDE EL ANCHO DE BANDA, LAS DEMAS SONDAS SE SALTAN
     private volatile boolean bandwidthRunning;
     private volatile boolean started;
+    private volatile boolean closed;
     private final Object topologyLock = new Object();
     private int topologyIfIndex = -1;
     // HECHOS PARA EL RESCAN Y LA DETECCION CGNAT (c): IP LOCAL, GATEWAY, ASN DE LA IP PUBLICA Y DEL PRIMER PUBLICO
@@ -221,9 +167,20 @@ public final class MainController {
         dashboard.setIpEditAction(this::openIpEditor);
         dashboard.itf().setRootsAction(audit -> InterferenceView.showRoots(root, audit));
         dashboard.setDeviceActions(new DashboardView.DeviceActions() {
-            @Override public void ping(DashboardView.DeviceRow device) { pingDevice(device); }
-            @Override public void wake(DashboardView.DeviceRow device) { wakeDevice(device); }
-            @Override public void scan(DashboardView.DeviceRow device) { scanDevice(device); }
+            @Override
+            public void ping(DashboardView.DeviceRow device) {
+                pingDevice(device);
+            }
+
+            @Override
+            public void wake(DashboardView.DeviceRow device) {
+                wakeDevice(device);
+            }
+
+            @Override
+            public void scan(DashboardView.DeviceRow device) {
+                scanDevice(device);
+            }
         });
         dashNode = dashboard.node();
         views.getChildren().add(dashNode);
@@ -236,7 +193,8 @@ public final class MainController {
         root.getChildren().add(frame);
         eventPulse.getKeyFrames().add(new KeyFrame(Duration.millis(500), event -> {
             if (!bandwidthRunning && !nexusMode) events.log().settle(System.currentTimeMillis());
-            if (eventView != null && eventView.showing()) eventView.refresh(events.log(), bandwidthRunning || nexusMode);
+            if (eventView != null && eventView.showing())
+                eventView.refresh(events.log(), bandwidthRunning || nexusMode);
         }));
         eventPulse.setCycleCount(Timeline.INDEFINITE);
         eventPulse.play();
@@ -268,15 +226,20 @@ public final class MainController {
         LOGGER.info(IT, "Dashboard UI built");
     }
 
-    StackPane node() { return root; }
+    StackPane node() {
+        return root;
+    }
 
     void close() {
+        if (closed) return;
+        closed = true;
         eventPulse.stop();
         Runnable stop = nexusStop;
         nexusStop = null;
         if (stop != null) stop.run();
         for (ProbeLoop loop: List.of(pingLoop, eyeLoop, multiWanLoop, lanLoop, gatewayLoop, adapterLoop, wifiLoop,
-                discoveryLoop, upstreamLoop, identityLoop, hardwareLoop, interferenceLoop, pmtuLoop, dnsGuardLoop)) loop.close();
+                discoveryLoop, upstreamLoop, identityLoop, hardwareLoop, interferenceLoop, pmtuLoop, dnsGuardLoop))
+            loop.close();
         resolverLoops.values().forEach(ProbeLoop::close);
         scheduler.shutdownNow();
         PortScanner.Handle scan = activePortScan;
@@ -363,7 +326,8 @@ public final class MainController {
         deepBtn = iconButton(I_SHIELD, "Diagnóstico profundo", this::runDeepDiagnosis);
         deepBtn.setId("deep-diagnosis-button");
 
-        Button reportBtn = iconButton(I_SAVE, "Reporte en PDF", () -> {});
+        Button reportBtn = iconButton(I_SAVE, "Reporte en PDF", () -> {
+        });
         reportBtn.setId("report-button");
         reportBtn.setOnAction(e -> exportReport(reportBtn));
         Button nexusBtn = iconButton(nexusLogo(), "Modo Nexus", this::chooseNexusRole);
@@ -414,9 +378,16 @@ public final class MainController {
                 styled("¿Este equipo reparte la configuración o la recibe?", "nx-sub"), actions, cancel);
         cardBox.getStyleClass().add("nx-card");
         cardBox.setAlignment(Pos.CENTER);
-        Runnable dismiss = popup(root, cardBox, 460, 230, () -> {});
-        orch.setOnAction(e -> { dismiss.run(); openNexus(true); });
-        cli.setOnAction(e -> { dismiss.run(); openNexus(false); });
+        Runnable dismiss = popup(root, cardBox, 460, 230, () -> {
+        });
+        orch.setOnAction(e -> {
+            dismiss.run();
+            openNexus(true);
+        });
+        cli.setOnAction(e -> {
+            dismiss.run();
+            openNexus(false);
+        });
         cancel.setOnAction(e -> dismiss.run());
         orch.requestFocus();
     }
@@ -476,7 +447,8 @@ public final class MainController {
             return;
         }
         settings = draft;
-        if (!previous.pingHost.equals(draft.pingHost) || !previous.pingFamily.equals(draft.pingFamily)) pingOverride = null;
+        if (!previous.pingHost.equals(draft.pingHost) || !previous.pingFamily.equals(draft.pingFamily))
+            pingOverride = null;
         events.configure(draft, true);
         deviceEnrichedAt.clear();
         SystemInfo.invalidateNames();
@@ -596,7 +568,7 @@ public final class MainController {
                             "Configuración de red", result.committed()
                                     ? "Configuración aplicada y conectividad revalidada."
                                     : result.reverted() ? "La validación falló y Nexus restauró la configuración anterior."
-                                    : "No se aplicó la configuración: " + Text.dash(result.reason()));
+                                      : "No se aplicó la configuración: " + Text.dash(result.reason()));
                 });
             } finally {
                 configInFlight = false;
@@ -612,8 +584,11 @@ public final class MainController {
         while (System.nanoTime() < deadline && !Thread.currentThread().isInterrupted()) {
             AdapterFacts.Nic current = null;
             AdapterFacts.Snapshot snapshot = AdapterFacts.capture();
-            if (snapshot != null) for (AdapterFacts.Nic nic: snapshot.nics())
-                if (target.ifGuid().equalsIgnoreCase(nic.guid())) { current = nic; break; }
+            if (snapshot != null) for (AdapterFacts.Nic nic : snapshot.nics())
+                if (target.ifGuid().equalsIgnoreCase(nic.guid())) {
+                    current = nic;
+                    break;
+                }
             if (current != null && networkMatches(current, request, stableV6)) {
                 String gatewayIp = !request.ipv4Changed() ? ""
                         : request.dhcpV4() ? current.gatewayV4() : request.gatewayV4();
@@ -653,10 +628,8 @@ public final class MainController {
             List<String> active = new ArrayList<>(nic.dnsV4());
             active.addAll(nic.dnsV6());
             if (request.dnsAutomatic()) {
-                if (active.isEmpty()) return false;
-            } else if (!active.containsAll(request.dns())) {
-                return false;
-            }
+                return !active.isEmpty();
+            } else return active.containsAll(request.dns());
         }
         return true;
     }
@@ -708,7 +681,8 @@ public final class MainController {
         VBox panel = dialogPanel("Escanear 65,535 puertos", device.name() + " · " + device.ipv4(),
                 new VBox(detail), cancel, scan);
         panel.setId("port-scan-confirmation");
-        Runnable dismiss = popup(root, panel, 600, 250, () -> {});
+        Runnable dismiss = popup(root, panel, 600, 250, () -> {
+        });
         cancel.setOnAction(event -> dismiss.run());
         scan.setOnAction(event -> {
             dismiss.run();
@@ -840,6 +814,7 @@ public final class MainController {
     }
 
     private synchronized void restartProbes() {
+        if (closed) return;
         Settings config = settings;
         LanMonitor currentLan = lanMonitor;
         restartPing(config);
@@ -940,7 +915,7 @@ public final class MainController {
         long eventEpoch = events.epoch();
         AdapterFacts.Snapshot adapters = AdapterFacts.capture();
         List<LanMonitor.GatewayCheck> checks = new ArrayList<>();
-        if (adapters != null) for (AdapterFacts.Nic nic: adapters.nics()) {
+        if (adapters != null) for (AdapterFacts.Nic nic : adapters.nics()) {
             if (nic == null || !nic.up() || nic.category() != AdapterFacts.Category.ETHERNET
                     && nic.category() != AdapterFacts.Category.WIFI) continue;
             String gateway = nic.gatewayV4() == null ? "" : nic.gatewayV4().trim();
@@ -1002,8 +977,9 @@ public final class MainController {
     private static String pathKey(AdapterFacts.Snapshot adapters, List<Iphlp.IfStats> stats) {
         String guid = AdapterHeaderModel.effectiveV4Guid(adapters, stats);
         if (adapters == null) return "";
-        for (AdapterFacts.Nic nic: adapters.nics()) if (guid.equalsIgnoreCase(nic.guid()))
-            return guid + "|" + nic.gatewayV4() + "|" + nic.unicastV4() + "|" + nic.unicastV6();
+        for (AdapterFacts.Nic nic: adapters.nics())
+            if (guid.equalsIgnoreCase(nic.guid()))
+                return guid + "|" + nic.gatewayV4() + "|" + nic.unicastV4() + "|" + nic.unicastV6();
         return "";
     }
 
@@ -1192,7 +1168,7 @@ public final class MainController {
     }
 
     private static boolean same(String a, String b) {
-        return a == null ? b == null : a.equals(b);
+        return Objects.equals(a, b);
     }
 
     // PUBLICA Y RECONCILIA LA MISMA FOTO COMPLETA: NO SE ELIMINA UNA RAMA ANTES DE HABER PUBLICADO TODA LA RONDA NUEVA
@@ -1206,7 +1182,9 @@ public final class MainController {
         topology.reconcile(snapshot);
         long expiredBefore = System.currentTimeMillis() - DEVICE_ENRICH_TTL_MS;
         deviceEnrichedAt.entrySet().removeIf(entry -> entry.getValue() < expiredBefore);
-        Platform.runLater(() -> { if (current.getAsBoolean()) dashboard.reconcileSubnets(snapshot); });
+        Platform.runLater(() -> {
+            if (current.getAsBoolean()) dashboard.reconcileSubnets(snapshot);
+        });
     }
 
     private Set<String> topologyIds(List<TopologySubnet> subnets) {
@@ -1263,8 +1241,9 @@ public final class MainController {
             run.publish(() -> {
                 for (DnsHealth current: measured) {
                     DnsHealth previous = health.put(current.ip(), current);
-                    if (guardChanged(previous, current)) LOGGER.info(IT, "DNS guard {}: hijack={} divergent={} DoT={} DoH={}",
-                            current.name(), current.hijack(), current.divergent(), current.dot(), current.doh());
+                    if (guardChanged(previous, current))
+                        LOGGER.info(IT, "DNS guard {}: hijack={} divergent={} DoT={} DoH={}",
+                                current.name(), current.hijack(), current.divergent(), current.dot(), current.doh());
                 }
                 Platform.runLater(() -> run.publish(() -> dashboard.updateDnsHealth(measured)));
             });
@@ -1330,7 +1309,8 @@ public final class MainController {
         run.publish(() -> {
             lastPing = new PingStats(lastMs, minMs, avg, maxMs, jitter, loss, series);
             lastPingAt = at;
-            if (!bandwidthRunning && !nexusMode) events.ping(eventEpoch, config.pingHost, ping, config.pingTimeoutMs, at);
+            if (!bandwidthRunning && !nexusMode)
+                events.ping(eventEpoch, config.pingHost, ping, config.pingTimeoutMs, at);
             Platform.runLater(() -> run.publish(() -> dashboard.updatePing(lastMs, minMs, avg, maxMs, jitter, loss, series)));
         });
     }
@@ -1400,7 +1380,8 @@ public final class MainController {
         pool.submit(() -> {
             try {
                 synchronized (topologyLock) {
-                    if (generation != traceGeneration || bandwidthRunning || nexusMode || Thread.currentThread().isInterrupted()) return;
+                    if (generation != traceGeneration || bandwidthRunning || nexusMode || Thread.currentThread().isInterrupted())
+                        return;
                     boolean changed = refreshTopologyFacts(SystemInfo.facts());
                     List<String> v4 = changed || !same(sourceLocal, factsLocalV4) || !same(sourceGateway, factsGatewayV4)
                             ? null : userV4;
@@ -1435,7 +1416,8 @@ public final class MainController {
         List<TopologySubnet> current = new ArrayList<>();
         TopologyUpstream up = Topology.emitUpstream(factsLocalV4, factsGatewayV4, hopIps, current::add, config);
         List<TopologySubnet> scanned = Topology.scanUpstream(factsLocalV4, factsGatewayV4, current, config);
-        if (generation != traceGeneration || bandwidthRunning || nexusMode || Thread.currentThread().isInterrupted()) return;
+        if (generation != traceGeneration || bandwidthRunning || nexusMode || Thread.currentThread().isInterrupted())
+            return;
         if (refreshTopologyFacts(SystemInfo.facts())) return;
         scannedUpstreamSubnets = List.copyOf(scanned);
         recordUpstream(up);
@@ -1484,7 +1466,7 @@ public final class MainController {
     }
 
     private void runBandwidth() {
-        if (measuring || nexusMode) return;
+        if (closed || measuring || nexusMode) return;
         Settings config = settings.copy();
         // PULSAR EL BOTON ES LA ACCION EXPLICITA QUE CONCEDE EL CONSENTIMIENTO; EL SELLO ACOTA LA CADENCIA AUTOMATICA
         config.bwConsent = true;
@@ -1509,10 +1491,11 @@ public final class MainController {
                 // SIN ESTA GUARDA UN THROWABLE DEJARIA bandwidthRunning=true PARA SIEMPRE (TODAS LAS SONDAS APAGADAS)
                 LOGGER.error(IT, "bandwidth run failed unexpectedly", t);
                 Platform.runLater(() -> {
+                    if (closed) return;
                     dashboard.updateBandwidth(0, false, "ERROR", "", "Error");
                     dashboard.bwRefresh.setDisable(false);
+                    onBandwidthDone();
                 });
-                onBandwidthDone();
             }
         });
     }
@@ -1532,8 +1515,10 @@ public final class MainController {
             @Override
             public void phase(boolean upload) {
                 bloat.phase(upload ? Bufferbloat.Phase.UPLOAD : Bufferbloat.Phase.DOWNLOAD);
-                Platform.runLater(() -> dashboard.updateBandwidthPhase(upload,
-                        upload ? "SUBIDA" : "DESCARGA", upload ? "Midiendo subida…" : "Midiendo descarga…"));
+                Platform.runLater(() -> {
+                    if (!closed) dashboard.updateBandwidthPhase(upload,
+                            upload ? "SUBIDA" : "DESCARGA", upload ? "Midiendo subida…" : "Midiendo descarga…");
+                });
             }
 
             @Override
@@ -1542,19 +1527,26 @@ public final class MainController {
                 // LATENCIA BAJO CARGA EN VIVO: LA ULTIMA MUESTRA DEL MUESTREADOR DE BUFFERBLOAT (VACIO SIN ICMP)
                 int rtt = bloat.lastMs();
                 String ping = rtt >= 0 ? "ping " + rtt + " ms" : "";
-                Platform.runLater(() -> dashboard.updateBandwidth(mbps, upload, upload ? "SUBIDA" : "DESCARGA",
-                        ping, upload ? "Midiendo subida…" : "Midiendo descarga…"));
+                Platform.runLater(() -> {
+                    if (!closed) dashboard.updateBandwidth(mbps, upload, upload ? "SUBIDA" : "DESCARGA",
+                            ping, upload ? "Midiendo subida…" : "Midiendo descarga…");
+                });
             }
 
             @Override
             public void settle(boolean upload, boolean nextPhase) {
                 bloat.phase(Bufferbloat.Phase.TRANSITION);
                 if (!nextPhase) {
-                    Platform.runLater(() -> dashboard.transitionBandwidthToZero(upload, false, null));
+                    Platform.runLater(() -> {
+                        if (!closed) dashboard.transitionBandwidthToZero(upload, false, null);
+                    });
                     return;
                 }
                 CountDownLatch settled = new CountDownLatch(1);
-                Platform.runLater(() -> dashboard.transitionBandwidthToZero(upload, true, settled::countDown));
+                Platform.runLater(() -> {
+                    if (closed) settled.countDown();
+                    else dashboard.transitionBandwidthToZero(upload, true, settled::countDown);
+                });
                 try {
                     settled.await(GAUGE_SETTLE_TIMEOUT_MS, TimeUnit.MILLISECONDS);
                 } catch (InterruptedException e) {
@@ -1573,6 +1565,7 @@ public final class MainController {
                 LOGGER.info(IT, "Bufferbloat {} baseline={}ms downBloat={}ms upBloat={}ms p95Down={}ms p95Up={}ms upload={}",
                         r.grade(), r.baselineMs(), r.downBloatMs(), r.upBloatMs(), r.p95Down(), r.p95Up(), r.upPresent());
                 Platform.runLater(() -> {
+                    if (closed) return;
                     // LA AGUJA YA VUELVE A CERO AL CERRAR LA FASE; LOS PROMEDIOS PERMANECEN EN LA FILA DE RESULTADOS
                     boolean showUpload = ul > 0;
                     dashboard.updateBandwidth(0, showUpload, "COMPLETADO", "", "Completado");
@@ -1580,8 +1573,8 @@ public final class MainController {
                     // BUFFERBLOAT: REPOSO, p95 Y VEREDICTO VIVEN AHORA EN LA FILA DE STATS DEL ANCHO DE BANDA
                     dashboard.updateBufferbloat(r);
                     dashboard.bwRefresh.setDisable(false);
+                    onBandwidthDone();
                 });
-                onBandwidthDone();
             }
 
             @Override
@@ -1593,26 +1586,32 @@ public final class MainController {
                 lastBandwidth = new BandwidthResult(Double.NaN, Double.NaN, Double.NaN, false, reason);
                 lastBandwidthAt = System.currentTimeMillis();
                 Platform.runLater(() -> {
+                    if (closed) return;
                     dashboard.updateBandwidth(0, false, "ERROR", "", "Error");
                     dashboard.updateBufferbloat(r);
                     dashboard.bwRefresh.setDisable(false);
+                    onBandwidthDone();
                 });
-                onBandwidthDone();
             }
         }, target, config.bwDurationSec, ipv6, config);
     }
 
     // FIN DEL ANCHO DE BANDA: LIBERA EL GATE Y, LA PRIMERA VEZ, DISPARA LA PRIMERA RONDA DE TODO LO DEMAS
     private void onBandwidthDone() {
+        if (closed) return;
+        // REINICIAR SONDAS TAMBIEN MODIFICA CONTROLES; TODA LA TRANSICION PERTENECE AL HILO FX.
+        if (!Platform.isFxApplicationThread()) {
+            Platform.runLater(this::onBandwidthDone);
+            return;
+        }
         measuring = false;
         bandwidthRunning = false;
         if (!started) {
             started = true;
             startProbes();
-            // runTrace TOCA NODOS AL ARRANCAR Y AQUI VENIMOS DEL POOL DE ANCHO DE BANDA, NO DEL HILO FX
-            Platform.runLater(this::runTrace);
+            runTrace();
         } else if (tracePending) {
-            Platform.runLater(this::runTrace);
+            runTrace();
         }
     }
 
@@ -1645,8 +1644,9 @@ public final class MainController {
         String detail = s.kind() == Topology.Kind.ONT ? ontRouterIp(s) : cidr;
         String glyph = subnetGlyph(s.kind());
         Platform.runLater(() -> {
-            if (current.getAsBoolean()) dashboard.upsertSubnet(cidr, label, glyph, s.kind(), s.layout(), s.order(), rows,
-                    s.coverage(), detail);
+            if (current.getAsBoolean())
+                dashboard.upsertSubnet(cidr, label, glyph, s.kind(), s.layout(), s.order(), rows,
+                        s.coverage(), detail);
         });
         // RETENCION DEL MODELO: MISMAS SEMILLAS QUE ALIMENTAN LA UI, PARA QUE EL REPORTE NO RASPE EL DASHBOARD
         List<TopoSeed> seeds = new ArrayList<>(s.hosts().size());
@@ -1681,7 +1681,9 @@ public final class MainController {
         CompletableFuture<List<DashboardView.DeviceFacts>> result = new CompletableFuture<>();
         List<Future<?>> work = new CopyOnWriteArrayList<>();
         Runnable publish = () -> {
-            synchronized (batch) { result.complete(List.copyOf(batch)); }
+            synchronized (batch) {
+                result.complete(List.copyOf(batch));
+            }
         };
         result.thenAccept(done -> {
             if (!done.isEmpty()) Platform.runLater(() -> {
@@ -1718,8 +1720,8 @@ public final class MainController {
                     DeviceKind kind = DeviceKind.classify(vendor, identity, h.router(), h.evidence().android());
                     String name = h.router() && h.ip().equals(s.cidr()) && s.label() != null && !s.label().isBlank() ? s.label()
                             : h.router() ? "Router"
-                            : host != null ? host : !adbName.isEmpty() ? adbName
-                            : !h.evidence().model().isEmpty() ? h.evidence().model() : h.ip();
+                              : host != null ? host : !adbName.isEmpty() ? adbName
+                                                      : !h.evidence().model().isEmpty() ? h.evidence().model() : h.ip();
                     // MISMA FUSION QUE LA UI, RETENIDA EN EL MODELO PARA EL REPORTE
                     String mac = h.mac() == null ? "" : h.mac();
                     String localName = announced.isEmpty() ? adbName : announced;
@@ -1766,8 +1768,8 @@ public final class MainController {
         String vendor = !hmac.isBlank() ? Oui.vendor(hmac) : null;
         String name = routerName != null && !routerName.isBlank() ? routerName
                 : self && factsHost != null && !factsHost.isBlank() ? factsHost
-                : !h.evidence().announcedName().isBlank() ? h.evidence().announcedName()
-                : !h.evidence().model().isBlank() ? h.evidence().model() : h.ip();
+                  : !h.evidence().announcedName().isBlank() ? h.evidence().announcedName()
+                    : !h.evidence().model().isBlank() ? h.evidence().model() : h.ip();
         String hostname = self && factsHost != null ? factsHost : "";
         String identity = (self ? name : "") + ' ' + h.evidence().model() + ' ' + h.evidence().announcedName();
         DeviceKind kind = DeviceKind.classify(vendor, identity, h.router(), h.evidence().android());

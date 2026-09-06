@@ -1,11 +1,12 @@
 package com.nexus.diagnosis.data;
 
-import com.nexus.diagnosis.net.*;
-
-import java.util.List;
+import com.nexus.diagnosis.net.ProxyConfig;
+import com.nexus.diagnosis.net.TlsInspect;
 import com.nexus.diagnosis.win.Etw;
 import com.nexus.diagnosis.win.NetServices;
 import com.nexus.diagnosis.win.RootStore;
+
+import java.util.List;
 
 /**
  * Foto agregada de interferencia: el veredicto de interceptacion TLS, la auditoria de raices, la configuracion
@@ -13,4 +14,5 @@ import com.nexus.diagnosis.win.RootStore;
  * tarjeta de interferencia. Es solo datos; no realiza ninguna lectura por si mismo.
  */
 public record Interference(TlsInspect.Verdict tls, RootStore.Audit roots, ProxyConfig.ProxyState proxy,
-                           List<NetServices.Service> services, Etw.EtwCapability etw) {}
+                           List<NetServices.Service> services, Etw.EtwCapability etw) {
+}

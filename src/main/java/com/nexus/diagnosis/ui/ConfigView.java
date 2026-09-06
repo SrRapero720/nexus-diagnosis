@@ -7,49 +7,16 @@ import com.nexus.diagnosis.report.State;
 import javafx.application.Platform;
 import javafx.geometry.Pos;
 import javafx.scene.Node;
-import javafx.scene.control.Button;
-import javafx.scene.control.CheckBox;
-import javafx.scene.control.ComboBox;
-import javafx.scene.control.Label;
-import javafx.scene.control.ScrollPane;
-import javafx.scene.control.TextField;
-import javafx.scene.control.ToggleButton;
-import javafx.scene.control.ToggleGroup;
-import javafx.scene.layout.FlowPane;
-import javafx.scene.layout.HBox;
-import javafx.scene.layout.Priority;
-import javafx.scene.layout.StackPane;
-import javafx.scene.layout.VBox;
+import javafx.scene.control.*;
+import javafx.scene.layout.*;
 import javafx.util.StringConverter;
 
-import java.util.ArrayList;
-import java.util.Arrays;
-import java.util.EnumMap;
-import java.util.List;
-import java.util.Locale;
-import java.util.Map;
+import java.util.*;
 import java.util.function.Consumer;
+
 import static com.nexus.diagnosis.config.Timing.DHCP_RETRY;
 import static com.nexus.diagnosis.config.Timing.DHCP_WINDOW;
-
-import static com.nexus.diagnosis.ui.Fluent.I_ADD;
-import static com.nexus.diagnosis.ui.Fluent.I_CHECK;
-import static com.nexus.diagnosis.ui.Fluent.I_DELETE;
-import static com.nexus.diagnosis.ui.Fluent.I_GLOBE;
-import static com.nexus.diagnosis.ui.Fluent.I_HEART;
-import static com.nexus.diagnosis.ui.Fluent.I_EDIT;
-import static com.nexus.diagnosis.ui.Fluent.I_NETWORK;
-import static com.nexus.diagnosis.ui.Fluent.I_ROUTE;
-import static com.nexus.diagnosis.ui.Fluent.I_SPEED;
-import static com.nexus.diagnosis.ui.Fluent.I_SETTING;
-import static com.nexus.diagnosis.ui.Fluent.I_WIFI;
-import static com.nexus.diagnosis.ui.Fluent.card;
-import static com.nexus.diagnosis.ui.Fluent.head;
-import static com.nexus.diagnosis.ui.Fluent.button;
-import static com.nexus.diagnosis.ui.Fluent.iconButton;
-import static com.nexus.diagnosis.ui.Fluent.message;
-import static com.nexus.diagnosis.ui.Fluent.styled;
-import static com.nexus.diagnosis.ui.Fluent.dialogPanel;
+import static com.nexus.diagnosis.ui.Fluent.*;
 
 /**
  * Pantalla de configuracion: parametros de Ping, Traceroute, Ancho de banda y servidores DNS. Carga los
@@ -64,9 +31,9 @@ final class ConfigView {
     private final VBox leftColumn = new VBox(CONFIG_GAP);
     private final VBox rightColumn = new VBox(CONFIG_GAP);
     private final HBox columns = new HBox(CONFIG_GAP, leftColumn, rightColumn);
-    private VBox content;
-    private VBox[] cards;
-    private ScrollPane scroll;
+    private final VBox content;
+    private final VBox[] cards;
+    private final ScrollPane scroll;
     private int configBucket = -1;
     private double configWidth = 1100;
     private boolean reflowQueued;
@@ -109,23 +76,24 @@ final class ConfigView {
         List<VBox> sections = new ArrayList<>(List.of(pingCard(), traceCard(), bwCard(), dnsCard(), wifiCard(), networkCard(onNetwork)));
         for (String group: Arrays.stream(Timing.values()).map(Timing::group).distinct().toList()) {
             VBox fields = new VBox(10);
-            for (Timing timing: Timing.values()) if (timing.group().equals(group)) {
-                TextField value = input(Integer.toString(settings.timing(timing)));
-                value.setId("timing-" + timing.name());
-                value.setPromptText(timing.min() + "–" + timing.max());
-                value.setPrefWidth(100);
-                value.setMaxWidth(100);
-                value.setMinWidth(85);
-                timingFields.put(timing, value);
-                Label label = styled(timing.label() + " (" + timing.unit() + ")", "nx-field-label");
-                label.setWrapText(true);
-                label.setMinWidth(0);
-                label.setMaxWidth(Double.MAX_VALUE);
-                HBox.setHgrow(label, Priority.ALWAYS);
-                HBox row = new HBox(12, label, value);
-                row.setAlignment(Pos.CENTER_LEFT);
-                fields.getChildren().add(row);
-            }
+            for (Timing timing: Timing.values())
+                if (timing.group().equals(group)) {
+                    TextField value = input(Integer.toString(settings.timing(timing)));
+                    value.setId("timing-" + timing.name());
+                    value.setPromptText(timing.min() + "–" + timing.max());
+                    value.setPrefWidth(100);
+                    value.setMaxWidth(100);
+                    value.setMinWidth(85);
+                    timingFields.put(timing, value);
+                    Label label = styled(timing.label() + " (" + timing.unit() + ")", "nx-field-label");
+                    label.setWrapText(true);
+                    label.setMinWidth(0);
+                    label.setMaxWidth(Double.MAX_VALUE);
+                    HBox.setHgrow(label, Priority.ALWAYS);
+                    HBox row = new HBox(12, label, value);
+                    row.setAlignment(Pos.CENTER_LEFT);
+                    fields.getChildren().add(row);
+                }
             if (group.equals("Monitorización")) {
                 Label note = styled("Los intervalos guardados se aplican de inmediato. Una comprobación en curso termina antes de su siguiente ronda. "
                         + "Las pruebas de carga y el modo Nexus pausan las sondas automáticas de red.", "nx-sub");
@@ -165,7 +133,9 @@ final class ConfigView {
         reflowConfig(1100);
     }
 
-    VBox node() { return node; }
+    VBox node() {
+        return node;
+    }
 
     // DISTRIBUYE SEGUN LA ALTURA GESTIONADA ACTUAL; SOLO MUTA EL ARBOL SI CAMBIA EL REPARTO.
     private void reflowConfig(double width) {
@@ -247,10 +217,14 @@ final class ConfigView {
     // ===================== TARJETAS =====================
 
     private VBox pingCard() {
-        pingHostF = input(settings.pingHost); pingHostF.setId("ping-host");
-        pingCountF = input(Integer.toString(settings.pingCount)); pingCountF.setId("ping-count");
-        pingIntervalF = input(Integer.toString(settings.pingIntervalMs)); pingIntervalF.setId("ping-interval");
-        pingTimeoutF = input(Integer.toString(settings.pingTimeoutMs)); pingTimeoutF.setId("ping-timeout");
+        pingHostF = input(settings.pingHost);
+        pingHostF.setId("ping-host");
+        pingCountF = input(Integer.toString(settings.pingCount));
+        pingCountF.setId("ping-count");
+        pingIntervalF = input(Integer.toString(settings.pingIntervalMs));
+        pingIntervalF.setId("ping-interval");
+        pingTimeoutF = input(Integer.toString(settings.pingTimeoutMs));
+        pingTimeoutF.setId("ping-timeout");
         HBox line = new HBox(12, field("Nº de paquetes", pingCountF),
                 field("Intervalo (ms)", pingIntervalF), field("Tiempo de espera (ms)", pingTimeoutF));
         grow(line.getChildren());
@@ -259,10 +233,13 @@ final class ConfigView {
     }
 
     private VBox traceCard() {
-        traceHostF = input(settings.traceHost); traceHostF.setId("trace-host");
-        traceMaxF = input(Integer.toString(settings.traceMaxHops)); traceMaxF.setId("trace-max-hops");
+        traceHostF = input(settings.traceHost);
+        traceHostF.setId("trace-host");
+        traceMaxF = input(Integer.toString(settings.traceMaxHops));
+        traceMaxF.setId("trace-max-hops");
 
-        traceResolveF = new CheckBox("Resolver nombres de host (DNS inverso)"); traceResolveF.setId("trace-resolve");
+        traceResolveF = new CheckBox("Resolver nombres de host (DNS inverso)");
+        traceResolveF.setId("trace-resolve");
         traceResolveF.setWrapText(true);
         traceResolveF.setSelected(settings.traceResolve);
         return card(11.2, head(I_ROUTE, "Traceroute", "Ruta y saltos hasta el destino"),
@@ -275,8 +252,13 @@ final class ConfigView {
         bwServerF.getItems().addAll(Settings.BW_QRO, Settings.BW_DAL, Settings.BW_CUSTOM);
         // LOS ITEMS SON CLAVES ESTABLES; EL CONVERSOR MUESTRA LA ETIQUETA HUMANA SIN PERSISTIRLA
         bwServerF.setConverter(new StringConverter<>() {
-            @Override public String toString(String key) { return Settings.bwLabel(key); }
-            @Override public String fromString(String label) {
+            @Override
+            public String toString(String key) {
+                return Settings.bwLabel(key);
+            }
+
+            @Override
+            public String fromString(String label) {
                 for (String key: bwServerF.getItems()) if (Settings.bwLabel(key).equals(label)) return key;
                 return Settings.BW_QRO;
             }
@@ -286,7 +268,8 @@ final class ConfigView {
         bwServerF.setMaxWidth(Double.MAX_VALUE);
 
         // FILA PERSONALIZADA: IP/URL + PROTOCOLO; SOLO VISIBLE CUANDO EL SERVIDOR ES "Personalizado"
-        bwCustomHostF = input(settings.bwCustomHost); bwCustomHostF.setId("bandwidth-custom-host");
+        bwCustomHostF = input(settings.bwCustomHost);
+        bwCustomHostF.setId("bandwidth-custom-host");
         bwCustomHostF.setPromptText("IP o URL del servidor");
         VBox customRow = new VBox(10, field("Host personalizado (IP / URL)", bwCustomHostF),
                 field("Protocolo", segmented(bwProto, new String[]{"HTTP", "iPerf"}, settings.bwCustomProtocol)));
@@ -296,8 +279,10 @@ final class ConfigView {
         toggleCustom.run();
         customRow.visibleProperty().addListener((observable, oldVisible, visible) -> requestConfigLayout());
 
-        bwDurationF = input(Integer.toString(settings.bwDurationSec)); bwDurationF.setId("bandwidth-duration");
-        bwConsentF = new CheckBox("Permitir pruebas automáticas después del intervalo configurado"); bwConsentF.setId("bandwidth-consent");
+        bwDurationF = input(Integer.toString(settings.bwDurationSec));
+        bwDurationF.setId("bandwidth-duration");
+        bwConsentF = new CheckBox("Permitir pruebas automáticas después del intervalo configurado");
+        bwConsentF.setId("bandwidth-consent");
         bwConsentF.setWrapText(true);
         bwConsentF.setSelected(settings.bwConsent);
 
@@ -367,7 +352,8 @@ final class ConfigView {
     }
 
     private VBox dnsCard() {
-        dnsHostnameF = input(settings.dnsHostname); dnsHostnameF.setId("dns-hostname");
+        dnsHostnameF = input(settings.dnsHostname);
+        dnsHostnameF.setId("dns-hostname");
         dnsHostnameF.setPromptText("dominio a resolver, p. ej. example.com");
 
         dnsRowsBox = new VBox(8);
@@ -394,10 +380,13 @@ final class ConfigView {
         wifiRefreshF.setId("wifi-refresh");
         wifiRefreshF.setMaxWidth(Double.MAX_VALUE);
         wifiRefreshF.setConverter(new StringConverter<>() {
-            @Override public String toString(Integer seconds) {
+            @Override
+            public String toString(Integer seconds) {
                 return seconds == null ? "" : seconds + (seconds == 1 ? " segundo" : " segundos");
             }
-            @Override public Integer fromString(String text) {
+
+            @Override
+            public Integer fromString(String text) {
                 return settings.wifiRefreshSeconds;
             }
         });
@@ -414,7 +403,8 @@ final class ConfigView {
         i.getStyleClass().add("nx-mono");
         HBox.setHgrow(n, Priority.ALWAYS);
         HBox.setHgrow(i, Priority.ALWAYS);
-        Button del = iconButton(I_DELETE, "Eliminar servidor DNS", () -> {});
+        Button del = iconButton(I_DELETE, "Eliminar servidor DNS", () -> {
+        });
         HBox row = new HBox(8, n, i, del);
         row.setMinWidth(0);
         row.setAlignment(Pos.CENTER_LEFT);
@@ -489,7 +479,8 @@ final class ConfigView {
                 .filter(record -> Arrays.stream(RECORD_TYPES).noneMatch(record::equalsIgnoreCase)).toList();
         settings.dnsRecords.clear();
         settings.dnsRecords.addAll(unknownRecords);
-        for (Label t: recordTags) if (t.getStyleClass().contains("nx-tag-outline")) settings.dnsRecords.add(t.getText());
+        for (Label t: recordTags)
+            if (t.getStyleClass().contains("nx-tag-outline")) settings.dnsRecords.add(t.getText());
     }
 
     // ===================== HELPERS =====================
@@ -497,10 +488,12 @@ final class ConfigView {
     private boolean validTimings() {
         for (Map.Entry<Timing, TextField> entry: timingFields.entrySet()) {
             Timing timing = entry.getKey();
-            if (!validRange(entry.getValue(), timing.min(), timing.max(), timing.label() + " (" + timing.unit() + ")")) return false;
+            if (!validRange(entry.getValue(), timing.min(), timing.max(), timing.label() + " (" + timing.unit() + ")"))
+                return false;
         }
         if (!validRange(timingFields.get(DHCP_RETRY), DHCP_RETRY.min(),
-                Math.min(DHCP_RETRY.max(), intOr(timingFields.get(DHCP_WINDOW), 0) - 1), "Espera entre reintentos DHCP (ms)")) return false;
+                Math.min(DHCP_RETRY.max(), intOr(timingFields.get(DHCP_WINDOW), 0) - 1), "Espera entre reintentos DHCP (ms)"))
+            return false;
         return validRange(pingIntervalF, 200, 3600000, "Intervalo de Ping (ms)")
                 && validRange(pingTimeoutF, 100, 60000, "Tiempo de espera de Ping (ms)")
                 && validRange(pingCountF, 2, 10000, "Cantidad de muestras de Ping")

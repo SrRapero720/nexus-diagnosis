@@ -1,16 +1,12 @@
 package com.nexus.diagnosis.win;
 
-import java.lang.foreign.Arena;
-import java.lang.foreign.FunctionDescriptor;
-import java.lang.foreign.Linker;
-import java.lang.foreign.MemorySegment;
-import java.lang.foreign.SymbolLookup;
+import org.apache.logging.log4j.Marker;
+import org.apache.logging.log4j.MarkerManager;
+
+import java.lang.foreign.*;
 import java.lang.invoke.MethodHandle;
 import java.util.ArrayList;
 import java.util.List;
-
-import org.apache.logging.log4j.Marker;
-import org.apache.logging.log4j.MarkerManager;
 
 import static com.nexus.diagnosis.NexusDiagnosis.LOGGER;
 import static java.lang.foreign.ValueLayout.ADDRESS;
@@ -45,7 +41,9 @@ public final class NetServices {
         public static final FunctionDescriptor QUERY_STATUS = FunctionDescriptor.of(JAVA_INT, ADDRESS, JAVA_INT, ADDRESS, JAVA_INT, ADDRESS);
         public static final FunctionDescriptor QUERY_CONFIG = FunctionDescriptor.of(JAVA_INT, ADDRESS, ADDRESS, JAVA_INT, ADDRESS);
         public static final FunctionDescriptor CLOSE_SC = FunctionDescriptor.of(JAVA_INT, ADDRESS);
-        private Desc() {}
+
+        private Desc() {
+        }
     }
 
     private static final Linker LINKER = Linker.nativeLinker();
@@ -71,7 +69,8 @@ public final class NetServices {
         CLOSE_SVC = close;
     }
 
-    private NetServices() {}
+    private NetServices() {
+    }
 
     /**
      * Estado de un servicio: nombre corto, nombre visible, estado (SERVICE_STATUS.dwCurrentState) y tipo de
@@ -115,7 +114,9 @@ public final class NetServices {
         }
     }
 
-    /** Indica si el binding contra el SCM quedo enlazado y las consultas son invocables. */
+    /**
+     * Indica si el binding contra el SCM quedo enlazado y las consultas son invocables.
+     */
     public static boolean available() {
         return OPEN_SCM != null && QUERY_STATUS != null && QUERY_CONFIG != null;
     }

@@ -1,37 +1,21 @@
 package com.nexus.diagnosis.net;
 
 import com.nexus.diagnosis.config.Settings;
-import static com.nexus.diagnosis.config.Timing.EYE_BUDGET;
-import static com.nexus.diagnosis.config.Timing.EYE_CONNECT_TIMEOUT;
-import static com.nexus.diagnosis.config.Timing.EYE_TLS_TIMEOUT;
-
-import java.io.IOException;
-import java.net.Inet4Address;
-import java.net.Inet6Address;
-import java.net.InetAddress;
-import java.net.InetSocketAddress;
-import java.net.Socket;
-import java.net.SocketTimeoutException;
-import java.net.UnknownHostException;
-import java.util.ArrayList;
-import java.util.List;
-import java.util.concurrent.ExecutionException;
-import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
-import java.util.concurrent.Future;
-import java.util.concurrent.TimeUnit;
-import java.util.concurrent.TimeoutException;
+import org.apache.logging.log4j.Marker;
+import org.apache.logging.log4j.MarkerManager;
 
 import javax.net.ssl.SNIHostName;
 import javax.net.ssl.SSLParameters;
 import javax.net.ssl.SSLSocket;
 import javax.net.ssl.SSLSocketFactory;
-
-import org.apache.logging.log4j.Marker;
-import org.apache.logging.log4j.MarkerManager;
+import java.io.IOException;
+import java.net.*;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.concurrent.*;
 
 import static com.nexus.diagnosis.NexusDiagnosis.LOGGER;
+import static com.nexus.diagnosis.config.Timing.*;
 
 /**
  * Happy Eyeballs real (RFC 8305) contra un conjunto de anclas de doble pila: por cada ancla resuelve A y AAAA
@@ -48,19 +32,33 @@ public final class Eyeballs {
     // v6 SE MARCA LENTA SI SU CONNECT MEDIO DUPLICA AL DE v4 O LO SUPERA POR ESTE MARGEN FIJO
     private static final int SLOW_MS = 100;
 
-    private Eyeballs() {}
+    private Eyeballs() {
+    }
 
-    /** Veredicto de doble pila observado por conexiones reales; NO_V6 = no habia ruta AAAA que intentar. */
-    public enum Verdict { V6_OK, V6_SLOW, V6_CONNECT_FAIL, V6_TLS_STALL, V4_FAIL, NO_V6 }
+    /**
+     * Veredicto de doble pila observado por conexiones reales; NO_V6 = no habia ruta AAAA que intentar.
+     */
+    public enum Verdict {V6_OK, V6_SLOW, V6_CONNECT_FAIL, V6_TLS_STALL, V4_FAIL, NO_V6}
 
-    /** Medida de una familia hacia un ancla: si resolvio, el connect TCP:443 y si cerro el handshake TLS. */
-    public record Leg(boolean resolved, String addr, boolean connected, int connectMs, boolean tls, int tlsMs, boolean tlsStall) {}
+    /**
+     * Medida de una familia hacia un ancla: si resolvio, el connect TCP:443 y si cerro el handshake TLS.
+     */
+    public record Leg(boolean resolved, String addr, boolean connected, int connectMs, boolean tls, int tlsMs,
+                      boolean tlsStall) {
+    }
 
-    /** Carrera de un ancla con su pierna IPv4 y su pierna IPv6. */
-    public record Race(String host, Leg v4, Leg v6) {}
+    /**
+     * Carrera de un ancla con su pierna IPv4 y su pierna IPv6.
+     */
+    public record Race(String host, Leg v4, Leg v6) {
+    }
 
-    /** Agregado de todas las carreras: veredicto, medias de connect por familia y el egreso v6 (>=1 connect v6 OK). */
-    public record Report(List<Race> races, Verdict verdict, int v4AvgMs, int v6AvgMs, int v4Ok, int v6Ok, int v6Resolved, boolean v6Egress) {}
+    /**
+     * Agregado de todas las carreras: veredicto, medias de connect por familia y el egreso v6 (>=1 connect v6 OK).
+     */
+    public record Report(List<Race> races, Verdict verdict, int v4AvgMs, int v6AvgMs, int v4Ok, int v6Ok,
+                         int v6Resolved, boolean v6Egress) {
+    }
 
     // CORRE LA CARRERA COMPLETA; hasGlobalV6 EVITA INTENTAR AAAA CUANDO NO HAY IPv6 GLOBAL. BLOQUEANTE, FUERA DEL HILO FX
     public static Report run(boolean hasGlobalV6) {
@@ -98,10 +96,16 @@ public final class Eyeballs {
         for (int i = 0; i < ANCHORS.length; i++) {
             Leg v4 = await(v4futs.get(i), v4probes.get(i), deadline), v6 = await(v6futs.get(i), v6probes.get(i), deadline);
             races.add(new Race(ANCHORS[i], v4, v6));
-            if (v4.connected()) { v4Ok++; v4Sum += v4.connectMs(); }
+            if (v4.connected()) {
+                v4Ok++;
+                v4Sum += v4.connectMs();
+            }
             if (v6.resolved()) {
                 v6Resolved++;
-                if (v6.connected()) { v6Ok++; v6Sum += v6.connectMs(); }
+                if (v6.connected()) {
+                    v6Ok++;
+                    v6Sum += v6.connectMs();
+                }
                 if (v6.connected() && !v6.tls() && v6.tlsStall()) anyStall = true;
             }
         }
@@ -208,7 +212,8 @@ public final class Eyeballs {
     private static void closeQuiet(Socket s) {
         try {
             if (s != null) s.close();
-        } catch (IOException ignored) {}
+        } catch (IOException ignored) {
+        }
     }
 
     private static final class CloseableProbe implements java.util.concurrent.Callable<Leg> {
@@ -228,10 +233,13 @@ public final class Eyeballs {
             this.resolver = resolver;
         }
 
-        @Override public Leg call() {
+        @Override
+        public Leg call() {
             return probe(host, ipv6, deadline, connectTimeout, tlsTimeout, resolver, this);
         }
 
-        private void close() { closeQuiet(socket); }
+        private void close() {
+            closeQuiet(socket);
+        }
     }
 }

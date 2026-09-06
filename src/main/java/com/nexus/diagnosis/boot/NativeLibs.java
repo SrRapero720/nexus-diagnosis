@@ -1,5 +1,9 @@
 package com.nexus.diagnosis.boot;
 
+import com.nexus.diagnosis.NexusDiagnosis;
+import org.apache.logging.log4j.Marker;
+import org.apache.logging.log4j.MarkerManager;
+
 import java.io.File;
 import java.io.InputStream;
 import java.io.OutputStream;
@@ -11,10 +15,6 @@ import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipInputStream;
-
-import com.nexus.diagnosis.NexusDiagnosis;
-import org.apache.logging.log4j.Marker;
-import org.apache.logging.log4j.MarkerManager;
 
 import static com.nexus.diagnosis.NexusDiagnosis.LOGGER;
 
@@ -31,7 +31,8 @@ public final class NativeLibs {
     private static final String ZIP = "/natives.zip";
     private static final String STAMP = "/natives.stamp";
 
-    private NativeLibs() {}
+    private NativeLibs() {
+    }
 
     public static void prepare() {
         // SOLO EN IMAGEN NATIVA: EN LA JVM EL PLUGIN DE JAVAFX YA EXTRAE SUS DLL Y FIJA java.library.path
@@ -80,7 +81,8 @@ public final class NativeLibs {
     // VUELCA CADA DLL APLANANDO EL NOMBRE (SIN RUTAS): EVITA zip-slip Y DEJA TODO JUNTO PARA EL LOADER
     private static void extract(Path dir) throws Exception {
         try (InputStream in = NativeLibs.class.getResourceAsStream(ZIP)) {
-            if (in == null) throw new IllegalStateException("Embedded " + ZIP + " missing; the native build is incomplete");
+            if (in == null)
+                throw new IllegalStateException("Embedded " + ZIP + " missing; the native build is incomplete");
             byte[] buf = new byte[1 << 16];
             try (ZipInputStream zin = new ZipInputStream(in)) {
                 for (ZipEntry e; (e = zin.getNextEntry()) != null; zin.closeEntry()) {

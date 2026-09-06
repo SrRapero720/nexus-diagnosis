@@ -1,5 +1,8 @@
 package com.nexus.diagnosis.net;
 
+import org.apache.logging.log4j.Marker;
+import org.apache.logging.log4j.MarkerManager;
+
 import java.io.BufferedReader;
 import java.io.IOException;
 import java.io.InputStream;
@@ -8,9 +11,6 @@ import java.nio.charset.StandardCharsets;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.zip.GZIPInputStream;
-
-import org.apache.logging.log4j.Marker;
-import org.apache.logging.log4j.MarkerManager;
 
 import static com.nexus.diagnosis.NexusDiagnosis.LOGGER;
 
@@ -24,7 +24,8 @@ public final class Oui {
     // CARGA PEREZOSA UNICA (volatile + DOBLE COMPROBACION); EL MAPA ES DE SOLO LECTURA TRAS PUBLICARSE
     private static volatile Map<String, String> table;
 
-    private Oui() {}
+    private Oui() {
+    }
 
     // NOMBRE DEL FABRICANTE, O null SI EL PREFIJO NO ESTA EN LA BASE
     public static String vendor(String mac) {

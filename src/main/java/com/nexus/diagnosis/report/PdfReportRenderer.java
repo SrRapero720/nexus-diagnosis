@@ -1,63 +1,13 @@
 package com.nexus.diagnosis.report;
 
+import com.nexus.diagnosis.net.Text;
+import com.nexus.diagnosis.report.DiagnosisReport.*;
+
 import java.io.ByteArrayOutputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.zip.Deflater;
-
-import com.nexus.diagnosis.net.Text;
-import com.nexus.diagnosis.report.DiagnosisReport.Adapter;
-import com.nexus.diagnosis.report.DiagnosisReport.Bandwidth;
-import com.nexus.diagnosis.report.DiagnosisReport.Bufferbloat;
-import com.nexus.diagnosis.report.DiagnosisReport.CgnatReason;
-import com.nexus.diagnosis.report.DiagnosisReport.Deep;
-import com.nexus.diagnosis.report.DiagnosisReport.DeepProvider;
-import com.nexus.diagnosis.report.DiagnosisReport.Dhcp;
-import com.nexus.diagnosis.report.DiagnosisReport.DhcpResponder;
-import com.nexus.diagnosis.report.DiagnosisReport.Dns;
-import com.nexus.diagnosis.report.DiagnosisReport.DnsChecks;
-import com.nexus.diagnosis.report.DiagnosisReport.DnsMeasurement;
-import com.nexus.diagnosis.report.DiagnosisReport.DnsResolver;
-import com.nexus.diagnosis.report.DiagnosisReport.DualStack;
-import com.nexus.diagnosis.report.DiagnosisReport.EyeLeg;
-import com.nexus.diagnosis.report.DiagnosisReport.EyeRace;
-import com.nexus.diagnosis.report.DiagnosisReport.EventEntry;
-import com.nexus.diagnosis.report.DiagnosisReport.EventHistory;
-import com.nexus.diagnosis.report.DiagnosisReport.EffectiveSettings;
-import com.nexus.diagnosis.report.DiagnosisReport.Hardware;
-import com.nexus.diagnosis.report.DiagnosisReport.Identity;
-import com.nexus.diagnosis.report.DiagnosisReport.Interference;
-import com.nexus.diagnosis.report.DiagnosisReport.Lan;
-import com.nexus.diagnosis.report.DiagnosisReport.LanAccess;
-import com.nexus.diagnosis.report.DiagnosisReport.LanConflict;
-import com.nexus.diagnosis.report.DiagnosisReport.LanTraffic;
-import com.nexus.diagnosis.report.DiagnosisReport.LocalConfig;
-import com.nexus.diagnosis.report.DiagnosisReport.LogExcerpt;
-import com.nexus.diagnosis.report.DiagnosisReport.MultiWanAnalysis;
-import com.nexus.diagnosis.report.DiagnosisReport.Nic;
-import com.nexus.diagnosis.report.DiagnosisReport.Ping;
-import com.nexus.diagnosis.report.DiagnosisReport.PortScan;
-import com.nexus.diagnosis.report.DiagnosisReport.Pmtu;
-import com.nexus.diagnosis.report.DiagnosisReport.Proxy;
-import com.nexus.diagnosis.report.DiagnosisReport.ReportMeta;
-import com.nexus.diagnosis.report.DiagnosisReport.RootCert;
-import com.nexus.diagnosis.report.DiagnosisReport.Roots;
-import com.nexus.diagnosis.report.DiagnosisReport.Route;
-import com.nexus.diagnosis.report.DiagnosisReport.Service;
-import com.nexus.diagnosis.report.DiagnosisReport.SettingGroup;
-import com.nexus.diagnosis.report.DiagnosisReport.SettingValue;
-import com.nexus.diagnosis.report.DiagnosisReport.TlsChainRow;
-import com.nexus.diagnosis.report.DiagnosisReport.Topology;
-import com.nexus.diagnosis.report.DiagnosisReport.TopologyDevice;
-import com.nexus.diagnosis.report.DiagnosisReport.SubnetNode;
-import com.nexus.diagnosis.report.DiagnosisReport.Trace;
-import com.nexus.diagnosis.report.DiagnosisReport.TraceHop;
-import com.nexus.diagnosis.report.DiagnosisReport.WanExit;
-import com.nexus.diagnosis.report.DiagnosisReport.WanPath;
-import com.nexus.diagnosis.report.DiagnosisReport.Wifi;
-import com.nexus.diagnosis.report.DiagnosisReport.WifiAp;
-import com.nexus.diagnosis.report.DiagnosisReport.WifiBand;
 
 /**
  * Renderizador PDF 1.4 escrito a mano, sin librerias ni reflexion (native-image limpio). Usa las base-14
@@ -89,6 +39,7 @@ public final class PdfReportRenderer {
 
     // ANCHURAS Helvetica (unidades/1000) POR BYTE WinAnsi: DAN UN AJUSTE DE LINEA FIEL SIN METRICAS EXTERNAS
     private static final int[] W = new int[256];
+
     static {
         int[] a = {278, 278, 355, 556, 556, 889, 667, 191, 333, 333, 389, 584, 278, 333, 278, 278,
                 556, 556, 556, 556, 556, 556, 556, 556, 556, 556, 278, 278, 584, 584, 584, 556,
@@ -100,18 +51,30 @@ public final class PdfReportRenderer {
         System.arraycopy(a, 0, W, 32, a.length);
         for (int i = 0x80; i < 0xC0; i++) W[i] = 556;
         for (int i = 0xC0; i <= 0xFF; i++) W[i] = 600;
-        W[0x85] = 1000; W[0x97] = 1000; W[0x96] = 556; W[0x95] = 350;
-        W[0xA0] = 278; W[0xA1] = 333; W[0xB0] = 400; W[0xB7] = 278;
+        W[0x85] = 1000;
+        W[0x97] = 1000;
+        W[0x96] = 556;
+        W[0x95] = 350;
+        W[0xA0] = 278;
+        W[0xA1] = 333;
+        W[0xB0] = 400;
+        W[0xB7] = 278;
     }
 
     private final boolean compress;
 
-    public PdfReportRenderer() { this(true); }
+    public PdfReportRenderer() {
+        this(true);
+    }
 
     // INTERRUPTOR INTERNO: LAS PRUEBAS DESACTIVAN LA COMPRESION PARA LEER LAS CADENAS ESPAÑOLAS EN CRUDO
-    PdfReportRenderer(boolean compress) { this.compress = compress; }
+    PdfReportRenderer(boolean compress) {
+        this.compress = compress;
+    }
 
-    /** Genera el PDF completo del reporte y devuelve sus bytes. */
+    /**
+     * Genera el PDF completo del reporte y devuelve sus bytes.
+     */
     public byte[] render(DiagnosisReport r) {
         Doc d = new Doc(compress);
         header(d, r.meta());
@@ -133,7 +96,9 @@ public final class PdfReportRenderer {
         return d.build();
     }
 
-    /** Nombre de fichero sugerido para un reporte generado en el instante dado (epoch-ms), en la zona local. */
+    /**
+     * Nombre de fichero sugerido para un reporte generado en el instante dado (epoch-ms), en la zona local.
+     */
     public static String suggestedName(long atMillis) {
         return "nexus-diagnosis-report-" + Text.stamp(atMillis) + ".pdf";
     }
@@ -381,7 +346,11 @@ public final class PdfReportRenderer {
         measured(d, s.at());
         d.field("Destino", Text.dash(s.host()) + " (" + Text.dash(s.family()) + ")", INK);
         boolean anyHost = false;
-        for (TraceHop h: s.hops()) if (h.host() != null && !h.host().isBlank()) anyHost = true;
+        for (TraceHop h: s.hops())
+            if (h.host() != null && !h.host().isBlank()) {
+                anyHost = true;
+                break;
+            }
         List<String[]> rows = new ArrayList<>();
         for (TraceHop h: s.hops()) {
             String ip = h.ok() ? Text.dash(h.ip()) : "· · ·";
@@ -487,8 +456,8 @@ public final class PdfReportRenderer {
             d.field("Contadores", "errores entrada/salida " + n.inErrors() + "/" + n.outErrors()
                     + " · descartes entrada/salida " + n.inDiscards() + "/" + n.outDiscards(), stateColor(n.counterState()));
             d.field("Tasas de contadores", "errores entrada/salida " + n.inErrorsPerSec() + "/"
-                    + n.outErrorsPerSec() + " por s · descartes entrada/salida " + n.inDiscardsPerSec() + "/"
-                    + n.outDiscardsPerSec() + " por s [" + Text.dash(n.counterState()) + "]",
+                            + n.outErrorsPerSec() + " por s · descartes entrada/salida " + n.inDiscardsPerSec() + "/"
+                            + n.outDiscardsPerSec() + " por s [" + Text.dash(n.counterState()) + "]",
                     stateColor(n.counterState()));
         }
 
@@ -501,7 +470,7 @@ public final class PdfReportRenderer {
         d.field("Estado de radio", "Presente: " + yesNo(w.present()) + " · Conectada: " + yesNo(w.connected()), INK);
         d.field("Conexión", w.connected()
                 ? Text.dash(w.ssid()) + " · BSSID " + Text.dash(w.bssid()) + " · " + Text.dash(w.phy())
-                + " · " + w.signalPct() + "%" : "no asociado", INK);
+                  + " · " + w.signalPct() + "%" : "no asociado", INK);
         d.field("Enlace", "RX " + w.rxKbps() + " / TX " + w.txKbps() + " kbps", INK);
         d.field("Seguridad", join(w.auth(), w.cipher(), " "), INK);
         d.field("Canal", w.channel() + " (" + Text.dash(w.band()) + ")", INK);
@@ -634,9 +603,10 @@ public final class PdfReportRenderer {
         d.field("Veredicto", Text.dash(s.serviceText()) + " [" + Text.dash(s.serviceState()) + "]",
                 stateColor(s.serviceState()));
         List<String[]> svc = new ArrayList<>();
-        for (Service v: s.services()) svc.add(new String[]{Text.dash(v.name()), Text.dash(v.display()),
-                Text.dash(v.stateText()) + " [" + Text.dash(v.state()) + "]\nEn ejecución: " + yesNo(v.running())
-                        + " · Detenido: " + yesNo(v.stopped()) + " · Automático: " + yesNo(v.automatic())});
+        for (Service v: s.services())
+            svc.add(new String[]{Text.dash(v.name()), Text.dash(v.display()),
+                    Text.dash(v.stateText()) + " [" + Text.dash(v.state()) + "]\nEn ejecución: " + yesNo(v.running())
+                            + " · Detenido: " + yesNo(v.stopped()) + " · Automático: " + yesNo(v.automatic())});
         d.table(new String[]{"Servicio", "Descripción", "Estado y banderas"},
                 new double[]{0.20, 0.34, 0.46}, svc, "Sin servicios · " + EMPTY);
 
@@ -650,11 +620,12 @@ public final class PdfReportRenderer {
             d.field("Motor WFP", Text.dash(dp.text()) + " [" + Text.dash(dp.state()) + "]\nAbierto: "
                     + yesNo(dp.wfpEngineOpened()) + " · Código: " + dp.wfpCode(), deepColor(dp.state()));
             d.field("Filtros WFP (ALE)", Text.dash(dp.filtersText()) + " [" + Text.dash(dp.filtersState())
-                    + "]\nAbiertos: " + yesNo(dp.filtersOpened()) + " · Total: " + dp.filtersTotal()
-                    + " · Bloqueos: " + dp.filtersBlocking() + " · Acotados: " + yesNo(dp.filtersCapped()),
+                            + "]\nAbiertos: " + yesNo(dp.filtersOpened()) + " · Total: " + dp.filtersTotal()
+                            + " · Bloqueos: " + dp.filtersBlocking() + " · Acotados: " + yesNo(dp.filtersCapped()),
                     stateColor(dp.filtersState()));
             List<String[]> fp = new ArrayList<>();
-            for (DeepProvider p: dp.filterProviders()) fp.add(new String[]{Text.dash(p.name()), String.valueOf(p.blocking())});
+            for (DeepProvider p: dp.filterProviders())
+                fp.add(new String[]{Text.dash(p.name()), String.valueOf(p.blocking())});
             if (!fp.isEmpty()) d.table(new String[]{"Proveedor con filtros de bloqueo en capas ALE", "Bloqueos"},
                     new double[]{0.8, 0.2}, fp, "");
             d.field("Muestra ETW", Text.dash(dp.etwText()) + " [" + Text.dash(dp.etwState())
@@ -883,7 +854,9 @@ public final class PdfReportRenderer {
         return a + sep + b;
     }
 
-    static double leading(double size) { return size * 1.4; }
+    static double leading(double size) {
+        return size * 1.4;
+    }
 
     // ===================== FORMATO DE NUMERO PDF (PUNTO FIJO, SIN LOCALE) =====================
 
@@ -922,7 +895,9 @@ public final class PdfReportRenderer {
         }
 
         // BAJA EL CURSOR SIN DIBUJAR (HUECOS PEQUEÑOS); LOS DIBUJOS REALES SE PROTEGEN CON ensure
-        void space(double h) { y -= h; }
+        void space(double h) {
+            y -= h;
+        }
 
         // SALTO DE PAGINA SI LA LINEA QUE VIENE NO CABE POR ENCIMA DEL PIE
         void ensure(double need) {

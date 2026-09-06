@@ -1,38 +1,19 @@
 package com.nexus.diagnosis.nexus;
 
-import java.io.IOException;
-import java.net.DatagramPacket;
-import java.net.DatagramSocket;
-import java.net.InetAddress;
-import java.net.InetSocketAddress;
-import java.net.InterfaceAddress;
-import java.net.MulticastSocket;
-import java.net.NetworkInterface;
-import java.net.SocketException;
-import java.nio.charset.StandardCharsets;
-import java.util.ArrayList;
-import java.util.Comparator;
-import java.util.Enumeration;
-import java.util.LinkedHashSet;
-import java.util.LinkedHashMap;
-import java.util.List;
-import java.util.Map;
-import java.util.UUID;
-import java.util.concurrent.CountDownLatch;
-import java.util.concurrent.Executors;
-import java.util.concurrent.ScheduledExecutorService;
-import java.util.concurrent.ThreadLocalRandom;
-import java.util.concurrent.TimeUnit;
-import java.util.function.Supplier;
-
-import org.apache.logging.log4j.Marker;
-import org.apache.logging.log4j.MarkerManager;
-
 import com.nexus.diagnosis.config.Settings;
 import com.nexus.diagnosis.net.Json;
 import com.nexus.diagnosis.net.ThreadTool;
 import com.nexus.diagnosis.nexus.NexusProtocol.Frame;
 import com.nexus.diagnosis.nexus.NexusProtocol.Type;
+import org.apache.logging.log4j.Marker;
+import org.apache.logging.log4j.MarkerManager;
+
+import java.io.IOException;
+import java.net.*;
+import java.nio.charset.StandardCharsets;
+import java.util.*;
+import java.util.concurrent.*;
+import java.util.function.Supplier;
 
 import static com.nexus.diagnosis.NexusDiagnosis.LOGGER;
 
@@ -46,9 +27,12 @@ public final class NexusTransport {
     private static final long HELLO_MS = 2_500, HEARTBEAT_MS = 15_000, STALE_MS = 45_000, RETRY_MS = 400;
     private static final long ASSIGN_DEADLINE_MS = 15_000, CONFIG_DEADLINE_MS = 100_000;
 
-    private NexusTransport() {}
+    private NexusTransport() {
+    }
 
-    /** Identidad anunciada por cada extremo del plano Nexus. */
+    /**
+     * Identidad anunciada por cada extremo del plano Nexus.
+     */
     public record Identity(String host, String ipv4, String mac, boolean hasHelper) {
         public Identity {
             host = clean(host);
@@ -72,51 +56,83 @@ public final class NexusTransport {
         }
     }
 
-    /** Vista inmutable de un cliente registrado por su sid, nunca por MAC o direccion. */
+    /**
+     * Vista inmutable de un cliente registrado por su sid, nunca por MAC o direccion.
+     */
     public record Remote(long sid, String host, String ipv4, String mac, boolean hasHelper, String sourceAddress,
-                         int sourcePort, long lastSeen) {}
+                         int sourcePort, long lastSeen) {
+    }
 
-    /** Estado visible del cliente. */
-    public enum Connection { SEARCHING, CONNECTED, RECONNECTING, STOPPED }
+    /**
+     * Estado visible del cliente.
+     */
+    public enum Connection {SEARCHING, CONNECTED, RECONNECTING, STOPPED}
 
-    /** Etapa local de una configuracion recibida. */
-    public enum Phase { STAGED, APPLYING, APPLIED, REVERTING, REVERTED, FAILED }
+    /**
+     * Etapa local de una configuracion recibida.
+     */
+    public enum Phase {STAGED, APPLYING, APPLIED, REVERTING, REVERTED, FAILED}
 
-    /** Resultado final de una orden fiable del orquestador. */
-    public record Delivery(long sid, Type request, UUID applyId, boolean ok, String detail) {}
+    /**
+     * Resultado final de una orden fiable del orquestador.
+     */
+    public record Delivery(long sid, Type request, UUID applyId, boolean ok, String detail) {
+    }
 
-    /** Resultado local de aplicar o revertir una asignacion real. */
-    public record ConfigResult(boolean ok, boolean reverted, String detail) {}
+    /**
+     * Resultado local de aplicar o revertir una asignacion real.
+     */
+    public record ConfigResult(boolean ok, boolean reverted, String detail) {
+    }
 
-    /** Frontera inyectable entre el transporte UDP y la escritura privilegiada del adaptador. */
+    /**
+     * Frontera inyectable entre el transporte UDP y la escritura privilegiada del adaptador.
+     */
     public interface Configurator {
         ConfigResult apply(Assignment assignment, Runnable rehome, CountDownLatch rehomed);
+
         ConfigResult revert(Assignment assignment);
     }
 
-    /** Observador del registro y de los ACK del orquestador. */
+    /**
+     * Observador del registro y de los ACK del orquestador.
+     */
     public interface OrchestratorListener {
-        default void registryChanged(List<Remote> devices) {}
-        default void delivered(Delivery delivery) {}
+        default void registryChanged(List<Remote> devices) {
+        }
+
+        default void delivered(Delivery delivery) {
+        }
     }
 
-    /** Observador de conexion y asignaciones del cliente. */
+    /**
+     * Observador de conexion y asignaciones del cliente.
+     */
     public interface ClientListener {
-        default void connectionChanged(Connection state, Identity orchestrator, String address) {}
-        default void assignmentChanged(Assignment assignment, Phase phase, String detail) {}
+        default void connectionChanged(Connection state, Identity orchestrator, String address) {
+        }
+
+        default void assignmentChanged(Assignment assignment, Phase phase, String detail) {
+        }
     }
 
-    /** Abre el rol orquestador en el puerto Nexus y se une al grupo multicast de la LAN. */
+    /**
+     * Abre el rol orquestador en el puerto Nexus y se une al grupo multicast de la LAN.
+     */
     public static Orchestrator orchestrator(Identity identity, OrchestratorListener listener) throws IOException {
         return new Orchestrator(identity, listener, InetAddress.getByName(GROUP), Settings.NEXUS_PORT);
     }
 
-    /** Abre el rol cliente en un puerto efimero persistente y comienza el descubrimiento multicast/broadcast. */
+    /**
+     * Abre el rol cliente en un puerto efimero persistente y comienza el descubrimiento multicast/broadcast.
+     */
     public static Client client(Supplier<Identity> identity, ClientListener listener, Configurator configurator) throws IOException {
         return new Client(identity, listener, configurator, InetAddress.getByName(GROUP), Settings.NEXUS_PORT);
     }
 
-    /** Socket del orquestador y registro de clientes Nexus. */
+    /**
+     * Socket del orquestador y registro de clientes Nexus.
+     */
     public static final class Orchestrator implements AutoCloseable {
         private final Object lock = new Object();
         private final Identity identity;
@@ -131,7 +147,8 @@ public final class NexusTransport {
         private Orchestrator(Identity identity, OrchestratorListener listener, InetAddress discovery, int port)
                 throws IOException {
             this.identity = identity;
-            this.listener = listener == null ? new OrchestratorListener() {} : listener;
+            this.listener = listener == null ? new OrchestratorListener() {
+            } : listener;
             socket = new MulticastSocket(null);
             socket.setReuseAddress(true);
             socket.bind(new InetSocketAddress(port));
@@ -147,25 +164,33 @@ public final class NexusTransport {
             return new Orchestrator(identity, listener, discovery, port);
         }
 
-        /** Copia ordenada del registro actual. */
+        /**
+         * Copia ordenada del registro actual.
+         */
         public List<Remote> devices() {
             synchronized (lock) {
                 return snapshots();
             }
         }
 
-        /** Envia y retransmite una asignacion hasta recibir su ACK. */
+        /**
+         * Envia y retransmite una asignacion hasta recibir su ACK.
+         */
         public boolean assign(Assignment assignment) {
             if (assignment == null) return false;
             return reliable(assignment.deviceSid(), Type.ASSIGN, assignment.id(), assignment.json());
         }
 
-        /** Ordena promover una asignacion staged; en esta fase el cliente confirma dry-run. */
+        /**
+         * Ordena promover una asignacion staged; en esta fase el cliente confirma dry-run.
+         */
         public boolean apply(long sid, UUID applyId) {
             return applyId != null && reliable(sid, Type.APPLY, applyId, "{}");
         }
 
-        /** Reserva el mensaje REVERT para el rollback real de la fase de escritura. */
+        /**
+         * Reserva el mensaje REVERT para el rollback real de la fase de escritura.
+         */
         public boolean revert(long sid, UUID applyId) {
             return applyId != null && reliable(sid, Type.REVERT, applyId, "{}");
         }
@@ -269,7 +294,8 @@ public final class NexusTransport {
 
         private void acceptAck(Frame frame, Peer peer) {
             Pending p = pending.get(frame.ack());
-            if (p == null || p.sid != frame.sid() || p.ackType != frame.type() || !same(p.applyId, frame.applyId())) return;
+            if (p == null || p.sid != frame.sid() || p.ackType != frame.type() || !same(p.applyId, frame.applyId()))
+                return;
             pending.remove(frame.ack());
             Map<String, Object> body = Json.object(text(frame.payload()));
             boolean ok = body != null && Json.bool(body, "ok");
@@ -357,10 +383,13 @@ public final class NexusTransport {
             }
         }
 
-        @Override public void close() {
+        @Override
+        public void close() {
             running = false;
             List<Peer> closing;
-            synchronized (lock) { closing = List.copyOf(peers.values()); }
+            synchronized (lock) {
+                closing = List.copyOf(peers.values());
+            }
             for (Peer peer: closing) {
                 sendQuiet(socket, new Frame(Type.BYE, peer.sid, nextSeq(), 0, null, new byte[0]), peer.endpoint);
             }
@@ -374,7 +403,9 @@ public final class NexusTransport {
         }
     }
 
-    /** Socket persistente del cliente; conserva el primer orquestador de la sesion y recibe ordenes en tiempo real. */
+    /**
+     * Socket persistente del cliente; conserva el primer orquestador de la sesion y recibe ordenes en tiempo real.
+     */
     public static final class Client implements AutoCloseable {
         private final Object lock = new Object();
         private final Supplier<Identity> identity;
@@ -400,13 +431,16 @@ public final class NexusTransport {
                        InetAddress discovery, int port)
                 throws IOException {
             this.identity = identity;
-            this.listener = listener == null ? new ClientListener() {} : listener;
+            this.listener = listener == null ? new ClientListener() {
+            } : listener;
             this.configurator = configurator == null ? new Configurator() {
-                @Override public ConfigResult apply(Assignment assignment, Runnable rehome, CountDownLatch rehomed) {
+                @Override
+                public ConfigResult apply(Assignment assignment, Runnable rehome, CountDownLatch rehomed) {
                     return new ConfigResult(false, false, "escritura no configurada");
                 }
 
-                @Override public ConfigResult revert(Assignment assignment) {
+                @Override
+                public ConfigResult revert(Assignment assignment) {
                     return new ConfigResult(false, false, "reversion no configurada");
                 }
             } : configurator;
@@ -428,27 +462,46 @@ public final class NexusTransport {
             return new Client(identity, listener, configurator, discovery, port);
         }
 
-        public long sid() { return sid; }
-        public int localPort() { return socket.getLocalPort(); }
-        public Connection state() { return state; }
+        public long sid() {
+            return sid;
+        }
+
+        public int localPort() {
+            return socket.getLocalPort();
+        }
+
+        public Connection state() {
+            return state;
+        }
 
         public Identity orchestrator() {
-            synchronized (lock) { return orchestrator; }
+            synchronized (lock) {
+                return orchestrator;
+            }
         }
 
         public Assignment staged() {
-            synchronized (lock) { return staged; }
+            synchronized (lock) {
+                return staged;
+            }
         }
 
         public Assignment applied() {
-            synchronized (lock) { return applied; }
+            synchronized (lock) {
+                return applied;
+            }
         }
 
-        /** Notifica al orquestador un estado corto del cliente. */
+        /**
+         * Notifica al orquestador un estado corto del cliente.
+         */
         public void state(String value) {
             InetSocketAddress target;
-            synchronized (lock) { target = lockedServer; }
-            if (target != null) sendQuiet(socket, frame(Type.STATE, null, Json.write(Map.of("state", clean(value)))), target);
+            synchronized (lock) {
+                target = lockedServer;
+            }
+            if (target != null)
+                sendQuiet(socket, frame(Type.STATE, null, Json.write(Map.of("state", clean(value)))), target);
         }
 
         private void tick() {
@@ -538,7 +591,8 @@ public final class NexusTransport {
                         lastServerAt = 0;
                         notifyConnection();
                     }
-                    default -> { }
+                    default -> {
+                    }
                 }
             }
         }
@@ -602,7 +656,8 @@ public final class NexusTransport {
                     if (lastRevertAck != null && same(lastRevertAck.id, frame.applyId()))
                         ack(Type.REVERT_ACK, frame, lastRevertAck.ok, lastRevertAck.detail);
                 }
-                default -> { }
+                default -> {
+                }
             }
         }
 
@@ -713,10 +768,13 @@ public final class NexusTransport {
             }
         }
 
-        @Override public void close() {
+        @Override
+        public void close() {
             running = false;
             InetSocketAddress target;
-            synchronized (lock) { target = lockedServer; }
+            synchronized (lock) {
+                target = lockedServer;
+            }
             if (target != null) sendQuiet(socket, frame(Type.BYE, null, "{}"), target);
             timer.shutdownNow();
             socket.close();
@@ -724,7 +782,8 @@ public final class NexusTransport {
             notifyConnection();
         }
 
-        private record AckResult(UUID id, boolean ok, String detail) {}
+        private record AckResult(UUID id, boolean ok, String detail) {
+        }
     }
 
     private static final class Peer {
@@ -797,7 +856,7 @@ public final class NexusTransport {
     }
 
     private static boolean same(UUID a, UUID b) {
-        return a == null ? b == null : a.equals(b);
+        return Objects.equals(a, b);
     }
 
     private static void send(DatagramSocket socket, byte[] data, InetSocketAddress endpoint) throws IOException {

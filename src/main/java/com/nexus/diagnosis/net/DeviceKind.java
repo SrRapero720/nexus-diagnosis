@@ -11,7 +11,8 @@ public enum DeviceKind {
     ROUTER, LAPTOP, DESKTOP, PHONE, ANDROID, WATCH, TV, PRINTER, CONSOLE, SPEAKER, IOT, NAS, CAMERA, GENERIC;
 
     // REGLA: UNA CATEGORIA Y LAS PALABRAS QUE LA DISPARAN (SUBCADENAS EN MINUSCULAS)
-    private record Rule(DeviceKind kind, String... words) {}
+    private record Rule(DeviceKind kind, String... words) {
+    }
 
     // PISTAS DE HOSTNAME: TIPO DE DISPOSITIVO O MODELO. UNICA VIA QUE ASCIENDE DE CATEGORIA; SE MIRA PRIMERO
     private static final Rule[] HOST_HINTS = {

@@ -1,21 +1,13 @@
 package com.nexus.diagnosis.net;
 
-import java.io.ByteArrayInputStream;
-import java.io.ByteArrayOutputStream;
-import java.io.DataInputStream;
-import java.io.DataOutputStream;
-import java.io.IOException;
+import com.nexus.diagnosis.data.LanAnomalies.DhcpScan;
+import com.nexus.diagnosis.data.LanAnomalies.DhcpServer;
+
+import java.io.*;
 import java.net.Inet4Address;
 import java.net.InetAddress;
 import java.nio.charset.StandardCharsets;
-import java.util.ArrayList;
-import java.util.Arrays;
-import java.util.LinkedHashMap;
-import java.util.List;
-import java.util.Map;
-
-import com.nexus.diagnosis.data.LanAnomalies.DhcpScan;
-import com.nexus.diagnosis.data.LanAnomalies.DhcpServer;
+import java.util.*;
 
 /**
  * Codec DHCPv4 acotado para la sonda LAN: construye DHCPINFORM sobre UDP crudo, valida respuestas IPv4 completas
@@ -27,9 +19,12 @@ public final class DhcpProbe {
     private static final byte[] COOKIE = {99, (byte) 130, 83, 99};
     private static final byte[] REQUESTED = {1, 3, 6, 15, 26, 54, 119, 121, (byte) 249, (byte) 252};
 
-    private DhcpProbe() {}
+    private DhcpProbe() {
+    }
 
-    /** Construye UDP/68→67 con un DHCPINFORM de 300 bytes; la IPv4 debe estar asignada al adaptador real. */
+    /**
+     * Construye UDP/68→67 con un DHCPINFORM de 300 bytes; la IPv4 debe estar asignada al adaptador real.
+     */
     public static byte[] inform(String localV4, String mac, int xid) {
         byte[] local = ipv4Bytes(localV4);
         byte[] hardware = macBytes(mac);
@@ -68,7 +63,9 @@ public final class DhcpProbe {
         return udp;
     }
 
-    /** Crea el agregador estricto de respuestas para una transaccion y una MAC concretas. */
+    /**
+     * Crea el agregador estricto de respuestas para una transaccion y una MAC concretas.
+     */
     public static Collector collector(int xid, String mac, String localV4) {
         byte[] hardware = macBytes(mac);
         byte[] local = ipv4Bytes(localV4);
@@ -76,7 +73,9 @@ public final class DhcpProbe {
         return new Collector(xid, hardware, local);
     }
 
-    /** Indica si dos respuestas conocidas difieren en mascara, puerta de enlace o lista ordenada de DNS. */
+    /**
+     * Indica si dos respuestas conocidas difieren en mascara, puerta de enlace o lista ordenada de DNS.
+     */
     public static boolean divergent(DhcpScan scan) {
         if (scan == null) return false;
         if (scan.identityConflict()) return true;
@@ -90,7 +89,9 @@ public final class DhcpProbe {
         return false;
     }
 
-    /** Codifica el resultado acotado para transportarlo por el canal autenticado del helper. */
+    /**
+     * Codifica el resultado acotado para transportarlo por el canal autenticado del helper.
+     */
     public static byte[] encode(DhcpScan scan) {
         DhcpScan value = scan == null ? new DhcpScan(System.currentTimeMillis(), false,
                 "Resultado DHCP ausente", false, List.of()) : scan;
@@ -129,7 +130,9 @@ public final class DhcpProbe {
         }
     }
 
-    /** Decodifica el resultado del helper; devuelve null ante versión, cotas o contenido malformados. */
+    /**
+     * Decodifica el resultado del helper; devuelve null ante versión, cotas o contenido malformados.
+     */
     public static DhcpScan decode(byte[] payload) {
         if (payload == null || payload.length < 4 || payload.length > HelperProtocol.MAX_RESPONSE_PAYLOAD) return null;
         try {
@@ -178,7 +181,9 @@ public final class DhcpProbe {
         }
     }
 
-    /** Agregador incremental; descarta trafico ajeno y nunca conserva mas de ocho identidades DHCP. */
+    /**
+     * Agregador incremental; descarta trafico ajeno y nunca conserva mas de ocho identidades DHCP.
+     */
     public static final class Collector {
         private final int xid;
         private final byte[] mac, local;
@@ -192,7 +197,9 @@ public final class DhcpProbe {
             this.local = local;
         }
 
-        /** Consume un datagrama IPv4 completo recibido por SIO_RCVALL. */
+        /**
+         * Consume un datagrama IPv4 completo recibido por SIO_RCVALL.
+         */
         public void accept(byte[] packet, int length) {
             DhcpServer server = parse(packet, length, xid, mac, local, false);
             if (server == null) return;
@@ -206,7 +213,9 @@ public final class DhcpProbe {
             }
         }
 
-        /** Devuelve una foto inmutable de las respuestas aceptadas. */
+        /**
+         * Devuelve una foto inmutable de las respuestas aceptadas.
+         */
         public DhcpScan result() {
             return new DhcpScan(at, true, "", identityConflict, List.copyOf(servers.values()));
         }
@@ -303,7 +312,8 @@ public final class DhcpProbe {
             int len = packet[i++] & 0xFF;
             if (i + len > end) return false;
             if (code == 53 && len == 1 && out.messageType < 0) out.messageType = packet[i] & 0xFF;
-            else if (code == 54 && len == 4 && out.serverId == null) out.serverId = Arrays.copyOfRange(packet, i, i + 4);
+            else if (code == 54 && len == 4 && out.serverId == null)
+                out.serverId = Arrays.copyOfRange(packet, i, i + 4);
             else if (code == 1 && len == 4 && out.subnet == null) out.subnet = Arrays.copyOfRange(packet, i, i + 4);
             else if (code == 3 && len >= 4 && len % 4 == 0 && out.gateway == null)
                 out.gateway = Arrays.copyOfRange(packet, i, i + 4);
@@ -313,7 +323,8 @@ public final class DhcpProbe {
                     if (!address.isBlank() && !out.dns.contains(address)) out.dns.add(address);
                 }
             } else if (code == 15 && len > 0 && out.domain.isEmpty()) out.domain = text(packet, i, len);
-            else if (code == 119 && len > 0 && out.search.isEmpty()) out.search = Hex.hex(Arrays.copyOfRange(packet, i, i + len));
+            else if (code == 119 && len > 0 && out.search.isEmpty())
+                out.search = Hex.hex(Arrays.copyOfRange(packet, i, i + len));
             else if ((code == 121 || code == 249) && len > 0 && out.routes.size() < 2) {
                 String route = Hex.hex(Arrays.copyOfRange(packet, i, i + len));
                 if (!out.routes.contains(route)) out.routes.add(route);

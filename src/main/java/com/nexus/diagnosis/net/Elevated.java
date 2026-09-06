@@ -1,13 +1,13 @@
 package com.nexus.diagnosis.net;
 
-import java.io.IOException;
-import java.util.function.Function;
-
+import com.nexus.diagnosis.win.Elevate;
 import org.apache.logging.log4j.Marker;
 import org.apache.logging.log4j.MarkerManager;
 
+import java.io.IOException;
+import java.util.function.Function;
+
 import static com.nexus.diagnosis.NexusDiagnosis.LOGGER;
-import com.nexus.diagnosis.win.Elevate;
 
 /**
  * Orquestacion del lado del padre para una sesion con el helper elevado, compartida por el diagnostico
@@ -21,13 +21,19 @@ public final class Elevated {
     private static final long ACCEPT_DEADLINE_MS = 60_000;   // EL USUARIO PUEDE TARDAR EN EL PROMPT DEL UAC
     private static final int REAP_TIMEOUT_MS = 8_000;
 
-    private Elevated() {}
+    private Elevated() {
+    }
 
-    /** Desenlace de una sesion elevada. */
-    public enum Outcome { OK, DECLINED, UNAVAILABLE_IN_DEV, FAILED }
+    /**
+     * Desenlace de una sesion elevada.
+     */
+    public enum Outcome {OK, DECLINED, UNAVAILABLE_IN_DEV, FAILED}
 
-    /** Resultado de {@link #run}: el desenlace, el codigo Win32 de la elevacion (0 salvo fallo de lanzamiento) y el valor. */
-    public record Session<T>(Outcome outcome, int code, T value) {}
+    /**
+     * Resultado de {@link #run}: el desenlace, el codigo Win32 de la elevacion (0 salvo fallo de lanzamiento) y el valor.
+     */
+    public record Session<T>(Outcome outcome, int code, T value) {
+    }
 
     /**
      * Corre la sesion elevada e invoca {@code body} con un peer ya autenticado; el cuerpo captura sus propias
@@ -47,10 +53,17 @@ public final class Elevated {
         try {
             Elevate.Result el = Elevate.launch(server.id(), server.token());
             switch (el.state()) {
-                case DECLINED -> { return new Session<>(Outcome.DECLINED, 0, null); }
-                case UNAVAILABLE_IN_DEV -> { return new Session<>(Outcome.UNAVAILABLE_IN_DEV, 0, null); }
-                case LAUNCHED -> { }
-                default -> { return new Session<>(Outcome.FAILED, el.error(), null); }
+                case DECLINED -> {
+                    return new Session<>(Outcome.DECLINED, 0, null);
+                }
+                case UNAVAILABLE_IN_DEV -> {
+                    return new Session<>(Outcome.UNAVAILABLE_IN_DEV, 0, null);
+                }
+                case LAUNCHED -> {
+                }
+                default -> {
+                    return new Session<>(Outcome.FAILED, el.error(), null);
+                }
             }
             try {
                 // PID DEL PROCESO LANZADO; EL HANDLE ABIERTO LO FIJA CONTRA REUSO DURANTE LA ACEPTACION

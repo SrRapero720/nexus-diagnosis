@@ -8,7 +8,8 @@ package com.nexus.diagnosis.net;
 public final class Hex {
     private static final char[] DIGITS = "0123456789abcdef".toCharArray();
 
-    private Hex() {}
+    private Hex() {
+    }
 
     // BYTES A HEX EN MINUSCULAS; "" SI LA ENTRADA ES null
     public static String hex(byte[] b) {

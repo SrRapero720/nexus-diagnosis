@@ -10,32 +10,12 @@ import com.nexus.diagnosis.win.Iphlp;
 import com.nexus.diagnosis.win.NicHardware;
 import javafx.geometry.Pos;
 import javafx.scene.Node;
-import javafx.scene.control.Button;
-import javafx.scene.control.ComboBox;
-import javafx.scene.control.Label;
-import javafx.scene.control.ListCell;
-import javafx.scene.control.OverrunStyle;
-import javafx.scene.control.ProgressBar;
-import javafx.scene.control.ScrollPane;
-import javafx.scene.control.ToggleButton;
-import javafx.scene.control.ToggleGroup;
-import javafx.scene.control.Tooltip;
-import javafx.scene.layout.FlowPane;
-import javafx.scene.layout.GridPane;
-import javafx.scene.layout.HBox;
-import javafx.scene.layout.Priority;
-import javafx.scene.layout.Region;
-import javafx.scene.layout.RowConstraints;
-import javafx.scene.layout.VBox;
+import javafx.scene.control.*;
+import javafx.scene.layout.*;
 
 import java.net.Inet6Address;
 import java.net.InetAddress;
-import java.util.ArrayList;
-import java.util.Comparator;
-import java.util.EnumSet;
-import java.util.List;
-import java.util.Map;
-import java.util.Objects;
+import java.util.*;
 import java.util.function.Consumer;
 
 import static com.nexus.diagnosis.ui.Fluent.*;
@@ -64,9 +44,11 @@ final class PathView {
 
     private final VBox root;
     private final DashboardView.NoticeSink notices;
-    private GridPane pathGrid;
+    private final GridPane pathGrid;
     private int pathBucket = -1, adapterCols = 3;
-    private VBox cardDual, cardAdapters, cardWifi;
+    private final VBox cardDual;
+    private final VBox cardAdapters;
+    private final VBox cardWifi;
     // LINEAS DE VEREDICTO CONMUTABLES (GLIFO + VALOR CON COLOR DE ESTADO) DE CADA TARJETA
     private VLine dualV, dualGlobalV, dualGatewayV, dualDnsV, dualEgressV, eyeV, pmtuV, wifiV;
     private FlowPane dualSignals;
@@ -77,6 +59,7 @@ final class PathView {
     private ScrollPane wifiApScroll;
     private VBox wifiApTable, wifiSignalRoot, wifiSignalContent;
     private WifiState lastWifi;
+    private List<AccessPoint> wifiPoints = List.of();
     private long lastWifiAt;
     private String selectedWifiId;
     private boolean wifiChoicesUpdating;
@@ -94,13 +77,14 @@ final class PathView {
     private Pmtu.PathMtu lastPmtu;
     private final EnumSet<TopologyUpstream.CgnatCriterion> cgnatReasons = EnumSet.noneOf(TopologyUpstream.CgnatCriterion.class);
     private MultiWan.Result multiWan;
-    private Consumer<AdapterFacts.Nic> ipEditAction = nic -> {};
+    private Consumer<AdapterFacts.Nic> ipEditAction = nic -> {
+    };
     private State lanAccessState = State.NEUTRAL, lanGatewayState = State.NEUTRAL,
             lanDhcpState = State.NEUTRAL, lanTrafficState = State.NEUTRAL;
     private String lanDhcpText = "Sin medir", lanDhcpTip = "Auditoría DHCP sin medir";
     private State pmtuState = State.NEUTRAL, routesState = State.NEUTRAL, nicState = State.NEUTRAL;
 
-    private enum WifiTab { APS, CHANNELS, SIGNAL }
+    private enum WifiTab {APS, CHANNELS, SIGNAL}
 
     private record WifiChoice(AccessPoint ap) {
         String label() {
@@ -127,9 +111,18 @@ final class PathView {
         root = new VBox(18, sectionDivider(), pathGrid);
     }
 
-    Node node() { return root; }
-    Node adaptersNode() { return cardAdapters; }
-    void setIpEditAction(Consumer<AdapterFacts.Nic> action) { ipEditAction = action == null ? nic -> {} : action; }
+    Node node() {
+        return root;
+    }
+
+    Node adaptersNode() {
+        return cardAdapters;
+    }
+
+    void setIpEditAction(Consumer<AdapterFacts.Nic> action) {
+        ipEditAction = action == null ? nic -> {
+        } : action;
+    }
 
     // EL INVENTARIO FUSIONADO ABRE LA SECCION; CONFLICTOS YA VIVEN EN LA FRANJA DE INFORMACION GENERAL
     void reflow(double width) {
@@ -270,7 +263,8 @@ final class PathView {
 
     private ListCell<WifiChoice> wifiChoiceCell() {
         return new ListCell<>() {
-            @Override protected void updateItem(WifiChoice item, boolean empty) {
+            @Override
+            protected void updateItem(WifiChoice item, boolean empty) {
                 super.updateItem(item, empty);
                 setText(empty || item == null ? null : item.label());
             }
@@ -388,7 +382,8 @@ final class PathView {
         }
         for (int i = 0; i < first.traffic().size(); i++) {
             LanAnomalies.Traffic a = first.traffic().get(i), b = second.traffic().get(i);
-            if (a.ifIndex() != b.ifIndex() || a.level() != b.level() || !Objects.equals(a.reason(), b.reason())) return false;
+            if (a.ifIndex() != b.ifIndex() || a.level() != b.level() || !Objects.equals(a.reason(), b.reason()))
+                return false;
         }
         return true;
     }
@@ -419,10 +414,10 @@ final class PathView {
         State eyeState = PathVerdict.eyeState(ev);
         setV(eyeV, eyeState, eyeText(ev),
                 eye != null ? "IPv4 " + Text.msOrDash(eye.v4AvgMs()) + " · IPv6 " + Text.msOrDash(eye.v6AvgMs())
-                        + " (IPv4 correctas: " + eye.v4Ok() + " · IPv6 correctas: " + eye.v6Ok() + "/" + eye.v6Resolved() + ")"
+                              + " (IPv4 correctas: " + eye.v4Ok() + " · IPv6 correctas: " + eye.v6Ok() + "/" + eye.v6Resolved() + ")"
                         : "Sin reporte de Happy Eyeballs");
         List<Node> rows = new ArrayList<>();
-        if (eye != null && !eye.races().isEmpty()) for (Eyeballs.Race race: eye.races()) rows.add(eyeRow(race));
+        if (eye != null && !eye.races().isEmpty()) for (Eyeballs.Race race : eye.races()) rows.add(eyeRow(race));
         if (rows.isEmpty()) rows.add(hint("Sin carreras registradas"));
         eyeTable.getChildren().setAll(rows);
         State overall = worse(dualState, eyeState);
@@ -519,6 +514,7 @@ final class PathView {
         if (stamp < lastWifiAt) return;
         lastWifiAt = stamp;
         lastWifi = w;
+        wifiPoints = w == null || !w.present() ? List.of() : w.accessPoints();
         refreshWifiChoices(w);
         if (w == null || !w.present()) {
             setV(wifiV, State.NEUTRAL, w == null ? "Sin datos" : "No disponible", "No hay interfaz WLAN presente");
@@ -560,11 +556,10 @@ final class PathView {
 
     private Node wifiApsPage() {
         if (lastWifi == null || !lastWifi.present()) return hint("Sin datos del radio Wi-Fi");
-        List<AccessPoint> points = lastWifi.accessPoints();
-        if (points.isEmpty()) return hint("Sin puntos de acceso en la caché de Windows");
+        if (wifiPoints.isEmpty()) return hint("Sin puntos de acceso en la caché de Windows");
 
         VBox rows = new VBox();
-        for (AccessPoint ap: points) {
+        for (AccessPoint ap: wifiPoints) {
             boolean current = lastWifi.connected() && lastWifi.link() != null
                     && ap.containsBssid(lastWifi.link().bssid());
             Label ssid = styled(displaySsid(ap), current ? "nx-wifi-current-text" : "nx-cell");
@@ -595,18 +590,14 @@ final class PathView {
 
     private Node wifiChannelsPage() {
         if (lastWifi == null || !lastWifi.present()) return hint("Sin datos del radio Wi-Fi");
-        List<String> bands = new ArrayList<>();
-        for (String band: WIFI_BANDS) if (!lastWifi.channelLoad(band).isEmpty()) bands.add(band);
-        if (bands.isEmpty()) return hint("Sin canales visibles en la caché de Windows");
-
         HBox bandRow = new HBox(10);
-        bandRow.setMinWidth(bands.size() * 218.0);
         int overallOverlap = 0;
         String overallBand = "";
         int overallChannel = 0;
-        for (String band: bands) {
+        for (String band: WIFI_BANDS) {
             Map<Integer, Integer> load = lastWifi.channelLoad(band);
-            Map<Integer, Integer> overlap = lastWifi.channelOverlap(band);
+            if (load.isEmpty()) continue;
+            Map<Integer, Integer> overlap = "2.4 GHz".equals(band) ? lastWifi.channelOverlap(band) : load;
             int maxOverlap = overlap.values().stream().max(Integer::compareTo).orElse(1);
             int emitters = lastWifi.emitterCount(band);
             HBox title = new HBox(7, styled(band, "nx-wifi-band-title"),
@@ -632,6 +623,8 @@ final class PathView {
             HBox.setHgrow(channels, Priority.ALWAYS);
             bandRow.getChildren().add(channels);
         }
+        if (bandRow.getChildren().isEmpty()) return hint("Sin canales visibles en la caché de Windows");
+        bandRow.setMinWidth(bandRow.getChildren().size() * 218.0);
         Label congestion = styled("", "nx-sub");
         if (overallOverlap > 1) {
             congestion.setText("Mayor ocupación estimada: " + overallBand + " · canal " + overallChannel
@@ -708,9 +701,7 @@ final class PathView {
     private void refreshWifiChoices(WifiState state) {
         if (wifiPicker == null) return;
         List<WifiChoice> choices = new ArrayList<>();
-        if (state != null && state.present()) {
-            for (AccessPoint ap: state.accessPoints()) choices.add(new WifiChoice(ap));
-        }
+        for (AccessPoint ap: wifiPoints) choices.add(new WifiChoice(ap));
         if (sameWifiChoices(wifiPicker.getItems(), choices)) return;
         if (wifiPicker.isShowing()) {
             pendingWifiChoices = List.copyOf(choices);
@@ -722,8 +713,12 @@ final class PathView {
     private void applyWifiChoices(List<WifiChoice> choices, WifiState state) {
         String wanted = selectedWifiId;
         if (wanted == null && state != null && state.connected() && state.link() != null) {
-            AccessPoint associated = state.accessPoint(state.link().bssid());
-            if (associated != null) wanted = associated.id();
+            for (WifiChoice choice: choices) {
+                if (choice.ap().containsBssid(state.link().bssid())) {
+                    wanted = choice.ap().id();
+                    break;
+                }
+            }
         }
         WifiChoice selected = null;
         if (wanted != null) {
@@ -748,7 +743,7 @@ final class PathView {
 
     private AccessPoint selectedWifiAccessPoint() {
         if (lastWifi == null || selectedWifiId == null) return null;
-        for (AccessPoint point: lastWifi.accessPoints()) if (point.id().equalsIgnoreCase(selectedWifiId)) return point;
+        for (AccessPoint point: wifiPoints) if (point.id().equalsIgnoreCase(selectedWifiId)) return point;
         return null;
     }
 
@@ -821,7 +816,7 @@ final class PathView {
 
     private static String channelsText(List<BandSignal> bands) {
         List<String> channels = new ArrayList<>();
-        for (BandSignal band: bands) for (int channel: band.channels()) channels.add(Integer.toString(channel));
+        for (BandSignal band: bands) for (int channel : band.channels()) channels.add(Integer.toString(channel));
         return String.join(" / ", channels);
     }
 
@@ -897,12 +892,15 @@ final class PathView {
         }
         NicHardware.NicDevice problem = null;
         for (NicHardware.NicDevice dev: bound) {
-            if (!dev.healthy()) { problem = dev; break; }
+            if (!dev.healthy()) {
+                problem = dev;
+                break;
+            }
         }
         boolean hasProblem = problem != null;
         nicState = hasProblem ? State.BAD : State.GOOD;
         deviceProblem.setText(hasProblem ? "Problema del dispositivo: " + problem.problemText()
-                + " (código " + problem.problemCode() + ")" : "");
+                                           + " (código " + problem.problemCode() + ")" : "");
         deviceProblem.setVisible(hasProblem);
         deviceProblem.setManaged(hasProblem);
         updateAdaptersState();
@@ -931,8 +929,9 @@ final class PathView {
                 ? Text.dash(isp) + (asn.isBlank() ? "" : " | " + asn)
                 : row.effectiveV4() ? "Detectando ISP y ASN…" : "No usado como salida pública";
         HBox providerLine = valueLine(null, provider, N300);
-        if (identityOwner) Tooltip.install(providerLine, new Tooltip((identitySource.isBlank() ? "Origen sin datos" : "vía " + identitySource)
-                + (egressAsn.isBlank() ? "" : " · salida " + egressAsn)));
+        if (identityOwner)
+            Tooltip.install(providerLine, new Tooltip((identitySource.isBlank() ? "Origen sin datos" : "vía " + identitySource)
+                    + (egressAsn.isBlank() ? "" : " · salida " + egressAsn)));
         SystemInfo.NicHealth health = lastHealth != null && lastHealth.nic() != null
                 && row.guid().equalsIgnoreCase(lastHealth.nic().guid()) ? lastHealth : null;
         VBox gateways = gatewayStack(n);
@@ -1103,7 +1102,8 @@ final class PathView {
         line.setAlignment(Pos.CENTER_RIGHT);
         line.getStyleClass().add("nx-ip-value-row");
         if (missingBadge && safe.isEmpty()) line.getChildren().add(badge("NO HAY", Fluent.BadgeVariant.RED));
-        if (!safe.isEmpty()) Tooltip.install(value, new Tooltip("DNS: " + String.join(" / ", safe) + "\nClic o Intro para copiar"));
+        if (!safe.isEmpty())
+            Tooltip.install(value, new Tooltip("DNS: " + String.join(" / ", safe) + "\nClic o Intro para copiar"));
         return line;
     }
 
@@ -1258,7 +1258,7 @@ final class PathView {
         return row.effectiveV4() || row.effectiveV6()
                 ? "Windows prefiere este adaptador para al menos una familia"
                 : row.nic().up() ? "Otro adaptador ya cumple el rol de ruta predeterminada"
-                : "El adaptador no está operativo";
+                  : "El adaptador no está operativo";
     }
 
     private State multiWanState(AdapterHeaderModel.Adapter row) {
@@ -1442,10 +1442,11 @@ final class PathView {
 
     private void refreshSignature() {
         AdapterHeaderModel.Adapter primary = null;
-        if (headerSnapshot != null) for (AdapterHeaderModel.Adapter row: headerSnapshot.adapters()) if (row.effectiveV4()) {
-            primary = row;
-            break;
-        }
+        if (headerSnapshot != null) for (AdapterHeaderModel.Adapter row : headerSnapshot.adapters())
+            if (row.effectiveV4()) {
+                primary = row;
+                break;
+            }
         if (lastPmtu == null) {
             setV(pmtuV, State.NEUTRAL, "Sin medir", "Firma del enlace sin medir");
         } else if (primary == null || pmtuGuid.isBlank() || !pmtuGuid.equalsIgnoreCase(primary.guid())) {
@@ -1585,5 +1586,7 @@ final class PathView {
         };
     }
 
-    private static String mtu(int v) { return v > 0 ? Integer.toString(v) : "—"; }
+    private static String mtu(int v) {
+        return v > 0 ? Integer.toString(v) : "—";
+    }
 }

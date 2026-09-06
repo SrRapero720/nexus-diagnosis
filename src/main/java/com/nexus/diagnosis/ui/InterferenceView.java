@@ -1,7 +1,10 @@
 package com.nexus.diagnosis.ui;
 
-import com.nexus.diagnosis.data.*;
-import com.nexus.diagnosis.net.*;
+import com.nexus.diagnosis.data.Interference;
+import com.nexus.diagnosis.data.TlsChain;
+import com.nexus.diagnosis.net.DeepDiagnosis;
+import com.nexus.diagnosis.net.ProxyConfig;
+import com.nexus.diagnosis.net.TlsInspect;
 import com.nexus.diagnosis.report.InterferenceVerdict;
 import com.nexus.diagnosis.report.State;
 import com.nexus.diagnosis.win.Etw;
@@ -14,19 +17,13 @@ import javafx.scene.control.Button;
 import javafx.scene.control.Label;
 import javafx.scene.control.ScrollPane;
 import javafx.scene.control.Tooltip;
-import javafx.scene.layout.FlowPane;
-import javafx.scene.layout.GridPane;
-import javafx.scene.layout.HBox;
-import javafx.scene.layout.Priority;
-import javafx.scene.layout.Region;
-import javafx.scene.layout.StackPane;
-import javafx.scene.layout.VBox;
+import javafx.scene.layout.*;
 
+import java.time.ZoneId;
+import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.function.Consumer;
-import java.time.ZoneId;
-import java.time.format.DateTimeFormatter;
 
 import static com.nexus.diagnosis.ui.Fluent.*;
 
@@ -47,9 +44,13 @@ final class InterferenceView {
 
     private final VBox root;
     private final DashboardView.NoticeSink notices;
-    private GridPane itfGrid;
+    private final GridPane itfGrid;
     private int itfBucket = -1;
-    private VBox cardTls, cardRoots, cardProxy, cardServices, cardDeep;
+    private final VBox cardTls;
+    private final VBox cardRoots;
+    private final VBox cardProxy;
+    private final VBox cardServices;
+    private final VBox cardDeep;
     // TLS: VEREDICTO GLOBAL + TABLA POR ANCLA
     private VLine tlsV;
     private VBox tlsChains;
@@ -91,7 +92,9 @@ final class InterferenceView {
         root = new VBox(18, sectionDivider(), itfGrid);
     }
 
-    Node node() { return root; }
+    Node node() {
+        return root;
+    }
 
     // TRES COLUMNAS EN ANCHO; DIAGNOSTICO PROFUNDO COMPARTE FILA Y SOLO SE APILA EN ESTRECHO
     void reflow(double width) {
@@ -139,7 +142,8 @@ final class InterferenceView {
         rootsExpired = styled("Caducadas: —", "nx-sub");
         rootsUser = styled("Instaladas por usuario: —", "nx-sub");
         rootsSuspicious = styled("Sospechosas: —", "nx-sub");
-        rootsDetails = iconButton(I_EYE, "Ver certificados sospechosos", () -> {});
+        rootsDetails = iconButton(I_EYE, "Ver certificados sospechosos", () -> {
+        });
         rootsDetails.setId("root-certificates-button");
         VBox body = new VBox(6, rootsV.pill().node, rootsOutside, rootsExpired, rootsUser, rootsSuspicious);
         return card(12, head(I_CERT, "Almacén de raíces", styled("Auditoría ROOT de LocalMachine y CurrentUser", "nx-sub"), rootsDetails), body);
@@ -185,10 +189,11 @@ final class InterferenceView {
         scroll.getStyleClass().add("nx-edge-scroll");
         VBox.setVgrow(scroll, Priority.ALWAYS);
         String count = audit == null ? "Sin datos de auditoría" : audit.suspicious().size()
-                + (audit.suspicious().size() == 1 ? " certificado sospechoso" : " certificados sospechosos");
+                                                                  + (audit.suspicious().size() == 1 ? " certificado sospechoso" : " certificados sospechosos");
         VBox panel = dialogPanel("Certificados sospechosos", count, scroll, close);
         panel.setId("root-certificates-popup");
-        Runnable dismiss = popup(owner, panel, 760, 650, () -> {});
+        Runnable dismiss = popup(owner, panel, 760, 650, () -> {
+        });
         close.setOnAction(event -> dismiss.run());
         close.requestFocus();
     }
@@ -322,7 +327,11 @@ final class InterferenceView {
             return;
         }
         boolean activeProxy = false;
-        for (ProxyConfig.Proxy proxy: ps.configs()) if (proxy.enabled()) { activeProxy = true; break; }
+        for (ProxyConfig.Proxy proxy: ps.configs())
+            if (proxy.enabled()) {
+                activeProxy = true;
+                break;
+            }
         State proxyState = activeProxy ? State.NEUTRAL : State.GOOD;
         State wpadState = InterferenceVerdict.wpadState(ps);
         String wpadText = ps.wpadResolves() ? "Activo" : "No detectado";
@@ -379,7 +388,8 @@ final class InterferenceView {
         Label l = styled(s.name(), "nx-cell");
         // PASO SIGUIENTE SI BFE ESTA DETENIDO
         String tip = s.stateText() + " · " + s.startTypeText();
-        if ("BFE".equals(s.name()) && s.stopped()) tip += " — la plataforma de filtrado WFP está caída: la red se rompe de formas confusas";
+        if ("BFE".equals(s.name()) && s.stopped())
+            tip += " — la plataforma de filtrado WFP está caída: la red se rompe de formas confusas";
         HBox row = new HBox(6, statusIcon(st, InterferenceVerdict.serviceStateText(s)), l);
         row.setAlignment(Pos.CENTER_LEFT);
         badgeState(row, st);

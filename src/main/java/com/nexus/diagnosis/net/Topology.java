@@ -1,48 +1,26 @@
 package com.nexus.diagnosis.net;
 
-import static com.nexus.diagnosis.config.Timing.*;
-
 import com.nexus.diagnosis.config.Settings;
+import com.nexus.diagnosis.data.*;
+import com.nexus.diagnosis.win.IcmpEcho;
+import com.nexus.diagnosis.win.Iphlp;
+import org.apache.logging.log4j.Marker;
+import org.apache.logging.log4j.MarkerManager;
 
 import java.io.IOException;
 import java.io.InputStream;
-import java.net.Inet6Address;
-import java.net.InetAddress;
-import java.net.InetSocketAddress;
-import java.net.Socket;
-import java.net.UnknownHostException;
+import java.net.*;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
-import java.util.ArrayList;
-import java.util.Comparator;
-import java.util.EnumSet;
-import java.util.HashSet;
-import java.util.LinkedHashMap;
-import java.util.LinkedHashSet;
-import java.util.List;
-import java.util.Locale;
-import java.util.Map;
-import java.util.Set;
-import java.util.concurrent.ExecutionException;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
-import java.util.concurrent.TimeUnit;
-import java.util.concurrent.TimeoutException;
-import java.util.concurrent.Future;
-import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.CancellationException;
+import java.util.*;
+import java.util.concurrent.*;
 import java.util.function.Consumer;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
-import com.nexus.diagnosis.data.*;
-import org.apache.logging.log4j.Marker;
-import org.apache.logging.log4j.MarkerManager;
-
 import static com.nexus.diagnosis.NexusDiagnosis.LOGGER;
-import com.nexus.diagnosis.win.IcmpEcho;
-import com.nexus.diagnosis.win.Iphlp;
+import static com.nexus.diagnosis.config.Timing.*;
 
 /**
  * Descubrimiento de topologia sin privilegios: barre un segmento IPv4 on-link y conserva una cadena solo cuando
@@ -59,18 +37,27 @@ public final class Topology {
     private static final Pattern HTML_TITLE = Pattern.compile("(?is)<title[^>]*>(.*?)</title>");
     private static final Map<String, String[]> ROUTER_LABEL_CACHE = new ConcurrentHashMap<>();
 
-    private Topology() {}
+    private Topology() {
+    }
 
-    public static void invalidateNames() { ROUTER_LABEL_CACHE.clear(); }
+    public static void invalidateNames() {
+        ROUTER_LABEL_CACHE.clear();
+    }
 
-    /** Rol de cada nodo local visible en el diagrama de la cadena. */
-    public enum Kind { PRIMARY_DHCP, SECONDARY_ROUTER, UPSTREAM_ROUTER, ONT }
+    /**
+     * Rol de cada nodo local visible en el diagrama de la cadena.
+     */
+    public enum Kind {PRIMARY_DHCP, SECONDARY_ROUTER, UPSTREAM_ROUTER, ONT}
 
-    /** La ruta al ONT es horizontal; los DHCP secundarios son ramas verticales del router actual. */
-    public enum Layout { CHAIN, BRANCH }
+    /**
+     * La ruta al ONT es horizontal; los DHCP secundarios son ramas verticales del router actual.
+     */
+    public enum Layout {CHAIN, BRANCH}
 
-    /** Una red IPv4 realmente conectada a la interfaz activa, nunca un salto deducido de traceroute. */
-    static record OnLink(int ifIndex, String address, int prefix) {
+    /**
+     * Una red IPv4 realmente conectada a la interfaz activa, nunca un salto deducido de traceroute.
+     */
+    record OnLink(int ifIndex, String address, int prefix) {
         boolean trusted() {
             return IpTools.v4Int(address) >= 0 && IpTools.isPrivate(address) && !IpTools.isCgnat(address)
                     && prefix > 0 && prefix <= 32;
@@ -82,15 +69,23 @@ public final class Topology {
         }
     }
 
-    /** Una subred IPv4 privada de un NIC físico, priorizada por su ruta predeterminada efectiva. */
-    static record LocalNetwork(OnLink active, List<OnLink> links, String adapter, String gateway, boolean primary, int order) {}
+    /**
+     * Una subred IPv4 privada de un NIC físico, priorizada por su ruta predeterminada efectiva.
+     */
+    record LocalNetwork(OnLink active, List<OnLink> links, String adapter, String gateway, boolean primary,
+                               int order) {
+    }
 
     // RESULTADO PURO DEL FILTRADO DE LA TRAZA: LOS SALTOS DEL ISP SE CONSERVAN PARA EL VEREDICTO, NO PARA EL MAPA LOCAL
-    static record UpstreamPlan(List<TopologySubnet> visible, String egress, boolean cgnat, int privateLevels,
-                               Set<TopologyUpstream.CgnatCriterion> reasons) {}
+    record UpstreamPlan(List<TopologySubnet> visible, String egress, boolean cgnat, int privateLevels,
+                               Set<TopologyUpstream.CgnatCriterion> reasons) {
+    }
 
     // BARRE TODAS LAS SUBREDES PRIVADAS ON-LINK DE NICS FISICOS; LA PRIMARIA SIGUE LA RUTA DEFAULT Y LAS DEMAS SON RAMAS
-    /** Barre la LAN con los timeouts capturados cuando empezo la ronda. */
+
+    /**
+     * Barre la LAN con los timeouts capturados cuando empezo la ronda.
+     */
     public static void discoverAll(Consumer<TopologySubnet> onSubnet, Settings settings) {
         if (settings == null) throw new IllegalArgumentException("settings is null");
         List<IphlpAdapter> adapters = Iphlp.adapters();
@@ -145,9 +140,10 @@ public final class Topology {
         List<LocalNetwork> unsorted = new ArrayList<>();
         if (adapters == null) return List.of();
         Map<Integer, Integer> interfaceMetrics = new LinkedHashMap<>();
-        for (IphlpAdapter adapter: adapters) interfaceMetrics.put(adapter.ifIndex(), Math.max(0, adapter.ipv4Metric()));
+        for (IphlpAdapter adapter: adapters)
+            interfaceMetrics.put(adapter.ifIndex(), Math.max(0, adapter.ipv4Metric()));
         Map<Integer, Long> metrics = new LinkedHashMap<>();
-        if (routes != null) for (IphlpRoute route: routes) {
+        if (routes != null) for (IphlpRoute route : routes) {
             if (!route.isDefault() || route.destPrefix().indexOf(':') >= 0 || route.loopback()) continue;
             metrics.merge(route.ifIndex(), route.metric() + interfaceMetrics.getOrDefault(route.ifIndex(), 0), Math::min);
         }
@@ -163,8 +159,9 @@ public final class Topology {
             if (adapterName == null || adapterName.isBlank()) adapterName = "interfaz " + adapter.ifIndex();
             String gateway = adapter.gatewayV4() == null ? "" : adapter.gatewayV4();
             Set<String> segments = new HashSet<>();
-            for (OnLink active: links) if (segments.add(scanCidr(active)))
-                unsorted.add(new LocalNetwork(active, List.copyOf(links), adapterName, gateway, false, 0));
+            for (OnLink active: links)
+                if (segments.add(scanCidr(active)))
+                    unsorted.add(new LocalNetwork(active, List.copyOf(links), adapterName, gateway, false, 0));
         }
         unsorted.sort(Comparator.comparingLong((LocalNetwork network) -> metrics.getOrDefault(network.active().ifIndex(), Long.MAX_VALUE))
                 .thenComparingInt(network -> network.active().ifIndex()).thenComparing(network -> network.active().address()));
@@ -245,7 +242,9 @@ public final class Topology {
         return new TopologyUpstream(plan.egress(), plan.cgnat(), plan.privateLevels(), egressAsn, plan.reasons());
     }
 
-    /** Sondea ventanas acotadas de la cadena visible sin deducir pertenencia fisica de los equipos. */
+    /**
+     * Sondea ventanas acotadas de la cadena visible sin deducir pertenencia fisica de los equipos.
+     */
     public static List<TopologySubnet> scanUpstream(String localV4, String gateway, List<TopologySubnet> nodes, Settings settings) {
         if (settings == null) throw new IllegalArgumentException("settings is null");
         List<OnLink> links = new ArrayList<>();
@@ -275,13 +274,14 @@ public final class Topology {
         Iphlp.NeighborResolution resolve(int ifIndex, String ip);
     }
 
-    private record V6Candidate(String mac, String ip) {}
+    private record V6Candidate(String mac, String ip) {
+    }
 
     static List<TopologySubnet> scanUpstream(String localV4, String gateway, List<TopologySubnet> nodes,
                                              List<OnLink> allLinks, EchoProbe probe, RouteProbe routeProbe,
                                              TcpProbe tcpProbe, ExecutorService pool, int icmpTimeoutMs, int tcpTimeoutMs) {
         List<TopologySubnet> ordered = nodes.stream().filter(node -> node.layout() == Layout.CHAIN
-                && (node.kind() == Kind.UPSTREAM_ROUTER || node.kind() == Kind.ONT))
+                        && (node.kind() == Kind.UPSTREAM_ROUTER || node.kind() == Kind.ONT))
                 .sorted(Comparator.comparingInt(TopologySubnet::order)).toList();
         if (ordered.isEmpty()) return List.of();
         OnLink source = activeLink(allLinks, localV4);
@@ -311,8 +311,10 @@ public final class Topology {
                 boolean otherNic = allLinks.stream().anyMatch(link -> link.ifIndex() != source.ifIndex() && link.contains(ip));
                 if (!otherNic && claimed.add(ip)) targets.add(ip);
             }
-            if (targets.isEmpty()) coverage += " Ventana cubierta localmente, aguas abajo o por otra NIC; no se repite la lista de hosts.";
-            else if (targets.size() < scanIps(window).size()) coverage += " Se omitieron solapamientos; los hosts compartidos aparecen una sola vez aguas abajo.";
+            if (targets.isEmpty())
+                coverage += " Ventana cubierta localmente, aguas abajo o por otra NIC; no se repite la lista de hosts.";
+            else if (targets.size() < scanIps(window).size())
+                coverage += " Se omitieron solapamientos; los hosts compartidos aparecen una sola vez aguas abajo.";
             Map<String, TopologyHost> hosts = new LinkedHashMap<>();
             // LA FILA DEL ROUTER PROCEDE DE LA TRAZA; ARP REMOTO SOLO MOSTRARIA LA MAC DEL SIGUIENTE SALTO.
             hosts.put(hop, new TopologyHost(hop, "", true, "", ""));
@@ -335,7 +337,7 @@ public final class Topology {
 
     // RECORD ROUTE REVELA INTERFACES QUE FILTRAN ECO DIRECTO; SOLO SE ACEPTAN LAS QUE PERTENECEN A ESTA VENTANA.
     private static List<String> recordedInterfaces(String source, String hop, OnLink window, Set<String> routers,
-                                                    List<OnLink> allLinks, RouteProbe probe, int timeoutMs) {
+                                                   List<OnLink> allLinks, RouteProbe probe, int timeoutMs) {
         try {
             InetAddress origin = InetAddress.getByName(source);
             InetAddress destination = InetAddress.getByName(hop);
@@ -461,7 +463,7 @@ public final class Topology {
     static List<String> observedIps(List<String> live, List<Iphlp.Neighbor> neighbors, OnLink active) {
         Set<String> ips = new LinkedHashSet<>();
         if (live != null) ips.addAll(live);
-        if (neighbors != null) for (Iphlp.Neighbor neighbor: neighbors)
+        if (neighbors != null) for (Iphlp.Neighbor neighbor : neighbors)
             if (localScanNeighbor(neighbor, active)) ips.add(neighbor.ip());
         List<String> ordered = new ArrayList<>(ips);
         ordered.sort(IpTools::compareV4);
@@ -515,8 +517,8 @@ public final class Topology {
 
     // UN GUA INFERIDO SOLO SE PUBLICA SI EL IID COINCIDE CON LA MAC, EL ECO RESPONDE Y NDP DEVUELVE ESA MISMA MAC.
     static Map<String, HostEvidence.Ipv6Source> validateEui64(IphlpAdapter adapter, Map<String, String[]> v6,
-                                                               EchoProbe probe, NeighborProbe neighborProbe,
-                                                               ExecutorService pool, int timeoutMs) {
+                                                              EchoProbe probe, NeighborProbe neighborProbe,
+                                                              ExecutorService pool, int timeoutMs) {
         Map<String, HostEvidence.Ipv6Source> evidence = new LinkedHashMap<>();
         if (v6 == null || v6.isEmpty()) return evidence;
         for (Map.Entry<String, String[]> entry: v6.entrySet())
@@ -573,7 +575,8 @@ public final class Topology {
         if (prefix != 64 || !IpTools.isGlobalV6(globalSource) || linkLocal == null || mac == null
                 || !mac.matches("(?i)([0-9A-F]{2}:){5}[0-9A-F]{2}")) return "";
         InetAddress source = IpTools.parseIp(globalSource), local = IpTools.parseIp(linkLocal);
-        if (!(source instanceof Inet6Address) || !(local instanceof Inet6Address v6) || !v6.isLinkLocalAddress()) return "";
+        if (!(source instanceof Inet6Address) || !(local instanceof Inet6Address v6) || !v6.isLinkLocalAddress())
+            return "";
         byte[] iid = local.getAddress();
         String[] octets = mac.split(":");
         byte[] expected = new byte[8];
@@ -625,7 +628,7 @@ public final class Topology {
         if (hosts == null || hosts.isEmpty() || adb == null || adb.isEmpty() || adapter == null) return hosts;
         int v6Index = v6IfIndex(adapter, adapter.ifIndex());
         Map<String, String> macByAddress = new LinkedHashMap<>();
-        if (neighbors != null) for (Iphlp.Neighbor neighbor: neighbors) {
+        if (neighbors != null) for (Iphlp.Neighbor neighbor : neighbors) {
             if (!validNeighbor(neighbor) || neighbor.ifIndex() != adapter.ifIndex() && neighbor.ifIndex() != v6Index)
                 continue;
             macByAddress.put(IpTools.stripZone(neighbor.ip()), neighbor.mac());
@@ -664,10 +667,11 @@ public final class Topology {
         for (IphlpAdapter a: Iphlp.adapters()) {
             if (!a.up()) continue;
             boolean ownsLocal = false;
-            for (IphlpUnicast u: a.unicastV4()) if (localV4.equals(u.ip())) {
-                ownsLocal = true;
-                break;
-            }
+            for (IphlpUnicast u: a.unicastV4())
+                if (localV4.equals(u.ip())) {
+                    ownsLocal = true;
+                    break;
+                }
             if (!ownsLocal) continue;
             List<OnLink> out = new ArrayList<>();
             for (IphlpUnicast u: a.unicastV4()) {
@@ -855,11 +859,12 @@ public final class Topology {
         try {
             if (Thread.currentThread().isInterrupted()) throw new InterruptedException();
             InetAddress origin = InetAddress.getByName(source);
-            for (String ip: ips) futures.add(pool.submit(() -> {
-                InetAddress destination = InetAddress.getByName(ip);
-                IcmpEcho.Reply reply = probe.probe(origin, destination, 128, timeoutMs);
-                return reply != null && reply.reached() && destination.equals(reply.from()) ? ip : null;
-            }));
+            for (String ip: ips)
+                futures.add(pool.submit(() -> {
+                    InetAddress destination = InetAddress.getByName(ip);
+                    IcmpEcho.Reply reply = probe.probe(origin, destination, 128, timeoutMs);
+                    return reply != null && reply.reached() && destination.equals(reply.from()) ? ip : null;
+                }));
             for (Future<String> future: futures) {
                 String ip = future.get();
                 if (ip != null) live.add(ip);
@@ -883,12 +888,13 @@ public final class Topology {
         try {
             if (Thread.currentThread().isInterrupted()) throw new InterruptedException();
             InetAddress origin = InetAddress.getByName(source);
-            for (String ip: ips) futures.add(pool.submit(() -> {
-                InetAddress destination = InetAddress.getByName(ip);
-                for (int port: UPSTREAM_TCP_PORTS)
-                    if (probe.probe(origin, destination, port, timeoutMs)) return ip;
-                return null;
-            }));
+            for (String ip: ips)
+                futures.add(pool.submit(() -> {
+                    InetAddress destination = InetAddress.getByName(ip);
+                    for (int port: UPSTREAM_TCP_PORTS)
+                        if (probe.probe(origin, destination, port, timeoutMs)) return ip;
+                    return null;
+                }));
             for (Future<String> future: futures) {
                 String ip = future.get();
                 if (ip != null) live.add(ip);
@@ -921,7 +927,7 @@ public final class Topology {
     private static int emitSecondaryPools(String localV4, String gateway, List<OnLink> links, IphlpAdapter adapter,
                                           List<AdbDiscovery.Evidence> adb,
                                           int branchOrder,
-                                           Set<String> emitted, Consumer<TopologySubnet> onSubnet, Settings settings) {
+                                          Set<String> emitted, Consumer<TopologySubnet> onSubnet, Settings settings) {
         List<SecondaryPool> found = secondaryPools(localV4, gateway, links, Iphlp.neighbors());
         if (found.isEmpty()) return branchOrder;
         List<Iphlp.Neighbor> neigh = Iphlp.neighbors();

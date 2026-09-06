@@ -1,26 +1,20 @@
 package com.nexus.diagnosis.config;
 
+import org.apache.logging.log4j.Marker;
+import org.apache.logging.log4j.MarkerManager;
+
 import java.io.IOException;
 import java.io.Reader;
 import java.io.Writer;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import static java.nio.file.StandardCopyOption.ATOMIC_MOVE;
-import static java.nio.file.StandardCopyOption.REPLACE_EXISTING;
-import java.util.ArrayList;
-import java.util.EnumMap;
-import java.util.List;
-import java.util.Map;
-import java.util.Properties;
-
-import org.apache.logging.log4j.Marker;
-import org.apache.logging.log4j.MarkerManager;
+import java.util.*;
 
 import static com.nexus.diagnosis.NexusDiagnosis.LOGGER;
-import static com.nexus.diagnosis.config.Timing.BW_AUTO_INTERVAL;
-import static com.nexus.diagnosis.config.Timing.DHCP_WINDOW;
-import static com.nexus.diagnosis.config.Timing.DHCP_RETRY;
+import static com.nexus.diagnosis.config.Timing.*;
+import static java.nio.file.StandardCopyOption.ATOMIC_MOVE;
+import static java.nio.file.StandardCopyOption.REPLACE_EXISTING;
 
 /**
  * Ajustes editables de las pruebas. Se siembran con los valores por defecto y se sobrescriben con el
@@ -76,7 +70,8 @@ public final class Settings {
     public final List<Resolver> resolvers = new ArrayList<>();
     public final List<String> dnsRecords = new ArrayList<>();
 
-    public record Resolver(String name, String ip) {}
+    public record Resolver(String name, String ip) {
+    }
 
     private volatile Map<Timing, Integer> timings;
 
@@ -86,9 +81,13 @@ public final class Settings {
         timings = Map.copyOf(values);
     }
 
-    public int timing(Timing timing) { return timings.get(timing); }
+    public int timing(Timing timing) {
+        return timings.get(timing);
+    }
 
-    public long millis(Timing timing) { return timing.millis(timing(timing)); }
+    public long millis(Timing timing) {
+        return timing.millis(timing(timing));
+    }
 
     public synchronized void timing(Timing timing, int value) {
         EnumMap<Timing, Integer> values = new EnumMap<>(timings);
@@ -96,14 +95,18 @@ public final class Settings {
         timings = Map.copyOf(values);
     }
 
-    /** Crea un borrador independiente para editarlo sin tocar la configuracion activa. */
+    /**
+     * Crea un borrador independiente para editarlo sin tocar la configuracion activa.
+     */
     public synchronized Settings copy() {
         Settings draft = new Settings();
         draft.copyFrom(this);
         return draft;
     }
 
-    /** Instala un borrador completo de forma atomica y conserva una marca de ancho de banda mas nueva. */
+    /**
+     * Instala un borrador completo de forma atomica y conserva una marca de ancho de banda mas nueva.
+     */
     public static synchronized void install(Settings draft) {
         if (draft == null) throw new IllegalArgumentException("settings draft is null");
         Settings current = instance;
@@ -111,7 +114,9 @@ public final class Settings {
         instance = draft;
     }
 
-    /** Persiste e instala el borrador solo si la escritura termina correctamente. */
+    /**
+     * Persiste e instala el borrador solo si la escritura termina correctamente.
+     */
     public static synchronized boolean persistAndInstall(Settings draft) {
         if (draft == null) throw new IllegalArgumentException("settings draft is null");
         Settings current = instance;
@@ -171,12 +176,16 @@ public final class Settings {
         return s;
     }
 
-    /** Indica si procede medir el ancho de banda sin preguntar: hay consentimiento y paso el intervalo minimo. */
+    /**
+     * Indica si procede medir el ancho de banda sin preguntar: hay consentimiento y paso el intervalo minimo.
+     */
     public boolean bwAutoAllowed() {
         return bwConsent && System.currentTimeMillis() - bwLastRunAt >= millis(BW_AUTO_INTERVAL);
     }
 
-    /** Etiqueta en espanol de un servidor de ancho de banda a partir de su clave estable. */
+    /**
+     * Etiqueta en espanol de un servidor de ancho de banda a partir de su clave estable.
+     */
     public static String bwLabel(String key) {
         return switch (key == null ? "" : key) {
             case BW_DAL -> "Dallas, TX — DataPacket iPerf";
@@ -186,7 +195,9 @@ public final class Settings {
         };
     }
 
-    /** Ajusta la ventana total de iPerf a dos fases enteras de igual duracion. */
+    /**
+     * Ajusta la ventana total de iPerf a dos fases enteras de igual duracion.
+     */
     public static int normalizeBandwidthDuration(String server, String protocol, int seconds) {
         int value = Math.clamp(seconds, 4, 300);
         if (!BW_CUSTOM.equals(server) || !"HTTP".equalsIgnoreCase(protocol))
@@ -255,7 +266,10 @@ public final class Settings {
             properties().store(out, "Nexus Diagnosis user settings");
         } catch (IOException e) {
             LOGGER.error(IT, "Could not write {}", target, e);
-            if (temporary != null) try { Files.deleteIfExists(temporary); } catch (IOException ignored) { }
+            if (temporary != null) try {
+                Files.deleteIfExists(temporary);
+            } catch (IOException ignored) {
+            }
             return false;
         }
         try {
@@ -264,7 +278,10 @@ public final class Settings {
             return true;
         } catch (IOException e) {
             LOGGER.error(IT, "Could not write {}", target, e);
-            if (temporary != null) try { Files.deleteIfExists(temporary); } catch (IOException ignored) { }
+            if (temporary != null) try {
+                Files.deleteIfExists(temporary);
+            } catch (IOException ignored) {
+            }
             return false;
         }
     }
@@ -329,7 +346,9 @@ public final class Settings {
         return "HTTP".equalsIgnoreCase(value) ? "HTTP" : "IPERF";
     }
 
-    /** Limita el intervalo Wi-Fi al rango que la interfaz permite programar. */
+    /**
+     * Limita el intervalo Wi-Fi al rango que la interfaz permite programar.
+     */
     public static int clampWifiRefreshSeconds(int seconds) {
         return Math.max(WIFI_REFRESH_MIN_SECONDS, Math.min(WIFI_REFRESH_MAX_SECONDS, seconds));
     }

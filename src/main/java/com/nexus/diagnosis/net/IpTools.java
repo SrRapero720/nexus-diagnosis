@@ -11,9 +11,12 @@ import java.net.UnknownHostException;
  * destino segun la familia elegida y ofrece la aritmetica de subred v4 (entero, mascara, bloque /24, difusion).
  */
 public final class IpTools {
-    private IpTools() {}
+    private IpTools() {
+    }
 
-    /** Valida un nombre de equipo contra el limite NetBIOS y el charset de hostname DNS. */
+    /**
+     * Valida un nombre de equipo contra el limite NetBIOS y el charset de hostname DNS.
+     */
     public static String validHostName(String name) {
         if (name == null || name.isEmpty() || name.length() > 15) return "nombre fuera de 1..15";
         if (name.charAt(0) == '-' || name.charAt(name.length() - 1) == '-') return "nombre empieza o acaba en guion";
@@ -24,14 +27,18 @@ public final class IpTools {
         return null;
     }
 
-    /** Valida el estado intermedio editable de un hostname; permite un guion final mientras se completa el nombre. */
+    /**
+     * Valida el estado intermedio editable de un hostname; permite un guion final mientras se completa el nombre.
+     */
     public static boolean validHostNameEdit(String name) {
         if (name == null || name.length() > 15 || !name.isEmpty() && name.charAt(0) == '-') return false;
         for (int i = 0; i < name.length(); i++) if (!hostNameChar(name.charAt(i))) return false;
         return true;
     }
 
-    /** Compara dos literales IP por sus bytes, independientemente de la representacion textual IPv6. */
+    /**
+     * Compara dos literales IP por sus bytes, independientemente de la representacion textual IPv6.
+     */
     public static boolean sameIp(String first, String second) {
         InetAddress a = parseIp(first), b = parseIp(second);
         return a != null && a.equals(b);
@@ -122,7 +129,9 @@ public final class IpTools {
         return v;
     }
 
-    /** Ordena literales IPv4 por sus 32 bits; valores no IPv4 quedan al final con desempate textual. */
+    /**
+     * Ordena literales IPv4 por sus 32 bits; valores no IPv4 quedan al final con desempate textual.
+     */
     public static int compareV4(String first, String second) {
         if (first == null) return second == null ? 0 : 1;
         if (second == null) return -1;

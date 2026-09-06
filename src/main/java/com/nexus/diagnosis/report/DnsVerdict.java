@@ -1,23 +1,28 @@
 package com.nexus.diagnosis.report;
 
-import java.util.List;
-import java.util.function.Function;
-
 import com.nexus.diagnosis.data.DnsHealth;
 import com.nexus.diagnosis.data.DnsHealth.Probe;
+
+import java.util.List;
+import java.util.function.Function;
 
 /**
  * Mapeo puro (sin JavaFX) de la salud de un resolver a los estados de pildora de seguridad DNS. Vive sin
  * dependencias de la GUI para que su logica pueda probarse sin arrancar el toolkit; DashboardView solo pinta.
  */
 public final class DnsVerdict {
-    private DnsVerdict() {}
+    private DnsVerdict() {
+    }
 
     // ===================== POR RESOLVER =====================
 
-    public static State doh(DnsHealth h) { return fromProbe(h.doh()); }
+    public static State doh(DnsHealth h) {
+        return fromProbe(h.doh());
+    }
 
-    public static State dot(DnsHealth h) { return fromProbe(h.dot()); }
+    public static State dot(DnsHealth h) {
+        return fromProbe(h.dot());
+    }
 
     // LA AUSENCIA DE DNS CIFRADO ES UNA ADVERTENCIA DE PRIVACIDAD, NO UNA FALLA DE RESOLUCION
     static State fromProbe(Probe p) {

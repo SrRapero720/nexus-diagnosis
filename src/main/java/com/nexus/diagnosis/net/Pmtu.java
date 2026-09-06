@@ -1,18 +1,16 @@
 package com.nexus.diagnosis.net;
 
-import static com.nexus.diagnosis.config.Timing.*;
-
 import com.nexus.diagnosis.config.Settings;
+import com.nexus.diagnosis.win.IcmpEcho;
+import org.apache.logging.log4j.Marker;
+import org.apache.logging.log4j.MarkerManager;
 
 import java.net.Inet6Address;
 import java.net.InetAddress;
 import java.net.UnknownHostException;
 
-import org.apache.logging.log4j.Marker;
-import org.apache.logging.log4j.MarkerManager;
-
 import static com.nexus.diagnosis.NexusDiagnosis.LOGGER;
-import com.nexus.diagnosis.win.IcmpEcho;
+import static com.nexus.diagnosis.config.Timing.PMTU_TIMEOUT;
 
 /**
  * Descubrimiento del Path MTU por busqueda binaria de ecos ICMP con Don't-Fragment: encuentra el mayor
@@ -31,13 +29,20 @@ public final class Pmtu {
 
     public static final String CLEAN = "CLEAN", REDUCED = "REDUCED", BLACK_HOLE = "BLACK_HOLE", UNKNOWN = "UNKNOWN";
 
-    private Pmtu() {}
+    private Pmtu() {
+    }
 
-    /** Path MTU medido, veredicto (CLEAN/REDUCED/BLACK_HOLE/UNKNOWN) y el destino contra el que se midio. */
-    public record PathMtu(int mtu, String verdict, String target) {}
+    /**
+     * Path MTU medido, veredicto (CLEAN/REDUCED/BLACK_HOLE/UNKNOWN) y el destino contra el que se midio.
+     */
+    public record PathMtu(int mtu, String verdict, String target) {
+    }
 
     // MIDE EL PATH MTU HACIA EL HOST DE TRAZA SI ES PUBLICO, SI NO A 1.1.1.1. BLOQUEANTE: LANZAR EN UN HILO DE FONDO
-    /** Mide una ruta usando la foto de ajustes recibida durante toda la busqueda binaria. */
+
+    /**
+     * Mide una ruta usando la foto de ajustes recibida durante toda la busqueda binaria.
+     */
     public static PathMtu discover(String traceHost, Settings settings) {
         if (settings == null) throw new IllegalArgumentException("settings is null");
         String target = publicTarget(traceHost);
@@ -88,7 +93,7 @@ public final class Pmtu {
 
     // DESTINO DE MEDIDA: EL HOST DE TRAZA SI ES UN LITERAL v4 PUBLICO, SI NO 1.1.1.1 (UN NOMBRE NO SE ASUME PUBLICO)
     private static String publicTarget(String traceHost) {
-        if (traceHost != null && IpTools.isV4Literal(traceHost) && !IpTools.isPrivate(traceHost)) return traceHost;
+        if (IpTools.isV4Literal(traceHost) && !IpTools.isPrivate(traceHost)) return traceHost;
         return FALLBACK;
     }
 }

@@ -1,24 +1,15 @@
 package com.nexus.diagnosis.win;
 
-import java.lang.foreign.Arena;
-import java.lang.foreign.FunctionDescriptor;
-import java.lang.foreign.Linker;
-import java.lang.foreign.MemoryLayout;
-import java.lang.foreign.MemorySegment;
-import java.lang.foreign.StructLayout;
-import java.lang.foreign.SymbolLookup;
-import java.lang.invoke.MethodHandle;
-import java.lang.invoke.VarHandle;
-
+import com.nexus.diagnosis.NexusDiagnosis;
 import org.apache.logging.log4j.Marker;
 import org.apache.logging.log4j.MarkerManager;
 
-import com.nexus.diagnosis.NexusDiagnosis;
+import java.lang.foreign.*;
+import java.lang.invoke.MethodHandle;
+import java.lang.invoke.VarHandle;
 
 import static com.nexus.diagnosis.NexusDiagnosis.LOGGER;
-import static java.lang.foreign.ValueLayout.ADDRESS;
-import static java.lang.foreign.ValueLayout.JAVA_INT;
-import static java.lang.foreign.ValueLayout.JAVA_SHORT;
+import static java.lang.foreign.ValueLayout.*;
 
 /**
  * Lanzador de elevacion via shell32 {@code ShellExecuteExW} con el verbo {@code runas}: es la UNICA forma de
@@ -59,7 +50,9 @@ public final class Elevate {
         public static final FunctionDescriptor EXIT_CODE = FunctionDescriptor.of(JAVA_INT, ADDRESS, ADDRESS);
         public static final FunctionDescriptor CO_UNINIT = FunctionDescriptor.ofVoid();
         public static final Linker.Option CAPTURE = Linker.Option.captureCallState("GetLastError");
-        private Desc() {}
+
+        private Desc() {
+        }
     }
 
     private static final Linker LINKER = Linker.nativeLinker();
@@ -85,7 +78,8 @@ public final class Elevate {
             coInit = LINKER.downcallHandle(ole.findOrThrow("CoInitializeEx"), Desc.WAIT);
             coUninit = LINKER.downcallHandle(ole.findOrThrow("CoUninitialize"), Desc.CO_UNINIT);
             LOGGER.info(IT, "Native elevation bound (shell32 ShellExecuteExW), SHELLEXECUTEINFOW size={}", SEI_SIZE);
-            if (SEI_SIZE != 112) LOGGER.warn(IT, "SHELLEXECUTEINFOW computed size {} != expected 112 — layout mismatch", SEI_SIZE);
+            if (SEI_SIZE != 112)
+                LOGGER.warn(IT, "SHELLEXECUTEINFOW computed size {} != expected 112 — layout mismatch", SEI_SIZE);
         } catch (Throwable t) {
             LOGGER.warn(IT, "Native elevation unavailable: {}", t.toString());
         }
@@ -99,18 +93,24 @@ public final class Elevate {
         CO_UNINIT = coUninit;
     }
 
-    private Elevate() {}
+    private Elevate() {
+    }
 
-    /** Estado del lanzamiento elevado. */
-    public enum State { LAUNCHED, DECLINED, FAILED, UNAVAILABLE_IN_DEV }
+    /**
+     * Estado del lanzamiento elevado.
+     */
+    public enum State {LAUNCHED, DECLINED, FAILED, UNAVAILABLE_IN_DEV}
 
     /**
      * Resultado del lanzamiento: estado, PID e handle del proceso (abierto, para fijar el PID durante la sesion),
      * y el codigo Win32 en caso de fallo. El llamador cierra el handle con {@link #reap(long, int)} al terminar.
      */
-    public record Result(State state, long pid, long process, int error) {}
+    public record Result(State state, long pid, long process, int error) {
+    }
 
-    /** Indica si el binding contra shell32 quedo enlazado. */
+    /**
+     * Indica si el binding contra shell32 quedo enlazado.
+     */
     public static boolean available() {
         return SHELL_EXEC != null;
     }
@@ -192,7 +192,9 @@ public final class Elevate {
         }
     }
 
-    /** Espera a que el helper termine (hasta {@code timeoutMs}), lee su codigo de salida y cierra el handle. */
+    /**
+     * Espera a que el helper termine (hasta {@code timeoutMs}), lee su codigo de salida y cierra el handle.
+     */
     public static int reap(long hProcess, int timeoutMs) {
         if (hProcess == 0 || WAIT_OBJECT == null) return -1;
         MemorySegment h = MemorySegment.ofAddress(hProcess);

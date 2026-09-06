@@ -1,14 +1,14 @@
 package com.nexus.diagnosis.boot;
 
+import com.nexus.diagnosis.NexusDiagnosis;
+import com.nexus.diagnosis.win.WinTools;
+import org.apache.logging.log4j.LogManager;
+import org.apache.logging.log4j.MarkerManager;
+
 import java.io.PrintStream;
 import java.io.PrintWriter;
 import java.io.StringWriter;
-import java.lang.foreign.Arena;
-import java.lang.foreign.FunctionDescriptor;
-import java.lang.foreign.Linker;
-import java.lang.foreign.MemorySegment;
-import java.lang.foreign.SymbolLookup;
-import java.lang.foreign.ValueLayout;
+import java.lang.foreign.*;
 import java.lang.invoke.MethodHandle;
 import java.nio.ByteBuffer;
 import java.nio.channels.FileChannel;
@@ -17,12 +17,6 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
 import java.time.Instant;
-
-import org.apache.logging.log4j.LogManager;
-import org.apache.logging.log4j.MarkerManager;
-
-import com.nexus.diagnosis.NexusDiagnosis;
-import com.nexus.diagnosis.win.WinTools;
 
 /**
  * Persiste excepciones no capturadas y stderr fuera del directorio de trabajo, incluso en la imagen nativa sin consola.
@@ -44,7 +38,8 @@ public final class CrashReporter {
         public static final FunctionDescriptor WRITE_FD = FunctionDescriptor.of(ValueLayout.JAVA_INT,
                 ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.JAVA_INT);
 
-        private Desc() {}
+        private Desc() {
+        }
     }
 
     private static final Path DIR = dataDir().resolve("crash");
@@ -57,16 +52,21 @@ public final class CrashReporter {
     private static MemorySegment nativeStderr = MemorySegment.NULL;
     private static boolean handlerReady, javaStderrReady, nativeStderrReady, loggingReady;
 
-    private CrashReporter() {}
+    private CrashReporter() {
+    }
 
-    /** Carpeta estable por usuario compartida por el reporter, los logs elevados y los datos de soporte. */
+    /**
+     * Carpeta estable por usuario compartida por el reporter, los logs elevados y los datos de soporte.
+     */
     public static Path dataDir() {
         String local = System.getenv("LOCALAPPDATA");
         if (local == null || local.isBlank()) local = System.getProperty("user.home") + "\\AppData\\Local";
         return Path.of(local, "NexusDiagnosis");
     }
 
-    /** Prepara el archivo de emergencia sin inicializar Log4j; puede ejecutarse desde el bootstrap estatico. */
+    /**
+     * Prepara el archivo de emergencia sin inicializar Log4j; puede ejecutarse desde el bootstrap estatico.
+     */
     public static synchronized void prepare() {
         if (!handlerReady) {
             Thread.setDefaultUncaughtExceptionHandler(HANDLER);
@@ -90,7 +90,9 @@ public final class CrashReporter {
             nativeStderrReady = redirectNativeStderr();
     }
 
-    /** Activa el reporter completo una vez que el bootstrap ya fijo el archivo correcto de Log4j para GUI o helper. */
+    /**
+     * Activa el reporter completo una vez que el bootstrap ya fijo el archivo correcto de Log4j para GUI o helper.
+     */
     public static synchronized void install() {
         prepare();
         loggingReady = true;
@@ -98,12 +100,16 @@ public final class CrashReporter {
                 "Crash diagnostics active at {}", DIR);
     }
 
-    /** Asocia el hilo actual al mismo reporter global; JavaFX instala politicas propias durante su arranque. */
+    /**
+     * Asocia el hilo actual al mismo reporter global; JavaFX instala politicas propias durante su arranque.
+     */
     public static void attach() {
         Thread.currentThread().setUncaughtExceptionHandler(HANDLER);
     }
 
-    /** Escribe un punto de progreso sincronico para delimitar una posible caida dentro de codigo nativo. */
+    /**
+     * Escribe un punto de progreso sincronico para delimitar una posible caida dentro de codigo nativo.
+     */
     public static void breadcrumb(String detail) {
         write("BREADCRUMB", Thread.currentThread(), null, detail);
     }

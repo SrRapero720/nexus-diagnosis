@@ -1,12 +1,11 @@
 package com.nexus.diagnosis.win;
 
-import org.graalvm.nativeimage.hosted.Feature;
-import org.graalvm.nativeimage.hosted.RuntimeForeignAccess;
-
 import com.nexus.diagnosis.NexusDiagnosis;
 import com.nexus.diagnosis.boot.CrashReporter;
 import com.nexus.diagnosis.net.HelperPipe;
 import com.nexus.diagnosis.net.NetConfig;
+import org.graalvm.nativeimage.hosted.Feature;
+import org.graalvm.nativeimage.hosted.RuntimeForeignAccess;
 
 /**
  * Registro programatico de todos los downcall FFM para que native-image pre-genere los stubs de enlace.

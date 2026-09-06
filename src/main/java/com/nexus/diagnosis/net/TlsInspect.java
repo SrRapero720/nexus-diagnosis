@@ -1,53 +1,27 @@
 package com.nexus.diagnosis.net;
 
-import static com.nexus.diagnosis.config.Timing.*;
-
 import com.nexus.diagnosis.config.Settings;
-
-import java.io.IOException;
-import java.net.InetSocketAddress;
-import java.net.Socket;
-import java.security.KeyStore;
-import java.security.MessageDigest;
-import java.security.cert.CertPath;
-import java.security.cert.CertPathValidator;
-import java.security.cert.Certificate;
-import java.security.cert.CertificateFactory;
-import java.security.cert.PKIXCertPathValidatorResult;
-import java.security.cert.PKIXParameters;
-import java.security.cert.TrustAnchor;
-import java.security.cert.X509Certificate;
-import java.time.Duration;
-import java.time.Instant;
-import java.util.ArrayList;
-import java.util.Enumeration;
-import java.util.HashSet;
-import java.util.List;
-import java.util.Set;
-import java.util.concurrent.ExecutionException;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
-import java.util.concurrent.Future;
-import java.util.concurrent.TimeUnit;
-import java.util.concurrent.TimeoutException;
-
-import javax.net.ssl.SNIHostName;
-import javax.net.ssl.SSLContext;
-import javax.net.ssl.SSLParameters;
-import javax.net.ssl.SSLSession;
-import javax.net.ssl.SSLSocket;
-import javax.net.ssl.SSLSocketFactory;
-import javax.net.ssl.TrustManager;
-import javax.net.ssl.TrustManagerFactory;
-import javax.net.ssl.X509TrustManager;
-
 import com.nexus.diagnosis.data.TlsChain;
 import com.nexus.diagnosis.data.TlsEvidence;
+import com.nexus.diagnosis.win.RootStore;
 import org.apache.logging.log4j.Marker;
 import org.apache.logging.log4j.MarkerManager;
 
+import javax.net.ssl.*;
+import java.io.IOException;
+import java.net.InetSocketAddress;
+import java.net.Socket;
+import java.net.SocketTimeoutException;
+import java.security.KeyStore;
+import java.security.MessageDigest;
+import java.security.cert.*;
+import java.time.Duration;
+import java.time.Instant;
+import java.util.*;
+import java.util.concurrent.*;
+
 import static com.nexus.diagnosis.NexusDiagnosis.LOGGER;
-import com.nexus.diagnosis.win.RootStore;
+import static com.nexus.diagnosis.config.Timing.*;
 
 /**
  * Deteccion de interceptacion TLS contra las anclas de {@link Eyeballs}, sin privilegios. Por cada host,
@@ -66,6 +40,7 @@ public final class TlsInspect {
     private static final SSLSocketFactory CAPTURE_TLS;
     private static final SSLSocketFactory CACERTS_TLS;
     private static final SSLSocketFactory WINDOWS_TLS;
+    private static final Set<TrustAnchor> CACERTS_ANCHORS;
     private static final Set<TrustAnchor> WINDOWS_ANCHORS;
     // BASELINE PUBLICO PARA EL ORACULO 4a: SUJETOS Y SPKI DE LAS ANCLAS DE cacerts
     private static final Set<String> CACERTS_SUBJECTS = new HashSet<>();
@@ -74,6 +49,7 @@ public final class TlsInspect {
 
     static {
         SSLSocketFactory capture = null, cacerts = null, windows = null;
+        Set<TrustAnchor> caAnchors = new HashSet<>();
         Set<TrustAnchor> winAnchors = Set.of();
         boolean winAvail = false;
         try {
@@ -82,13 +58,15 @@ public final class TlsInspect {
             cap.init(null, new TrustManager[]{trustAll()}, null);
             capture = cap.getSocketFactory();
             // cacerts: BUNDLE POR DEFECTO DEL JDK (VALIDACION REAL)
+            TrustManager[] caTrust = defaultTrust();
             SSLContext ca = SSLContext.getInstance("TLS");
-            ca.init(null, defaultTrust(), null);
+            ca.init(null, caTrust, null);
             cacerts = ca.getSocketFactory();
-            // BASELINE DE cacerts PARA EL ORACULO 4a
-            for (TrustManager tm: defaultTrust()) {
+            // VALIDACION Y RECUPERACION COMPARTEN LA MISMA INSTANTANEA DE CONFIANZA.
+            for (TrustManager tm: caTrust) {
                 if (tm instanceof X509TrustManager x) {
                     for (X509Certificate c: x.getAcceptedIssuers()) {
+                        caAnchors.add(new TrustAnchor(c, null));
                         CACERTS_SUBJECTS.add(c.getSubjectX500Principal().getName());
                         CACERTS_SPKI.add(spki(c));
                     }
@@ -111,23 +89,31 @@ public final class TlsInspect {
         CAPTURE_TLS = capture;
         CACERTS_TLS = cacerts;
         WINDOWS_TLS = windows;
-        WINDOWS_ANCHORS = winAnchors;
+        CACERTS_ANCHORS = Set.copyOf(caAnchors);
+        WINDOWS_ANCHORS = Set.copyOf(winAnchors);
         WINDOWS_AVAILABLE = winAvail;
     }
 
-    private TlsInspect() {}
+    private TlsInspect() {
+    }
 
-    /** Estado de interceptacion por host, evaluado en el orden del clasificador. */
-    public enum State { CLEAN, ANCHOR_GAP, DISTRUSTED_BY_WINDOWS, INTERCEPTED, UNTRUSTED_INTERCEPTOR, UNREACHABLE }
+    /**
+     * Estado de interceptacion por host, evaluado en el orden del clasificador.
+     */
+    public enum State {CLEAN, ANCHOR_GAP, DISTRUSTED_BY_WINDOWS, INTERCEPTED, UNTRUSTED_INTERCEPTOR, UNREACHABLE}
 
-    /** Veredicto global: peor estado por precedencia, con los hosts que lo determinaron y los conteos. */
+    /**
+     * Veredicto global: peor estado por precedencia, con los hosts que lo determinaron y los conteos.
+     */
     public record Verdict(List<TlsChain> chains, State overall, List<String> flaggedHosts) {
         public long count(State s) {
             return chains.stream().filter(c -> c.state() == s).count();
         }
     }
 
-    /** Indica si las tres pruebas TLS estan disponibles (la de Windows exige el proveedor SunMSCAPI). */
+    /**
+     * Indica si las tres pruebas TLS estan disponibles (la de Windows exige el proveedor SunMSCAPI).
+     */
     public static boolean available() {
         return CAPTURE_TLS != null && CACERTS_TLS != null;
     }
@@ -205,9 +191,12 @@ public final class TlsInspect {
                 detail = "cacerts desactualizado: el ancla coincide con una CA pública por sujeto/SPKI — " + anchorName(e);
             } else {
                 List<String> fired = new ArrayList<>();
-                if (RootStore.matchesInspector(e.anchorSubject()) || RootStore.matchesInspector(e.anchorOrg())) fired.add("nombre de fabricante");
-                if (roots != null && roots.userInstalledSpki(e.anchorSpki())) fired.add("raíz instalada por el usuario");
-                if (e.anchorNotBefore() != null && e.anchorNotBefore().isAfter(Instant.now().minus(Duration.ofDays(RECENT_DAYS)))) fired.add("NotBefore reciente");
+                if (RootStore.matchesInspector(e.anchorSubject()) || RootStore.matchesInspector(e.anchorOrg()))
+                    fired.add("nombre de fabricante");
+                if (roots != null && roots.userInstalledSpki(e.anchorSpki()))
+                    fired.add("raíz instalada por el usuario");
+                if (e.anchorNotBefore() != null && e.anchorNotBefore().isAfter(Instant.now().minus(Duration.ofDays(RECENT_DAYS))))
+                    fired.add("NotBefore reciente");
                 if (!fired.isEmpty()) {
                     // 4b) ANCLA NO PUBLICA CON SENAL DE INTERCEPTACION: SE INFORMA CON EL ANCLA Y LOS CRITERIOS
                     state = State.INTERCEPTED;
@@ -310,7 +299,7 @@ public final class TlsInspect {
         // ANCLA REAL POR PKIX SOBRE LA CADENA PRESENTADA, SIN REVOCACION; SE PREFIERE LA TIENDA DE WINDOWS
         X509Certificate anchor = null;
         if (windowsOk) anchor = recoverAnchor(presented, WINDOWS_ANCHORS);
-        if (anchor == null && cacertsOk) anchor = recoverAnchor(presented, cacertsAnchors());
+        if (anchor == null && cacertsOk) anchor = recoverAnchor(presented, CACERTS_ANCHORS);
 
         X509Certificate leaf = presented[0], top = presented[presented.length - 1];
         String anchorSubject = anchor == null ? "" : anchor.getSubjectX500Principal().getName();
@@ -379,16 +368,6 @@ public final class TlsInspect {
 
     // ===================== HELPERS DE CONFIANZA =====================
 
-    private static Set<TrustAnchor> cacertsAnchors() {
-        Set<TrustAnchor> anchors = new HashSet<>();
-        for (TrustManager tm: defaultTrust()) {
-            if (tm instanceof X509TrustManager x) {
-                for (X509Certificate c: x.getAcceptedIssuers()) anchors.add(new TrustAnchor(c, null));
-            }
-        }
-        return anchors;
-    }
-
     private static Set<TrustAnchor> anchorsOf(KeyStore ks) throws Exception {
         Set<TrustAnchor> anchors = new HashSet<>();
         Enumeration<String> aliases = ks.aliases();
@@ -414,9 +393,11 @@ public final class TlsInspect {
     // TrustManager QUE ACEPTA CUALQUIER CADENA: SOLO PARA LA PASADA DE CAPTURA, NUNCA PARA DECIDIR CONFIANZA
     private static X509TrustManager trustAll() {
         return new X509TrustManager() {
-            public void checkClientTrusted(X509Certificate[] chain, String authType) {}
+            public void checkClientTrusted(X509Certificate[] chain, String authType) {
+            }
 
-            public void checkServerTrusted(X509Certificate[] chain, String authType) {}
+            public void checkServerTrusted(X509Certificate[] chain, String authType) {
+            }
 
             public X509Certificate[] getAcceptedIssuers() {
                 return new X509Certificate[0];
@@ -431,13 +412,7 @@ public final class TlsInspect {
     // SHA-256 DEL SubjectPublicKeyInfo (SPKI): CLAVE ESTABLE ANTE RENOMBRADOS DEL DN
     private static String spki(byte[] encoded) {
         try {
-            byte[] d = MessageDigest.getInstance("SHA-256").digest(encoded);
-            StringBuilder sb = new StringBuilder(d.length * 2);
-            for (byte x: d) {
-                sb.append(Character.forDigit((x >> 4) & 0xF, 16));
-                sb.append(Character.forDigit(x & 0xF, 16));
-            }
-            return sb.toString().toUpperCase();
+            return Hex.hex(MessageDigest.getInstance("SHA-256").digest(encoded)).toUpperCase(Locale.ROOT);
         } catch (Exception e) {
             return "";
         }
@@ -452,16 +427,17 @@ public final class TlsInspect {
     private static void closeQuiet(Socket s) {
         try {
             if (s != null) s.close();
-        } catch (IOException ignored) {}
+        } catch (IOException ignored) {
+        }
     }
 
-    private static int remainingTimeout(int timeout, long deadline) throws java.net.SocketTimeoutException {
+    private static int remainingTimeout(int timeout, long deadline) throws SocketTimeoutException {
         long remaining = (deadline - System.nanoTime()) / 1_000_000L;
-        if (remaining <= 0) throw new java.net.SocketTimeoutException("TLS round budget exhausted");
+        if (remaining <= 0) throw new SocketTimeoutException("TLS round budget exhausted");
         return (int) Math.min(timeout, remaining);
     }
 
-    private static final class CloseableProbe implements java.util.concurrent.Callable<TlsChain> {
+    private static final class CloseableProbe implements Callable<TlsChain> {
         private final String host;
         private final RootStore.Audit roots;
         private final long deadline;
@@ -476,10 +452,13 @@ public final class TlsInspect {
             this.handshakeTimeout = handshakeTimeout;
         }
 
-        @Override public TlsChain call() {
+        @Override
+        public TlsChain call() {
             return classify(probe(host, deadline, connectTimeout, handshakeTimeout, this), roots);
         }
 
-        private void close() { closeQuiet(socket); }
+        private void close() {
+            closeQuiet(socket);
+        }
     }
 }

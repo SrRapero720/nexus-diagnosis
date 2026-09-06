@@ -1,17 +1,10 @@
 package com.nexus.diagnosis.win;
 
-import java.lang.foreign.Arena;
-import java.lang.foreign.FunctionDescriptor;
-import java.lang.foreign.Linker;
-import java.lang.foreign.MemorySegment;
-import java.lang.foreign.SymbolLookup;
-import java.lang.foreign.ValueLayout;
-import java.lang.invoke.MethodHandle;
-
 import org.apache.logging.log4j.Marker;
 import org.apache.logging.log4j.MarkerManager;
 
-import com.nexus.diagnosis.win.WinTools;
+import java.lang.foreign.*;
+import java.lang.invoke.MethodHandle;
 
 import static com.nexus.diagnosis.NexusDiagnosis.LOGGER;
 
@@ -29,7 +22,9 @@ public final class WindowChrome {
                 FunctionDescriptor.of(ValueLayout.ADDRESS, ValueLayout.ADDRESS, ValueLayout.ADDRESS);
         public static final FunctionDescriptor DWM_SET =
                 FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.JAVA_INT);
-        private Desc() {}
+
+        private Desc() {
+        }
     }
 
     // DWMWA_USE_IMMERSIVE_DARK_MODE: 20 EN WIN10 2004+, 19 EN 1809-1909
@@ -39,7 +34,8 @@ public final class WindowChrome {
     private static final MethodHandle FIND_WINDOW = bindFindWindow();
     private static final MethodHandle DWM_SET = bindDwmSet();
 
-    private WindowChrome() {}
+    private WindowChrome() {
+    }
 
     private static MethodHandle bindFindWindow() {
         try {

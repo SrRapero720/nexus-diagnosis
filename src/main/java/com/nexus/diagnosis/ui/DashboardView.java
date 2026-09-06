@@ -1,7 +1,17 @@
 package com.nexus.diagnosis.ui;
 
-import com.nexus.diagnosis.data.*;
-import com.nexus.diagnosis.net.*;
+import com.nexus.diagnosis.config.Settings;
+import com.nexus.diagnosis.data.BufferbloatResult;
+import com.nexus.diagnosis.data.DnsHealth;
+import com.nexus.diagnosis.data.HostEvidence;
+import com.nexus.diagnosis.data.TopologyUpstream;
+import com.nexus.diagnosis.net.AdapterFacts;
+import com.nexus.diagnosis.net.IpTools;
+import com.nexus.diagnosis.net.MultiWan;
+import com.nexus.diagnosis.net.Topology;
+import com.nexus.diagnosis.report.DnsVerdict;
+import com.nexus.diagnosis.report.PathVerdict;
+import com.nexus.diagnosis.report.State;
 import javafx.animation.PauseTransition;
 import javafx.application.Platform;
 import javafx.css.PseudoClass;
@@ -13,79 +23,16 @@ import javafx.scene.control.Button;
 import javafx.scene.control.Label;
 import javafx.scene.control.ScrollPane;
 import javafx.scene.control.Tooltip;
-import javafx.scene.layout.ColumnConstraints;
-import javafx.scene.layout.GridPane;
-import javafx.scene.layout.HBox;
-import javafx.scene.layout.Priority;
-import javafx.scene.layout.Region;
-import javafx.scene.layout.StackPane;
-import javafx.scene.layout.VBox;
+import javafx.scene.layout.*;
 import javafx.scene.paint.Color;
 import javafx.scene.shape.Circle;
 import javafx.scene.shape.Line;
 import javafx.util.Duration;
 
-import com.nexus.diagnosis.config.Settings;
-import com.nexus.diagnosis.report.DnsVerdict;
-import com.nexus.diagnosis.report.PathVerdict;
-import com.nexus.diagnosis.report.State;
-
-import java.util.ArrayList;
-import java.util.Comparator;
-import java.util.HashMap;
-import java.util.HashSet;
-import java.util.LinkedHashMap;
-import java.util.List;
-import java.util.Locale;
-import java.util.Map;
-import java.util.Set;
+import java.util.*;
 import java.util.function.Consumer;
 
-import static com.nexus.diagnosis.ui.Fluent.ACCENT_300;
-import static com.nexus.diagnosis.ui.Fluent.AMBER;
-import static com.nexus.diagnosis.ui.Fluent.GREEN;
-import static com.nexus.diagnosis.ui.Fluent.N300;
-import static com.nexus.diagnosis.ui.Fluent.N400;
-import static com.nexus.diagnosis.ui.Fluent.N500;
-import static com.nexus.diagnosis.ui.Fluent.N600;
-import static com.nexus.diagnosis.ui.Fluent.INFO_FG;
-import static com.nexus.diagnosis.ui.Fluent.RED;
-import static com.nexus.diagnosis.ui.Fluent.TEXT;
-import static com.nexus.diagnosis.ui.Fluent.copyCell;
-import static com.nexus.diagnosis.ui.Fluent.I_DEVICES;
-import static com.nexus.diagnosis.ui.Fluent.I_DOWN;
-import static com.nexus.diagnosis.ui.Fluent.I_GLOBE;
-import static com.nexus.diagnosis.ui.Fluent.I_HEART;
-import static com.nexus.diagnosis.ui.Fluent.I_NETWORK;
-import static com.nexus.diagnosis.ui.Fluent.I_REFRESH;
-import static com.nexus.diagnosis.ui.Fluent.I_ROUTE;
-import static com.nexus.diagnosis.ui.Fluent.I_POWER;
-import static com.nexus.diagnosis.ui.Fluent.I_SCAN;
-import static com.nexus.diagnosis.ui.Fluent.I_SPEED;
-import static com.nexus.diagnosis.ui.Fluent.I_STREAM;
-import static com.nexus.diagnosis.ui.Fluent.I_TARGET;
-import static com.nexus.diagnosis.ui.Fluent.I_UP;
-import static com.nexus.diagnosis.ui.Fluent.I_WARN;
-import static com.nexus.diagnosis.ui.Fluent.I_X_C;
-import static com.nexus.diagnosis.ui.Fluent.card;
-import static com.nexus.diagnosis.ui.Fluent.hgrow;
-import static com.nexus.diagnosis.ui.Fluent.icon;
-import static com.nexus.diagnosis.ui.Fluent.iconChip;
-import static com.nexus.diagnosis.ui.Fluent.iconButton;
-import static com.nexus.diagnosis.ui.Fluent.mono;
-import static com.nexus.diagnosis.ui.Fluent.styled;
-import static com.nexus.diagnosis.ui.Fluent.tag;
-import static com.nexus.diagnosis.ui.Fluent.tableScroll;
-import static com.nexus.diagnosis.ui.Fluent.colored;
-import static com.nexus.diagnosis.ui.Fluent.hint;
-import static com.nexus.diagnosis.ui.Fluent.head;
-import static com.nexus.diagnosis.ui.Fluent.columnRow;
-import static com.nexus.diagnosis.ui.Fluent.headerRow;
-import static com.nexus.diagnosis.ui.Fluent.vline;
-import static com.nexus.diagnosis.ui.Fluent.setV;
-import static com.nexus.diagnosis.ui.Fluent.stateGlyph;
-import static com.nexus.diagnosis.ui.Fluent.stateClass;
-import static com.nexus.diagnosis.ui.Fluent.applyGridColumns;
+import static com.nexus.diagnosis.ui.Fluent.*;
 
 /**
  * Vista principal del dashboard: franja de identidad de red, mosaico de pruebas (Ping, Traceroute,
@@ -179,11 +126,16 @@ final class DashboardView {
     private static final String PLACEHOLDER_CIDR = "Buscando…";
     private DeviceActions deviceActions;
 
-    /** Una subred del mapa de red: CIDR, tipo, icono y filas de dispositivos ya formateadas. */
+    /**
+     * Una subred del mapa de red: CIDR, tipo, icono y filas de dispositivos ya formateadas.
+     */
     record Subnet(String cidr, String kind, String glyph, Topology.Kind topologyKind, Topology.Layout layout,
-                  int order, List<DeviceRow> devices, String coverage, String detail) {}
+                  int order, List<DeviceRow> devices, String coverage, String detail) {
+    }
 
-    /** Una fila de dispositivo ya formateada para la tabla de la red local; {@code hostname} es el nombre anunciado (NBNS/mDNS). */
+    /**
+     * Una fila de dispositivo ya formateada para la tabla de la red local; {@code hostname} es el nombre anunciado (NBNS/mDNS).
+     */
     record DeviceRow(String glyph, String glyphColor, String name, String kindLabel, String vendor,
                      String ipv4, String ipv6Public, String ipv6Local, String mac, String status, String statusColor,
                      String hostname, HostEvidence evidence) {
@@ -199,36 +151,51 @@ final class DashboardView {
         }
     }
 
-    /** Estado de un resolver DNS tras comprobar sus registros: OK, degradado (algún registro cae) o error (todos). */
+    /**
+     * Estado de un resolver DNS tras comprobar sus registros: OK, degradado (algún registro cae) o error (todos).
+     */
     enum DnsStatus {
         OK(State.GOOD), DEGRADED(State.AMBER), ERROR(State.BAD), DISABLED(State.NEUTRAL);
         final State state;
+
         DnsStatus(State state) {
             this.state = state;
         }
     }
 
     // CUATRO PILDORAS DE UNA FILA DNS (DoH, DoT, DNSSEC, FUGAS), REPINTADAS POR IP AL LLEGAR CADA BARRIDO
-    private record RowPills(Fluent.StatePill doh, Fluent.StatePill dot, Fluent.StatePill dnssec, Fluent.StatePill leaks) {}
+    private record RowPills(Fluent.StatePill doh, Fluent.StatePill dot, Fluent.StatePill dnssec,
+                            Fluent.StatePill leaks) {
+    }
 
-    /** Destino de un veredicto vivo que puede aparecer como aviso en el estado general. */
+    /**
+     * Destino de un veredicto vivo que puede aparecer como aviso en el estado general.
+     */
     @FunctionalInterface
     interface NoticeSink {
         void update(String id, String title, State state, boolean measured, Node target, Runnable reveal);
     }
 
-    /** Acciones puntuales de una fila LAN; la vista solo entrega el dispositivo y nunca ejecuta red. */
+    /**
+     * Acciones puntuales de una fila LAN; la vista solo entrega el dispositivo y nunca ejecuta red.
+     */
     interface DeviceActions {
         void ping(DeviceRow device);
+
         void wake(DeviceRow device);
+
         void scan(DeviceRow device);
     }
 
-    private record Notice(String id, String title, State state, boolean measured, Node target, Runnable reveal) {}
+    private record Notice(String id, String title, State state, boolean measured, Node target, Runnable reveal) {
+    }
 
-    /** Una fila de dispositivo ya formateada para enriquecimiento: solo identidad, nunca estado de conexion. */
+    /**
+     * Una fila de dispositivo ya formateada para enriquecimiento: solo identidad, nunca estado de conexion.
+     */
     record DeviceFacts(String ip, String mac, String glyph, String glyphColor, String name, String kindLabel,
-                       String vendor, String hostname) {}
+                       String vendor, String hostname) {
+    }
 
     DashboardView() {
         overviewBanner();
@@ -249,8 +216,14 @@ final class DashboardView {
         });
     }
 
-    Node node() { return scroll; }
-    Node overviewNode() { return overviewCard; }
+    Node node() {
+        return scroll;
+    }
+
+    Node overviewNode() {
+        return overviewCard;
+    }
+
     void setOverviewCompact(boolean compact) {
         overviewCompact = compact;
         overviewKicker.setVisible(!compact);
@@ -258,10 +231,22 @@ final class DashboardView {
         overviewWarnings.setVisible(!compact);
         overviewWarnings.setManaged(!compact);
     }
-    PathView path() { return path; }
-    InterferenceView itf() { return itf; }
-    void setIpEditAction(Consumer<AdapterFacts.Nic> action) { path.setIpEditAction(action); }
-    void setDeviceActions(DeviceActions actions) { deviceActions = actions; }
+
+    PathView path() {
+        return path;
+    }
+
+    InterferenceView itf() {
+        return itf;
+    }
+
+    void setIpEditAction(Consumer<AdapterFacts.Nic> action) {
+        path.setIpEditAction(action);
+    }
+
+    void setDeviceActions(DeviceActions actions) {
+        deviceActions = actions;
+    }
 
     // ===================== ESTADO GENERAL =====================
 
@@ -750,8 +735,8 @@ final class DashboardView {
     private DeviceRow online(DeviceRow r) {
         return "Conectado".equals(r.status()) ? r
                 : new DeviceRow(r.glyph(), r.glyphColor(), r.name(), r.kindLabel(), r.vendor(),
-                        r.ipv4(), r.ipv6Public(), r.ipv6Local(), r.mac(), "Conectado", GREEN, r.hostname(),
-                        r.evidence());
+                r.ipv4(), r.ipv6Public(), r.ipv6Local(), r.mac(), "Conectado", GREEN, r.hostname(),
+                r.evidence());
     }
 
     private DeviceRow offline(DeviceRow r) {
@@ -843,9 +828,15 @@ final class DashboardView {
                 ? colored("—", Fluent.SCALE_LABEL, N500)
                 : copyCell(d.hostname(), Fluent.SCALE_LABEL, N300);
 
-        Button ping = iconButton(I_TARGET, "Ping", () -> { if (deviceActions != null) deviceActions.ping(d); });
-        Button wake = iconButton(I_POWER, "Wake-on-LAN", () -> { if (deviceActions != null) deviceActions.wake(d); });
-        Button scan = iconButton(I_SCAN, "Escanear puertos", () -> { if (deviceActions != null) deviceActions.scan(d); });
+        Button ping = iconButton(I_TARGET, "Ping", () -> {
+            if (deviceActions != null) deviceActions.ping(d);
+        });
+        Button wake = iconButton(I_POWER, "Wake-on-LAN", () -> {
+            if (deviceActions != null) deviceActions.wake(d);
+        });
+        Button scan = iconButton(I_SCAN, "Escanear puertos", () -> {
+            if (deviceActions != null) deviceActions.scan(d);
+        });
         wake.setDisable(d.mac() == null || !d.mac().matches("(?i)([0-9a-f]{2}:){5}[0-9a-f]{2}"));
         HBox actions = new HBox(4, ping, wake, scan);
         actions.setAlignment(Pos.CENTER);
@@ -1137,7 +1128,9 @@ final class DashboardView {
         return styled(s, "nx-big-num");
     }
 
-    private Label unit(String s) { return colored(s, Fluent.SCALE_VALUE, N500); }
+    private Label unit(String s) {
+        return colored(s, Fluent.SCALE_VALUE, N500);
+    }
 
     private HBox statBit(String glyph, String glyphColor, String key, Label value) {
         HBox h = new HBox(4);

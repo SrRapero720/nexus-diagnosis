@@ -4,6 +4,8 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -11,6 +13,7 @@ import org.junit.jupiter.api.io.TempDir;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -18,6 +21,29 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * reportan como nulas y que el veredicto DNS de las pildoras llega al modelo. No construye MainController.
  */
 class ReportTest {
+
+    @Test
+    void collectedEvidenceCannotBeEditedThroughNestedLists() throws Exception {
+        assertFrozen(ReportCollector.collect(ReportFixtures.fullInput()));
+    }
+
+    @Test
+    void reportRetainsSamplesWhenTheSourceListChanges() {
+        List<Double> samples = new ArrayList<>(List.of(10.0, -1.0, 30.0));
+        DiagnosisReport.Ping ping = new DiagnosisReport.Ping(1, "host", "IPv4", 30, 10, 20, 30, 20, 33, samples);
+        samples.clear();
+        assertEquals(List.of(10.0, -1.0, 30.0), ping.series());
+    }
+
+    private static void assertFrozen(Object value) throws Exception {
+        if (value instanceof List<?> list) {
+            for (Object item: list) assertFrozen(item);
+            assertThrows(UnsupportedOperationException.class, list::clear);
+        } else if (value instanceof Record record) {
+            for (var component: record.getClass().getRecordComponents())
+                assertFrozen(component.getAccessor().invoke(record));
+        }
+    }
 
     @Test
     void dnsVerdictReachesTheModel() {

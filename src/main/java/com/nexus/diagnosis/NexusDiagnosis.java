@@ -1,17 +1,7 @@
 package com.nexus.diagnosis;
 
-import java.lang.foreign.Arena;
-import java.lang.foreign.FunctionDescriptor;
-import java.lang.foreign.Linker;
-import java.lang.foreign.MemorySegment;
-import java.lang.foreign.SymbolLookup;
-import java.lang.foreign.ValueLayout;
-import java.lang.invoke.MethodHandle;
-import java.nio.file.Files;
-import java.nio.file.Path;
-
-import com.nexus.diagnosis.boot.NativeLibs;
 import com.nexus.diagnosis.boot.CrashReporter;
+import com.nexus.diagnosis.boot.NativeLibs;
 import com.nexus.diagnosis.net.Helper;
 import com.nexus.diagnosis.net.NetConfig;
 import com.nexus.diagnosis.ui.DiagnosisApp;
@@ -21,6 +11,11 @@ import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 import org.apache.logging.log4j.Marker;
 import org.apache.logging.log4j.MarkerManager;
+
+import java.lang.foreign.*;
+import java.lang.invoke.MethodHandle;
+import java.nio.file.Files;
+import java.nio.file.Path;
 
 /**
  * Punto de entrada de Nexus Diagnosis.
@@ -44,13 +39,16 @@ public final class NexusDiagnosis {
     // DESCRIPTOR FFM PURO — SEPARADO PARA QUE ForeignFeature LO LEA SIN DISPARAR CARGA DE DLL
     public static final class Desc {
         public static final FunctionDescriptor GET_CMDLINE = FunctionDescriptor.of(ValueLayout.ADDRESS);
-        private Desc() {}
+
+        private Desc() {
+        }
     }
 
     public static final Logger LOGGER = LogManager.getLogger("NexusDiagnosis");
     private static final Marker IT = MarkerManager.getMarker(NexusDiagnosis.class.getSimpleName());
 
-    private NexusDiagnosis() {}
+    private NexusDiagnosis() {
+    }
 
     public static void main(String[] args) {
         CrashReporter.install();

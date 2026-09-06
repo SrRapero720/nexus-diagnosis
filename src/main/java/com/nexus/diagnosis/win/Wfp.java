@@ -1,25 +1,18 @@
 package com.nexus.diagnosis.win;
 
-import java.lang.foreign.Arena;
-import java.lang.foreign.FunctionDescriptor;
-import java.lang.foreign.Linker;
-import java.lang.foreign.MemorySegment;
-import java.lang.foreign.SymbolLookup;
-import java.lang.foreign.ValueLayout;
+import com.nexus.diagnosis.net.Hex;
+import org.apache.logging.log4j.Marker;
+import org.apache.logging.log4j.MarkerManager;
+
+import java.lang.foreign.*;
 import java.lang.invoke.MethodHandle;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
-import org.apache.logging.log4j.Marker;
-import org.apache.logging.log4j.MarkerManager;
-
 import static com.nexus.diagnosis.NexusDiagnosis.LOGGER;
-import static java.lang.foreign.ValueLayout.ADDRESS;
-import static java.lang.foreign.ValueLayout.JAVA_INT;
-import static java.lang.foreign.ValueLayout.JAVA_LONG;
-import com.nexus.diagnosis.net.Hex;
+import static java.lang.foreign.ValueLayout.*;
 
 /**
  * Lecturas de solo lectura del motor de filtros de Windows (WFP) via fwpuclnt. {@link #probeEngine()} abre el
@@ -65,7 +58,9 @@ public final class Wfp {
         public static final FunctionDescriptor FILTER_ENUM = FunctionDescriptor.of(JAVA_INT, ADDRESS, ADDRESS, JAVA_INT, ADDRESS, ADDRESS);
         public static final FunctionDescriptor ENUM_DESTROY = FunctionDescriptor.of(JAVA_INT, ADDRESS, ADDRESS);
         public static final FunctionDescriptor FREE_MEM = FunctionDescriptor.ofVoid(ADDRESS);
-        private Desc() {}
+
+        private Desc() {
+        }
     }
 
     private static final Linker LINKER = Linker.nativeLinker();
@@ -97,7 +92,8 @@ public final class Wfp {
         FREE_MEM = freeMem;
     }
 
-    private Wfp() {}
+    private Wfp() {
+    }
 
     /**
      * Resultado de abrir el motor WFP: si se abrio y el codigo Win32 exacto ({@code ERROR_SUCCESS} = 0 al abrir,
@@ -116,12 +112,18 @@ public final class Wfp {
      * capa de firewall/filtrado interfiriendo?".
      */
     public record FilterSummary(boolean opened, int code, int total, int blocking, boolean capped,
-                                List<ProviderBlock> providers, int providerTotal) {}
+                                List<ProviderBlock> providers, int providerTotal) {
+    }
 
-    /** Un proveedor (firewall/AV/VPN o el propio Windows) y cuantos filtros BLOCK posee en las capas ALE. */
-    public record ProviderBlock(String name, int blocking) {}
+    /**
+     * Un proveedor (firewall/AV/VPN o el propio Windows) y cuantos filtros BLOCK posee en las capas ALE.
+     */
+    public record ProviderBlock(String name, int blocking) {
+    }
 
-    /** Indica si el binding contra fwpuclnt quedo enlazado. */
+    /**
+     * Indica si el binding contra fwpuclnt quedo enlazado.
+     */
     public static boolean available() {
         return ENGINE_OPEN != null && ENGINE_CLOSE != null;
     }
@@ -184,7 +186,7 @@ public final class Wfp {
                 return 0;
             }
             long engine = engineOut.get(JAVA_LONG, 0);
-            return engine == 0 ? 0 : engine;
+            return engine;
         } catch (Throwable t) {
             LOGGER.debug(IT, "FwpmEngineOpen0 threw", t);
             engineOut.set(JAVA_INT, 0, -1);

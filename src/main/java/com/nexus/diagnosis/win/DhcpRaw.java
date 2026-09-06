@@ -1,19 +1,5 @@
 package com.nexus.diagnosis.win;
 
-import static com.nexus.diagnosis.config.Timing.DHCP_WINDOW;
-import static com.nexus.diagnosis.config.Timing.DHCP_RETRY;
-
-import java.lang.foreign.Arena;
-import java.lang.foreign.FunctionDescriptor;
-import java.lang.foreign.Linker;
-import java.lang.foreign.MemorySegment;
-import java.lang.foreign.SymbolLookup;
-import java.lang.invoke.MethodHandle;
-import java.net.Inet4Address;
-import java.net.InetAddress;
-import java.security.SecureRandom;
-import java.util.List;
-
 import com.nexus.diagnosis.data.IphlpAdapter;
 import com.nexus.diagnosis.data.IphlpUnicast;
 import com.nexus.diagnosis.data.LanAnomalies.DhcpScan;
@@ -21,13 +7,17 @@ import com.nexus.diagnosis.net.DhcpProbe;
 import org.apache.logging.log4j.Marker;
 import org.apache.logging.log4j.MarkerManager;
 
+import java.lang.foreign.*;
+import java.lang.invoke.MethodHandle;
+import java.net.Inet4Address;
+import java.net.InetAddress;
+import java.security.SecureRandom;
+import java.util.List;
+
 import static com.nexus.diagnosis.NexusDiagnosis.LOGGER;
-import static java.lang.foreign.ValueLayout.ADDRESS;
-import static java.lang.foreign.ValueLayout.JAVA_BYTE;
-import static java.lang.foreign.ValueLayout.JAVA_INT;
-import static java.lang.foreign.ValueLayout.JAVA_LONG;
-import static java.lang.foreign.ValueLayout.JAVA_SHORT;
-import static java.lang.foreign.ValueLayout.JAVA_SHORT_UNALIGNED;
+import static com.nexus.diagnosis.config.Timing.DHCP_RETRY;
+import static com.nexus.diagnosis.config.Timing.DHCP_WINDOW;
+import static java.lang.foreign.ValueLayout.*;
 
 /**
  * Sonda DHCPv4 elevada sobre Winsock raw. Valida GUID e IPv4 contra el adaptador real, escucha con SIO_RCVALL
@@ -44,7 +34,9 @@ public final class DhcpRaw {
     private static final long INVALID_SOCKET = -1L;
     private static final int RECEIVE_MS = 180, PACKET_CAP = 50_000, IF_TYPE_LOOPBACK = 24, IF_TYPE_TUNNEL = 131;
 
-    /** Descriptores FFM puros para el registro anticipado de native-image. */
+    /**
+     * Descriptores FFM puros para el registro anticipado de native-image.
+     */
     public static final class Desc {
         public static final FunctionDescriptor STARTUP = FunctionDescriptor.of(JAVA_INT, JAVA_SHORT, ADDRESS);
         public static final FunctionDescriptor CLEANUP = FunctionDescriptor.of(JAVA_INT);
@@ -59,7 +51,8 @@ public final class DhcpRaw {
         public static final FunctionDescriptor RECV = FunctionDescriptor.of(JAVA_INT, JAVA_LONG, ADDRESS, JAVA_INT, JAVA_INT);
         public static final FunctionDescriptor LAST_ERROR = FunctionDescriptor.of(JAVA_INT);
 
-        private Desc() {}
+        private Desc() {
+        }
     }
 
     private static final Linker LINKER = Linker.nativeLinker();
@@ -96,9 +89,12 @@ public final class DhcpRaw {
         LAST_ERROR = lastError;
     }
 
-    private DhcpRaw() {}
+    private DhcpRaw() {
+    }
 
-    /** Indica si todos los simbolos Winsock requeridos quedaron enlazados. */
+    /**
+     * Indica si todos los simbolos Winsock requeridos quedaron enlazados.
+     */
     public static boolean available() {
         return STARTUP != null && CLEANUP != null && SOCKET != null && CLOSE != null && BIND != null
                 && SET_OPT != null && IOCTL != null && SEND_TO != null && RECV != null && LAST_ERROR != null;
@@ -234,7 +230,11 @@ public final class DhcpRaw {
             if (!adapter.up() || adapter.ifType() == IF_TYPE_LOOPBACK || adapter.ifType() == IF_TYPE_TUNNEL
                     || adapter.guid() == null || !adapter.guid().equalsIgnoreCase(guid)) continue;
             boolean owns = false;
-            for (IphlpUnicast address: adapter.unicastV4()) if (localV4.equals(address.ip())) { owns = true; break; }
+            for (IphlpUnicast address: adapter.unicastV4())
+                if (localV4.equals(address.ip())) {
+                    owns = true;
+                    break;
+                }
             if (owns && validMac(adapter.mac())) return adapter;
         }
         return null;

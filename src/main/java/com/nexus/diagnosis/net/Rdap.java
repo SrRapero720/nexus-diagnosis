@@ -1,8 +1,8 @@
 package com.nexus.diagnosis.net;
 
-import static com.nexus.diagnosis.config.Timing.*;
-
 import com.nexus.diagnosis.config.Settings;
+import org.apache.logging.log4j.Marker;
+import org.apache.logging.log4j.MarkerManager;
 
 import java.net.http.HttpResponse;
 import java.time.Duration;
@@ -12,10 +12,8 @@ import java.util.function.Function;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
-import org.apache.logging.log4j.Marker;
-import org.apache.logging.log4j.MarkerManager;
-
 import static com.nexus.diagnosis.NexusDiagnosis.LOGGER;
+import static com.nexus.diagnosis.config.Timing.HTTP_TIMEOUT;
 
 /**
  * Enriquecimiento RDAP: consulta {@code rdap.org/ip/<ip>} (que redirige al RIR que asigna el prefijo, LACNIC
@@ -27,9 +25,12 @@ public final class Rdap {
     private static final Map<String, Info> CACHE = new ConcurrentHashMap<>();
     private static final int MAX_REDIRECTS = 4;
 
-    private Rdap() {}
+    private Rdap() {
+    }
 
-    /** Datos RDAP de una red: nombre de la red, pais y organizacion titular; {@link #best()} da el mejor rotulo. */
+    /**
+     * Datos RDAP de una red: nombre de la red, pais y organizacion titular; {@link #best()} da el mejor rotulo.
+     */
     public record Info(String name, String country, String org) {
         public String best() {
             return org != null && !org.isBlank() ? org : name;
@@ -37,7 +38,9 @@ public final class Rdap {
     }
 
     /** Consulta cacheada por IP; null si no hay respuesta util o la IP es invalida. */
-    /** Consulta RDAP usando el timeout capturado por la sonda llamadora. */
+    /**
+     * Consulta RDAP usando el timeout capturado por la sonda llamadora.
+     */
     public static Info of(String ip, Settings settings) {
         if (settings == null) throw new IllegalArgumentException("settings is null");
         return of(ip, candidate -> fetch(candidate, settings));
@@ -58,7 +61,7 @@ public final class Rdap {
         try {
             for (int hop = 0; hop < MAX_REDIRECTS; hop++) {
                 HttpResponse<String> r = Http.http().send(Http.request(url)
-                        .timeout(Duration.ofMillis(settings.millis(HTTP_TIMEOUT))).header("Accept", "application/rdap+json").GET().build(),
+                                .timeout(Duration.ofMillis(settings.millis(HTTP_TIMEOUT))).header("Accept", "application/rdap+json").GET().build(),
                         HttpResponse.BodyHandlers.ofString());
                 int sc = r.statusCode();
                 if (sc >= 300 && sc < 400) {

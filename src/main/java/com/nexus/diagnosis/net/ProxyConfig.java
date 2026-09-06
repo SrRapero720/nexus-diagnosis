@@ -1,8 +1,9 @@
 package com.nexus.diagnosis.net;
 
-import static com.nexus.diagnosis.config.Timing.*;
-
 import com.nexus.diagnosis.config.Settings;
+import com.nexus.diagnosis.win.Registry;
+import org.apache.logging.log4j.Marker;
+import org.apache.logging.log4j.MarkerManager;
 
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
@@ -11,11 +12,9 @@ import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 
-import org.apache.logging.log4j.Marker;
-import org.apache.logging.log4j.MarkerManager;
-
 import static com.nexus.diagnosis.NexusDiagnosis.LOGGER;
-import com.nexus.diagnosis.win.Registry;
+import static com.nexus.diagnosis.config.Timing.DNS_TIMEOUT;
+import static com.nexus.diagnosis.config.Timing.HTTP_TIMEOUT;
 
 /**
  * Configuracion de proxy del sistema leida solo del registro via {@link Registry}, sin lanzar procesos:
@@ -32,13 +31,21 @@ public final class ProxyConfig {
     // FLAGS EN EL BLOB DE CONEXION: 0x02 PROXY MANUAL, 0x08 AUTO-DETECT (WPAD). EL DWORD DE FLAGS ESTA @8
     private static final int OFF_FLAGS = 8, FLAG_PROXY = 0x02, FLAG_AUTODETECT = 0x08;
 
-    private ProxyConfig() {}
+    private ProxyConfig() {
+    }
 
-    /** Configuracion de un origen de proxy (WinINET o WinHTTP): si esta activo, el servidor, el bypass, el PAC y WPAD. */
-    public record Proxy(String source, boolean enabled, String server, String bypass, String pacUrl, boolean autoDetect) {}
+    /**
+     * Configuracion de un origen de proxy (WinINET o WinHTTP): si esta activo, el servidor, el bypass, el PAC y WPAD.
+     */
+    public record Proxy(String source, boolean enabled, String server, String bypass, String pacUrl,
+                        boolean autoDetect) {
+    }
 
-    /** Estado de proxy del sistema: los origenes, si {@code wpad.<sufijo>} resuelve y el sondeo del PAC (o vacio). */
-    public record ProxyState(List<Proxy> configs, boolean wpadResolves, String pacProbe) {}
+    /**
+     * Estado de proxy del sistema: los origenes, si {@code wpad.<sufijo>} resuelve y el sondeo del PAC (o vacio).
+     */
+    public record ProxyState(List<Proxy> configs, boolean wpadResolves, String pacProbe) {
+    }
 
     // FOTO COMPLETA: WinINET (HKCU) + WinHTTP (HKLM) + WPAD + SONDEO DEL PAC. BLOQUEA POR DNS/HTTP: FUERA DEL HILO FX
     public static ProxyState capture() {

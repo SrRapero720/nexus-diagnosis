@@ -1,33 +1,26 @@
 package com.nexus.diagnosis.net;
 
 import com.nexus.diagnosis.config.Settings;
-import static com.nexus.diagnosis.config.Timing.NIC_SAMPLE;
-import static com.nexus.diagnosis.config.Timing.DNS_TIMEOUT;
+import com.nexus.diagnosis.data.IphlpAdapter;
+import com.nexus.diagnosis.data.IphlpRoute;
+import com.nexus.diagnosis.data.IphlpUnicast;
+import com.nexus.diagnosis.data.WifiState;
+import com.nexus.diagnosis.win.Iphlp;
+import com.nexus.diagnosis.win.NicHardware;
+import com.nexus.diagnosis.win.Wifi;
+import org.apache.logging.log4j.Marker;
+import org.apache.logging.log4j.MarkerManager;
 
-import java.net.Inet6Address;
 import java.net.InetAddress;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
-import java.util.concurrent.Future;
-import java.util.concurrent.TimeUnit;
-import java.util.concurrent.Semaphore;
-
-import com.nexus.diagnosis.data.IphlpAdapter;
-import com.nexus.diagnosis.data.IphlpRoute;
-import com.nexus.diagnosis.data.IphlpUnicast;
-import com.nexus.diagnosis.data.WifiState;
-import org.apache.logging.log4j.Marker;
-import org.apache.logging.log4j.MarkerManager;
+import java.util.concurrent.*;
 
 import static com.nexus.diagnosis.NexusDiagnosis.LOGGER;
-import com.nexus.diagnosis.win.Iphlp;
-import com.nexus.diagnosis.win.NicHardware;
-import com.nexus.diagnosis.win.Wifi;
+import static com.nexus.diagnosis.config.Timing.DNS_TIMEOUT;
+import static com.nexus.diagnosis.config.Timing.NIC_SAMPLE;
 
 /**
  * Hechos de red del equipo sin privilegios: IPs locales via NetworkInterface, y puerta de enlace, servidores
@@ -39,27 +32,37 @@ public final class SystemInfo {
     private static final int DNS_FLAT_CAP = 6;
     // VENTANA DE MUESTREO DE LA TASA DE ERRORES/DESCARTES: DOS LECTURAS DE CONTADORES SEPARADAS POR ESTA PAUSA
 
-    private SystemInfo() {}
+    private SystemInfo() {
+    }
 
     public record Facts(String hostName, String localV4, String localV6, String localV6Link,
                         String gatewayV4, String gatewayV6,
                         List<String> dnsServers, List<DnsSource> dnsSources, String delegatedPrefixV6,
-                        IphlpUnicast localV6Config) {}
+                        IphlpUnicast localV6Config) {
+    }
 
-    /** Servidores DNS de un adaptador separados por familia, para el apilado vertical de la UI. */
-    public record DnsSource(String adapter, List<String> v4, List<String> v6) {}
+    /**
+     * Servidores DNS de un adaptador separados por familia, para el apilado vertical de la UI.
+     */
+    public record DnsSource(String adapter, List<String> v4, List<String> v6) {
+    }
 
-    public record Device(String ip, String mac) {}
+    public record Device(String ip, String mac) {
+    }
 
     /**
      * Salud de hardware de un NIC: sus hechos de adaptador, los contadores de GetIfTable2, los metadatos de
      * hardware/driver y las tasas de error y descarte por segundo medidas entre dos lecturas de contadores.
      */
     public record NicHealth(AdapterFacts.Nic nic, Iphlp.IfStats stats, NicHardware.NicDevice device,
-                            long inErrorsPerSec, long outErrorsPerSec, long inDiscardsPerSec, long outDiscardsPerSec) {}
+                            long inErrorsPerSec, long outErrorsPerSec, long inDiscardsPerSec, long outDiscardsPerSec) {
+    }
 
-    /** Foto de hardware: salud del NIC activo y estado del radio Wi-Fi. */
-    public record Hardware(NicHealth primary, WifiState wifi) {}
+    /**
+     * Foto de hardware: salud del NIC activo y estado del radio Wi-Fi.
+     */
+    public record Hardware(NicHealth primary, WifiState wifi) {
+    }
 
     // IPs LOCALES (NetworkInterface) + GATEWAY/DNS (iphlpapi): RAPIDO Y OFFLINE-SAFE, SIN PROCESOS
     public static Facts facts() {
@@ -75,17 +78,19 @@ public final class SystemInfo {
         List<IphlpRoute> routes = Iphlp.routes();
         int primaryIndex = AdapterFacts.primaryIfIndex(adapters, routes);
         IphlpAdapter primary = null;
-        for (IphlpAdapter adapter: adapters) if (adapter.ifIndex() == primaryIndex) {
-            primary = adapter;
-            break;
-        }
+        for (IphlpAdapter adapter: adapters)
+            if (adapter.ifIndex() == primaryIndex) {
+                primary = adapter;
+                break;
+            }
         String v4 = "", v6 = "", linkV6 = "";
         IphlpUnicast v6Config = null, linkV6Config = null;
         if (primary != null) {
-            for (IphlpUnicast address: primary.unicastV4()) if (IpTools.isPrivate(address.ip())) {
-                v4 = address.ip();
-                break;
-            }
+            for (IphlpUnicast address: primary.unicastV4())
+                if (IpTools.isPrivate(address.ip())) {
+                    v4 = address.ip();
+                    break;
+                }
             for (IphlpUnicast address: primary.unicastV6()) {
                 if (v6.isBlank() && IpTools.isGlobalV6(address.ip())) {
                     v6 = address.ip();
@@ -193,7 +198,9 @@ public final class SystemInfo {
     private static final ExecutorService NAMES = Executors.newVirtualThreadPerTaskExecutor();
     private static final Semaphore NAME_LIMIT = new Semaphore(64);
 
-    public static void invalidateNames() { PTR_CACHE.clear(); }
+    public static void invalidateNames() {
+        PTR_CACHE.clear();
+    }
 
     /**
      * Nombre del host por DNS inverso (PTR), o null si no resuelve. Cacheado con TTL porque el barrido reconsulta

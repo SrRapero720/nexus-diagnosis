@@ -1,58 +1,7 @@
 package com.nexus.diagnosis.nexus;
 
-import java.io.IOException;
-import java.net.Inet4Address;
-import java.net.Inet6Address;
-import java.net.InetAddress;
-import java.util.ArrayList;
-import java.util.HashMap;
-import java.util.HashSet;
-import java.util.LinkedHashMap;
-import java.util.List;
-import java.util.Map;
-import java.util.Set;
-import java.util.concurrent.Callable;
-import java.util.concurrent.ExecutionException;
-import java.util.concurrent.Executors;
-import java.util.concurrent.Future;
-import java.util.concurrent.RejectedExecutionException;
-import java.util.concurrent.ScheduledExecutorService;
-import java.util.concurrent.TimeUnit;
-
-import javafx.application.Platform;
-import javafx.beans.binding.Bindings;
-import javafx.beans.value.ChangeListener;
-import javafx.css.PseudoClass;
-import javafx.geometry.Pos;
-import javafx.scene.Cursor;
-import javafx.scene.Node;
-import javafx.scene.control.Button;
-import javafx.scene.control.CheckBox;
-import javafx.scene.control.Label;
-import javafx.scene.control.ScrollPane;
-import javafx.scene.control.TextField;
-import javafx.scene.control.TextFormatter;
-import javafx.scene.control.Tooltip;
-import javafx.scene.input.ClipboardContent;
-import javafx.scene.input.Dragboard;
-import javafx.scene.input.TransferMode;
-import javafx.scene.layout.ColumnConstraints;
-import javafx.scene.layout.FlowPane;
-import javafx.scene.layout.GridPane;
-import javafx.scene.layout.HBox;
-import javafx.scene.layout.Priority;
-import javafx.scene.layout.Region;
-import javafx.scene.layout.VBox;
-
-import org.apache.logging.log4j.Marker;
-import org.apache.logging.log4j.MarkerManager;
-
 import com.nexus.diagnosis.boot.CrashReporter;
-import com.nexus.diagnosis.net.AdapterFacts;
-import com.nexus.diagnosis.net.HelperPipe;
-import com.nexus.diagnosis.net.IpTools;
-import com.nexus.diagnosis.net.SystemInfo;
-import com.nexus.diagnosis.net.ThreadTool;
+import com.nexus.diagnosis.net.*;
 import com.nexus.diagnosis.nexus.Dispatch.Status;
 import com.nexus.diagnosis.nexus.NexusProtocol.Type;
 import com.nexus.diagnosis.nexus.NexusTransport.Delivery;
@@ -60,36 +9,38 @@ import com.nexus.diagnosis.nexus.NexusTransport.Identity;
 import com.nexus.diagnosis.nexus.NexusTransport.Orchestrator;
 import com.nexus.diagnosis.nexus.NexusTransport.Remote;
 import com.nexus.diagnosis.nexus.Slot.Occupancy;
-import com.nexus.diagnosis.ui.Fluent;
 import com.nexus.diagnosis.report.State;
+import com.nexus.diagnosis.ui.Fluent;
 import com.nexus.diagnosis.win.Iphlp;
 import com.nexus.diagnosis.win.Privilege;
+import javafx.application.Platform;
+import javafx.beans.binding.Bindings;
+import javafx.beans.value.ChangeListener;
+import javafx.css.PseudoClass;
+import javafx.geometry.Pos;
+import javafx.scene.Cursor;
+import javafx.scene.Node;
+import javafx.scene.control.*;
+import javafx.scene.input.ClipboardContent;
+import javafx.scene.input.Dragboard;
+import javafx.scene.input.TransferMode;
+import javafx.scene.layout.*;
+import org.apache.logging.log4j.Marker;
+import org.apache.logging.log4j.MarkerManager;
+
+import java.io.IOException;
+import java.net.Inet4Address;
+import java.net.Inet6Address;
+import java.net.InetAddress;
+import java.util.*;
+import java.util.concurrent.*;
 
 import static com.nexus.diagnosis.NexusDiagnosis.LOGGER;
-import static com.nexus.diagnosis.ui.Fluent.ACCENT_300;
-import static com.nexus.diagnosis.ui.Fluent.I_ADD;
-import static com.nexus.diagnosis.ui.Fluent.I_BACK;
-import static com.nexus.diagnosis.ui.Fluent.I_DELETE;
-import static com.nexus.diagnosis.ui.Fluent.I_DEVICES;
-import static com.nexus.diagnosis.ui.Fluent.I_GLOBE;
-import static com.nexus.diagnosis.ui.Fluent.I_NETWORK;
-import static com.nexus.diagnosis.ui.Fluent.I_REFRESH;
-import static com.nexus.diagnosis.ui.Fluent.I_SAVE;
-import static com.nexus.diagnosis.ui.Fluent.N400;
-import static com.nexus.diagnosis.ui.Fluent.N500;
-import static com.nexus.diagnosis.ui.Fluent.TEXT;
-import static com.nexus.diagnosis.ui.Fluent.card;
-import static com.nexus.diagnosis.ui.Fluent.hgrow;
-import static com.nexus.diagnosis.ui.Fluent.iconChip;
-import static com.nexus.diagnosis.ui.Fluent.mono;
-import static com.nexus.diagnosis.ui.Fluent.styled;
-import static com.nexus.diagnosis.ui.Fluent.button;
-import static com.nexus.diagnosis.ui.Fluent.iconButton;
-import static com.nexus.diagnosis.ui.Fluent.head;
-import static com.nexus.diagnosis.ui.Fluent.nexusLogo;
-import static com.nexus.diagnosis.ui.Fluent.badgeState;
+import static com.nexus.diagnosis.ui.Fluent.*;
 
-/** Editor autoritario de asignaciones Nexus con modelos persistentes y transporte UDP automatico. */
+/**
+ * Editor autoritario de asignaciones Nexus con modelos persistentes y transporte UDP automatico.
+ */
 public final class OrchestratorView implements AutoCloseable {
     private static final Marker IT = MarkerManager.getMarker(OrchestratorView.class.getSimpleName());
     private static final PseudoClass OFFLINE = PseudoClass.getPseudoClass("offline");
@@ -110,8 +61,10 @@ public final class OrchestratorView implements AutoCloseable {
     private final TextField[] dnsV4 = {dnsField("DNS IPv4 primario"), dnsField("DNS IPv4 alternativo")};
     private final TextField[] dnsV6 = {dnsField("DNS IPv6 primario"), dnsField("DNS IPv6 alternativo")};
     private final TextField groupRange = new TextField();
-    private final Button saveButton = iconButton(I_SAVE, "Guardar asignaciones", () -> {});
-    private final Button applyButton = iconButton(I_NETWORK, "Aplicar en clientes", () -> {});
+    private final Button saveButton = iconButton(I_SAVE, "Guardar asignaciones", () -> {
+    });
+    private final Button applyButton = iconButton(I_NETWORK, "Aplicar en clientes", () -> {
+    });
     private final Button addGroupButton = button("Crear grupo", I_ADD, false);
     private final List<Group> groups = new ArrayList<>();
     private final Map<Long, Device> devices = new LinkedHashMap<>();
@@ -135,14 +88,19 @@ public final class OrchestratorView implements AutoCloseable {
     private NetworkKey assignedNetwork;
     private volatile boolean closed;
 
-    /** Construye la vista e inicia inmediatamente el orquestador en la LAN. */
+    /**
+     * Construye la vista e inicia inmediatamente el orquestador en la LAN.
+     */
     public OrchestratorView(Runnable onExit) {
-        this.onExit = onExit == null ? () -> {} : onExit;
+        this.onExit = onExit == null ? () -> {
+        } : onExit;
         build();
         start();
     }
 
-    /** Devuelve la raiz JavaFX de la vista. */
+    /**
+     * Devuelve la raiz JavaFX de la vista.
+     */
     public Node node() {
         return root;
     }
@@ -177,7 +135,7 @@ public final class OrchestratorView implements AutoCloseable {
     }
 
     private static void reflowBody(GridPane body, Node dns, Node groupForm, Node unassigned, Node groups,
-            double width) {
+                                   double width) {
         body.getChildren().clear();
         body.getColumnConstraints().clear();
         int columns = width >= 980 ? 2 : 1;
@@ -343,7 +301,7 @@ public final class OrchestratorView implements AutoCloseable {
         HBox row = new HBox(8, name, address, addGroupButton);
         row.setAlignment(Pos.CENTER_LEFT);
         VBox card = card(9, head(I_ADD, "Grupos IPv4",
-                "Indica solo el rango del último octeto; la subred /24 se detecta automáticamente"), row, error,
+                        "Indica solo el rango del último octeto; la subred /24 se detecta automáticamente"), row, error,
                 dispatchStatus);
 
         return card;
@@ -355,7 +313,8 @@ public final class OrchestratorView implements AutoCloseable {
         name.textProperty().bindBidirectional(group.nameProperty());
         name.getStyleClass().add("nx-nexus-group-name");
         Label range = mono(group.base() + '.' + group.lo() + '-' + group.hi(), Fluent.SCALE_TAG, ACCENT_300);
-        Button remove = iconButton(I_DELETE, "Eliminar grupo", () -> {});
+        Button remove = iconButton(I_DELETE, "Eliminar grupo", () -> {
+        });
         VBox rows = new VBox(6);
         for (Slot slot: group.slots()) {
             if (reservedV4.contains(slot.ipv4())) slot.occupancy(Occupancy.OCCUPIED);
@@ -403,11 +362,13 @@ public final class OrchestratorView implements AutoCloseable {
             Orchestrator started;
             try {
                 started = NexusTransport.orchestrator(local.identity(), new NexusTransport.OrchestratorListener() {
-                    @Override public void registryChanged(List<Remote> remotes) {
+                    @Override
+                    public void registryChanged(List<Remote> remotes) {
                         Platform.runLater(() -> updateRegistry(remotes));
                     }
 
-                    @Override public void delivered(Delivery delivery) {
+                    @Override
+                    public void delivered(Delivery delivery) {
                         Platform.runLater(() -> acceptDelivery(delivery));
                     }
                 });
@@ -475,10 +436,11 @@ public final class OrchestratorView implements AutoCloseable {
         }
 
         String address = active.unicastV4().getFirst().ip();
-        for (var candidate: active.unicastV4()) if (candidate.ip().equals(localV4)) {
-            address = candidate.ip();
-            break;
-        }
+        for (var candidate: active.unicastV4())
+            if (candidate.ip().equals(localV4)) {
+                address = candidate.ip();
+                break;
+            }
         String gateway = active.gatewayV4();
         String prefix = active.guaPrefix();
         Set<String> reserved = new HashSet<>();
@@ -636,22 +598,23 @@ public final class OrchestratorView implements AutoCloseable {
 
     private void updateOccupancy(OccupancyScan scan) {
         if (closed || scan == null || scan.generation() != networkGeneration) return;
-        for (Group group: groups) for (Slot slot: group.slots()) {
-            Iphlp.NeighborResolution resolution = scan.resolutions().get(slot.ipv4());
-            if (resolution == null) continue;
-            Device occupant = slot.occupant();
-            String observedMac = resolution.mac();
-            slot.observedMac(observedMac);
-            Occupancy state;
-            if (!slot.group().base().equals(subnetBase) || reservedV4.contains(slot.ipv4()))
-                state = Occupancy.OCCUPIED;
-            else if (!resolution.checked()) state = Occupancy.UNKNOWN;
-            else if (observedMac.isBlank()) state = Occupancy.FREE_NO_EVIDENCE;
-            else if (occupant != null && observedMac.equalsIgnoreCase(occupant.mac()))
-                state = Occupancy.OWN;
-            else state = Occupancy.OCCUPIED;
-            slot.occupancy(state);
-        }
+        for (Group group: groups)
+            for (Slot slot: group.slots()) {
+                Iphlp.NeighborResolution resolution = scan.resolutions().get(slot.ipv4());
+                if (resolution == null) continue;
+                Device occupant = slot.occupant();
+                String observedMac = resolution.mac();
+                slot.observedMac(observedMac);
+                Occupancy state;
+                if (!slot.group().base().equals(subnetBase) || reservedV4.contains(slot.ipv4()))
+                    state = Occupancy.OCCUPIED;
+                else if (!resolution.checked()) state = Occupancy.UNKNOWN;
+                else if (observedMac.isBlank()) state = Occupancy.FREE_NO_EVIDENCE;
+                else if (occupant != null && observedMac.equalsIgnoreCase(occupant.mac()))
+                    state = Occupancy.OWN;
+                else state = Occupancy.OCCUPIED;
+                slot.occupancy(state);
+            }
     }
 
     private OccupancyScan scanOccupancy(long generation, int interfaceIndex, List<String> targets) {
@@ -694,7 +657,7 @@ public final class OrchestratorView implements AutoCloseable {
 
     private void refreshOccupancyTargets() {
         List<String> targets = new ArrayList<>();
-        for (Group group: groups) for (Slot slot: group.slots()) targets.add(slot.ipv4());
+        for (Group group: groups) for (Slot slot : group.slots()) targets.add(slot.ipv4());
         occupancyTargets = List.copyOf(targets);
     }
 
@@ -870,11 +833,12 @@ public final class OrchestratorView implements AutoCloseable {
     }
 
     private void invalidateOccupancy() {
-        for (Group group: groups) for (Slot slot: group.slots()) {
-            slot.observedMac("");
-            slot.occupancy(subnetBase.isBlank() || slot.group().base().equals(subnetBase)
-                    ? Occupancy.UNKNOWN : Occupancy.OCCUPIED);
-        }
+        for (Group group: groups)
+            for (Slot slot: group.slots()) {
+                slot.observedMac("");
+                slot.occupancy(subnetBase.isBlank() || slot.group().base().equals(subnetBase)
+                        ? Occupancy.UNKNOWN : Occupancy.OCCUPIED);
+            }
         if (networkReady()) requestOccupancyScan();
     }
 
@@ -981,7 +945,7 @@ public final class OrchestratorView implements AutoCloseable {
 
     private void initialDns(List<String> servers) {
         List<String> v4 = new ArrayList<>(2), v6 = new ArrayList<>(2);
-        if (servers != null) for (String server: servers) {
+        if (servers != null) for (String server : servers) {
             InetAddress address = IpTools.parseIp(server);
             if (address instanceof Inet4Address && v4.size() < 2) v4.add(server);
             else if (address instanceof Inet6Address && v6.size() < 2) v6.add(server);
@@ -1028,8 +992,11 @@ public final class OrchestratorView implements AutoCloseable {
         return new Local(facts, new Identity(facts.hostName(), facts.localV4(), mac, helper), adapters);
     }
 
-    /** Detiene el barrido y libera el socket UDP; es seguro llamarlo mas de una vez. */
-    @Override public synchronized void close() {
+    /**
+     * Detiene el barrido y libera el socket UDP; es seguro llamarlo mas de una vez.
+     */
+    @Override
+    public synchronized void close() {
         if (closed) return;
         closed = true;
         scheduler.shutdownNow();
@@ -1038,7 +1005,8 @@ public final class OrchestratorView implements AutoCloseable {
         if (current != null) current.close();
     }
 
-    private record Local(SystemInfo.Facts facts, Identity identity, AdapterFacts.Snapshot adapters) {}
+    private record Local(SystemInfo.Facts facts, Identity identity, AdapterFacts.Snapshot adapters) {
+    }
 
     private final class DeviceTile {
         private final Device device;
@@ -1111,7 +1079,7 @@ public final class OrchestratorView implements AutoCloseable {
             temporaryIpv6.setDisable(!available || global);
             temporaryIpv6Tooltip.setText(!available ? "No hay un prefijo IPv6 público delegado"
                     : global ? "Activada y bloqueada por el ajuste global"
-                    : "Genera una GUA aleatoria para este dispositivo hasta reiniciar");
+                      : "Genera una GUA aleatoria para este dispositivo hasta reiniciar");
         }
 
         private void dispose() {
@@ -1203,9 +1171,9 @@ public final class OrchestratorView implements AutoCloseable {
                 case FREE_NO_EVIDENCE -> "Dirección disponible";
                 case OWN, OCCUPIED -> nexusOwn ? "Dirección utilizada por este cliente Nexus"
                         : slot.ipv4().equals(gatewayV4) ? "Puerta de enlace de la red"
-                        : reservedV4.contains(slot.ipv4()) ? "Dirección local del orquestador"
-                        : !slot.group().base().equals(subnetBase) ? "El grupo pertenece a una subred anterior"
-                        : "Bloqueado por un dispositivo que no está en modo Nexus";
+                          : reservedV4.contains(slot.ipv4()) ? "Dirección local del orquestador"
+                            : !slot.group().base().equals(subnetBase) ? "El grupo pertenece a una subred anterior"
+                              : "Bloqueado por un dispositivo que no está en modo Nexus";
             };
             occupancyTooltip.setText(tip);
         }

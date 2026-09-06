@@ -1,11 +1,5 @@
 package com.nexus.diagnosis.nexus;
 
-import java.util.ArrayList;
-import java.util.List;
-import java.util.UUID;
-import java.util.concurrent.CountDownLatch;
-import java.util.function.Supplier;
-
 import com.nexus.diagnosis.net.AdapterFacts;
 import com.nexus.diagnosis.net.HelperProtocol.Op;
 import com.nexus.diagnosis.net.NetConfig;
@@ -18,7 +12,15 @@ import com.nexus.diagnosis.nexus.NexusTransport.Configurator;
 import com.nexus.diagnosis.nexus.NexusTransport.Identity;
 import com.nexus.diagnosis.win.Iphlp;
 
-/** Traduce una asignacion Nexus a una transaccion privilegiada sobre el adaptador local. */
+import java.util.ArrayList;
+import java.util.List;
+import java.util.UUID;
+import java.util.concurrent.CountDownLatch;
+import java.util.function.Supplier;
+
+/**
+ * Traduce una asignacion Nexus a una transaccion privilegiada sobre el adaptador local.
+ */
 final class NexusApply implements Configurator {
     private final Supplier<Identity> identity;
     private UUID appliedId;
@@ -28,7 +30,8 @@ final class NexusApply implements Configurator {
         this.identity = identity;
     }
 
-    @Override public synchronized ConfigResult apply(Assignment assignment, Runnable rehome, CountDownLatch rehomed) {
+    @Override
+    public synchronized ConfigResult apply(Assignment assignment, Runnable rehome, CountDownLatch rehomed) {
         AdapterFacts.Nic nic = localNic();
         if (nic == null || !NetConfig.validGuid(nic.guid()))
             return new ConfigResult(false, false, "no se encontró el adaptador de la sesión Nexus");
@@ -51,7 +54,7 @@ final class NexusApply implements Configurator {
         if (!dns.isEmpty()) operations.add(new Apply(Op.SET_DNS, target.ifIndex(), target.ifGuid(), 0, "", "", 0,
                 0, 0, dns, "", false));
         String localName = System.getenv("COMPUTERNAME");
-        boolean rename = localName == null || !assignment.hostName().equalsIgnoreCase(localName);
+        boolean rename = !assignment.hostName().equalsIgnoreCase(localName);
         if (rename) operations.add(new Apply(Op.SET_NAME, target.ifIndex(), target.ifGuid(), 0, "", "", 0,
                 0, 0, List.of(), assignment.hostName(), false));
 
@@ -64,7 +67,8 @@ final class NexusApply implements Configurator {
         return new ConfigResult(false, result.reverted(), detail(result));
     }
 
-    @Override public synchronized ConfigResult revert(Assignment assignment) {
+    @Override
+    public synchronized ConfigResult revert(Assignment assignment) {
         Target target = assignment != null && assignment.id().equals(appliedId) ? appliedTarget : null;
         if (target == null) target = currentTarget();
         return restore(target);
@@ -140,7 +144,8 @@ final class NexusApply implements Configurator {
     private static String detail(BatchResult result) {
         if (result.reason() != null && !result.reason().isBlank()) return result.reason();
         for (ApplyResult operation: result.results()) {
-            if (!operation.ok() && operation.reason() != null && !operation.reason().isBlank()) return operation.reason();
+            if (!operation.ok() && operation.reason() != null && !operation.reason().isBlank())
+                return operation.reason();
         }
         return result.committed() ? "aplicada" : result.reverted() ? "revertida" : "operación incompleta";
     }

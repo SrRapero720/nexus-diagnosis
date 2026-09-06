@@ -1,6 +1,8 @@
 package com.nexus.diagnosis.config;
 
-/** Tiempos editables de diagnóstico, con unidades y límites compartidos por archivo e interfaz. */
+/**
+ * Tiempos editables de diagnóstico, con unidades y límites compartidos por archivo e interfaz.
+ */
 public enum Timing {
     GATEWAY_INTERVAL("monitor.gateway.interval.s", "Monitorización", "Comprobación de puerta de enlace", "s", 5, 1, 3600),
     EYE_INTERVAL("monitor.ipv6.interval.s", "Monitorización", "Comprobación de Internet IPv4 / IPv6", "s", 5, 1, 3600),
@@ -61,13 +63,39 @@ public enum Timing {
         this.max = max;
     }
 
-    public String key() { return key; }
-    public String group() { return group; }
-    public String label() { return label; }
-    public String unit() { return unit; }
-    public int initial() { return initial; }
-    public int min() { return min; }
-    public int max() { return max; }
-    public int clamp(int value) { return Math.max(min, Math.min(max, value)); }
-    public long millis(int value) { return (long) clamp(value) * (unit.equals("s") ? 1000 : 1); }
+    public String key() {
+        return key;
+    }
+
+    public String group() {
+        return group;
+    }
+
+    public String label() {
+        return label;
+    }
+
+    public String unit() {
+        return unit;
+    }
+
+    public int initial() {
+        return initial;
+    }
+
+    public int min() {
+        return min;
+    }
+
+    public int max() {
+        return max;
+    }
+
+    public int clamp(int value) {
+        return Math.max(min, Math.min(max, value));
+    }
+
+    public long millis(int value) {
+        return (long) clamp(value) * (unit.equals("s") ? 1000 : 1);
+    }
 }

@@ -1,32 +1,21 @@
 package com.nexus.diagnosis.win;
 
-import java.lang.foreign.Arena;
-import java.lang.foreign.FunctionDescriptor;
-import java.lang.foreign.Linker;
-import java.lang.foreign.MemorySegment;
-import java.lang.foreign.SymbolLookup;
+import com.nexus.diagnosis.data.IphlpAdapter;
+import com.nexus.diagnosis.data.IphlpRoute;
+import com.nexus.diagnosis.data.IphlpUnicast;
+import com.nexus.diagnosis.net.IpTools;
+import org.apache.logging.log4j.Marker;
+import org.apache.logging.log4j.MarkerManager;
+
+import java.lang.foreign.*;
 import java.lang.invoke.MethodHandle;
 import java.net.InetAddress;
 import java.net.UnknownHostException;
 import java.util.ArrayList;
 import java.util.List;
 
-import com.nexus.diagnosis.data.IphlpAdapter;
-import com.nexus.diagnosis.data.IphlpRoute;
-import com.nexus.diagnosis.data.IphlpUnicast;
-import org.apache.logging.log4j.Marker;
-import org.apache.logging.log4j.MarkerManager;
-
 import static com.nexus.diagnosis.NexusDiagnosis.LOGGER;
-import static java.lang.foreign.ValueLayout.ADDRESS;
-import static java.lang.foreign.ValueLayout.JAVA_BYTE;
-import static java.lang.foreign.ValueLayout.JAVA_INT;
-import static java.lang.foreign.ValueLayout.JAVA_INT_UNALIGNED;
-import static java.lang.foreign.ValueLayout.JAVA_LONG;
-import static java.lang.foreign.ValueLayout.JAVA_LONG_UNALIGNED;
-import static java.lang.foreign.ValueLayout.JAVA_SHORT;
-import static java.lang.foreign.ValueLayout.JAVA_SHORT_UNALIGNED;
-import com.nexus.diagnosis.net.IpTools;
+import static java.lang.foreign.ValueLayout.*;
 
 /**
  * Binding nativo de iphlpapi via java.lang.foreign: reemplaza a route/ipconfig/arp con llamadas directas.
@@ -107,7 +96,9 @@ public final class Iphlp {
         public static final FunctionDescriptor IF2 = FunctionDescriptor.of(JAVA_INT, ADDRESS);
         public static final FunctionDescriptor RESOLVE_NEIGHBOR = FunctionDescriptor.of(JAVA_INT, ADDRESS, ADDRESS);
         public static final FunctionDescriptor FREE_MIB = FunctionDescriptor.ofVoid(ADDRESS);
-        private Desc() {}
+
+        private Desc() {
+        }
     }
 
     private static final Linker LINKER = Linker.nativeLinker();
@@ -138,11 +129,15 @@ public final class Iphlp {
         FREE_MIB = freeMib;
     }
 
-    private Iphlp() {}
+    private Iphlp() {
+    }
 
-    /** MTU, metrica y cantidad de sondas DAD de una interfaz/familia, de GetIpInterfaceTable. */
+    /**
+     * MTU, metrica y cantidad de sondas DAD de una interfaz/familia, de GetIpInterfaceTable.
+     */
     public record IfRow(int family, int ifIndex, long mtu, long metric, int dadTransmits,
-                        int retransmitTimeMs) {}
+                        int retransmitTimeMs) {
+    }
 
     /**
      * Estado y contadores por interfaz de GetIfTable2: velocidades de enlace, tipo y conexion del medio, y los
@@ -164,24 +159,33 @@ public final class Iphlp {
         }
     }
 
-    /** Un vecino de la tabla ARP/NDP: interfaz, IP, MAC y estado NL_NEIGHBOR_STATE. */
+    /**
+     * Un vecino de la tabla ARP/NDP: interfaz, IP, MAC y estado NL_NEIGHBOR_STATE.
+     */
     public record Neighbor(int ifIndex, String ip, String mac, int state) {
         public boolean permanent() {
             return state == NLNS_PERMANENT;
         }
     }
 
-    /** Foto de la tabla vecinal que distingue una tabla vacía de un fallo de lectura nativo. */
+    /**
+     * Foto de la tabla vecinal que distingue una tabla vacía de un fallo de lectura nativo.
+     */
     public record NeighborSnapshot(boolean ok, List<Neighbor> neighbors) {
         public NeighborSnapshot {
             neighbors = neighbors == null ? List.of() : List.copyOf(neighbors);
         }
     }
 
-    /** Resultado de una resolución ARP fresca y dirigida a una interfaz concreta. */
-    public record NeighborResolution(boolean checked, String mac, int code) {}
+    /**
+     * Resultado de una resolución ARP fresca y dirigida a una interfaz concreta.
+     */
+    public record NeighborResolution(boolean checked, String mac, int code) {
+    }
 
-    /** Indica si el binding contra iphlpapi quedo enlazado y las llamadas son invocables. */
+    /**
+     * Indica si el binding contra iphlpapi quedo enlazado y las llamadas son invocables.
+     */
     public static boolean available() {
         return GAA != null && GET_NEIGH != null && FREE_MIB != null;
     }
@@ -383,7 +387,9 @@ public final class Iphlp {
         return neighborSnapshot().neighbors();
     }
 
-    /** Lee la tabla ARP/NDP conservando si la llamada nativa terminó correctamente. */
+    /**
+     * Lee la tabla ARP/NDP conservando si la llamada nativa terminó correctamente.
+     */
     public static NeighborSnapshot neighborSnapshot() {
         List<Neighbor> out = new ArrayList<>();
         if (GET_NEIGH == null) return new NeighborSnapshot(false, out);
@@ -416,7 +422,9 @@ public final class Iphlp {
         }
     }
 
-    /** Longitud del primer adaptador segun Windows; solo para la prueba de auto-validacion del layout. */
+    /**
+     * Longitud del primer adaptador segun Windows; solo para la prueba de auto-validacion del layout.
+     */
     public static long adapterLengthField() {
         if (GAA == null) return -1;
         try (Arena ar = Arena.ofConfined()) {

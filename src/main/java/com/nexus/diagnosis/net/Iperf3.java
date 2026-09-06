@@ -1,8 +1,10 @@
 package com.nexus.diagnosis.net;
 
-import static com.nexus.diagnosis.config.Timing.*;
-
 import com.nexus.diagnosis.config.Settings;
+import com.nexus.diagnosis.data.BandwidthResult;
+import com.nexus.diagnosis.win.IcmpEcho;
+import org.apache.logging.log4j.Marker;
+import org.apache.logging.log4j.MarkerManager;
 
 import java.io.IOException;
 import java.io.InputStream;
@@ -11,19 +13,11 @@ import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.net.Socket;
 import java.nio.charset.StandardCharsets;
+import java.util.concurrent.*;
 import java.util.concurrent.atomic.AtomicLong;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
-import java.util.concurrent.Future;
-import java.util.concurrent.TimeUnit;
-import java.util.concurrent.TimeoutException;
-
-import com.nexus.diagnosis.data.BandwidthResult;
-import org.apache.logging.log4j.Marker;
-import org.apache.logging.log4j.MarkerManager;
 
 import static com.nexus.diagnosis.NexusDiagnosis.LOGGER;
-import com.nexus.diagnosis.win.IcmpEcho;
+import static com.nexus.diagnosis.config.Timing.*;
 
 /**
  * Cliente iperf3 en Java puro sobre el protocolo de control estandar (JSON con prefijo de longitud sobre
@@ -45,14 +39,19 @@ public final class Iperf3 {
             CREATE_STREAMS = 10, SERVER_TERMINATE = 11, EXCHANGE_RESULTS = 13, DISPLAY_RESULTS = 14,
             IPERF_DONE = 16, ACCESS_DENIED = -1, SERVER_ERROR = -2;
 
-    /** Recibe el rendimiento instantaneo de la fase en curso (upload indica descarga/subida). */
+    /**
+     * Recibe el rendimiento instantaneo de la fase en curso (upload indica descarga/subida).
+     */
     public interface Listener {
         void phase(boolean upload);
+
         void progress(boolean upload, double mbps);
+
         void settle(boolean upload, boolean nextPhase);
     }
 
-    private Iperf3() {}
+    private Iperf3() {
+    }
 
     /**
      * Corre descarga y luego subida contra host:port con ventanas iguales y mide el rendimiento
@@ -137,8 +136,9 @@ public final class Iperf3 {
                     case PARAM_EXCHANGE -> sendBlob(cout, params);
                     case CREATE_STREAMS -> {
                         // CADA SOCKET DE DATOS ENVIA LA MISMA COOKIE PARA QUE EL SERVIDOR LO ASOCIE AL TEST
-                        for (int i = 0; i < PARALLEL; i++) data[i] = connect(server, port, cookie, reverse,
-                                limits.dataTimeoutMs, limits.connectTimeoutMs);
+                        for (int i = 0; i < PARALLEL; i++)
+                            data[i] = connect(server, port, cookie, reverse,
+                                    limits.dataTimeoutMs, limits.connectTimeoutMs);
                     }
                     case TEST_START -> { /* PREPARACION EN EL SERVIDOR: NADA QUE HACER EN EL CLIENTE */ }
                     case TEST_RUNNING -> running = true;
@@ -205,7 +205,8 @@ public final class Iperf3 {
         Socket s = new Socket();
         try {
             // EL BUFFER DEBE FIJARSE ANTES DE connect PARA QUE ESCALE LA VENTANA TCP
-            if (recv) s.setReceiveBufferSize(SOCK_BUF); else s.setSendBufferSize(SOCK_BUF);
+            if (recv) s.setReceiveBufferSize(SOCK_BUF);
+            else s.setSendBufferSize(SOCK_BUF);
             s.connect(new InetSocketAddress(server, port), connectTimeout);
             s.setSoTimeout(soTimeout);
             s.getOutputStream().write(cookie);
@@ -267,10 +268,12 @@ public final class Iperf3 {
     private static void closeQuiet(Socket s) {
         if (s != null) try {
             s.close();
-        } catch (IOException ignored) {}
+        } catch (IOException ignored) {
+        }
     }
 
-    private record Limits(int connectTimeoutMs, int controlTimeoutMs, int dataTimeoutMs, int bloatTimeoutMs) {}
+    private record Limits(int connectTimeoutMs, int controlTimeoutMs, int dataTimeoutMs, int bloatTimeoutMs) {
+    }
 
     // TRANSFERENCIA PARALELA: N HILOS DE PLATAFORMA LEEN O ESCRIBEN BLOQUES Y EL HILO DE FASE MUESTREA
     private static final class Transfer {
@@ -285,7 +288,9 @@ public final class Iperf3 {
             this.reverse = reverse;
         }
 
-        long total() { return finalBytes; }
+        long total() {
+            return finalBytes;
+        }
 
         // CORRE phaseSec SEGUNDOS Y DEVUELVE EL MBPS MEDIO MEDIDO EN EL CLIENTE
         double run(int phaseSec, Listener l) {

@@ -1,5 +1,17 @@
 package com.nexus.diagnosis.report;
 
+import com.nexus.diagnosis.NexusDiagnosis;
+import com.nexus.diagnosis.config.Settings;
+import com.nexus.diagnosis.config.Timing;
+import com.nexus.diagnosis.data.*;
+import com.nexus.diagnosis.data.Interference;
+import com.nexus.diagnosis.net.*;
+import com.nexus.diagnosis.net.Pmtu;
+import com.nexus.diagnosis.net.Topology;
+import com.nexus.diagnosis.report.DiagnosisReport.*;
+import com.nexus.diagnosis.report.DiagnosisReport.Bandwidth;
+import com.nexus.diagnosis.win.*;
+
 import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.nio.channels.FileChannel;
@@ -8,70 +20,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
 import java.time.Year;
-import java.util.ArrayList;
-import java.util.Arrays;
-import java.util.EnumSet;
-import java.util.HashSet;
-import java.util.LinkedHashMap;
-import java.util.List;
-import java.util.Map;
-import java.util.Set;
-
-import com.nexus.diagnosis.NexusDiagnosis;
-import com.nexus.diagnosis.config.Settings;
-import com.nexus.diagnosis.config.Timing;
-import com.nexus.diagnosis.data.*;
-import com.nexus.diagnosis.net.*;
-import com.nexus.diagnosis.report.DiagnosisReport.Adapter;
-import com.nexus.diagnosis.report.DiagnosisReport.Bandwidth;
-import com.nexus.diagnosis.report.DiagnosisReport.CgnatReason;
-import com.nexus.diagnosis.report.DiagnosisReport.Deep;
-import com.nexus.diagnosis.report.DiagnosisReport.DeepProvider;
-import com.nexus.diagnosis.report.DiagnosisReport.Dhcp;
-import com.nexus.diagnosis.report.DiagnosisReport.DhcpResponder;
-import com.nexus.diagnosis.report.DiagnosisReport.Dns;
-import com.nexus.diagnosis.report.DiagnosisReport.DnsChecks;
-import com.nexus.diagnosis.report.DiagnosisReport.DnsMeasurement;
-import com.nexus.diagnosis.report.DiagnosisReport.DnsResolver;
-import com.nexus.diagnosis.report.DiagnosisReport.EyeLeg;
-import com.nexus.diagnosis.report.DiagnosisReport.EyeRace;
-import com.nexus.diagnosis.report.DiagnosisReport.EventEntry;
-import com.nexus.diagnosis.report.DiagnosisReport.EventHistory;
-import com.nexus.diagnosis.report.DiagnosisReport.EffectiveSettings;
-import com.nexus.diagnosis.report.DiagnosisReport.Hardware;
-import com.nexus.diagnosis.report.DiagnosisReport.Identity;
-import com.nexus.diagnosis.report.DiagnosisReport.Lan;
-import com.nexus.diagnosis.report.DiagnosisReport.LanAccess;
-import com.nexus.diagnosis.report.DiagnosisReport.LanConflict;
-import com.nexus.diagnosis.report.DiagnosisReport.LanTraffic;
-import com.nexus.diagnosis.report.DiagnosisReport.LocalConfig;
-import com.nexus.diagnosis.report.DiagnosisReport.LogExcerpt;
-import com.nexus.diagnosis.report.DiagnosisReport.MultiWanAnalysis;
-import com.nexus.diagnosis.report.DiagnosisReport.Nic;
-import com.nexus.diagnosis.report.DiagnosisReport.Ping;
-import com.nexus.diagnosis.report.DiagnosisReport.PortScan;
-import com.nexus.diagnosis.report.DiagnosisReport.Proxy;
-import com.nexus.diagnosis.report.DiagnosisReport.ReportMeta;
-import com.nexus.diagnosis.report.DiagnosisReport.RootCert;
-import com.nexus.diagnosis.report.DiagnosisReport.Roots;
-import com.nexus.diagnosis.report.DiagnosisReport.Route;
-import com.nexus.diagnosis.report.DiagnosisReport.Service;
-import com.nexus.diagnosis.report.DiagnosisReport.SettingGroup;
-import com.nexus.diagnosis.report.DiagnosisReport.SettingValue;
-import com.nexus.diagnosis.report.DiagnosisReport.TlsChainRow;
-import com.nexus.diagnosis.report.DiagnosisReport.SubnetNode;
-import com.nexus.diagnosis.report.DiagnosisReport.Trace;
-import com.nexus.diagnosis.report.DiagnosisReport.TraceHop;
-import com.nexus.diagnosis.report.DiagnosisReport.WanExit;
-import com.nexus.diagnosis.report.DiagnosisReport.WanPath;
-import com.nexus.diagnosis.report.DiagnosisReport.WifiAp;
-import com.nexus.diagnosis.report.DiagnosisReport.WifiBand;
-import com.nexus.diagnosis.win.Etw;
-import com.nexus.diagnosis.win.Iphlp;
-import com.nexus.diagnosis.win.NetServices;
-import com.nexus.diagnosis.win.NicHardware;
-import com.nexus.diagnosis.win.RootStore;
-import com.nexus.diagnosis.win.Wfp;
+import java.util.*;
 
 /**
  * Arma un {@link DiagnosisReport} a partir del estado actual de la aplicacion (los handoffs ya copiados en un
@@ -83,7 +32,8 @@ public final class ReportCollector {
     // TOPE DEL EXTRACTO DE LOG: EL ULTIMO 64 KB DA CONTEXTO RECIENTE Y ACOTA EL TAMAÑO DEL REPORTE
     static final int MAX_LOG_BYTES = 64 * 1024;
 
-    private ReportCollector() {}
+    private ReportCollector() {
+    }
 
     public static DiagnosisReport collect(ReportInput in) {
         ReportMeta meta = new ReportMeta(in.now(), NexusDiagnosis.NAME, NexusDiagnosis.VERSION, blankToNull(in.host()),
@@ -153,9 +103,10 @@ public final class ReportCollector {
         // CRITERIOS CGNAT RECONSTRUIDOS DE LOS HECHOS RETENIDOS (LOS MISMOS PREDICADOS PUROS QUE USA LA APP)
         EnumSet<TopologyUpstream.CgnatCriterion> reasons = EnumSet.noneOf(TopologyUpstream.CgnatCriterion.class);
         if (IpTools.isCgnat(in.localV4())) reasons.add(TopologyUpstream.CgnatCriterion.SHARED_RANGE);
-        for (SubnetNode sub: topo) for (DiagnosisReport.TopologyDevice d: sub.devices()) {
-            if (IpTools.isCgnat(d.ip())) reasons.add(TopologyUpstream.CgnatCriterion.SHARED_RANGE);
-        }
+        for (SubnetNode sub: topo)
+            for (DiagnosisReport.TopologyDevice d: sub.devices()) {
+                if (IpTools.isCgnat(d.ip())) reasons.add(TopologyUpstream.CgnatCriterion.SHARED_RANGE);
+            }
         if (in.privateLevels() >= 2) reasons.add(TopologyUpstream.CgnatCriterion.PRIVATE_LAYERS);
         if (Topology.cgnatByAsn(in.privateLevels(), egr, pub)) reasons.add(TopologyUpstream.CgnatCriterion.SAME_ASN);
 
@@ -212,8 +163,9 @@ public final class ReportCollector {
 
     private static Ping ping(ReportInput in) {
         PingStats p = in.ping();
-        List<Double> series = new ArrayList<>(p.series().length);
-        for (double v: p.series()) series.add(v);
+        double[] samples = p.series();
+        List<Double> series = new ArrayList<>(samples.length);
+        for (double v: samples) series.add(v);
         Settings st = in.settings();
         return new Ping(in.pingAt(), st.pingHost, st.pingFamily, p.last(), p.min(), p.avg(), p.max(),
                 p.jitter(), p.loss(), series);
@@ -257,7 +209,7 @@ public final class ReportCollector {
         Eyeballs.Report eye = in.eyeballs();
         Eyeballs.Verdict ev = ds.eye();
         List<EyeRace> races = new ArrayList<>();
-        if (eye != null) for (Eyeballs.Race r: eye.races()) {
+        if (eye != null) for (Eyeballs.Race r : eye.races()) {
             races.add(new EyeRace(r.host(), leg(r.v4()), leg(r.v6())));
         }
         return new DiagnosisReport.DualStack(in.eyeAt(), ds.verdict().name(),
@@ -387,8 +339,10 @@ public final class ReportCollector {
 
     private static LanAnomalies.Level worse(LanAnomalies.Level first, LanAnomalies.Level second) {
         if (first == LanAnomalies.Level.DANGER || second == LanAnomalies.Level.DANGER) return LanAnomalies.Level.DANGER;
-        if (first == LanAnomalies.Level.WARNING || second == LanAnomalies.Level.WARNING) return LanAnomalies.Level.WARNING;
-        if (first == LanAnomalies.Level.UNKNOWN || second == LanAnomalies.Level.UNKNOWN) return LanAnomalies.Level.UNKNOWN;
+        if (first == LanAnomalies.Level.WARNING || second == LanAnomalies.Level.WARNING)
+            return LanAnomalies.Level.WARNING;
+        if (first == LanAnomalies.Level.UNKNOWN || second == LanAnomalies.Level.UNKNOWN)
+            return LanAnomalies.Level.UNKNOWN;
         return LanAnomalies.Level.GOOD;
     }
 
@@ -466,18 +420,18 @@ public final class ReportCollector {
         boolean wifiPresent = in.hardware() != null && in.hardware().wifi() != null && in.hardware().wifi().present();
 
         List<TlsChainRow> chains = new ArrayList<>();
-        if (tls != null) for (TlsChain c: tls.chains()) {
+        if (tls != null) for (TlsChain c : tls.chains()) {
             chains.add(new TlsChainRow(c.host(), c.state().name(), InterferenceVerdict.chainStateText(c), c.detail(),
                     c.leafSubject(), c.leafIssuer(), c.leafIssuerOrg(), c.chainLen(), c.topSubject(),
                     c.topIssuer(), c.protocol(), c.cipher(), c.anchor()));
         }
         Roots roots = rootAudit != null ? roots(rootAudit) : null;
         List<Proxy> proxies = new ArrayList<>();
-        if (px != null) for (ProxyConfig.Proxy p: px.configs()) {
+        if (px != null) for (ProxyConfig.Proxy p : px.configs()) {
             proxies.add(new Proxy(p.source(), p.enabled(), p.server(), p.bypass(), p.pacUrl(), p.autoDetect()));
         }
         List<Service> services = new ArrayList<>();
-        if (svcs != null) for (NetServices.Service s: svcs) {
+        if (svcs != null) for (NetServices.Service s : svcs) {
             services.add(new Service(s.name(), s.display(), InterferenceVerdict.serviceStateText(s), s.running(),
                     s.stopped(), s.automatic(), InterferenceVerdict.serviceState(s).name()));
         }
@@ -501,7 +455,8 @@ public final class ReportCollector {
         Etw.Sample es = d.etw();
         Etw.Events ev = d.etwEvents();
         List<DeepProvider> providers = new ArrayList<>();
-        if (fs != null) for (Wfp.ProviderBlock p: fs.providers()) providers.add(new DeepProvider(p.name(), p.blocking()));
+        if (fs != null)
+            for (Wfp.ProviderBlock p: fs.providers()) providers.add(new DeepProvider(p.name(), p.blocking()));
         return new Deep(in.deepAt(), d.state().name(), InterferenceVerdict.deepText(d), d.wfpEngineOpened(), d.wfpCode(),
                 InterferenceVerdict.filtersText(fs), InterferenceVerdict.filtersState(fs).name(),
                 fs != null && fs.opened(), fs != null ? fs.total() : 0, fs != null ? fs.blocking() : 0,
@@ -608,7 +563,7 @@ public final class ReportCollector {
             }
             long start = Math.max(0, size - maxBytes);
             boolean truncated = start > 0;
-            int cap = (int) Math.min(size, (long) maxBytes);
+            int cap = (int) Math.min(size, maxBytes);
             byte[] buf = new byte[cap];
             try (FileChannel ch = FileChannel.open(path, StandardOpenOption.READ)) {
                 ch.position(start);
@@ -619,7 +574,11 @@ public final class ReportCollector {
             // SI EMPEZAMOS A MITAD DE FICHERO, SALTA HASTA EL PRIMER SALTO DE LINEA PARA NO CORTAR UTF-8/LINEA
             int off = 0;
             if (truncated) {
-                for (int i = 0; i < buf.length; i++) if (buf[i] == '\n') { off = i + 1; break; }
+                for (int i = 0; i < buf.length; i++)
+                    if (buf[i] == '\n') {
+                        off = i + 1;
+                        break;
+                    }
             }
             String text = new String(buf, off, buf.length - off, StandardCharsets.UTF_8);
             return new LogExcerpt(at, path.toString(), size, buf.length - off, truncated, text);

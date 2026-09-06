@@ -14,9 +14,12 @@ public final class ThreadTool {
     private static final int SWEEP_THREADS = 64;
     private static final ExecutorService SWEEP = Executors.newFixedThreadPool(SWEEP_THREADS, daemon("nexus-sweep"));
 
-    private ThreadTool() {}
+    private ThreadTool() {
+    }
 
-    /** Fabrica de hilos daemon con el nombre dado; unica en todo el proyecto. Cada hilo lleva su ordinal. */
+    /**
+     * Fabrica de hilos daemon con el nombre dado; unica en todo el proyecto. Cada hilo lleva su ordinal.
+     */
     public static ThreadFactory daemon(String name) {
         // SIN EL ORDINAL, LOS 64 HILOS DE BARRIDO COMPARTEN NOMBRE Y UN VOLCADO DE HILOS NO DISTINGUE CUAL ES CUAL
         AtomicInteger seq = new AtomicInteger();
@@ -27,7 +30,9 @@ public final class ThreadTool {
         };
     }
 
-    /** Pool de barrido compartido para sondas masivas; nunca se apaga (vive con el proceso). */
+    /**
+     * Pool de barrido compartido para sondas masivas; nunca se apaga (vive con el proceso).
+     */
     public static ExecutorService sweep() {
         return SWEEP;
     }

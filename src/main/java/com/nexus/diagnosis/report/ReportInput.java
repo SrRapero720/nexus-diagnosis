@@ -1,11 +1,11 @@
 package com.nexus.diagnosis.report;
 
-import java.util.List;
-import java.util.Map;
-
 import com.nexus.diagnosis.config.Settings;
 import com.nexus.diagnosis.data.*;
 import com.nexus.diagnosis.net.*;
+
+import java.util.List;
+import java.util.Map;
 
 /**
  * Todos los resultados crudos que {@link ReportCollector} necesita para armar un {@link DiagnosisReport}, ya
@@ -33,4 +33,5 @@ public record ReportInput(long now, String host,
                           DeepDiagnosis.DeepResult deep, long deepAt,
                           PortScanner.Summary portScan, List<Integer> openPorts, long portScanAt,
                           List<EventLog.Entry> events,
-                          LiveTopology topology, Settings settings) {}
+                          LiveTopology topology, Settings settings) {
+}

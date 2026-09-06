@@ -1,8 +1,5 @@
 package com.nexus.diagnosis.report;
 
-import java.util.regex.Matcher;
-import java.util.regex.Pattern;
-
 import com.nexus.diagnosis.data.IphlpRoute;
 import com.nexus.diagnosis.data.TopologyUpstream;
 import com.nexus.diagnosis.net.AdapterFacts;
@@ -10,13 +7,17 @@ import com.nexus.diagnosis.net.DualStack;
 import com.nexus.diagnosis.net.Eyeballs;
 import com.nexus.diagnosis.net.Pmtu;
 
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+
 /**
  * Mapeo puro (sin JavaFX) de los veredictos de ruta y enlace a estados de pildora y a texto en español. Reune
  * la logica de las tarjetas de la seccion "Ruta y enlace" (bufferbloat, doble pila, PMTU, NIC, WiFi, ruta y
  * tunel) fuera de la GUI para poder probarla sin arrancar el toolkit; DashboardView solo pinta lo que devuelve.
  */
 public final class PathVerdict {
-    private PathVerdict() {}
+    private PathVerdict() {
+    }
 
     // UN DRIVER SE MARCA DESACTUALIZADO SI SU FECHA SUPERA ESTE NUMERO DE AÑOS
     public static final int MAX_DRIVER_AGE = 3;
@@ -154,7 +155,7 @@ public final class PathVerdict {
 
     // SALUD POR CONTADORES: TASA ACTUAL >0 = ROJO (ERRORES EN CURSO); SOLO ACUMULADO >0 = AMBAR; TODO 0 = VERDE
     public static State counterState(long inErrRate, long outErrRate, long inDiscRate, long outDiscRate,
-                              long inErr, long outErr, long inDisc, long outDisc) {
+                                     long inErr, long outErr, long inDisc, long outDisc) {
         if (inErrRate > 0 || outErrRate > 0 || inDiscRate > 0 || outDiscRate > 0) return State.BAD;
         if (inErr > 0 || outErr > 0 || inDisc > 0 || outDisc > 0) return State.AMBER;
         return State.GOOD;

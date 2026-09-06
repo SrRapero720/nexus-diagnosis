@@ -19,6 +19,39 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class PortScannerTest {
     @Test
+    void closeCompletesQueuedScans() throws Exception {
+        CountDownLatch connecting = new CountDownLatch(1);
+        try (PortScanner scanner = new PortScanner(1, () -> {
+            connecting.countDown();
+            return new BlockingSocket();
+        })) {
+            PortScanner.Scope scope = new PortScanner.Scope(List.of("192.168.50.77"), List.of());
+            PortScanner.Handle first = scanner.scan("192.168.50.77", scope, 1, 10, 2_000, null);
+            assertTrue(connecting.await(1, TimeUnit.SECONDS));
+            PortScanner.Handle queued = scanner.scan("192.168.50.77", scope, 1, 10, 2_000, null);
+            scanner.close();
+            assertTrue(first.completion().get(2, TimeUnit.SECONDS).cancelled());
+            PortScanner.Summary summary = queued.completion().get(2, TimeUnit.SECONDS);
+            assertTrue(summary.cancelled());
+            assertEquals(0, summary.started());
+        }
+    }
+
+    @Test
+    void socketCreationFailureReportsEveryPortAndCompletes() throws Exception {
+        try (PortScanner scanner = new PortScanner(1, () -> {
+            throw new IllegalStateException("socket unavailable");
+        })) {
+            PortScanner.Handle handle = scanner.scan("192.168.50.77",
+                    new PortScanner.Scope(List.of("192.168.50.77"), List.of()), 1, 3, 500, null);
+            PortScanner.Summary summary = handle.completion().get(2, TimeUnit.SECONDS);
+            assertEquals(3, summary.errors());
+            assertEquals(3, summary.tested());
+            assertFalse(summary.cancelled());
+        }
+    }
+
+    @Test
     void scopeAllowsObservedPrivateAddress() {
         PortScanner.Scope scope = new PortScanner.Scope(List.of("192.168.50.77"), List.of());
         assertNull(PortScanner.validate("192.168.50.77", scope, 1, 65_535));

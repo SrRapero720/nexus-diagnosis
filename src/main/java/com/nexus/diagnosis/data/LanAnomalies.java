@@ -16,10 +16,14 @@ public record LanAnomalies(long at, List<Access> access, DhcpScan dhcp, List<Tra
         conflicts = conflicts == null ? List.of() : List.copyOf(conflicts);
     }
 
-    /** Nivel de evidencia medido; UNKNOWN significa que la sonda no pudo concluir. */
-    public enum Level { GOOD, WARNING, DANGER, UNKNOWN }
+    /**
+     * Nivel de evidencia medido; UNKNOWN significa que la sonda no pudo concluir.
+     */
+    public enum Level {GOOD, WARNING, DANGER, UNKNOWN}
 
-    /** Estado de acceso de la interfaz primaria: asignacion IPv4/DHCP y alcance L2 de la puerta de enlace. */
+    /**
+     * Estado de acceso de la interfaz primaria: asignacion IPv4/DHCP y alcance L2 de la puerta de enlace.
+     */
     public record Access(int ifIndex, String adapter, String category, boolean primary, boolean dhcpEnabled,
                          String ipv4, String dhcpServer, String gateway, long gatewayCheckedAt,
                          Level dhcpLevel, String dhcpReason, Level gatewayLevel, String gatewayReason) {
@@ -36,7 +40,9 @@ public record LanAnomalies(long at, List<Access> access, DhcpScan dhcp, List<Tra
         }
     }
 
-    /** Resultado de la auditoría DHCPINFORM; un error vacío significa que la captura sí pudo ejecutarse. */
+    /**
+     * Resultado de la auditoría DHCPINFORM; un error vacío significa que la captura sí pudo ejecutarse.
+     */
     public record DhcpScan(long at, boolean attempted, String error, boolean identityConflict,
                            List<DhcpServer> servers) {
         public DhcpScan {
@@ -45,7 +51,9 @@ public record LanAnomalies(long at, List<Access> access, DhcpScan dhcp, List<Tra
         }
     }
 
-    /** Una respuesta DHCP identificada por Server Identifier y sus opciones de red principales. */
+    /**
+     * Una respuesta DHCP identificada por Server Identifier y sus opciones de red principales.
+     */
     public record DhcpServer(String serverId, String source, String offeredIp, String subnetMask,
                              String gateway, List<String> dns, String domain, String search, String wpad,
                              List<String> routes, long leaseSeconds) {
@@ -55,15 +63,20 @@ public record LanAnomalies(long at, List<Access> access, DhcpScan dhcp, List<Tra
         }
     }
 
-    /** Tasas observadas en una interfaz durante una ventana corta, separando dirección, broadcast y multicast. */
+    /**
+     * Tasas observadas en una interfaz durante una ventana corta, separando dirección, broadcast y multicast.
+     */
     public record Traffic(int ifIndex, String adapter, long sampleMs,
                           long inBroadcastBps, long outBroadcastBps,
                           long inMulticastBps, long outMulticastBps,
                           long inNonUnicastPps, long outNonUnicastPps,
                           double nonUnicastPct, double broadcastPct, double broadcastPartPct,
-                          Level level, String reason) {}
+                          Level level, String reason) {
+    }
 
-    /** Una IP local marcada duplicada por Windows o asociada a más de una MAC en la misma interfaz. */
+    /**
+     * Una IP local marcada duplicada por Windows o asociada a más de una MAC en la misma interfaz.
+     */
     public record IpConflict(int ifIndex, String adapter, String ip, List<String> macs, Level level,
                              String evidence) {
         public IpConflict {

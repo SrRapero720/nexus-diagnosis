@@ -1,31 +1,18 @@
 package com.nexus.diagnosis.net;
 
 import com.nexus.diagnosis.config.Settings;
-import static com.nexus.diagnosis.config.Timing.CONFLICT_RETENTION;
-import static com.nexus.diagnosis.config.Timing.LAN_INTERVAL;
+import com.nexus.diagnosis.data.IphlpUnicast;
+import com.nexus.diagnosis.data.LanAnomalies;
+import com.nexus.diagnosis.data.LanAnomalies.*;
+import com.nexus.diagnosis.win.Iphlp;
+import com.nexus.diagnosis.win.Tcpip4199;
 
 import java.net.Inet4Address;
 import java.net.InetAddress;
-import java.util.ArrayDeque;
-import java.util.ArrayList;
-import java.util.Comparator;
-import java.util.Deque;
-import java.util.HashMap;
-import java.util.HashSet;
-import java.util.LinkedHashSet;
-import java.util.List;
-import java.util.Map;
-import java.util.Set;
+import java.util.*;
 
-import com.nexus.diagnosis.data.IphlpUnicast;
-import com.nexus.diagnosis.data.LanAnomalies;
-import com.nexus.diagnosis.data.LanAnomalies.Access;
-import com.nexus.diagnosis.data.LanAnomalies.DhcpScan;
-import com.nexus.diagnosis.data.LanAnomalies.IpConflict;
-import com.nexus.diagnosis.data.LanAnomalies.Level;
-import com.nexus.diagnosis.data.LanAnomalies.Traffic;
-import com.nexus.diagnosis.win.Iphlp;
-import com.nexus.diagnosis.win.Tcpip4199;
+import static com.nexus.diagnosis.config.Timing.CONFLICT_RETENTION;
+import static com.nexus.diagnosis.config.Timing.LAN_INTERVAL;
 
 /**
  * Monitor stateful de presión broadcast/non-unicast y conflictos de direcciones de la LAN.
@@ -56,10 +43,15 @@ public final class LanMonitor {
         conflictTtlMs = config.millis(CONFLICT_RETENTION);
     }
 
-    /** Resultado fechado de la resolución ARP activa de una puerta de enlace concreta. */
-    public record GatewayCheck(int ifIndex, String gateway, long at, Iphlp.NeighborResolution resolution) {}
+    /**
+     * Resultado fechado de la resolución ARP activa de una puerta de enlace concreta.
+     */
+    public record GatewayCheck(int ifIndex, String gateway, long at, Iphlp.NeighborResolution resolution) {
+    }
 
-    /** Reemplaza la última exploración DHCP que se incluirá en las siguientes fotos. */
+    /**
+     * Reemplaza la última exploración DHCP que se incluirá en las siguientes fotos.
+     */
     public synchronized void updateDhcp(DhcpScan scan) {
         dhcp = scan == null ? new DhcpScan(0, false, "", false, List.of()) : scan;
     }
@@ -74,14 +66,18 @@ public final class LanMonitor {
         return sample(adapters, stats, ifRows, neighbors, List.of(), nowNanos, nowMillis);
     }
 
-    /** Incorpora también las últimas resoluciones ARP dirigidas de las puertas de enlace físicas. */
+    /**
+     * Incorpora también las últimas resoluciones ARP dirigidas de las puertas de enlace físicas.
+     */
     public synchronized LanAnomalies sample(AdapterFacts.Snapshot adapters, List<Iphlp.IfStats> stats,
                                             List<Iphlp.IfRow> ifRows, List<Iphlp.Neighbor> neighbors,
                                             List<GatewayCheck> gatewayChecks, long nowNanos, long nowMillis) {
         return sample(adapters, stats, ifRows, neighbors, gatewayChecks, List.of(), nowNanos, nowMillis);
     }
 
-    /** Incorpora el evento nativo Tcpip 4199 ya correlacionado contra la IPv4 y NIC locales actuales. */
+    /**
+     * Incorpora el evento nativo Tcpip 4199 ya correlacionado contra la IPv4 y NIC locales actuales.
+     */
     public synchronized LanAnomalies sample(AdapterFacts.Snapshot adapters, List<Iphlp.IfStats> stats,
                                             List<Iphlp.IfRow> ifRows, List<Iphlp.Neighbor> neighbors,
                                             List<GatewayCheck> gatewayChecks, List<Tcpip4199.Observation> tcpip4199,
@@ -94,7 +90,7 @@ public final class LanMonitor {
             conflicts.keySet().removeIf(key -> !monitoredIfs.contains(key.ifIndex()));
         }
         Map<Integer, Iphlp.IfStats> rows = new HashMap<>();
-        if (stats != null) for (Iphlp.IfStats row: stats) if (row != null) rows.put(row.ifIndex(), row);
+        if (stats != null) for (Iphlp.IfStats row : stats) if (row != null) rows.put(row.ifIndex(), row);
 
         observeDad(nics, nowMillis);
         observeNeighbors(neighbors, nics, nowMillis);
@@ -132,7 +128,7 @@ public final class LanMonitor {
         Level conflictLevel = Level.GOOD;
         String conflictReason = "Sin evidencia de direcciones duplicadas en la ventana observada";
         Map<Integer, Iphlp.IfRow> dadRows = new HashMap<>();
-        if (ifRows != null) for (Iphlp.IfRow row: ifRows)
+        if (ifRows != null) for (Iphlp.IfRow row : ifRows)
             if (row != null && row.family() == 2) dadRows.put(row.ifIndex(), row);
         List<String> disabled = new ArrayList<>();
         boolean dadMeasured = !nics.isEmpty();
@@ -170,7 +166,7 @@ public final class LanMonitor {
         List<Access> out = new ArrayList<>();
         int primaryIf = AdapterFacts.effectiveDefaultIfIndex(adapters, stats, false);
         if (primaryIf < 0 && adapters.primary() != null) primaryIf = adapters.primary().ifIndex();
-        if (primaryIf <= 0) for (AdapterFacts.Nic nic: adapters.nics()) {
+        if (primaryIf <= 0) for (AdapterFacts.Nic nic : adapters.nics()) {
             if (nic != null && nic.up() && (nic.category() == AdapterFacts.Category.ETHERNET
                     || nic.category() == AdapterFacts.Category.WIFI)) {
                 primaryIf = nic.ifIndex();
@@ -181,7 +177,7 @@ public final class LanMonitor {
             if (nic == null || !nic.up() || nic.category() != AdapterFacts.Category.ETHERNET
                     && nic.category() != AdapterFacts.Category.WIFI) continue;
             GatewayCheck check = null;
-            if (checks != null) for (GatewayCheck candidate: checks) {
+            if (checks != null) for (GatewayCheck candidate : checks) {
                 if (candidate != null && candidate.ifIndex() == nic.ifIndex()) {
                     check = candidate;
                     break;
@@ -250,7 +246,7 @@ public final class LanMonitor {
             gatewayLevel = Level.UNKNOWN;
             gatewayReason = resolution == null ? "La puerta de enlace todavía no se ha comprobado"
                     : "Windows no pudo concluir la resolución ARP de la puerta de enlace (código "
-                    + resolution.code() + ")";
+                      + resolution.code() + ")";
             if (matching) checkedAt = check.at();
         } else if (resolution.mac() == null || resolution.mac().isBlank()) {
             checkedAt = check.at();
@@ -308,9 +304,10 @@ public final class LanMonitor {
     private void observeNeighbors(List<Iphlp.Neighbor> neighbors, Map<Integer, AdapterFacts.Nic> nics, long nowMillis) {
         Map<NeighborKey, Set<String>> current = new HashMap<>();
         if (neighbors != null) neighborSamples = Math.min(2, neighborSamples + 1);
-        if (neighbors != null) for (Iphlp.Neighbor neighbor: neighbors) {
+        if (neighbors != null) for (Iphlp.Neighbor neighbor : neighbors) {
             if (neighbor == null || neighbor.ip() == null || neighbor.ip().isBlank()
-                    || neighbor.mac() == null || neighbor.mac().isBlank() || !nics.containsKey(neighbor.ifIndex())) continue;
+                    || neighbor.mac() == null || neighbor.mac().isBlank() || !nics.containsKey(neighbor.ifIndex()))
+                continue;
             NeighborKey key = new NeighborKey(neighbor.ifIndex(), neighbor.ip().trim());
             current.computeIfAbsent(key, ignored -> new LinkedHashSet<>()).add(normalizeMac(neighbor.mac()));
         }
@@ -343,10 +340,11 @@ public final class LanMonitor {
                                   long nowMillis) {
         if (events == null) return;
         for (Tcpip4199.Observation event: events) {
-            if (event == null || !nics.containsKey(event.ifIndex()) || event.ip() == null || event.ip().isBlank()) continue;
+            if (event == null || !nics.containsKey(event.ifIndex()) || event.ip() == null || event.ip().isBlank())
+                continue;
             AdapterFacts.Nic nic = nics.get(event.ifIndex());
             boolean local = false;
-            if (nic.unicastV4() != null) for (IphlpUnicast address: nic.unicastV4()) {
+            if (nic.unicastV4() != null) for (IphlpUnicast address : nic.unicastV4()) {
                 if (address != null && event.ip().equals(address.ip())) {
                     local = true;
                     break;
@@ -429,7 +427,7 @@ public final class LanMonitor {
                 if (value.elevated()) elevated++;
             }
             Level raw = severe >= 3 ? Level.DANGER : elevated >= 3 || severe > 0 ? Level.WARNING
-                    : window.size() < WINDOW_SIZE ? Level.UNKNOWN : Level.GOOD;
+                                                     : window.size() < WINDOW_SIZE ? Level.UNKNOWN : Level.GOOD;
             boolean clean = !interval.elevated();
             if (level == Level.DANGER) {
                 if (clean && ++cleanStreak >= 5) {
@@ -497,7 +495,8 @@ public final class LanMonitor {
     }
 
     private static String reason(Level level, Deque<Interval> window, Interval shown, String unavailable) {
-        if (level == Level.UNKNOWN) return unavailable == null || unavailable.isBlank() ? "Muestra no disponible" : unavailable;
+        if (level == Level.UNKNOWN)
+            return unavailable == null || unavailable.isBlank() ? "Muestra no disponible" : unavailable;
         if (window.isEmpty() && unavailable != null && !unavailable.isBlank()) {
             return (level == Level.DANGER ? "Alerta de tormenta conservada" : "Alerta de tráfico conservada")
                     + "; " + unavailable;
@@ -511,9 +510,12 @@ public final class LanMonitor {
         String direction = shown.direction();
         String kind = risk.kind() == Kind.MULTICAST ? "multicast"
                 : risk.kind() == Kind.MIXED ? "non-unicast mixto" : "broadcast";
-        if (level == Level.DANGER) return "Tormenta " + kind + " " + direction + " sostenida (" + severe + "/5 intervalos severos)";
-        if (level == Level.WARNING && severe > 0 && elevated < 3) return "Pico " + kind + " " + direction + "; aún no sostenido";
-        if (level == Level.WARNING) return "Tráfico " + kind + " " + direction + " elevado (" + elevated + "/5 intervalos)";
+        if (level == Level.DANGER)
+            return "Tormenta " + kind + " " + direction + " sostenida (" + severe + "/5 intervalos severos)";
+        if (level == Level.WARNING && severe > 0 && elevated < 3)
+            return "Pico " + kind + " " + direction + "; aún no sostenido";
+        if (level == Level.WARNING)
+            return "Tráfico " + kind + " " + direction + " elevado (" + elevated + "/5 intervalos)";
         return "Tráfico broadcast/non-unicast normal";
     }
 
@@ -542,10 +544,21 @@ public final class LanMonitor {
             return new Interval(Math.max(1L, Math.round(elapsedNanos / 1_000_000.0)), in, out);
         }
 
-        private boolean severe() { return in.severe() || out.severe(); }
-        private boolean elevated() { return in.elevated() || out.elevated(); }
-        private int rank() { return severe() ? 2 : elevated() ? 1 : 0; }
-        private double score() { return Math.max(in.score(), out.score()); }
+        private boolean severe() {
+            return in.severe() || out.severe();
+        }
+
+        private boolean elevated() {
+            return in.elevated() || out.elevated();
+        }
+
+        private int rank() {
+            return severe() ? 2 : elevated() ? 1 : 0;
+        }
+
+        private double score() {
+            return Math.max(in.score(), out.score());
+        }
 
         private Direction risk() {
             if (out.rank() > in.rank()) return out;
@@ -582,7 +595,10 @@ public final class LanMonitor {
                     broadcastPart, elevated, severe, kind);
         }
 
-        private int rank() { return severe ? 2 : elevated ? 1 : 0; }
+        private int rank() {
+            return severe ? 2 : elevated ? 1 : 0;
+        }
+
         private double score() {
             return Math.max(nonUnicastPps / SEVERE_PPS, broadcastBps / ELEVATED_BROADCAST_BPS)
                     + nonUnicastRatio + broadcastRatio + broadcastPart;
@@ -600,9 +616,10 @@ public final class LanMonitor {
         return Math.min(1.0, (double) value / total);
     }
 
-    private enum Kind { BROADCAST, MULTICAST, MIXED }
+    private enum Kind {BROADCAST, MULTICAST, MIXED}
 
-    private record NeighborKey(int ifIndex, String ip) {}
+    private record NeighborKey(int ifIndex, String ip) {
+    }
 
     private static final class ArpState {
         private String mac;
@@ -625,7 +642,7 @@ public final class LanMonitor {
         private String evidence() {
             if (system4199 && (dad || multiple || transitions >= 2)) return "Windows Tcpip 4199 confirmó el conflicto; "
                     + (dad ? "DAD también marcó la dirección duplicada" : multiple
-                    ? "ARP/NDP expuso varias MAC simultáneas" : "ARP/NDP alternó repetidamente entre MAC");
+                                                                          ? "ARP/NDP expuso varias MAC simultáneas" : "ARP/NDP alternó repetidamente entre MAC");
             if (system4199) return systemAcquiring
                     ? "Windows Tcpip 4199 detectó conflicto durante adquisición de la IPv4 local"
                     : "Windows Tcpip 4199 confirmó una MAC extranjera usando la IPv4 local";

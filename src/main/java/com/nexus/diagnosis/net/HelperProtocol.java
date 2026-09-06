@@ -21,7 +21,8 @@ public final class HelperProtocol {
     public static final int MAX_REQUEST_PAYLOAD = 1024;
     public static final int MAX_RESPONSE_PAYLOAD = 32 * 1024;
 
-    private HelperProtocol() {}
+    private HelperProtocol() {
+    }
 
     /**
      * Operaciones del conjunto cerrado; el entero es el que viaja en la trama. AUTH es el reto del saludo inicial.
@@ -51,7 +52,9 @@ public final class HelperProtocol {
         }
     }
 
-    /** Estados de respuesta del helper. */
+    /**
+     * Estados de respuesta del helper.
+     */
     public enum Status {
         OK(0), UNKNOWN_OP(1), BAD_REQUEST(2), UNAUTHORIZED(3), REQUIRES_ELEVATION(4), ERROR(5);
 
@@ -71,7 +74,9 @@ public final class HelperProtocol {
         }
     }
 
-    /** Transporte de bytes abstracto: lo implementa la tuberia nativa y, en pruebas, un buffer en memoria. */
+    /**
+     * Transporte de bytes abstracto: lo implementa la tuberia nativa y, en pruebas, un buffer en memoria.
+     */
     public interface Channel {
         // ESCRIBE EXACTAMENTE len BYTES O FALLA
         void writeAll(byte[] src, int off, int len) throws IOException;
@@ -80,30 +85,40 @@ public final class HelperProtocol {
         boolean readFully(byte[] dst, int off, int len) throws IOException;
     }
 
-    /** Trama de error de protocolo (magic/version/longitud invalidos o trama truncada); el helper se autotermina. */
+    /**
+     * Trama de error de protocolo (magic/version/longitud invalidos o trama truncada); el helper se autotermina.
+     */
     public static final class ProtocolException extends IOException {
         public ProtocolException(String message) {
             super(message);
         }
     }
 
-    /** Peticion decodificada: opcode crudo, su enum (null si desconocido) y el payload acotado. */
-    public record Request(int opCode, Op op, byte[] payload) {}
+    /**
+     * Peticion decodificada: opcode crudo, su enum (null si desconocido) y el payload acotado.
+     */
+    public record Request(int opCode, Op op, byte[] payload) {
+    }
 
-    /** Respuesta decodificada: estado crudo, su enum (null si desconocido) y el payload acotado. */
-    public record Response(int statusCode, Status status, byte[] payload) {}
+    /**
+     * Respuesta decodificada: estado crudo, su enum (null si desconocido) y el payload acotado.
+     */
+    public record Response(int statusCode, Status status, byte[] payload) {
+    }
 
     // ===================== ESCRITURA =====================
 
     public static void writeRequest(Channel ch, Op op, byte[] payload) throws IOException {
         byte[] p = payload == null ? EMPTY : payload;
-        if (p.length > MAX_REQUEST_PAYLOAD) throw new IllegalArgumentException("request payload too large: " + p.length);
+        if (p.length > MAX_REQUEST_PAYLOAD)
+            throw new IllegalArgumentException("request payload too large: " + p.length);
         writeFrame(ch, op.code(), p);
     }
 
     public static void writeResponse(Channel ch, Status status, byte[] payload) throws IOException {
         byte[] p = payload == null ? EMPTY : payload;
-        if (p.length > MAX_RESPONSE_PAYLOAD) throw new IllegalArgumentException("response payload too large: " + p.length);
+        if (p.length > MAX_RESPONSE_PAYLOAD)
+            throw new IllegalArgumentException("response payload too large: " + p.length);
         writeFrame(ch, status.code(), p);
     }
 
@@ -172,7 +187,8 @@ public final class HelperProtocol {
     private static final byte[] EMPTY = new byte[0];
 
     // SEGUNDO BYTE (op O status) MAS PAYLOAD DE UNA TRAMA YA LEIDA
-    private record Frame(int kind, byte[] payload) {}
+    private record Frame(int kind, byte[] payload) {
+    }
 
     private static void writeFrame(Channel ch, int kind, byte[] payload) throws IOException {
         int len = payload.length;
@@ -197,7 +213,8 @@ public final class HelperProtocol {
         // RECHAZO ANTES DE ASIGNAR: UN len HOSTIL NO PUEDE FORZAR UN ARRAY GIGANTE
         if (len > maxPayload) throw new ProtocolException("payload too large: " + len + " > " + maxPayload);
         byte[] payload = new byte[len];
-        if (len > 0 && !ch.readFully(payload, 0, len)) throw new ProtocolException("truncated frame: expected " + len + " payload bytes");
+        if (len > 0 && !ch.readFully(payload, 0, len))
+            throw new ProtocolException("truncated frame: expected " + len + " payload bytes");
         return new Frame(kind, payload);
     }
 }

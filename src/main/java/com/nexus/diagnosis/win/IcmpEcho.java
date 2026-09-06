@@ -1,32 +1,18 @@
 package com.nexus.diagnosis.win;
 
-import java.io.IOException;
-import java.lang.foreign.Arena;
-import java.lang.foreign.FunctionDescriptor;
-import java.lang.foreign.Linker;
-import java.lang.foreign.MemoryLayout;
-import java.lang.foreign.MemorySegment;
-import java.lang.foreign.StructLayout;
-import java.lang.foreign.SymbolLookup;
-import java.lang.invoke.MethodHandle;
-import java.lang.invoke.VarHandle;
-import java.net.Inet4Address;
-import java.net.Inet6Address;
-import java.net.InetAddress;
-import java.net.InetSocketAddress;
-import java.net.Socket;
-import java.net.UnknownHostException;
-import java.util.ArrayList;
-import java.util.List;
-
 import org.apache.logging.log4j.Marker;
 import org.apache.logging.log4j.MarkerManager;
 
+import java.io.IOException;
+import java.lang.foreign.*;
+import java.lang.invoke.MethodHandle;
+import java.lang.invoke.VarHandle;
+import java.net.*;
+import java.util.ArrayList;
+import java.util.List;
+
 import static com.nexus.diagnosis.NexusDiagnosis.LOGGER;
-import static java.lang.foreign.ValueLayout.ADDRESS;
-import static java.lang.foreign.ValueLayout.JAVA_BYTE;
-import static java.lang.foreign.ValueLayout.JAVA_INT;
-import static java.lang.foreign.ValueLayout.JAVA_SHORT;
+import static java.lang.foreign.ValueLayout.*;
 
 /**
  * Sonda ICMP nativa sobre iphlpapi (IcmpSendEcho para v4, Icmp6SendEcho2 para v6), sin privilegios de
@@ -57,7 +43,9 @@ public final class IcmpEcho {
         public static final FunctionDescriptor SEND4_EX = FunctionDescriptor.of(JAVA_INT, ADDRESS, ADDRESS, ADDRESS, ADDRESS, JAVA_INT, JAVA_INT, ADDRESS, JAVA_SHORT, ADDRESS, ADDRESS, JAVA_INT, JAVA_INT);
         public static final FunctionDescriptor SEND6 = FunctionDescriptor.of(JAVA_INT, ADDRESS, ADDRESS, ADDRESS, ADDRESS, ADDRESS, ADDRESS, ADDRESS, JAVA_SHORT, ADDRESS, ADDRESS, JAVA_INT, JAVA_INT);
         public static final Linker.Option CAPTURE = Linker.Option.captureCallState("GetLastError");
-        private Desc() {}
+
+        private Desc() {
+        }
     }
 
     private static final Linker LINKER = Linker.nativeLinker();
@@ -97,9 +85,12 @@ public final class IcmpEcho {
         SEND6 = send6;
     }
 
-    private IcmpEcho() {}
+    private IcmpEcho() {
+    }
 
-    /** Resultado de una sonda: estado IP_STATUS, quien respondio (null si nadie) y el RTT medido en ms. */
+    /**
+     * Resultado de una sonda: estado IP_STATUS, quien respondio (null si nadie) y el RTT medido en ms.
+     */
     public record Reply(int status, InetAddress from, double ms) {
         public boolean reached() {
             return status == IP_SUCCESS;
@@ -114,14 +105,18 @@ public final class IcmpEcho {
         }
     }
 
-    /** Resultado ICMP y ruta IPv4 registrada por los routers que aceptaron la opcion Record Route. */
+    /**
+     * Resultado ICMP y ruta IPv4 registrada por los routers que aceptaron la opcion Record Route.
+     */
     public record RouteReply(Reply reply, List<InetAddress> route) {
         public RouteReply {
             route = List.copyOf(route);
         }
     }
 
-    /** Indica si el binding contra iphlpapi quedo enlazado y las sondas son invocables. */
+    /**
+     * Indica si el binding contra iphlpapi quedo enlazado y las sondas son invocables.
+     */
     public static boolean available() {
         return SEND4 != null && SEND6 != null;
     }
@@ -132,7 +127,9 @@ public final class IcmpEcho {
                 : send4(null, dest, ttl, false, PAYLOAD & 0xFFFF, timeoutMs, false).reply();
     }
 
-    /** Sondea un destino desde una direccion concreta de la misma familia, sin sustituir el origen por la ruta predeterminada. */
+    /**
+     * Sondea un destino desde una direccion concreta de la misma familia, sin sustituir el origen por la ruta predeterminada.
+     */
     public static Reply probe(InetAddress source, InetAddress dest, int ttl, int timeoutMs) {
         if (source instanceof Inet6Address src6 && dest instanceof Inet6Address dst6) {
             validateSourceProbe(source, dest, ttl, timeoutMs);
@@ -147,7 +144,9 @@ public final class IcmpEcho {
         return send4(source, dest, ttl, false, PAYLOAD & 0xFFFF, timeoutMs, false).reply();
     }
 
-    /** Registra hasta nueve saltos IPv4 desde una direccion de origen concreta. */
+    /**
+     * Registra hasta nueve saltos IPv4 desde una direccion de origen concreta.
+     */
     public static RouteReply route(InetAddress source, InetAddress dest, int timeoutMs) {
         if (!(source instanceof Inet4Address) || !(dest instanceof Inet4Address))
             throw new IllegalArgumentException("Record Route requires IPv4 source and destination");
@@ -238,7 +237,8 @@ public final class IcmpEcho {
                 n = (int) SEND4.invokeExact(h, dw, req, (short) size, opt, reply, cap, timeoutMs);
             }
             double ms = (System.nanoTime() - t0) / 1_000_000.0;
-            if (n == 0) return new RouteReply(new Reply(lastErr != 0 ? lastErr : IP_REQ_TIMED_OUT, null, ms), List.of());
+            if (n == 0)
+                return new RouteReply(new Reply(lastErr != 0 ? lastErr : IP_REQ_TIMED_OUT, null, ms), List.of());
             // ICMP_ECHO_REPLY: Address(IPAddr)@0, Status@4 — SOLO LA CABECERA, ASI EL PUNTERO 32/64-bit NO ESTORBA
             byte[] ip = new byte[4];
             MemorySegment.copy(reply, 0, MemorySegment.ofArray(ip), 0, 4);

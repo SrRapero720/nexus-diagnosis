@@ -12,14 +12,11 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 
-import static com.nexus.diagnosis.config.Timing.ADAPTER_INTERVAL;
-import static com.nexus.diagnosis.config.Timing.DNS_INTERVAL;
-import static com.nexus.diagnosis.config.Timing.DNS_TIMEOUT;
-import static com.nexus.diagnosis.config.Timing.EYE_BUDGET;
-import static com.nexus.diagnosis.config.Timing.EYE_INTERVAL;
-import static com.nexus.diagnosis.config.Timing.GATEWAY_INTERVAL;
+import static com.nexus.diagnosis.config.Timing.*;
 
-/** Traduce mediciones reales a incidentes de conectividad sin inferir fallos desde textos de la UI. */
+/**
+ * Traduce mediciones reales a incidentes de conectividad sin inferir fallos desde textos de la UI.
+ */
 public final class ConnectionEvents {
     private final EventLog log = new EventLog();
     private AdapterFacts.Nic primary;
@@ -29,8 +26,13 @@ public final class ConnectionEvents {
     private int lost, unsent, successful;
     private long pingSince;
 
-    public EventLog log() { return log; }
-    public synchronized long epoch() { return epoch; }
+    public EventLog log() {
+        return log;
+    }
+
+    public synchronized long epoch() {
+        return epoch;
+    }
 
     public synchronized void configure(Settings config, boolean reset) {
         long cycle = Math.max(config.millis(GATEWAY_INTERVAL), config.millis(ADAPTER_INTERVAL));
@@ -54,15 +56,16 @@ public final class ConnectionEvents {
         List<AdapterFacts.Nic> connected = new ArrayList<>();
         for (AdapterFacts.Nic nic: snapshot.nics()) {
             boolean up = nic.up() && nic.category() != AdapterFacts.Category.LOOPBACK;
-            if (stats != null && stats.stream().anyMatch(row -> row.ifIndex() == nic.ifIndex() && row.disconnected())) up = false;
+            if (stats != null && stats.stream().anyMatch(row -> row.ifIndex() == nic.ifIndex() && row.disconnected()))
+                up = false;
             if (up) connected.add(nic);
             if (up && (ipv6 && nic.ipv6IfIndex() > 0 ? nic.ipv6IfIndex() : nic.ifIndex()) == index) selected = nic;
         }
         String current = selected == null ? "" : selected.guid() + "|" + selected.gatewayV4() + "|" + selected.gatewayV6()
-                + "|" + selected.unicastV4().stream().map(IphlpUnicast::ip).sorted().toList();
+                                                 + "|" + selected.unicastV4().stream().map(IphlpUnicast::ip).sorted().toList();
         String details = connected.stream().map(nic -> nic.friendly() + " · IP "
-                + nic.unicastV4().stream().map(IphlpUnicast::ip).reduce((a, b) -> a + ", " + b).orElse("IPv6")
-                + " · Puerta de enlace " + (nic.gatewayV4().isBlank() ? nic.gatewayV6() : nic.gatewayV4()))
+                        + nic.unicastV4().stream().map(IphlpUnicast::ip).reduce((a, b) -> a + ", " + b).orElse("IPv6")
+                        + " · Puerta de enlace " + (nic.gatewayV4().isBlank() ? nic.gatewayV6() : nic.gatewayV4()))
                 .reduce((a, b) -> a + "\n" + b).orElse("Windows no informa ningún adaptador conectado.");
         if (path == null || !path.equals(current)) {
             if (path != null && !path.isBlank() && !current.isBlank())
@@ -104,14 +107,14 @@ public final class ConnectionEvents {
         State familyState = connected && report.v4Ok() == 0 || connected && report.v6Resolved() > 0 && report.v6Ok() == 0
                 ? State.AMBER : report.v4Ok() > 0 && report.v6Ok() > 0 ? State.GOOD : State.NEUTRAL;
         log.observe("ip-family", Kind.OTHER, familyState, report.v4Ok() == 0 ? "IPv4 no conecta; IPv6 mantiene internet"
-                        : "IPv6 no conecta; IPv4 mantiene internet", "Conectividad por familia restablecida", details, at);
+                : "IPv6 no conecta; IPv4 mantiene internet", "Conectividad por familia restablecida", details, at);
     }
 
     private static String leg(String name, Eyeballs.Leg leg) {
         if (!leg.resolved()) return name + " sin dirección resuelta";
         String address = leg.addr() == null ? "sin IP" : leg.addr();
         return address + ":443 · " + (leg.connected() ? "TCP " + leg.connectMs() + " ms"
-                + (leg.tls() ? ", TLS " + leg.tlsMs() + " ms" : ", TLS no completado") : "TCP sin conexión");
+                                                        + (leg.tls() ? ", TLS " + leg.tlsMs() + " ms" : ", TLS no completado") : "TCP sin conexión");
     }
 
     public synchronized void dns(long token, Settings.Resolver resolver, String host, DnsAggregate result,
@@ -157,7 +160,7 @@ public final class ConnectionEvents {
                 : !result.sent() ? " Se agotó el tiempo antes del envío ICMP." : "")
                 + (!failed ? " Última respuesta: " + String.format(Locale.ROOT, "%.1f", result.rtt()) + " ms." : "");
         log.observe("ping", Kind.PING, state, result.address().isBlank() ? "No se pudo resolver el destino del ping"
-                        : "Pérdida de paquetes en el ping", "Ping restablecido", detail, at);
+                : "Pérdida de paquetes en el ping", "Ping restablecido", detail, at);
         if (state == State.GOOD) lost = unsent = successful = 0;
     }
 }

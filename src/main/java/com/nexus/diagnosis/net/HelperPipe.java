@@ -1,26 +1,19 @@
 package com.nexus.diagnosis.net;
 
+import com.nexus.diagnosis.win.WinTools;
+import org.apache.logging.log4j.Marker;
+import org.apache.logging.log4j.MarkerManager;
+
 import java.io.IOException;
-import java.lang.foreign.Arena;
-import java.lang.foreign.FunctionDescriptor;
-import java.lang.foreign.Linker;
-import java.lang.foreign.MemoryLayout;
-import java.lang.foreign.MemorySegment;
-import java.lang.foreign.StructLayout;
-import java.lang.foreign.SymbolLookup;
-import java.lang.foreign.ValueLayout;
+import java.lang.foreign.*;
 import java.lang.invoke.MethodHandle;
 import java.lang.invoke.VarHandle;
 import java.security.SecureRandom;
 import java.util.concurrent.atomic.AtomicBoolean;
 
-import org.apache.logging.log4j.Marker;
-import org.apache.logging.log4j.MarkerManager;
-
 import static com.nexus.diagnosis.NexusDiagnosis.LOGGER;
 import static java.lang.foreign.ValueLayout.ADDRESS;
 import static java.lang.foreign.ValueLayout.JAVA_INT;
-import com.nexus.diagnosis.win.WinTools;
 
 /**
  * Canal IPC parent-helper sobre una tuberia con nombre local (kernel32), enlazado por FFM como el resto del
@@ -76,7 +69,9 @@ public final class HelperPipe {
         public static final FunctionDescriptor TOKEN_INFO = FunctionDescriptor.of(JAVA_INT, ADDRESS, JAVA_INT, ADDRESS, JAVA_INT, ADDRESS);
         public static final FunctionDescriptor STR_TO_SD = FunctionDescriptor.of(JAVA_INT, ADDRESS, JAVA_INT, ADDRESS, ADDRESS);
         public static final Linker.Option CAPTURE = Linker.Option.captureCallState("GetLastError");
-        private Desc() {}
+
+        private Desc() {
+        }
     }
 
     private static final Linker LINKER = Linker.nativeLinker();
@@ -134,14 +129,19 @@ public final class HelperPipe {
         STR_TO_SD = strToSd;
     }
 
-    private HelperPipe() {}
+    private HelperPipe() {
+    }
 
-    /** Indica si el binding contra kernel32/advapi32 quedo enlazado. */
+    /**
+     * Indica si el binding contra kernel32/advapi32 quedo enlazado.
+     */
     public static boolean available() {
         return CREATE_PIPE != null && CONNECT != null && CLIENT_PID != null && SERVER_PID != null && READ_FILE != null;
     }
 
-    /** Nombre canonico de la tuberia para un id de 32 hex; padre y helper lo derivan igual. */
+    /**
+     * Nombre canonico de la tuberia para un id de 32 hex; padre y helper lo derivan igual.
+     */
     public static String pipeName(String id) {
         return "\\\\.\\pipe\\nexus-" + id;
     }
@@ -172,17 +172,23 @@ public final class HelperPipe {
             this.token = token;
         }
 
-        /** El id de 32 hex que viaja en la linea de comandos del helper (no la ruta completa). */
+        /**
+         * El id de 32 hex que viaja en la linea de comandos del helper (no la ruta completa).
+         */
         public String id() {
             return id;
         }
 
-        /** Secreto compartido de 32 hex: prueba la identidad del padre ante el helper. Nunca se registra ni se muestra. */
+        /**
+         * Secreto compartido de 32 hex: prueba la identidad del padre ante el helper. Nunca se registra ni se muestra.
+         */
         public String token() {
             return token;
         }
 
-        /** Numero de conexiones rechazadas por PID no coincidente; para observar el bucle en pruebas. */
+        /**
+         * Numero de conexiones rechazadas por PID no coincidente; para observar el bucle en pruebas.
+         */
         public long rejected() {
             return rejected;
         }

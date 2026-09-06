@@ -19,7 +19,8 @@ public final class Text {
     private static final DateTimeFormatter FMT_STAMP = DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss");
     private static final DateTimeFormatter FMT_HUMAN = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
 
-    private Text() {}
+    private Text() {
+    }
 
     // MBPS A PARTIR DE BYTES TRANSFERIDOS Y EL TIEMPO EN NANOSEGUNDOS
     public static double mbps(long bytes, long nanos) {

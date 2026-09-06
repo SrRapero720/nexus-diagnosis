@@ -3,9 +3,7 @@ package com.nexus.diagnosis.win;
 import java.lang.foreign.Arena;
 import java.lang.foreign.MemorySegment;
 
-import static java.lang.foreign.ValueLayout.JAVA_BYTE;
-import static java.lang.foreign.ValueLayout.JAVA_SHORT;
-import static java.lang.foreign.ValueLayout.JAVA_SHORT_UNALIGNED;
+import static java.lang.foreign.ValueLayout.*;
 
 /**
  * Marshalling de cadenas nativas de Win32 compartido por los bindings FFM del proyecto: construye un
@@ -20,7 +18,8 @@ public final class WinTools {
     // TOPE PARA UNA CADENA ANSI (AdapterName = GUID CON LLAVES, MUY POR DEBAJO DE 128)
     private static final long ANSI_BYTES = 128;
 
-    private WinTools() {}
+    private WinTools() {
+    }
 
     // CADENA UTF-16 NULL-TERMINADA NATIVA A PARTIR DE UN String JAVA (PARA LPCWSTR DE ENTRADA)
     public static MemorySegment wide(Arena ar, String s) {

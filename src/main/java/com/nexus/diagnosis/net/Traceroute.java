@@ -1,27 +1,21 @@
 package com.nexus.diagnosis.net;
 
-import static com.nexus.diagnosis.config.Timing.*;
-
 import com.nexus.diagnosis.config.Settings;
+import com.nexus.diagnosis.win.IcmpEcho;
+import org.apache.logging.log4j.Marker;
+import org.apache.logging.log4j.MarkerManager;
 
 import java.io.IOException;
 import java.net.InetAddress;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.concurrent.ExecutionException;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
-import java.util.concurrent.Future;
-import java.util.concurrent.TimeUnit;
-import java.util.concurrent.TimeoutException;
+import java.util.concurrent.*;
 import java.util.function.Consumer;
 import java.util.function.Function;
 
-import org.apache.logging.log4j.Marker;
-import org.apache.logging.log4j.MarkerManager;
-
 import static com.nexus.diagnosis.NexusDiagnosis.LOGGER;
-import com.nexus.diagnosis.win.IcmpEcho;
+import static com.nexus.diagnosis.config.Timing.DNS_TIMEOUT;
+import static com.nexus.diagnosis.config.Timing.TRACE_TIMEOUT;
 
 /**
  * Traceroute nativo por ICMP (iphlpapi) con el TTL forzado salto a salto por IP_OPTION_INFORMATION.
@@ -31,20 +25,22 @@ import com.nexus.diagnosis.win.IcmpEcho;
 public final class Traceroute {
     private static final Marker IT = MarkerManager.getMarker(Traceroute.class.getSimpleName());
 
-    private Traceroute() {}
+    private Traceroute() {
+    }
 
-    public record Hop(int n, String ip, String host, boolean ok, String ms) {}
+    public record Hop(int n, String ip, String host, boolean ok, String ms) {
+    }
 
     // SONDA RESUELTA: LA RESPUESTA ICMP Y SU PTR (VACIO SI NO SE PIDIO O NO RESUELVE)
-    private record Probed(IcmpEcho.Reply reply, Future<String> host) {}
+    private record Probed(IcmpEcho.Reply reply, Future<String> host) {
+    }
 
     @FunctionalInterface
     interface Probe {
         IcmpEcho.Reply probe(InetAddress target, int ttl, int timeoutMs);
     }
 
-    public static void trace(String host, int maxHops, boolean resolveNames, boolean ipv6, Settings config,
-                             Consumer<Hop> onHop) throws IOException, InterruptedException {
+    public static void trace(String host, int maxHops, boolean resolveNames, boolean ipv6, Settings config, Consumer<Hop> onHop) throws IOException, InterruptedException {
         if (!IcmpEcho.available()) throw new IOException("native ICMP (iphlpapi) is not available");
         trace(host, maxHops, resolveNames, ipv6, config, onHop, IpTools::resolve, IcmpEcho::probe,
                 ip -> SystemInfo.reverseName(ip, config));

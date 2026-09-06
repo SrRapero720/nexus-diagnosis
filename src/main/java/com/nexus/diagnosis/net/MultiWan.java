@@ -1,42 +1,28 @@
 package com.nexus.diagnosis.net;
 
-import static com.nexus.diagnosis.config.Timing.STUN_TIMEOUT;
-
 import com.nexus.diagnosis.config.Settings;
-
 import com.nexus.diagnosis.data.IphlpAdapter;
 import com.nexus.diagnosis.data.IphlpRoute;
 import com.nexus.diagnosis.data.IphlpUnicast;
 import com.nexus.diagnosis.win.Iphlp;
 
 import java.io.IOException;
-import java.net.Inet4Address;
-import java.net.InetAddress;
-import java.net.InetSocketAddress;
-import java.net.StandardProtocolFamily;
-import java.net.UnknownHostException;
+import java.net.*;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.channels.DatagramChannel;
 import java.nio.channels.SelectionKey;
 import java.nio.channels.Selector;
 import java.security.SecureRandom;
-import java.util.ArrayList;
-import java.util.Arrays;
-import java.util.LinkedHashMap;
-import java.util.HashSet;
-import java.util.List;
-import java.util.Map;
-import java.util.Set;
-import java.util.concurrent.ExecutionException;
-import java.util.concurrent.Future;
-import java.util.concurrent.RejectedExecutionException;
-import java.util.concurrent.SynchronousQueue;
-import java.util.concurrent.ThreadPoolExecutor;
-import java.util.concurrent.TimeUnit;
+import java.util.*;
+import java.util.concurrent.*;
 import java.util.function.BooleanSupplier;
 
-/** Busca indicios de reparto WAN entre flujos de una misma conexion IPv4. */
+import static com.nexus.diagnosis.config.Timing.STUN_TIMEOUT;
+
+/**
+ * Busca indicios de reparto WAN entre flujos de una misma conexion IPv4.
+ */
 public final class MultiWan {
     private static final List<Service> STUN_SERVICES = List.of(new Service("stun.cloudflare.com", 3478),
             new Service("stun.l.google.com", 19302), new Service("global.stun.twilio.com", 3478));
@@ -48,18 +34,26 @@ public final class MultiWan {
     private static final ThreadPoolExecutor DNS = new ThreadPoolExecutor(3, 3, 0, TimeUnit.MILLISECONDS,
             new SynchronousQueue<>(), ThreadTool.daemon("nexus-multiwan-dns"));
 
-    private MultiWan() {}
+    private MultiWan() {
+    }
 
-    /** IP publica observada y numero de flujos cuyo mapeo se mantuvo entre las dos fases. */
-    public record Exit(String publicIp, int flows) {}
+    /**
+     * IP publica observada y numero de flujos cuyo mapeo se mantuvo entre las dos fases.
+     */
+    public record Exit(String publicIp, int flows) {
+    }
 
-    /** Evidencia de una conexion; no enumera enlaces fisicos ni identifica proveedores. */
+    /**
+     * Evidencia de una conexion; no enumera enlaces fisicos ni identifica proveedores.
+     */
     public record Path(Candidate candidate, List<Exit> exits, int attempted, int answered, int destinations) {
         public Path {
             exits = List.copyOf(exits);
         }
 
-        /** Numero de IP publicas respaldadas por al menos dos flujos independientes. */
+        /**
+         * Numero de IP publicas respaldadas por al menos dos flujos independientes.
+         */
         public int confirmedCount() {
             return (int) exits.stream().filter(exit -> exit.flows() >= 2).count();
         }
@@ -68,18 +62,26 @@ public final class MultiWan {
             return confirmedCount() > 1;
         }
 
-        /** Cobertura minima para informar ausencia de indicios; no limita la evidencia positiva. */
+        /**
+         * Cobertura minima para informar ausencia de indicios; no limita la evidencia positiva.
+         */
         public boolean sufficient() {
             return answered >= 8 && destinations >= 2;
         }
     }
 
-    /** Foto de resultados independientes: nunca combina IP publicas de diferentes adaptadores. */
+    /**
+     * Foto de resultados independientes: nunca combina IP publicas de diferentes adaptadores.
+     */
     public record Result(List<Path> paths) {
-        public Result { paths = List.copyOf(paths); }
+        public Result {
+            paths = List.copyOf(paths);
+        }
     }
 
-    /** Sondea flujos por conexion y descarta las conexiones que cambian durante la ronda. */
+    /**
+     * Sondea flujos por conexion y descarta las conexiones que cambian durante la ronda.
+     */
     public static Result detect(Settings settings, BooleanSupplier current) {
         List<Candidate> before = candidates(Iphlp.adapters(), Iphlp.routes());
         if (before.isEmpty()) return new Result(List.of());
@@ -95,17 +97,21 @@ public final class MultiWan {
         return new Result(paths);
     }
 
-    /** Construye candidatos deterministas sin red para pruebas y para explicar qué interfaces se sondean. */
+    /**
+     * Construye candidatos deterministas sin red para pruebas y para explicar qué interfaces se sondean.
+     */
     static List<Candidate> candidates(List<IphlpAdapter> adapters, List<IphlpRoute> routes) {
         if (adapters == null || routes == null) return List.of();
         Map<Integer, IphlpAdapter> byIndex = new LinkedHashMap<>();
         for (IphlpAdapter adapter: adapters) {
-            if (adapter == null || !adapter.up() || !physical(adapter.ifType()) || adapter.unicastV4().isEmpty()) continue;
+            if (adapter == null || !adapter.up() || !physical(adapter.ifType()) || adapter.unicastV4().isEmpty())
+                continue;
             byIndex.put(adapter.ifIndex(), adapter);
         }
         Map<Integer, IphlpRoute> defaults = new LinkedHashMap<>();
         for (IphlpRoute route: routes) {
-            if (route == null || !route.isDefault() || route.loopback() || route.destPrefix().indexOf(':') >= 0) continue;
+            if (route == null || !route.isDefault() || route.loopback() || route.destPrefix().indexOf(':') >= 0)
+                continue;
             IphlpAdapter adapter = byIndex.get(route.ifIndex());
             if (adapter == null) continue;
             IphlpRoute current = defaults.get(route.ifIndex());
@@ -117,7 +123,8 @@ public final class MultiWan {
             String gateway = entry.getValue().nextHop() == null ? "" : entry.getValue().nextHop().trim();
             if (gateway.isBlank()) gateway = adapter.gatewayV4() == null ? "" : adapter.gatewayV4().trim();
             String localIp = preferredAddress(adapter.unicastV4(), gateway);
-            if (!localIp.isBlank()) out.add(new Candidate(adapter.friendly(), adapter.guid(), adapter.ifIndex(), localIp, gateway));
+            if (!localIp.isBlank())
+                out.add(new Candidate(adapter.friendly(), adapter.guid(), adapter.ifIndex(), localIp, gateway));
         }
         return List.copyOf(out);
     }
@@ -160,8 +167,10 @@ public final class MultiWan {
         try {
             // EL DNS NATIVO PUEDE IGNORAR INTERRUPCIONES; TRES HILOS SIN COLA IMPIDEN ACUMULAR RONDAS BLOQUEADAS.
             for (Service service: STUN_SERVICES) {
-                try { lookups.put(service, DNS.submit(() -> resolver.resolve(service.host()))); }
-                catch (RejectedExecutionException ignored) { }
+                try {
+                    lookups.put(service, DNS.submit(() -> resolver.resolve(service.host())));
+                } catch (RejectedExecutionException ignored) {
+                }
             }
             while (!lookups.isEmpty() && current.getAsBoolean() && !Thread.currentThread().isInterrupted()
                     && System.nanoTime() < deadline) {
@@ -268,7 +277,10 @@ public final class MultiWan {
             // SIN TRANSPORTE UTILIZABLE SE CONSERVA SOLO LA EVIDENCIA YA REVALIDADA.
         } finally {
             for (Flow flow: flows) {
-                try { flow.channel.close(); } catch (IOException ignored) {}
+                try {
+                    flow.channel.close();
+                } catch (IOException ignored) {
+                }
             }
         }
         List<Exit> exits = counts.entrySet().stream().map(entry -> new Exit(entry.getKey(), entry.getValue()))
@@ -329,10 +341,14 @@ public final class MultiWan {
         return first == 0 || first == 127 || first >= 224;
     }
 
-    /** Conexion local seleccionada; el gateway describe la tabla y no fuerza el enrutamiento de Windows. */
-    public record Candidate(String interfaceName, String guid, int ifIndex, String localIp, String gateway) {}
+    /**
+     * Conexion local seleccionada; el gateway describe la tabla y no fuerza el enrutamiento de Windows.
+     */
+    public record Candidate(String interfaceName, String guid, int ifIndex, String localIp, String gateway) {
+    }
 
-    private record Service(String host, int port) {}
+    private record Service(String host, int port) {
+    }
 
     private static final class Flow {
         final DatagramChannel channel;

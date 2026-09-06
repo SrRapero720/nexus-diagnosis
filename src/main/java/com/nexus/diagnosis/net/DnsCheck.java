@@ -1,5 +1,9 @@
 package com.nexus.diagnosis.net;
 
+import com.nexus.diagnosis.data.DnsAggregate;
+import org.xbill.DNS.*;
+import org.xbill.DNS.Record;
+
 import java.io.IOException;
 import java.io.InterruptedIOException;
 import java.net.InetAddress;
@@ -10,20 +14,6 @@ import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 
-import com.nexus.diagnosis.data.DnsAggregate;
-import org.xbill.DNS.DClass;
-import org.xbill.DNS.ExtendedFlags;
-import org.xbill.DNS.Flags;
-import org.xbill.DNS.Message;
-import org.xbill.DNS.Name;
-import org.xbill.DNS.OPTRecord;
-import org.xbill.DNS.Rcode;
-import org.xbill.DNS.Record;
-import org.xbill.DNS.Resolver;
-import org.xbill.DNS.Section;
-import org.xbill.DNS.SimpleResolver;
-import org.xbill.DNS.Type;
-
 /**
  * Comprobacion de resolvers sobre dnsjava: arma la consulta con el tipo parametrizado, la envia por UDP
  * (con reintento automatico por TCP si la respuesta llega truncada), mide el RTT y clasifica el resultado
@@ -31,10 +21,13 @@ import org.xbill.DNS.Type;
  * Los resolvers se construyen con la IP explicita; nunca se usa el auto-descubrimiento de dnsjava.
  */
 public final class DnsCheck {
-    private DnsCheck() {}
+    private DnsCheck() {
+    }
 
-    /** Desenlace de una consulta: la respuesta llego (cualquier rcode) o no (timeout/error de red). */
-    public enum Status { OK, NXDOMAIN, SERVFAIL, REFUSED, TIMEOUT, ERROR }
+    /**
+     * Desenlace de una consulta: la respuesta llego (cualquier rcode) o no (timeout/error de red).
+     */
+    public enum Status {OK, NXDOMAIN, SERVFAIL, REFUSED, TIMEOUT, ERROR}
 
     /**
      * Resultado de una consulta: estado, RTT en ms, bandera AD (resolver validante), presencia de RRSIG
@@ -78,7 +71,10 @@ public final class DnsCheck {
             List<String> answers = new ArrayList<>();
             boolean rrsig = false;
             for (Record r: resp.getSection(Section.ANSWER)) {
-                if (r.getType() == Type.RRSIG) { rrsig = true; continue; }
+                if (r.getType() == Type.RRSIG) {
+                    rrsig = true;
+                    continue;
+                }
                 answers.add(r.rdataToString());
             }
             Status st = switch (resp.getRcode()) {
@@ -96,7 +92,9 @@ public final class DnsCheck {
         }
     }
 
-    /** Consulta un tipo de registro contra un resolver (por IP) midiendo el RTT. Tipo desconocido cae a A. */
+    /**
+     * Consulta un tipo de registro contra un resolver (por IP) midiendo el RTT. Tipo desconocido cae a A.
+     */
     public static Result query(String resolverIp, String name, String type, int timeoutMs) {
         try {
             return ask(resolver(resolverIp, timeoutMs), name, xtype(type), false);
@@ -105,7 +103,9 @@ public final class DnsCheck {
         }
     }
 
-    /** Igual que {@link #query} pero con bit DO (DNSSEC), para medir la latencia y leer AD/RRSIG. */
+    /**
+     * Igual que {@link #query} pero con bit DO (DNSSEC), para medir la latencia y leer AD/RRSIG.
+     */
     public static Result queryDnssec(String resolverIp, String name, String type, int timeoutMs) {
         try {
             return ask(resolver(resolverIp, timeoutMs), name, xtype(type), true);

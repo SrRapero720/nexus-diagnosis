@@ -1,21 +1,15 @@
 package com.nexus.diagnosis.win;
 
-import java.lang.foreign.Arena;
-import java.lang.foreign.FunctionDescriptor;
-import java.lang.foreign.Linker;
-import java.lang.foreign.MemorySegment;
-import java.lang.foreign.SymbolLookup;
+import org.apache.logging.log4j.Marker;
+import org.apache.logging.log4j.MarkerManager;
+
+import java.lang.foreign.*;
 import java.lang.invoke.MethodHandle;
 import java.util.ArrayList;
 import java.util.List;
 
-import org.apache.logging.log4j.Marker;
-import org.apache.logging.log4j.MarkerManager;
-
 import static com.nexus.diagnosis.NexusDiagnosis.LOGGER;
-import static java.lang.foreign.ValueLayout.ADDRESS;
-import static java.lang.foreign.ValueLayout.JAVA_INT;
-import static java.lang.foreign.ValueLayout.JAVA_SHORT;
+import static java.lang.foreign.ValueLayout.*;
 
 /**
  * Metadatos de hardware y driver de las tarjetas de red via SetupAPI y cfgmgr32, sin privilegios de
@@ -52,7 +46,9 @@ public final class NicHardware {
         public static final FunctionDescriptor CM_STATUS = FunctionDescriptor.of(JAVA_INT, ADDRESS, ADDRESS, JAVA_INT, JAVA_INT);
         public static final FunctionDescriptor REG_OPEN = FunctionDescriptor.of(JAVA_INT, ADDRESS, ADDRESS, JAVA_INT, JAVA_INT, ADDRESS);
         public static final FunctionDescriptor REG_QUERY = FunctionDescriptor.of(JAVA_INT, ADDRESS, ADDRESS, ADDRESS, ADDRESS, ADDRESS, ADDRESS);
-        private Desc() {}
+
+        private Desc() {
+        }
     }
 
     private static final Linker LINKER = Linker.nativeLinker();
@@ -90,7 +86,8 @@ public final class NicHardware {
         REG_CLOSE = regClose;
     }
 
-    private NicHardware() {}
+    private NicHardware() {
+    }
 
     /**
      * Metadatos de un dispositivo de red: nombre, fabricante, bus (PCI/USB), driver (version/fecha/proveedor)
@@ -103,7 +100,9 @@ public final class NicHardware {
         }
     }
 
-    /** Indica si el binding contra SetupAPI quedo enlazado y la enumeracion es invocable. */
+    /**
+     * Indica si el binding contra SetupAPI quedo enlazado y la enumeracion es invocable.
+     */
     public static boolean available() {
         return SETUP_GET != null && SETUP_ENUM != null && SETUP_PROP != null;
     }
@@ -150,11 +149,14 @@ public final class NicHardware {
         if (name == null || name.isBlank()) return null;
         List<NicDevice> all = devices();
         for (NicDevice d: all) if (d.friendly().equalsIgnoreCase(name)) return d;
-        for (NicDevice d: all) if (!d.friendly().isBlank() && (d.friendly().contains(name) || name.contains(d.friendly()))) return d;
+        for (NicDevice d: all)
+            if (!d.friendly().isBlank() && (d.friendly().contains(name) || name.contains(d.friendly()))) return d;
         return null;
     }
 
-    /** Traduce un codigo CM_PROB_* de nodo de dispositivo a un texto legible; publico para pruebas. */
+    /**
+     * Traduce un codigo CM_PROB_* de nodo de dispositivo a un texto legible; publico para pruebas.
+     */
     public static String problemText(int code) {
         return switch (code) {
             case 0 -> "Correcto";

@@ -1,16 +1,10 @@
 package com.nexus.diagnosis.win;
 
-import static com.nexus.diagnosis.config.Timing.ETW_SAMPLE;
-import static com.nexus.diagnosis.config.Timing.ETW_EVENTS;
+import com.nexus.diagnosis.net.ThreadTool;
+import org.apache.logging.log4j.Marker;
+import org.apache.logging.log4j.MarkerManager;
 
-import java.lang.foreign.Arena;
-import java.lang.foreign.FunctionDescriptor;
-import java.lang.foreign.Linker;
-import java.lang.foreign.MemoryLayout;
-import java.lang.foreign.MemorySegment;
-import java.lang.foreign.StructLayout;
-import java.lang.foreign.SymbolLookup;
-import java.lang.foreign.ValueLayout;
+import java.lang.foreign.*;
 import java.lang.invoke.MethodHandle;
 import java.lang.invoke.MethodHandles;
 import java.lang.invoke.MethodType;
@@ -18,16 +12,10 @@ import java.lang.invoke.VarHandle;
 import java.util.ArrayList;
 import java.util.List;
 
-import org.apache.logging.log4j.Marker;
-import org.apache.logging.log4j.MarkerManager;
-
 import static com.nexus.diagnosis.NexusDiagnosis.LOGGER;
-import static java.lang.foreign.ValueLayout.ADDRESS;
-import static java.lang.foreign.ValueLayout.JAVA_BYTE;
-import static java.lang.foreign.ValueLayout.JAVA_INT;
-import static java.lang.foreign.ValueLayout.JAVA_LONG;
-import static java.lang.foreign.ValueLayout.JAVA_SHORT;
-import com.nexus.diagnosis.net.ThreadTool;
+import static com.nexus.diagnosis.config.Timing.ETW_EVENTS;
+import static com.nexus.diagnosis.config.Timing.ETW_SAMPLE;
+import static java.lang.foreign.ValueLayout.*;
 
 /**
  * ETW: la sonda de capacidad {@link #probe()} responde si el proceso PODRIA consumir ETW (por estar elevado o
@@ -121,7 +109,9 @@ public final class Etw {
         public static final FunctionDescriptor BUFFER_CB = FunctionDescriptor.of(JAVA_INT, ADDRESS);
         // CAPTURA GetLastError DE OpenTraceW (DEVUELVE INVALID_PROCESSTRACE_HANDLE Y EL MOTIVO VIVE AHI)
         public static final Linker.Option CAPTURE = Linker.Option.captureCallState("GetLastError");
-        private Desc() {}
+
+        private Desc() {
+        }
     }
 
     private static final Linker LINKER = Linker.nativeLinker();
@@ -159,10 +149,14 @@ public final class Etw {
         CLOSE_TRACE = close;
     }
 
-    private Etw() {}
+    private Etw() {
+    }
 
-    /** Capacidad de consumir ETW: si es posible y por que (elevado, grupo Performance Log Users, o ninguno). */
-    public record EtwCapability(boolean available, String reason) {}
+    /**
+     * Capacidad de consumir ETW: si es posible y por que (elevado, grupo Performance Log Users, o ninguno).
+     */
+    public record EtwCapability(boolean available, String reason) {
+    }
 
     /**
      * Muestra acotada de una sesion ETW en tiempo real: si arranco la sesion y si se enlazo el proveedor, el
@@ -171,10 +165,14 @@ public final class Etw {
      * actividad y {@code eventsLost}/{@code realtimeLost} el descarte esperado al no haber un consumidor.
      */
     public record Sample(boolean started, boolean providerEnabled, int code, int elapsedMs, long numberOfBuffers,
-                         long buffersWritten, long eventsLost, long realtimeLost) {}
+                         long buffersWritten, long eventsLost, long realtimeLost) {
+    }
 
-    /** Una entrada del histograma: el id crudo de EventDescriptor.Id y su cuenta observada, sin interpretacion. */
-    public record IdCount(int id, long count) {}
+    /**
+     * Una entrada del histograma: el id crudo de EventDescriptor.Id y su cuenta observada, sin interpretacion.
+     */
+    public record IdCount(int id, long count) {
+    }
 
     /**
      * Resumen del consumidor ETW por evento: si el consumidor corrio de punta a punta ({@code started}), el codigo
@@ -185,14 +183,19 @@ public final class Etw {
      * contadores en 0. Los ids no mapeados siguen sin etiqueta en el histograma.
      */
     public record Events(boolean started, int code, int elapsedMs, long eventsSeen, List<IdCount> histogram,
-                         boolean mapped, long retrans, long rstIn, long rstOut, long connFail) {}
+                         boolean mapped, long retrans, long rstIn, long rstOut, long connFail) {
+    }
 
-    /** Indica si el binding contra las APIs de control de traza quedo enlazado. */
+    /**
+     * Indica si el binding contra las APIs de control de traza quedo enlazado.
+     */
     public static boolean available() {
         return START_TRACE != null && CONTROL_TRACE != null && ENABLE_TRACE != null;
     }
 
-    /** Indica si el binding del consumidor (OpenTraceW/ProcessTrace/CloseTrace) quedo enlazado ademas del control. */
+    /**
+     * Indica si el binding del consumidor (OpenTraceW/ProcessTrace/CloseTrace) quedo enlazado ademas del control.
+     */
     public static boolean eventsAvailable() {
         return available() && OPEN_TRACE != null && PROCESS_TRACE != null && CLOSE_TRACE != null;
     }
@@ -218,7 +221,8 @@ public final class Etw {
      * para siempre, incluso ante fallo.
      */
     public static Sample sample(int durationMs) {
-        if (durationMs != ETW_SAMPLE.clamp(durationMs)) throw new IllegalArgumentException("invalid ETW sample duration");
+        if (durationMs != ETW_SAMPLE.clamp(durationMs))
+            throw new IllegalArgumentException("invalid ETW sample duration");
         if (!available()) return new Sample(false, false, -1, 0, 0, 0, 0, 0);
         armReaper();
         try (Arena ar = Arena.ofConfined()) {
@@ -296,7 +300,8 @@ public final class Etw {
      * (started=false con el codigo). La sesion se para siempre, incluso ante fallo.
      */
     public static Events events(int durationMs) {
-        if (durationMs != ETW_EVENTS.clamp(durationMs)) throw new IllegalArgumentException("invalid ETW event duration");
+        if (durationMs != ETW_EVENTS.clamp(durationMs))
+            throw new IllegalArgumentException("invalid ETW event duration");
         if (!eventsAvailable()) return new Events(false, -1, 0, 0, List.of(), false, 0, 0, 0, 0);
         armReaper();
         try (Arena ar = Arena.ofConfined()) {
@@ -351,7 +356,8 @@ public final class Etw {
                     Thread.currentThread().interrupt();
                 }
                 int elapsed = (int) ((System.nanoTime() - t0) / 1_000_000L);
-                if (ct.isAlive()) LOGGER.warn(IT, "ETW consumer thread still running after join timeout ({}ms)", CONSUMER_JOIN_MS);
+                if (ct.isAlive())
+                    LOGGER.warn(IT, "ETW consumer thread still running after join timeout ({}ms)", CONSUMER_JOIN_MS);
 
                 // started=true SOLO SI EL CONSUMIDOR SE ADJUNTO Y ProcessTrace CORRIO; SI NO, CODIGO HONESTO DEL FALLO
                 if (!consumer.opened) {
@@ -387,7 +393,8 @@ public final class Etw {
     }
 
     // CUENTAS DERIVADAS DEL MAPEO: SUMA POR CATEGORIA DE LOS IDS DEL MANIFIESTO DE ESTA MAQUINA
-    record Mapped(long retrans, long rstIn, long rstOut, long connFail) {}
+    record Mapped(long retrans, long rstIn, long rstOut, long connFail) {
+    }
 
     // SUMA DEL HISTOGRAMA COMPLETO (NO DEL TOP-N) POR CATEGORIA: UN ID DE CUENTA BAJA NO SE PIERDE EN EL TOP-N.
     // CORRE EN EL PRINCIPAL TRAS join(); LEE EL ARRAY DEL CONSUMIDOR POR INDICE EXACTO (LOS IDS SON USHORT)

@@ -1,8 +1,11 @@
 package com.nexus.diagnosis.net;
 
-import static com.nexus.diagnosis.config.Timing.*;
-
 import com.nexus.diagnosis.config.Settings;
+import com.nexus.diagnosis.data.Asn;
+import org.apache.logging.log4j.Marker;
+import org.apache.logging.log4j.MarkerManager;
+import org.xbill.DNS.*;
+import org.xbill.DNS.Record;
 
 import java.io.IOException;
 import java.net.InetAddress;
@@ -10,21 +13,8 @@ import java.net.UnknownHostException;
 import java.util.ArrayList;
 import java.util.List;
 
-import com.nexus.diagnosis.data.Asn;
-import org.apache.logging.log4j.Marker;
-import org.apache.logging.log4j.MarkerManager;
-
-import org.xbill.DNS.DClass;
-import org.xbill.DNS.Message;
-import org.xbill.DNS.Name;
-import org.xbill.DNS.Rcode;
-import org.xbill.DNS.Record;
-import org.xbill.DNS.Section;
-import org.xbill.DNS.SimpleResolver;
-import org.xbill.DNS.TXTRecord;
-import org.xbill.DNS.Type;
-
 import static com.nexus.diagnosis.NexusDiagnosis.LOGGER;
+import static com.nexus.diagnosis.config.Timing.IDENTITY_DNS_TIMEOUT;
 
 /**
  * Mapeo IP→ASN por las zonas DNS de Team Cymru: {@code origin.asn.cymru.com} (v4, octetos invertidos) y
@@ -36,10 +26,13 @@ public final class Cymru {
     private static final Marker IT = MarkerManager.getMarker(Cymru.class.getSimpleName());
     private static final String RESOLVER = "1.1.1.1";
 
-    private Cymru() {}
+    private Cymru() {
+    }
 
     /** Busca el ASN de una IP publica (v4 o v6); null si es privada, invalida o Cymru no responde. */
-    /** Busca el ASN conservando el timeout de DNS de la ronda que la inicio. */
+    /**
+     * Busca el ASN conservando el timeout de DNS de la ronda que la inicio.
+     */
     public static Asn lookup(String ip, Settings settings) {
         if (settings == null) throw new IllegalArgumentException("settings is null");
         if (ip == null || ip.isBlank() || IpTools.isPrivate(ip)) return null;

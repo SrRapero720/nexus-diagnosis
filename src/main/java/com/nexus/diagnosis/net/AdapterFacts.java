@@ -3,11 +3,11 @@ package com.nexus.diagnosis.net;
 import com.nexus.diagnosis.data.IphlpAdapter;
 import com.nexus.diagnosis.data.IphlpRoute;
 import com.nexus.diagnosis.data.IphlpUnicast;
+import com.nexus.diagnosis.win.Iphlp;
 
 import java.net.InetAddress;
 import java.util.ArrayList;
 import java.util.List;
-import com.nexus.diagnosis.win.Iphlp;
 
 /**
  * Modelo de diagnostico por adaptador construido sobre {@link Iphlp}: cruza los adaptadores con la tabla
@@ -19,14 +19,21 @@ public final class AdapterFacts {
     // IANA ifType: 6 ETHERNET, 71 802.11 (WIFI), 24 LOOPBACK, 131 TUNNEL, 144 IEEE1394; EL RESTO OTHER
     private static final int IF_ETHERNET = 6, IF_WIFI = 71, IF_LOOPBACK = 24, IF_TUNNEL = 131;
 
-    private AdapterFacts() {}
+    private AdapterFacts() {
+    }
 
-    /** Categoria del medio fisico del adaptador, derivada del ifType de Windows. */
-    public enum Category { ETHERNET, WIFI, TUNNEL, LOOPBACK, OTHER }
+    /**
+     * Categoria del medio fisico del adaptador, derivada del ifType de Windows.
+     */
+    public enum Category {ETHERNET, WIFI, TUNNEL, LOOPBACK, OTHER}
 
-    /** Datos de diagnostico de un adaptador: enlace, categoria, MTU/metrica por familia, DHCP, prefijos. El guid es el AdapterName {8-4-4-4-12}. */
-    public record Nic(String friendly, String description, String mac, String guid, Category category, boolean up, int ifType,
-                      int ifIndex, int ipv6IfIndex, long txSpeed, long rxSpeed, int mtuV4, int mtuV6, int ipv4Metric, int ipv6Metric,
+    /**
+     * Datos de diagnostico de un adaptador: enlace, categoria, MTU/metrica por familia, DHCP, prefijos. El guid es el AdapterName {8-4-4-4-12}.
+     */
+    public record Nic(String friendly, String description, String mac, String guid, Category category, boolean up,
+                      int ifType,
+                      int ifIndex, int ipv6IfIndex, long txSpeed, long rxSpeed, int mtuV4, int mtuV6, int ipv4Metric,
+                      int ipv6Metric,
                       boolean dhcpV4Enabled, String dhcpV4, String dnsSuffix,
                       List<IphlpUnicast> unicastV4, List<IphlpUnicast> unicastV6,
                       List<String> dnsV4, List<String> dnsV6, String gatewayV4, String gatewayV6) {
@@ -43,13 +50,17 @@ public final class AdapterFacts {
             return !dnsV6.isEmpty();
         }
 
-        /** Prefijo on-link de la primera dirección GUA del adaptador, o vacío cuando no existe. */
+        /**
+         * Prefijo on-link de la primera dirección GUA del adaptador, o vacío cuando no existe.
+         */
         public String guaPrefix() {
             return delegatedPrefix(unicastV6);
         }
     }
 
-    /** Foto completa: NICs con su diagnostico, el adaptador activo y la tabla de rutas cruda. */
+    /**
+     * Foto completa: NICs con su diagnostico, el adaptador activo y la tabla de rutas cruda.
+     */
     public record Snapshot(List<Nic> nics, Nic primary, List<IphlpRoute> routes) {
         // PREFIJO IPv6 DELEGADO POR EL ISP (PD) DEL ADAPTADOR ACTIVO, "<red>::/<len>"; "" SI NO HAY GUA
         public String delegatedPrefixV6() {
@@ -68,10 +79,11 @@ public final class AdapterFacts {
             List<String> hops = new ArrayList<>();
             for (IphlpRoute r: routes) {
                 boolean active = false;
-                for (Nic nic: nics) if (nic.ifIndex() == r.ifIndex() && nic.up()) {
-                    active = true;
-                    break;
-                }
+                for (Nic nic: nics)
+                    if (nic.ifIndex() == r.ifIndex() && nic.up()) {
+                        active = true;
+                        break;
+                    }
                 if (active && r.isDefault() && r.destPrefix().indexOf(':') < 0
                         && !r.nextHop().isBlank() && !hops.contains(r.nextHop())) {
                     hops.add(r.nextHop());
@@ -99,14 +111,17 @@ public final class AdapterFacts {
         }
         int primaryIndex = primaryIfIndex(adapters, routes);
         Nic primary = null;
-        for (Nic nic: nics) if (nic.ifIndex() == primaryIndex) {
-            primary = nic;
-            break;
-        }
+        for (Nic nic: nics)
+            if (nic.ifIndex() == primaryIndex) {
+                primary = nic;
+                break;
+            }
         return new Snapshot(nics, primary, routes);
     }
 
-    /** Índice de la ruta predeterminada efectiva para una familia, sumando las métricas de ruta e interfaz. */
+    /**
+     * Índice de la ruta predeterminada efectiva para una familia, sumando las métricas de ruta e interfaz.
+     */
     public static int effectiveDefaultIfIndex(Snapshot snapshot, List<Iphlp.IfStats> stats, boolean ipv6) {
         if (snapshot == null || snapshot.nics() == null || snapshot.routes() == null) return -1;
         long bestMetric = Long.MAX_VALUE;
@@ -123,7 +138,7 @@ public final class AdapterFacts {
                 }
             }
             if (owner == null || !owner.up() || owner.category() == Category.LOOPBACK) continue;
-            if (stats != null) for (Iphlp.IfStats row: stats) {
+            if (stats != null) for (Iphlp.IfStats row : stats) {
                 if (row != null && row.ifIndex() == owner.ifIndex() && row.disconnected()) {
                     owner = null;
                     break;
@@ -147,7 +162,7 @@ public final class AdapterFacts {
         if (adapters == null || adapters.isEmpty()) return -1;
         IphlpAdapter best = null;
         long bestMetric = Long.MAX_VALUE;
-        if (routes != null) for (IphlpRoute route: routes) {
+        if (routes != null) for (IphlpRoute route : routes) {
             if (!route.isDefault() || route.destPrefix().indexOf(':') >= 0 || route.loopback()) continue;
             for (IphlpAdapter adapter: adapters) {
                 if (adapter.ifIndex() != route.ifIndex() || !adapter.up()
@@ -174,7 +189,8 @@ public final class AdapterFacts {
             if (adapter.up() && adapter.ifType() != IF_LOOPBACK && !adapter.unicastV4().isEmpty()
                     && adapter.gatewayV4() != null && !adapter.gatewayV4().isBlank()) return adapter.ifIndex();
         for (IphlpAdapter adapter: adapters)
-            if (adapter.up() && adapter.ifType() != IF_LOOPBACK && !adapter.unicastV4().isEmpty()) return adapter.ifIndex();
+            if (adapter.up() && adapter.ifType() != IF_LOOPBACK && !adapter.unicastV4().isEmpty())
+                return adapter.ifIndex();
         return -1;
     }
 
@@ -182,7 +198,8 @@ public final class AdapterFacts {
     private static int mtuFor(List<Iphlp.IfRow> rows, int family, int ifIndex, int gaaMtu) {
         for (Iphlp.IfRow r: rows) {
             // 0xFFFFFFFF ES LA MTU "INFINITA" DEL LOOPBACK; NO SIRVE COMO DATO Y SE DESCARTA
-            if (r.family() == family && r.ifIndex() == ifIndex && r.mtu() > 0 && r.mtu() < 0xFFFFFFFFL) return (int) r.mtu();
+            if (r.family() == family && r.ifIndex() == ifIndex && r.mtu() > 0 && r.mtu() < 0xFFFFFFFFL)
+                return (int) r.mtu();
         }
         return gaaMtu;
     }
@@ -215,10 +232,16 @@ public final class AdapterFacts {
                 // CARRERA DE CEROS MAS LARGA (>= 2, LA MAS A LA IZQUIERDA EN EMPATE) -> "::"
                 int best = -1, bestLen = 0;
                 for (int i = 0; i < 8; ) {
-                    if (h[i] != 0) { i++; continue; }
+                    if (h[i] != 0) {
+                        i++;
+                        continue;
+                    }
                     int j = i;
                     while (j < 8 && h[j] == 0) j++;
-                    if (j - i > bestLen) { bestLen = j - i; best = i; }
+                    if (j - i > bestLen) {
+                        bestLen = j - i;
+                        best = i;
+                    }
                     i = j;
                 }
                 StringBuilder sb = new StringBuilder();

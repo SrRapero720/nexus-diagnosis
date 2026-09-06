@@ -1,15 +1,12 @@
 package com.nexus.diagnosis.net;
 
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Future;
-import java.util.concurrent.RejectedExecutionException;
-import java.util.concurrent.ScheduledExecutorService;
-import java.util.concurrent.ScheduledFuture;
-import java.util.concurrent.TimeUnit;
+import java.util.concurrent.*;
 
 import static com.nexus.diagnosis.NexusDiagnosis.LOGGER;
 
-/** Programa una sonda sin solapamientos y descarta publicaciones de configuraciones reemplazadas. */
+/**
+ * Programa una sonda sin solapamientos y descarta publicaciones de configuraciones reemplazadas.
+ */
 public final class ProbeLoop implements AutoCloseable {
     private final String name;
     private final ScheduledExecutorService scheduler;
@@ -28,7 +25,9 @@ public final class ProbeLoop implements AutoCloseable {
     public final class Run {
         private final long version;
 
-        private Run(long version) { this.version = version; }
+        private Run(long version) {
+            this.version = version;
+        }
 
         public boolean current() {
             synchronized (ProbeLoop.this) {

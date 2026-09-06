@@ -1,12 +1,5 @@
 package com.nexus.diagnosis.ui;
 
-import java.io.IOException;
-import java.io.InputStream;
-import java.util.ArrayList;
-import java.util.LinkedHashMap;
-import java.util.List;
-import java.util.Map;
-
 import com.nexus.diagnosis.net.DeviceKind;
 import com.nexus.diagnosis.report.State;
 import javafx.animation.PauseTransition;
@@ -14,29 +7,25 @@ import javafx.beans.binding.Bindings;
 import javafx.geometry.Insets;
 import javafx.geometry.Pos;
 import javafx.scene.Node;
-import javafx.scene.control.Label;
-import javafx.scene.control.Button;
-import javafx.scene.control.ContentDisplay;
-import javafx.scene.control.ScrollPane;
-import javafx.scene.control.TextField;
-import javafx.scene.control.Tooltip;
+import javafx.scene.control.*;
 import javafx.scene.image.Image;
 import javafx.scene.image.ImageView;
 import javafx.scene.input.Clipboard;
 import javafx.scene.input.ClipboardContent;
 import javafx.scene.input.KeyCode;
-import javafx.scene.layout.ColumnConstraints;
-import javafx.scene.layout.GridPane;
-import javafx.scene.layout.HBox;
-import javafx.scene.layout.Priority;
-import javafx.scene.layout.Region;
-import javafx.scene.layout.StackPane;
-import javafx.scene.layout.VBox;
+import javafx.scene.layout.*;
 import javafx.scene.paint.Color;
 import javafx.scene.text.Font;
 import javafx.util.Duration;
 import org.apache.logging.log4j.Marker;
 import org.apache.logging.log4j.MarkerManager;
+
+import java.io.IOException;
+import java.io.InputStream;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
 
 import static com.nexus.diagnosis.NexusDiagnosis.LOGGER;
 
@@ -47,7 +36,9 @@ import static com.nexus.diagnosis.NexusDiagnosis.LOGGER;
 public final class Fluent {
     private static final Marker IT = MarkerManager.getMarker(Fluent.class.getSimpleName());
     private static final Object POPUPS = new Object();
-    private record PopupState(Map<Node, Boolean> disabled, List<StackPane> layers, Node focus) {}
+
+    private record PopupState(Map<Node, Boolean> disabled, List<StackPane> layers, Node focus) {
+    }
 
     // TIPOGRAFIAS: TEXTO DEL SISTEMA E ICONOS FONT AWESOME SOLID EMPAQUETADOS
     static final String MONO_FONT = "Consolas";
@@ -132,7 +123,8 @@ public final class Fluent {
     static final String I_WIFI = "\uF1EB", I_BLUETOOTH = "\uF293";
     public static final String I_SAVE = "\uF0C7";
 
-    private Fluent() {}
+    private Fluent() {
+    }
 
     private static String iconFamily(String resource) {
         try (InputStream in = Fluent.class.getResourceAsStream(resource)) {
@@ -155,20 +147,40 @@ public final class Fluent {
 
     private static String buildTokens() {
         StringBuilder b = new StringBuilder(720);
-        tok(b, "bg", BG); tok(b, "text", TEXT); tok(b, "ink", INK);
-        tok(b, "accent", ACCENT); tok(b, "accent-border", ACCENT_800); tok(b, "accent-surface", ACCENT_900);
-        tok(b, "good-surface", GOOD_SURFACE); tok(b, "warn-surface", WARN_SURFACE); tok(b, "bad-surface", BAD_SURFACE);
-        tok(b, "good-border", GOOD_BORDER); tok(b, "warn-border", WARN_BORDER); tok(b, "bad-border", BAD_BORDER);
-        tok(b, "bg-side", SIDE); tok(b, "bg-card", CARD); tok(b, "bg-cardh", CARD_HOVER);
-        tok(b, "bg-modal", SURFACE); tok(b, "bg-inset", N900);
-        tok(b, "text-muted", N400); tok(b, "text-subtle", N500);
-        tok(b, "border", N800); tok(b, "border-strong", N700);
-        tok(b, "fill", FILL); tok(b, "fill-strong", FILL_STRONG);
-        tok(b, "accent-hi", ACCENT_400); tok(b, "accent-lo", ACCENT_600); tok(b, "accent-fg", ACCENT_300);
-        tok(b, "success", SUCCESS); tok(b, "success-fg", GREEN);
-        tok(b, "warning", WARNING); tok(b, "warning-fg", AMBER);
-        tok(b, "danger", DANGER); tok(b, "danger-fg", RED);
-        tok(b, "info", INFO); tok(b, "info-fg", INFO_FG);
+        tok(b, "bg", BG);
+        tok(b, "text", TEXT);
+        tok(b, "ink", INK);
+        tok(b, "accent", ACCENT);
+        tok(b, "accent-border", ACCENT_800);
+        tok(b, "accent-surface", ACCENT_900);
+        tok(b, "good-surface", GOOD_SURFACE);
+        tok(b, "warn-surface", WARN_SURFACE);
+        tok(b, "bad-surface", BAD_SURFACE);
+        tok(b, "good-border", GOOD_BORDER);
+        tok(b, "warn-border", WARN_BORDER);
+        tok(b, "bad-border", BAD_BORDER);
+        tok(b, "bg-side", SIDE);
+        tok(b, "bg-card", CARD);
+        tok(b, "bg-cardh", CARD_HOVER);
+        tok(b, "bg-modal", SURFACE);
+        tok(b, "bg-inset", N900);
+        tok(b, "text-muted", N400);
+        tok(b, "text-subtle", N500);
+        tok(b, "border", N800);
+        tok(b, "border-strong", N700);
+        tok(b, "fill", FILL);
+        tok(b, "fill-strong", FILL_STRONG);
+        tok(b, "accent-hi", ACCENT_400);
+        tok(b, "accent-lo", ACCENT_600);
+        tok(b, "accent-fg", ACCENT_300);
+        tok(b, "success", SUCCESS);
+        tok(b, "success-fg", GREEN);
+        tok(b, "warning", WARNING);
+        tok(b, "warning-fg", AMBER);
+        tok(b, "danger", DANGER);
+        tok(b, "danger-fg", RED);
+        tok(b, "info", INFO);
+        tok(b, "info-fg", INFO_FG);
         return b.toString();
     }
 
@@ -259,7 +271,8 @@ public final class Fluent {
         VBox panel = dialogPanel(title, null, content, accept);
         panel.setId("message-popup");
         boxState(panel, state);
-        Runnable dismiss = popup(owner, panel, 600, 280, () -> {});
+        Runnable dismiss = popup(owner, panel, 600, 280, () -> {
+        });
         accept.setOnAction(event -> dismiss.run());
         accept.requestFocus();
         return dismiss;
@@ -304,12 +317,15 @@ public final class Fluent {
             } else if (top) {
                 StackPane previous = state.layers().getLast();
                 previous.setDisable(false);
-                if (focused != null && !focused.isDisabled() && focused.getScene() == owner.getScene()) focused.requestFocus();
+                if (focused != null && !focused.isDisabled() && focused.getScene() == owner.getScene())
+                    focused.requestFocus();
                 else previous.requestFocus();
             }
             onClose.run();
         };
-        overlay.setOnMouseClicked(event -> { if (event.getTarget() == overlay) dismiss.run(); });
+        overlay.setOnMouseClicked(event -> {
+            if (event.getTarget() == overlay) dismiss.run();
+        });
         overlay.setOnKeyPressed(event -> {
             if (event.getCode() == KeyCode.ESCAPE) {
                 dismiss.run();
@@ -384,7 +400,9 @@ public final class Fluent {
         return l;
     }
 
-    /** Variante semantica de una badge compacta. */
+    /**
+     * Variante semantica de una badge compacta.
+     */
     public enum BadgeVariant {
         AMBER("nx-badge-amber"),
         GREEN("nx-badge-green"),
@@ -405,7 +423,9 @@ public final class Fluent {
         return l;
     }
 
-    /** Crea una badge con el tono semantico indicado; AMBER conserva el estilo historico. */
+    /**
+     * Crea una badge con el tono semantico indicado; AMBER conserva el estilo historico.
+     */
     public static Label badge(String text, BadgeVariant variant) {
         Label l = badge(text);
         if (variant != null && variant != BadgeVariant.AMBER) {
@@ -466,7 +486,8 @@ public final class Fluent {
     // ===================== INFRAESTRUCTURA COMPARTIDA DE VISTAS =====================
 
     // COLUMNA DE TABLA: TITULO DE ENCABEZADO, ANCHO BASE, ALINEACION Y SI ABSORBE EL SOBRANTE
-    record Col(String title, double width, Pos align, boolean grow) {}
+    record Col(String title, double width, Pos align, boolean grow) {
+    }
 
     // PILDORA DE ESTADO CONMUTABLE: GLIFO + COLOR (POR CLASE CSS) SEGUN State, CON TOOLTIP DE SELLO DE TIEMPO
     static final class StatePill {
@@ -498,7 +519,8 @@ public final class Fluent {
     }
 
     // LINEA DE VEREDICTO: GLIFO DE FORMA DISTINTA + VALOR CON COLOR DE ESTADO Y TOOLTIP; NUNCA COLOR SOLO
-    record VLine(StatePill pill, Label value) {}
+    record VLine(StatePill pill, Label value) {
+    }
 
     static String stateGlyph(State s) {
         return switch (s) {

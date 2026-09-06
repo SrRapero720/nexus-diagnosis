@@ -3,12 +3,40 @@ package com.nexus.diagnosis.data;
 import org.junit.jupiter.api.Test;
 
 import java.util.List;
+import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 
 /** Verifica consolidación de BSSID, señal RSSI y ocupación estimada por emisor Wi-Fi. */
 class WifiStateTest {
+    @Test
+    void overlapMapDeduplicatesEmittersAcrossAdjacentChannelsAndSeparatesBands() {
+        WifiState state = state(
+                ap("main", "AA:10:20:30:40:01", -50, 1, "2.4 GHz"),
+                ap("alias", "CC:10:20:30:40:02", -50, 3, "2.4 GHz"),
+                ap("other", "E4:82:10:D4:7A:48", -60, 6, "2.4 GHz"),
+                ap("high", "E4:82:10:D4:7A:48", -60, 1, "6 GHz"),
+                ap("unknown", "E4:82:10:D4:7A:49", -60, 0, "2.4 GHz"));
+        assertEquals(Map.of(1, 1, 3, 2, 6, 2), state.channelOverlap("2.4 GHz"));
+        assertEquals(Map.of(1, 1), state.channelOverlap("6 GHz"));
+        assertEquals(Map.of(), state.channelOverlap("5 GHz"));
+        for (String band: List.of("2.4 GHz", "5 GHz", "6 GHz")) {
+            state.channelOverlap(band).forEach((channel, count) ->
+                    assertEquals(count.intValue(), state.channelOverlap(band, channel)));
+        }
+    }
+
+    @Test
+    void physicalPatternValidatesEverySeparatorAndHexDigit() {
+        String bssid = "AA:10:20:30:40:01";
+        assertEquals("10:20:30:40", WifiState.physicalId(" aa:10:20:30:40:01 "));
+        for (int i = 0; i < bssid.length(); i++) {
+            String malformed = bssid.substring(0, i) + "Z" + bssid.substring(i + 1);
+            assertEquals("BSSID:" + malformed, WifiState.physicalId(malformed));
+        }
+    }
+
     @Test
     void physicalEmitterCombinesBandsOnlyWhenTheSsidMatches() {
         WifiState state = state(

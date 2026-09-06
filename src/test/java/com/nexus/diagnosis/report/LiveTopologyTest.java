@@ -9,6 +9,7 @@ import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class LiveTopologyTest {
@@ -25,6 +26,9 @@ class LiveTopologyTest {
 
         DiagnosisReport.SubnetNode next = topology.snapshot().getFirst();
         assertEquals(coverage, first.coverage());
+        assertTrue(first.devices().getFirst().online());
+        assertThrows(UnsupportedOperationException.class, first.devices()::clear);
+        assertThrows(UnsupportedOperationException.class, topology.snapshot()::clear);
         assertEquals("No replies in " + coverage, next.coverage());
         assertFalse(next.devices().getFirst().online());
         assertEquals("", next.devices().getFirst().mac());

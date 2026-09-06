@@ -1,8 +1,11 @@
 package com.nexus.diagnosis.net;
 
-import static com.nexus.diagnosis.config.Timing.*;
-
 import com.nexus.diagnosis.config.Settings;
+import com.nexus.diagnosis.data.Asn;
+import org.apache.logging.log4j.Marker;
+import org.apache.logging.log4j.MarkerManager;
+import org.xbill.DNS.*;
+import org.xbill.DNS.Record;
 
 import java.io.IOException;
 import java.net.http.HttpResponse;
@@ -11,21 +14,9 @@ import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Function;
 
-import com.nexus.diagnosis.data.Asn;
-import org.apache.logging.log4j.Marker;
-import org.apache.logging.log4j.MarkerManager;
-
-import org.xbill.DNS.DClass;
-import org.xbill.DNS.Message;
-import org.xbill.DNS.Name;
-import org.xbill.DNS.Rcode;
-import org.xbill.DNS.Record;
-import org.xbill.DNS.Section;
-import org.xbill.DNS.SimpleResolver;
-import org.xbill.DNS.TXTRecord;
-import org.xbill.DNS.Type;
-
 import static com.nexus.diagnosis.NexusDiagnosis.LOGGER;
+import static com.nexus.diagnosis.config.Timing.HTTP_TIMEOUT;
+import static com.nexus.diagnosis.config.Timing.IDENTITY_DNS_TIMEOUT;
 
 /**
  * Identidad externa real de esta maquina. La IP publica se descubre primero por DNS (OpenDNS
@@ -43,7 +34,8 @@ public final class IdentityProbe {
     // SOLO LOS DATOS COMPLETOS SE RETIENEN; UN FALLO TEMPORAL DE DNS DEBE PODER RECUPERARSE.
     private static final Map<String, Asn> ASN_CACHE = new ConcurrentHashMap<>();
 
-    private IdentityProbe() {}
+    private IdentityProbe() {
+    }
 
     /**
      * Identidad externa: IPs publicas v4/v6, sus ASN (nullable), el mejor rotulo de ISP y una nota de origen.
@@ -56,7 +48,10 @@ public final class IdentityProbe {
     }
 
     // ARMA LA IDENTIDAD COMPLETA; BLOQUEANTE (DNS + HTTP), LLAMAR EN UN HILO DE FONDO
-    /** Arma una identidad completa con una sola foto de timeouts. */
+
+    /**
+     * Arma una identidad completa con una sola foto de timeouts.
+     */
     public static Identity identity(Settings settings) {
         if (settings == null) throw new IllegalArgumentException("settings is null");
         String v4 = publicV4(settings);
@@ -81,7 +76,9 @@ public final class IdentityProbe {
      * ASN de una IP publica, cacheado por la sesion, via Team Cymru. Devuelve null para IPs privadas/CGNAT o
      * cuando ninguna fuente resuelve.
      */
-    /** Busca ASN con el timeout de la ronda, incluido cuando la topologia corre subtrabajos. */
+    /**
+     * Busca ASN con el timeout de la ronda, incluido cuando la topologia corre subtrabajos.
+     */
     public static Asn asnOf(String ip, Settings settings) {
         if (settings == null) throw new IllegalArgumentException("settings is null");
         return asnOf(ip, candidate -> Cymru.lookup(candidate, settings));
@@ -92,7 +89,8 @@ public final class IdentityProbe {
         Asn cached = ASN_CACHE.get(ip);
         if (cached != null) return cached;
         Asn found = lookup.apply(ip);
-        if (found != null && found.number() > 0 && found.name() != null && !found.name().isBlank()) ASN_CACHE.put(ip, found);
+        if (found != null && found.number() > 0 && found.name() != null && !found.name().isBlank())
+            ASN_CACHE.put(ip, found);
         return found;
     }
 
@@ -105,8 +103,8 @@ public final class IdentityProbe {
         if (od != null && cf != null && !od.equals(cf)) {
             LOGGER.debug(IT, "public v4 mismatch OpenDNS={} Cloudflare={}", od, cf);
         }
-        if (od != null && IpTools.isV4Literal(od)) return od;
-        if (cf != null && IpTools.isV4Literal(cf)) return cf;
+        if (IpTools.isV4Literal(od)) return od;
+        if (IpTools.isV4Literal(cf)) return cf;
         return httpIp("https://api.ipify.org", false, settings);
     }
 

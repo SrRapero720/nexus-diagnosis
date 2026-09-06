@@ -1,20 +1,16 @@
 package com.nexus.diagnosis.ui;
 
-import java.util.function.DoubleConsumer;
-
 import javafx.animation.AnimationTimer;
 import javafx.geometry.VPos;
 import javafx.scene.canvas.Canvas;
 import javafx.scene.canvas.GraphicsContext;
 import javafx.scene.layout.Pane;
-import javafx.scene.paint.Color;
-import javafx.scene.paint.CycleMethod;
-import javafx.scene.paint.LinearGradient;
-import javafx.scene.paint.Paint;
-import javafx.scene.paint.Stop;
+import javafx.scene.paint.*;
 import javafx.scene.shape.StrokeLineCap;
 import javafx.scene.text.Font;
 import javafx.scene.text.TextAlignment;
+
+import java.util.function.DoubleConsumer;
 
 /**
  * Velocimetro de ancho de banda: arco de 245 grados con doble escala (0-1G en pasos de 100M y 1-10G en pasos de 1G),

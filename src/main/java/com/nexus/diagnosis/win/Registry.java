@@ -1,19 +1,13 @@
 package com.nexus.diagnosis.win;
 
-import java.lang.foreign.Arena;
-import java.lang.foreign.FunctionDescriptor;
-import java.lang.foreign.Linker;
-import java.lang.foreign.MemorySegment;
-import java.lang.foreign.SymbolLookup;
-import java.lang.invoke.MethodHandle;
-
 import org.apache.logging.log4j.Marker;
 import org.apache.logging.log4j.MarkerManager;
 
+import java.lang.foreign.*;
+import java.lang.invoke.MethodHandle;
+
 import static com.nexus.diagnosis.NexusDiagnosis.LOGGER;
-import static java.lang.foreign.ValueLayout.ADDRESS;
-import static java.lang.foreign.ValueLayout.JAVA_BYTE;
-import static java.lang.foreign.ValueLayout.JAVA_INT;
+import static java.lang.foreign.ValueLayout.*;
 
 /**
  * Lector de registro compartido (advapi32) via FFM, sin lanzar procesos: abre una clave bajo HKCU/HKLM y
@@ -24,9 +18,13 @@ import static java.lang.foreign.ValueLayout.JAVA_INT;
 public final class Registry {
     private static final Marker IT = MarkerManager.getMarker(Registry.class.getSimpleName());
 
-    /** Raiz HKEY_CURRENT_USER. */
+    /**
+     * Raiz HKEY_CURRENT_USER.
+     */
     public static final long HKCU = 0x80000001L;
-    /** Raiz HKEY_LOCAL_MACHINE. */
+    /**
+     * Raiz HKEY_LOCAL_MACHINE.
+     */
     public static final long HKLM = 0x80000002L;
 
     private static final int KEY_READ = 0x20019;
@@ -40,7 +38,9 @@ public final class Registry {
         public static final FunctionDescriptor REG_OPEN = FunctionDescriptor.of(JAVA_INT, ADDRESS, ADDRESS, JAVA_INT, JAVA_INT, ADDRESS);
         public static final FunctionDescriptor REG_QUERY = FunctionDescriptor.of(JAVA_INT, ADDRESS, ADDRESS, ADDRESS, ADDRESS, ADDRESS, ADDRESS);
         public static final FunctionDescriptor REG_CLOSE = FunctionDescriptor.of(JAVA_INT, ADDRESS);
-        private Desc() {}
+
+        private Desc() {
+        }
     }
 
     private static final Linker LINKER = Linker.nativeLinker();
@@ -62,21 +62,28 @@ public final class Registry {
         REG_CLOSE = close;
     }
 
-    private Registry() {}
+    private Registry() {
+    }
 
-    /** Indica si el binding contra advapi32 quedo enlazado. */
+    /**
+     * Indica si el binding contra advapi32 quedo enlazado.
+     */
     public static boolean available() {
         return REG_OPEN != null && REG_QUERY != null;
     }
 
-    /** Valor DWORD de {@code hive\subkey\value}, o null si no existe / no es REG_DWORD / el binding falta. */
+    /**
+     * Valor DWORD de {@code hive\subkey\value}, o null si no existe / no es REG_DWORD / el binding falta.
+     */
     public static Integer dword(long hive, String subkey, String value) {
         byte[] raw = read(hive, subkey, value, REG_DWORD);
         if (raw == null || raw.length < 4) return null;
         return (raw[0] & 0xFF) | ((raw[1] & 0xFF) << 8) | ((raw[2] & 0xFF) << 16) | ((raw[3] & 0xFF) << 24);
     }
 
-    /** Valor de cadena (REG_SZ/REG_EXPAND_SZ) de {@code hive\subkey\value}, o null si no existe / no es cadena. */
+    /**
+     * Valor de cadena (REG_SZ/REG_EXPAND_SZ) de {@code hive\subkey\value}, o null si no existe / no es cadena.
+     */
     public static String sz(long hive, String subkey, String value) {
         byte[] raw = read(hive, subkey, value, REG_SZ);
         if (raw == null) return null;
@@ -90,7 +97,9 @@ public final class Registry {
         return b.toString();
     }
 
-    /** Valor binario crudo (cualquier tipo) de {@code hive\subkey\value}, o null si no existe / el binding falta. */
+    /**
+     * Valor binario crudo (cualquier tipo) de {@code hive\subkey\value}, o null si no existe / el binding falta.
+     */
     public static byte[] bytes(long hive, String subkey, String value) {
         return read(hive, subkey, value, 0);
     }

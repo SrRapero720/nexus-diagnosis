@@ -1,38 +1,15 @@
 package com.nexus.diagnosis.net;
 
-import java.io.IOException;
-import java.net.DatagramPacket;
-import java.net.DatagramSocket;
-import java.net.Inet6Address;
-import java.net.InetAddress;
-import java.net.InetSocketAddress;
-import java.net.SocketTimeoutException;
-import java.net.UnknownHostException;
-import java.util.ArrayList;
-import java.util.Arrays;
-import java.util.Comparator;
-import java.util.LinkedHashMap;
-import java.util.LinkedHashSet;
-import java.util.List;
-import java.util.Locale;
-import java.util.Map;
-import java.util.Set;
-
 import com.nexus.diagnosis.data.IphlpAdapter;
 import com.nexus.diagnosis.data.IphlpUnicast;
 import org.apache.logging.log4j.Marker;
 import org.apache.logging.log4j.MarkerManager;
-import org.xbill.DNS.ARecord;
-import org.xbill.DNS.AAAARecord;
-import org.xbill.DNS.DClass;
-import org.xbill.DNS.Message;
-import org.xbill.DNS.Name;
-import org.xbill.DNS.PTRRecord;
+import org.xbill.DNS.*;
 import org.xbill.DNS.Record;
-import org.xbill.DNS.SRVRecord;
-import org.xbill.DNS.Section;
-import org.xbill.DNS.TXTRecord;
-import org.xbill.DNS.Type;
+
+import java.io.IOException;
+import java.net.*;
+import java.util.*;
 
 import static com.nexus.diagnosis.NexusDiagnosis.LOGGER;
 
@@ -48,14 +25,17 @@ public final class AdbDiscovery {
     private static final String LEGACY = "_adb._tcp.local.";
     private static final List<String> SERVICES = List.of(TLS_CONNECT, TLS_PAIRING, LEGACY);
 
-    private AdbDiscovery() {}
+    private AdbDiscovery() {
+    }
 
-    /** Evidencia anunciada por un dispositivo ADB; sus metadatos proceden de la red y no son confiables. */
+    /**
+     * Evidencia anunciada por un dispositivo ADB; sus metadatos proceden de la red y no son confiables.
+     */
     public record Evidence(List<String> addresses, String model, String name, boolean connect, boolean pairing,
                            boolean legacy) {
         public Evidence {
             LinkedHashSet<String> clean = new LinkedHashSet<>();
-            if (addresses != null) for (String address: addresses) {
+            if (addresses != null) for (String address : addresses) {
                 InetAddress parsed = IpTools.parseIp(address);
                 if (parsed != null && !parsed.isAnyLocalAddress() && !parsed.isMulticastAddress())
                     clean.add(IpTools.stripZone(parsed.getHostAddress()));
@@ -65,7 +45,9 @@ public final class AdbDiscovery {
             name = sanitize(name);
         }
 
-        /** Cualquier servicio ADB anunciado identifica un Android probable, nunca una sesion autenticada. */
+        /**
+         * Cualquier servicio ADB anunciado identifica un Android probable, nunca una sesion autenticada.
+         */
         public boolean android() {
             return connect || pairing || legacy;
         }
@@ -88,7 +70,7 @@ public final class AdbDiscovery {
             if (v6 != null) open(sockets, v6, v6Group(adapter));
             if (sockets.isEmpty()) return List.of();
 
-            for (Probe socket: sockets) for (String service: SERVICES) send(socket, service);
+            for (Probe socket: sockets) for (String service : SERVICES) send(socket, service);
             long deadline = System.nanoTime() + timeoutMs * 1_000_000L;
             int responses = 0;
             while (responses < MAX_RESPONSES) {
@@ -194,7 +176,8 @@ public final class AdbDiscovery {
         if (scope <= 0) return null;
         for (IphlpUnicast address: adapter.unicastV6()) {
             InetAddress parsed = IpTools.parseIp(address.ip());
-            if (!(parsed instanceof Inet6Address) || parsed.isAnyLocalAddress() || parsed.isMulticastAddress()) continue;
+            if (!(parsed instanceof Inet6Address) || parsed.isAnyLocalAddress() || parsed.isMulticastAddress())
+                continue;
             try {
                 return Inet6Address.getByAddress(null, parsed.getAddress(), scope);
             } catch (UnknownHostException ignored) {
@@ -261,7 +244,8 @@ public final class AdbDiscovery {
                 && value.charAt(at + 2) >= '0' && value.charAt(at + 2) <= '7';
     }
 
-    private record Probe(DatagramSocket socket, InetAddress group) {}
+    private record Probe(DatagramSocket socket, InetAddress group) {
+    }
 
     static final class Collector {
         private final Map<String, Seen> devices = new LinkedHashMap<>();
@@ -269,49 +253,53 @@ public final class AdbDiscovery {
 
         void accept(Message message, InetAddress source) {
             if (message == null) return;
-            for (int section = Section.ANSWER; section <= Section.ADDITIONAL; section++) for (Record record: message.getSection(section)) {
-                if (record instanceof ARecord a) address(a.getName(), a.getAddress());
-                else if (record instanceof AAAARecord aaaa) address(aaaa.getName(), aaaa.getAddress());
-                else if (record instanceof PTRRecord ptr && service(ptr.getName()) != null) {
-                    String service = service(ptr.getName());
-                    if (service.equals(serviceOfInstance(ptr.getTarget()))) {
-                        Seen seen = device(ptr.getTarget());
-                        seen.service(service);
-                        seen.ptr = true;
+            for (int section = Section.ANSWER; section <= Section.ADDITIONAL; section++)
+                for (Record record: message.getSection(section)) {
+                    if (record instanceof ARecord a) address(a.getName(), a.getAddress());
+                    else if (record instanceof AAAARecord aaaa) address(aaaa.getName(), aaaa.getAddress());
+                    else if (record instanceof PTRRecord ptr && service(ptr.getName()) != null) {
+                        String service = service(ptr.getName());
+                        if (service.equals(serviceOfInstance(ptr.getTarget()))) {
+                            Seen seen = device(ptr.getTarget());
+                            seen.service(service);
+                            seen.ptr = true;
+                            seen.fallback(source);
+                        }
+                    } else if (record instanceof SRVRecord srv && serviceOfInstance(srv.getName()) != null) {
+                        Seen seen = device(srv.getName());
+                        seen.service(serviceOfInstance(srv.getName()));
+                        seen.host = key(srv.getTarget());
+                        seen.fallback(source);
+                    } else if (record instanceof TXTRecord txt && serviceOfInstance(txt.getName()) != null) {
+                        Seen seen = device(txt.getName());
+                        seen.service(serviceOfInstance(txt.getName()));
+                        metadata(seen, txt);
                         seen.fallback(source);
                     }
-                } else if (record instanceof SRVRecord srv && serviceOfInstance(srv.getName()) != null) {
-                    Seen seen = device(srv.getName());
-                    seen.service(serviceOfInstance(srv.getName()));
-                    seen.host = key(srv.getTarget());
-                    seen.fallback(source);
-                } else if (record instanceof TXTRecord txt && serviceOfInstance(txt.getName()) != null) {
-                    Seen seen = device(txt.getName());
-                    seen.service(serviceOfInstance(txt.getName()));
-                    metadata(seen, txt);
-                    seen.fallback(source);
                 }
-            }
         }
 
         List<Evidence> evidence() {
             List<Seen> values = new ArrayList<>(devices.values());
-            for (Seen seen: values) if (seen.host != null) seen.addresses.addAll(hostAddresses.getOrDefault(seen.host, Set.of()));
+            for (Seen seen: values)
+                if (seen.host != null) seen.addresses.addAll(hostAddresses.getOrDefault(seen.host, Set.of()));
             List<Seen> merged = new ArrayList<>();
             for (Seen seen: values) {
                 Seen same = null;
-                for (Seen prior: merged) if (sameDevice(prior, seen)) {
-                    same = prior;
-                    break;
-                }
+                for (Seen prior: merged)
+                    if (sameDevice(prior, seen)) {
+                        same = prior;
+                        break;
+                    }
                 if (same == null) merged.add(seen);
                 else same.merge(seen);
             }
             List<Evidence> out = new ArrayList<>(merged.size());
-            for (Seen seen: merged) if (seen.ptr && (seen.connect || seen.pairing || seen.legacy)) {
-                Set<String> addresses = seen.addresses.isEmpty() ? seen.fallback : seen.addresses;
-                out.add(new Evidence(List.copyOf(addresses), seen.model, seen.name, seen.connect, seen.pairing, seen.legacy));
-            }
+            for (Seen seen: merged)
+                if (seen.ptr && (seen.connect || seen.pairing || seen.legacy)) {
+                    Set<String> addresses = seen.addresses.isEmpty() ? seen.fallback : seen.addresses;
+                    out.add(new Evidence(List.copyOf(addresses), seen.model, seen.name, seen.connect, seen.pairing, seen.legacy));
+                }
             out.sort(Comparator.comparing(Evidence::name).thenComparing(Evidence::model)
                     .thenComparing(e -> e.addresses().isEmpty() ? "" : e.addresses().getFirst()));
             return List.copyOf(out);
@@ -339,7 +327,8 @@ public final class AdbDiscovery {
         }
 
         void fallback(InetAddress address) {
-            if (address != null && !address.isAnyLocalAddress() && !address.isMulticastAddress()) fallback.add(address.getHostAddress());
+            if (address != null && !address.isAnyLocalAddress() && !address.isMulticastAddress())
+                fallback.add(address.getHostAddress());
         }
 
         void merge(Seen other) {

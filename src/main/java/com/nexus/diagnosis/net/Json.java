@@ -14,7 +14,8 @@ import java.util.Map;
 public final class Json {
     private static final int MAX_DEPTH = 16;
 
-    private Json() {}
+    private Json() {
+    }
 
     // ===================== ESCRITURA (OBJETO PLANO) =====================
 
@@ -130,7 +131,10 @@ public final class Json {
             Map<String, Object> m = new LinkedHashMap<>();
             i++;   // '{'
             ws();
-            if (peek() == '}') { i++; return m; }
+            if (peek() == '}') {
+                i++;
+                return m;
+            }
             while (true) {
                 ws();
                 if (peek() != '"') throw new IllegalArgumentException("key expected");
@@ -149,7 +153,10 @@ public final class Json {
             List<Object> a = new ArrayList<>();
             i++;   // '['
             ws();
-            if (peek() == ']') { i++; return a; }
+            if (peek() == ']') {
+                i++;
+                return a;
+            }
             while (true) {
                 a.add(value(depth + 1));
                 ws();
@@ -177,35 +184,71 @@ public final class Json {
                         case 'b' -> b.append('\b');
                         case 'f' -> b.append('\f');
                         case 'u' -> {
+                            if (i + 4 > s.length()) throw new IllegalArgumentException("short unicode escape");
+                            for (int end = i + 4, j = i; j < end; j++) {
+                                char hex = s.charAt(j);
+                                if (!(hex >= '0' && hex <= '9' || hex >= 'a' && hex <= 'f' || hex >= 'A' && hex <= 'F'))
+                                    throw new IllegalArgumentException("bad unicode escape");
+                            }
                             b.append((char) Integer.parseInt(s, i, i + 4, 16));
                             i += 4;
                         }
                         default -> throw new IllegalArgumentException("bad escape");
                     }
                 } else {
+                    if (c < 0x20) throw new IllegalArgumentException("unescaped control character");
                     b.append(c);
                 }
             }
         }
 
         private Boolean bool() {
-            if (s.startsWith("true", i)) { i += 4; return Boolean.TRUE; }
-            if (s.startsWith("false", i)) { i += 5; return Boolean.FALSE; }
+            if (s.startsWith("true", i)) {
+                i += 4;
+                return Boolean.TRUE;
+            }
+            if (s.startsWith("false", i)) {
+                i += 5;
+                return Boolean.FALSE;
+            }
             throw new IllegalArgumentException("bad literal");
         }
 
         private Object nul() {
-            if (s.startsWith("null", i)) { i += 4; return null; }
+            if (s.startsWith("null", i)) {
+                i += 4;
+                return null;
+            }
             throw new IllegalArgumentException("bad literal");
         }
 
         private Object number() {
             int start = i;
-            while (i < s.length() && "+-0123456789.eE".indexOf(s.charAt(i)) >= 0) i++;
-            String num = s.substring(start, i);
-            if (num.isEmpty()) throw new IllegalArgumentException("value expected");
-            if (num.indexOf('.') < 0 && num.indexOf('e') < 0 && num.indexOf('E') < 0) return Long.parseLong(num);
-            return Double.parseDouble(num);
+            if (peek() == '-') i++;
+            if (peek() == '0') i++;
+            else digits();
+            boolean decimal = false;
+            if (i < s.length() && s.charAt(i) == '.') {
+                decimal = true;
+                i++;
+                digits();
+            }
+            if (i < s.length() && (s.charAt(i) == 'e' || s.charAt(i) == 'E')) {
+                decimal = true;
+                i++;
+                if (i < s.length() && (s.charAt(i) == '+' || s.charAt(i) == '-')) i++;
+                digits();
+            }
+            if (!decimal) return Long.parseLong(s, start, i, 10);
+            double value = Double.parseDouble(s.substring(start, i));
+            if (!Double.isFinite(value)) throw new IllegalArgumentException("number out of range");
+            return value;
+        }
+
+        private void digits() {
+            int start = i;
+            while (i < s.length() && s.charAt(i) >= '0' && s.charAt(i) <= '9') i++;
+            if (i == start) throw new IllegalArgumentException("digit expected");
         }
 
         private void ws() {

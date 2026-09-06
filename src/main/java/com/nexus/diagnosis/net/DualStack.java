@@ -15,10 +15,13 @@ import static com.nexus.diagnosis.NexusDiagnosis.LOGGER;
 public final class DualStack {
     private static final Marker IT = MarkerManager.getMarker(DualStack.class.getSimpleName());
 
-    private DualStack() {}
+    private DualStack() {
+    }
 
-    /** Veredicto de doble pila del adaptador activo. */
-    public enum Verdict { DUAL_OK, V6_BROKEN, V4_ONLY, V6_ONLY, V4_BROKEN }
+    /**
+     * Veredicto de doble pila del adaptador activo.
+     */
+    public enum Verdict {DUAL_OK, V6_BROKEN, V4_ONLY, V6_ONLY, V4_BROKEN}
 
     // MAPEA EL REPORTE DE Eyeballs A LAS SEÑALES DE EGRESO: v4 = ALGUN connect v4 OK, v6 = EGRESO v6 REAL DEL REPORTE
     public static Assessment assess(AdapterFacts.Nic primary, Eyeballs.Report eye) {

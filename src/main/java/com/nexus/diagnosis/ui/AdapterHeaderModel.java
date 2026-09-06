@@ -6,16 +6,13 @@ import com.nexus.diagnosis.net.AdapterFacts;
 import com.nexus.diagnosis.win.Iphlp;
 import com.nexus.diagnosis.win.NicHardware;
 
-import java.util.ArrayList;
-import java.util.Comparator;
-import java.util.HashMap;
-import java.util.List;
-import java.util.Locale;
-import java.util.Map;
+import java.util.*;
 
-/** Mapea una foto coherente de cada adaptador para la cabecera del dashboard. */
+/**
+ * Mapea una foto coherente de cada adaptador para la cabecera del dashboard.
+ */
 final class AdapterHeaderModel {
-    enum Category { ETHERNET, WIFI, BLUETOOTH, TUNNEL, OTHER }
+    enum Category {ETHERNET, WIFI, BLUETOOTH, TUNNEL, OTHER}
 
     record Snapshot(long capturedAt, List<Adapter> adapters) {
         Snapshot {
@@ -37,7 +34,8 @@ final class AdapterHeaderModel {
         }
     }
 
-    private AdapterHeaderModel() {}
+    private AdapterHeaderModel() {
+    }
 
     static Snapshot map(AdapterFacts.Snapshot source, List<Iphlp.IfStats> stats,
                         List<NicHardware.NicDevice> hardware, LanAnomalies anomalies,
@@ -54,8 +52,9 @@ final class AdapterHeaderModel {
                 if (access != null) accessByIndex.putIfAbsent(access.ifIndex(), access);
             for (LanAnomalies.Traffic traffic: safe(anomalies.traffic()))
                 if (traffic != null) trafficByIndex.putIfAbsent(traffic.ifIndex(), traffic);
-            for (LanAnomalies.IpConflict conflict: safe(anomalies.conflicts())) if (conflict != null)
-                conflictsByIndex.computeIfAbsent(conflict.ifIndex(), ignored -> new ArrayList<>()).add(conflict);
+            for (LanAnomalies.IpConflict conflict: safe(anomalies.conflicts()))
+                if (conflict != null)
+                    conflictsByIndex.computeIfAbsent(conflict.ifIndex(), ignored -> new ArrayList<>()).add(conflict);
         }
 
         int effectiveV4 = AdapterFacts.effectiveDefaultIfIndex(source, stats, false);
@@ -94,7 +93,8 @@ final class AdapterHeaderModel {
     private static Map<String, NicHardware.NicDevice> indexHardware(List<NicHardware.NicDevice> hardware) {
         Map<String, NicHardware.NicDevice> out = new HashMap<>();
         for (NicHardware.NicDevice device: safe(hardware)) {
-            if (device != null && !safe(device.friendly()).isBlank()) out.putIfAbsent(normalize(device.friendly()), device);
+            if (device != null && !safe(device.friendly()).isBlank())
+                out.putIfAbsent(normalize(device.friendly()), device);
         }
         return out;
     }
@@ -117,21 +117,24 @@ final class AdapterHeaderModel {
         List<IphlpRoute> out = new ArrayList<>();
         int ipv6Index = nic.ipv6IfIndex() > 0 ? nic.ipv6IfIndex() : nic.ifIndex();
         for (IphlpRoute route: safe(routes)) {
-            if (route != null && isDefault(route) && route.ifIndex() == (isV6(route) ? ipv6Index : nic.ifIndex())) out.add(route);
+            if (route != null && isDefault(route) && route.ifIndex() == (isV6(route) ? ipv6Index : nic.ifIndex()))
+                out.add(route);
         }
         return out;
     }
 
     private static IphlpRoute bestFamily(List<IphlpRoute> routes, boolean v6) {
         IphlpRoute best = null;
-        for (IphlpRoute route: routes) if (isV6(route) == v6 && (best == null || route.metric() < best.metric())) best = route;
+        for (IphlpRoute route: routes)
+            if (isV6(route) == v6 && (best == null || route.metric() < best.metric())) best = route;
         return best;
     }
 
     static String effectiveV4Guid(AdapterFacts.Snapshot source, List<Iphlp.IfStats> stats) {
         if (source == null) return "";
         int effective = AdapterFacts.effectiveDefaultIfIndex(source, stats, false);
-        for (AdapterFacts.Nic nic: safe(source.nics())) if (nic != null && nic.ifIndex() == effective) return safe(nic.guid());
+        for (AdapterFacts.Nic nic: safe(source.nics()))
+            if (nic != null && nic.ifIndex() == effective) return safe(nic.guid());
         return "";
     }
 

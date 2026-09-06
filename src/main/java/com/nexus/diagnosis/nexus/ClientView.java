@@ -1,8 +1,9 @@
 package com.nexus.diagnosis.nexus;
 
-import java.io.IOException;
-import java.util.List;
-
+import com.nexus.diagnosis.net.*;
+import com.nexus.diagnosis.nexus.NexusTransport.*;
+import com.nexus.diagnosis.ui.Fluent;
+import com.nexus.diagnosis.win.Privilege;
 import javafx.application.Platform;
 import javafx.geometry.Pos;
 import javafx.scene.Node;
@@ -10,46 +11,19 @@ import javafx.scene.control.Button;
 import javafx.scene.control.Label;
 import javafx.scene.control.ScrollPane;
 import javafx.scene.control.Tooltip;
-import javafx.scene.layout.ColumnConstraints;
-import javafx.scene.layout.GridPane;
-import javafx.scene.layout.HBox;
-import javafx.scene.layout.Priority;
-import javafx.scene.layout.VBox;
-
+import javafx.scene.layout.*;
 import org.apache.logging.log4j.Marker;
 import org.apache.logging.log4j.MarkerManager;
 
-import com.nexus.diagnosis.net.AdapterFacts;
-import com.nexus.diagnosis.net.HelperPipe;
-import com.nexus.diagnosis.net.SystemInfo;
-import com.nexus.diagnosis.net.Text;
-import com.nexus.diagnosis.net.ThreadTool;
-import com.nexus.diagnosis.nexus.NexusTransport.Client;
-import com.nexus.diagnosis.nexus.NexusTransport.Connection;
-import com.nexus.diagnosis.nexus.NexusTransport.ConfigResult;
-import com.nexus.diagnosis.nexus.NexusTransport.Identity;
-import com.nexus.diagnosis.nexus.NexusTransport.Phase;
-import com.nexus.diagnosis.ui.Fluent;
-import com.nexus.diagnosis.win.Privilege;
+import java.io.IOException;
+import java.util.List;
 
 import static com.nexus.diagnosis.NexusDiagnosis.LOGGER;
-import static com.nexus.diagnosis.ui.Fluent.I_BACK;
-import static com.nexus.diagnosis.ui.Fluent.I_DEVICES;
-import static com.nexus.diagnosis.ui.Fluent.I_GLOBE;
-import static com.nexus.diagnosis.ui.Fluent.I_NETWORK;
-import static com.nexus.diagnosis.ui.Fluent.I_REFRESH;
-import static com.nexus.diagnosis.ui.Fluent.N400;
-import static com.nexus.diagnosis.ui.Fluent.TEXT;
-import static com.nexus.diagnosis.ui.Fluent.card;
-import static com.nexus.diagnosis.ui.Fluent.mono;
-import static com.nexus.diagnosis.ui.Fluent.styled;
-import static com.nexus.diagnosis.ui.Fluent.button;
-import static com.nexus.diagnosis.ui.Fluent.iconButton;
-import static com.nexus.diagnosis.ui.Fluent.iconChip;
-import static com.nexus.diagnosis.ui.Fluent.head;
-import static com.nexus.diagnosis.ui.Fluent.nexusLogo;
+import static com.nexus.diagnosis.ui.Fluent.*;
 
-/** Cliente Nexus automatico con estado de conexion y asignacion staged siempre visibles. */
+/**
+ * Cliente Nexus automatico con estado de conexion y asignacion staged siempre visibles.
+ */
 public final class ClientView implements AutoCloseable {
     private static final Marker IT = MarkerManager.getMarker(ClientView.class.getSimpleName());
 
@@ -78,14 +52,19 @@ public final class ClientView implements AutoCloseable {
     private volatile Identity observedLocal;
     private volatile boolean closed;
 
-    /** Construye la vista e inicia inmediatamente la busqueda del orquestador. */
+    /**
+     * Construye la vista e inicia inmediatamente la busqueda del orquestador.
+     */
     public ClientView(Runnable onExit) {
-        this.onExit = onExit == null ? () -> {} : onExit;
+        this.onExit = onExit == null ? () -> {
+        } : onExit;
         build();
         start();
     }
 
-    /** Devuelve la raiz JavaFX de la vista. */
+    /**
+     * Devuelve la raiz JavaFX de la vista.
+     */
     public Node node() {
         return root;
     }
@@ -216,11 +195,13 @@ public final class ClientView implements AutoCloseable {
             Client started;
             try {
                 started = NexusTransport.client(this::liveIdentity, new NexusTransport.ClientListener() {
-                    @Override public void connectionChanged(Connection state, Identity identity, String address) {
+                    @Override
+                    public void connectionChanged(Connection state, Identity identity, String address) {
                         Platform.runLater(() -> updateConnection(state, identity, address));
                     }
 
-                    @Override public void assignmentChanged(Assignment assignment, Phase state, String detail) {
+                    @Override
+                    public void assignmentChanged(Assignment assignment, Phase state, String detail) {
                         Platform.runLater(() -> updateAssignment(assignment, state, detail));
                     }
                 }, nexusApply);
@@ -397,7 +378,10 @@ public final class ClientView implements AutoCloseable {
         AdapterFacts.Nic selected = null;
         for (AdapterFacts.Nic nic: adapters.nics()) {
             for (var address: nic.unicastV4()) {
-                if (address.ip().equals(facts.localV4())) { selected = nic; break; }
+                if (address.ip().equals(facts.localV4())) {
+                    selected = nic;
+                    break;
+                }
             }
             if (selected != null) break;
         }
@@ -412,8 +396,11 @@ public final class ClientView implements AutoCloseable {
         return new Local(new Identity(facts.hostName(), ipv4, mac, helper));
     }
 
-    /** Detiene el cliente y libera el socket UDP; es seguro llamarlo mas de una vez. */
-    @Override public synchronized void close() {
+    /**
+     * Detiene el cliente y libera el socket UDP; es seguro llamarlo mas de una vez.
+     */
+    @Override
+    public synchronized void close() {
         if (closed) return;
         closed = true;
         Client current = client;
@@ -421,5 +408,6 @@ public final class ClientView implements AutoCloseable {
         if (current != null) current.close();
     }
 
-    private record Local(Identity identity) {}
+    private record Local(Identity identity) {
+    }
 }

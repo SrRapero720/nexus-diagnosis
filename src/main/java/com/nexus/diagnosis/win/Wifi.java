@@ -1,25 +1,19 @@
 package com.nexus.diagnosis.win;
 
-import java.lang.foreign.Arena;
-import java.lang.foreign.FunctionDescriptor;
-import java.lang.foreign.Linker;
-import java.lang.foreign.MemorySegment;
-import java.lang.foreign.SymbolLookup;
-import java.lang.invoke.MethodHandle;
-import java.nio.charset.StandardCharsets;
-import java.util.ArrayList;
-import java.util.List;
-
 import com.nexus.diagnosis.data.WifiLink;
 import com.nexus.diagnosis.data.WifiScan;
 import com.nexus.diagnosis.data.WifiState;
 import org.apache.logging.log4j.Marker;
 import org.apache.logging.log4j.MarkerManager;
 
+import java.lang.foreign.*;
+import java.lang.invoke.MethodHandle;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.List;
+
 import static com.nexus.diagnosis.NexusDiagnosis.LOGGER;
-import static java.lang.foreign.ValueLayout.ADDRESS;
-import static java.lang.foreign.ValueLayout.JAVA_BYTE;
-import static java.lang.foreign.ValueLayout.JAVA_INT;
+import static java.lang.foreign.ValueLayout.*;
 
 /**
  * Radio y congestion Wi-Fi via wlanapi, sin privilegios de administrador. Toma de la interfaz WLAN la
@@ -57,7 +51,9 @@ public final class Wifi {
         public static final FunctionDescriptor BSS = FunctionDescriptor.of(JAVA_INT, ADDRESS, ADDRESS, ADDRESS, JAVA_INT, JAVA_INT, ADDRESS, ADDRESS);
         public static final FunctionDescriptor FREE = FunctionDescriptor.ofVoid(ADDRESS);
         public static final FunctionDescriptor CLOSE = FunctionDescriptor.of(JAVA_INT, ADDRESS, ADDRESS);
-        private Desc() {}
+
+        private Desc() {
+        }
     }
 
     private static final Linker LINKER = Linker.nativeLinker();
@@ -86,9 +82,12 @@ public final class Wifi {
         WLAN_CLOSE = close;
     }
 
-    private Wifi() {}
+    private Wifi() {
+    }
 
-    /** Indica si el binding contra wlanapi quedo enlazado y las consultas son invocables. */
+    /**
+     * Indica si el binding contra wlanapi quedo enlazado y las consultas son invocables.
+     */
     public static boolean available() {
         return WLAN_OPEN != null && WLAN_ENUM != null;
     }
@@ -247,7 +246,9 @@ public final class Wifi {
 
     // ===================== CONVERSIONES PURAS =====================
 
-    /** Canal Wi-Fi a partir de la frecuencia central en kHz (2.4GHz, 5GHz y 6GHz); 0 si no cae en ninguna banda. */
+    /**
+     * Canal Wi-Fi a partir de la frecuencia central en kHz (2.4GHz, 5GHz y 6GHz); 0 si no cae en ninguna banda.
+     */
     public static int channelFromKhz(int khz) {
         if (khz == 2484000) return 14;
         if (khz >= 2412000 && khz < 2484000) return (khz - 2412000) / 5000 + 1;
@@ -256,7 +257,9 @@ public final class Wifi {
         return 0;
     }
 
-    /** Banda Wi-Fi a partir de la frecuencia central en kHz. */
+    /**
+     * Banda Wi-Fi a partir de la frecuencia central en kHz.
+     */
     public static String bandFromKhz(int khz) {
         if (khz > 0 && khz < 3000000) return "2.4 GHz";
         if (khz >= 3000000 && khz < 5925000) return "5 GHz";

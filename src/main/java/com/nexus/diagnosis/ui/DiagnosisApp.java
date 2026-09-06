@@ -1,7 +1,7 @@
 package com.nexus.diagnosis.ui;
 
-import com.nexus.diagnosis.win.WindowChrome;
 import com.nexus.diagnosis.boot.CrashReporter;
+import com.nexus.diagnosis.win.WindowChrome;
 import javafx.animation.PauseTransition;
 import javafx.application.Application;
 import javafx.application.Platform;
@@ -13,6 +13,8 @@ import javafx.scene.layout.StackPane;
 import javafx.scene.paint.Color;
 import javafx.stage.Stage;
 import javafx.util.Duration;
+import org.apache.logging.log4j.Marker;
+import org.apache.logging.log4j.MarkerManager;
 
 import javax.imageio.ImageIO;
 import java.awt.image.BufferedImage;
@@ -20,9 +22,6 @@ import java.io.File;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.util.Base64;
-
-import org.apache.logging.log4j.Marker;
-import org.apache.logging.log4j.MarkerManager;
 
 import static com.nexus.diagnosis.NexusDiagnosis.LOGGER;
 import static com.nexus.diagnosis.NexusDiagnosis.NAME;
@@ -61,7 +60,8 @@ public final class DiagnosisApp extends Application {
         if (icon == null) throw new IllegalStateException("Missing bundled application icon: " + ICON);
         for (int size: new int[]{16, 24, 32, 48, 64, 128, 256}) {
             Image image = new Image(icon.toExternalForm(), size, size, true, true);
-            if (image.isError()) throw new IllegalStateException("Cannot load bundled application icon", image.getException());
+            if (image.isError())
+                throw new IllegalStateException("Cannot load bundled application icon", image.getException());
             stage.getIcons().add(image);
         }
         stage.setScene(scene);

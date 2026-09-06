@@ -127,7 +127,7 @@ class ThemeTest {
         task.get(30, TimeUnit.SECONDS);
     }
 
-    private static Scene scene(StackPane root, int width, int height) {
+    static Scene scene(StackPane root, int width, int height) {
         Scene scene = new Scene(root, width, height);
         String palette = ".root {" + Fluent.tokens() + "}";
         scene.getStylesheets().add("data:text/css;base64," + Base64.getEncoder().encodeToString(palette.getBytes(StandardCharsets.UTF_8)));
@@ -137,7 +137,7 @@ class ThemeTest {
         return scene;
     }
 
-    private static void snapshot(Scene scene, String name) throws Exception {
+    static void snapshot(Scene scene, String name) throws Exception {
         String directory = System.getenv("NEXUS_THEME_TEST_SHOT");
         if (directory == null) return;
         WritableImage shot = scene.snapshot(null);

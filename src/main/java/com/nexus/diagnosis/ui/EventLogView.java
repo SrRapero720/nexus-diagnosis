@@ -10,11 +10,7 @@ import javafx.scene.control.Button;
 import javafx.scene.control.Label;
 import javafx.scene.control.ListCell;
 import javafx.scene.control.ListView;
-import javafx.scene.layout.HBox;
-import javafx.scene.layout.Priority;
-import javafx.scene.layout.Region;
-import javafx.scene.layout.StackPane;
-import javafx.scene.layout.VBox;
+import javafx.scene.layout.*;
 
 import java.time.Instant;
 import java.time.ZoneId;
@@ -23,7 +19,9 @@ import java.util.List;
 
 import static com.nexus.diagnosis.ui.Fluent.*;
 
-/** Panel de historial superpuesto dentro de la escena principal, con filas virtualizadas. */
+/**
+ * Panel de historial superpuesto dentro de la escena principal, con filas virtualizadas.
+ */
 final class EventLogView {
     private static final DateTimeFormatter DATE = DateTimeFormatter.ofPattern("dd/MM/yyyy · HH:mm:ss")
             .withZone(ZoneId.systemDefault());
@@ -74,7 +72,9 @@ final class EventLogView {
         close.requestFocus();
     }
 
-    boolean showing() { return showing; }
+    boolean showing() {
+        return showing;
+    }
 
     void refresh(EventLog log, boolean paused) {
         status.setText(paused ? "Diagnóstico en pausa. Se conserva el historial; no se asumen recuperaciones."

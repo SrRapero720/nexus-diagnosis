@@ -1,18 +1,13 @@
 package com.nexus.diagnosis.report;
 
-import java.util.ArrayList;
-import java.util.Comparator;
-import java.util.HashSet;
-import java.util.List;
-import java.util.Map;
-import java.util.Set;
-import java.util.concurrent.ConcurrentHashMap;
-
+import com.nexus.diagnosis.data.HostEvidence;
 import com.nexus.diagnosis.net.IpTools;
 import com.nexus.diagnosis.net.Topology;
-import com.nexus.diagnosis.data.HostEvidence;
-import com.nexus.diagnosis.report.DiagnosisReport.TopologyDevice;
 import com.nexus.diagnosis.report.DiagnosisReport.SubnetNode;
+import com.nexus.diagnosis.report.DiagnosisReport.TopologyDevice;
+
+import java.util.*;
+import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * Retencion del mapa de red del lado del modelo. La topologia se pintaba fila a fila en {@code DashboardView} y
@@ -23,7 +18,9 @@ import com.nexus.diagnosis.report.DiagnosisReport.SubnetNode;
  */
 public final class LiveTopology {
 
-    /** Semilla de un dispositivo recien descubierto (sin enriquecer): IP, MAC, si es router, tipo base y sus IPv6. */
+    /**
+     * Semilla de un dispositivo recien descubierto (sin enriquecer): IP, MAC, si es router, tipo base y sus IPv6.
+     */
     public record TopoSeed(String ip, String mac, boolean router, String baseKind, String v6, String v6Local,
                            HostEvidence evidence) {
         public TopoSeed {
@@ -55,7 +52,9 @@ public final class LiveTopology {
         volatile String v6Local = "";
         volatile HostEvidence evidence = HostEvidence.NONE;
 
-        Dev(String ip) { this.ip = ip; }
+        Dev(String ip) {
+            this.ip = ip;
+        }
     }
 
     private static final class Sub {
@@ -140,7 +139,9 @@ public final class LiveTopology {
         updatedAt = System.currentTimeMillis();
     }
 
-    /** Reconcilia una ronda completa de topologia: una red ausente dos rondas seguidas deja de pertenecer al reporte. */
+    /**
+     * Reconcilia una ronda completa de topologia: una red ausente dos rondas seguidas deja de pertenecer al reporte.
+     */
     public void reconcile(Set<String> seenCidrs) {
         Set<String> seen = seenCidrs == null ? Set.of() : Set.copyOf(seenCidrs);
         for (String cidr: subnets.keySet()) {
@@ -158,9 +159,13 @@ public final class LiveTopology {
         updatedAt = System.currentTimeMillis();
     }
 
-    public boolean isEmpty() { return subnets.isEmpty(); }
+    public boolean isEmpty() {
+        return subnets.isEmpty();
+    }
 
-    public long updatedAt() { return updatedAt; }
+    public long updatedAt() {
+        return updatedAt;
+    }
 
     // FOTO INMUTABLE PARA EL REPORTE: RECORRE EL MAPA CONCURRENTE (CONSISTENTE EN LO DEBIL) Y CONGELA CADA FILA
     public List<SubnetNode> snapshot() {
@@ -180,7 +185,7 @@ public final class LiveTopology {
             devs.sort((first, second) -> IpTools.compareV4(first.ip(), second.ip()));
             out.add(new SubnetNode(e.getKey(), s.label, s.glyph, devs, s.coverage));
         }
-        return out;
+        return List.copyOf(out);
     }
 
     // EL REPORTE NO TIENE UN LIENZO DE RAMAS: PRIMARIO, DHCP SECUNDARIOS Y DESPUES LA RUTA AL ONT ES EL ORDEN MAS LEGIBLE

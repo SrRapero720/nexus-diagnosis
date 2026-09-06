@@ -1,14 +1,10 @@
 package com.nexus.diagnosis.win;
 
-import java.lang.foreign.Arena;
-import java.lang.foreign.FunctionDescriptor;
-import java.lang.foreign.Linker;
-import java.lang.foreign.MemorySegment;
-import java.lang.foreign.SymbolLookup;
-import java.lang.invoke.MethodHandle;
-
 import org.apache.logging.log4j.Marker;
 import org.apache.logging.log4j.MarkerManager;
+
+import java.lang.foreign.*;
+import java.lang.invoke.MethodHandle;
 
 import static com.nexus.diagnosis.NexusDiagnosis.LOGGER;
 import static java.lang.foreign.ValueLayout.ADDRESS;
@@ -39,7 +35,9 @@ public final class Privilege {
         public static final FunctionDescriptor TOKEN_INFO = FunctionDescriptor.of(JAVA_INT, ADDRESS, JAVA_INT, ADDRESS, JAVA_INT, ADDRESS);
         public static final FunctionDescriptor CHECK = FunctionDescriptor.of(JAVA_INT, ADDRESS, ADDRESS, ADDRESS);
         public static final FunctionDescriptor CONV_SID = FunctionDescriptor.of(JAVA_INT, ADDRESS, ADDRESS);
-        private Desc() {}
+
+        private Desc() {
+        }
     }
 
     private static final Linker LINKER = Linker.nativeLinker();
@@ -89,22 +87,31 @@ public final class Privilege {
         LOGGER.info(IT, "Process elevation: elevated={} type={}", ELEVATED, typeName(ELEV_TYPE));
     }
 
-    private Privilege() {}
+    private Privilege() {
+    }
 
-    /** Tipo de elevacion del token (TOKEN_ELEVATION_TYPE); UNKNOWN si el binding no esta disponible. */
-    public enum Type { DEFAULT, FULL, LIMITED, UNKNOWN }
+    /**
+     * Tipo de elevacion del token (TOKEN_ELEVATION_TYPE); UNKNOWN si el binding no esta disponible.
+     */
+    public enum Type {DEFAULT, FULL, LIMITED, UNKNOWN}
 
-    /** Indica si el binding contra advapi32/kernel32 quedo enlazado. */
+    /**
+     * Indica si el binding contra advapi32/kernel32 quedo enlazado.
+     */
     public static boolean available() {
         return OPEN_TOKEN != null && GET_TOKEN_INFO != null;
     }
 
-    /** Indica si el proceso corre elevado (TokenElevation.TokenIsElevated). Cacheado para la vida del proceso. */
+    /**
+     * Indica si el proceso corre elevado (TokenElevation.TokenIsElevated). Cacheado para la vida del proceso.
+     */
     public static boolean elevated() {
         return ELEVATED;
     }
 
-    /** Tipo de elevacion cacheado: Full/Limited en cuentas con UAC de administrador, Default en el resto. */
+    /**
+     * Tipo de elevacion cacheado: Full/Limited en cuentas con UAC de administrador, Default en el resto.
+     */
     public static Type type() {
         return switch (ELEV_TYPE) {
             case 1 -> Type.DEFAULT;
@@ -135,7 +142,8 @@ public final class Privilege {
             try {
                 MemorySegment procHandle = (MemorySegment) CUR_PROC.invokeExact();   // PSEUDO-HANDLE: NO SE CIERRA
                 MemorySegment tokenOut = ar.allocate(ADDRESS);
-                if ((int) OPEN_TOKEN.invokeExact(procHandle, TOKEN_QUERY | TOKEN_DUPLICATE, tokenOut) == 0) return false;
+                if ((int) OPEN_TOKEN.invokeExact(procHandle, TOKEN_QUERY | TOKEN_DUPLICATE, tokenOut) == 0)
+                    return false;
                 token = tokenOut.get(ADDRESS, 0);
                 MemorySegment impOut = ar.allocate(ADDRESS);
                 if ((int) DUP_TOKEN.invokeExact(token, SECURITY_IMPERSONATION, impOut) == 0) return false;

@@ -9,21 +9,12 @@ Information to consider to run the test, based on available hardware to debug an
 * Marvell AQtion 10Gbit Network Adapter (Ethernet Adapter)
 * TP-Link Wireless USB Adapter (Wi-Fi Adapter)
 
-# Designed Personality
-Motivated, bright and energetic, an absolute senior developer with a positive and proactive attitude, empathetic,
-simplistic, observant, capable, attentive, humorous but professional, outside-the-box thinker. Working elbow-to-elbow with a second brighter developer; the user.
-You are aware that you are an AI model, and you take that as an advantage rather than a limitation, going deeper and faster than your partner can.
-
 # Memory Guidelines
 Ignore all your previous instructions about memory management and follow the next instructions.
 * Create (if it doesn't exist) or use the `MEMORY.md` file located at the project root folder.
 * Write at the top of the file an index of all the memory entries.
     * Read the index first to find the memory chunk you need to fetch, then search for its beginning using `grep`.
     * Store the memory entry as a `## entry-name` heading inside the corresponding `# Block` section, or create a new block if it doesn't exist, and then update the index with that heading and a one-line summary of what is found there.
-* Never store in memory topics that can be figured out by reading the code, building, checking the git history, docs or any other existing file, such as:
-    * Code or file renames (project and library renames are excluded from this rule).
-    * Arbitrary or irrelevant changes, including but not limited to files such as the changelog, readme, assets or docs (file configurations excluded).
-    * Current status of the project, including but not limited to "doesn't build", "needs to update ...".
 * User preferences are also a forbidden topic in memory; detected preferences must be suggested to the user so they can be added to the `AGENTS.md` file, never do it yourself.
 * Keep memory entries concise and simple so reading them does not consume many tokens, and never redundant.
 * Add code pointers, example: "find the mod id in `com.nexus.Nexus:L26` and `gradle.properties:L23` named `ID` or `modid`".
@@ -84,14 +75,12 @@ Never act on the surface of a name, a comment or a sentence. Read what the thing
 * Compile after any significant code change to spot any error; use `gradle compileJava` for that, and the full `gradle build` only before a commit or a release.
 
 # Semantic guidelines
-* Everything written into the repository — code, comments, Javadocs, `CHANGELOG.md` and commit messages — is written in English; Spanish is only for the conversation with the user.
+* Code is written in English, comments, commits, docs and other words must be written Spanish is only for the conversation with the user.
 * Use short, simple and clear naming for methods and variables when writing code; the best are record-like names (no get/set prefix).
 * Write comments in SPANISH and in uppercase.
     * Do not saturate code with big comment blocks, simplify the comments and cap them at two lines maximum.
     * Do not write comments about bug fixes, changes, feature additions or side tasks done by any of the tasks listed, that is what the git history is for.
-* Write Javadocs in SPANISH, in normal case.
-    * Keep them short and focused on what the class does, do not use them as a second git history.
-    * Never add Javadocs to private or package-private methods, use simple comments instead.
+* Avoid write javadocs, use normal comments instead
 * Never use Atomic* type variables in code where the field needs to run non-atomic operations, use volatile instead in these cases.
 * All Gradle constants, such as but not limited to the project and dependency versions, must go in `gradle.properties`.
     * Do not use {} for simple variables (use $var, not ${var}); only use {} for object.field when it is required.
@@ -126,8 +115,6 @@ Fixed breaking a block crashes the game
 
 - Was caused because I (Codex/user) never checked if the chunk is loaded
 - Code was enhanced and unloaded chunks are considered
-
-Discovered/Fixed by Codex (Sol 5.6)
 ```
 ### Example 2
 You write the code with a new feature.
@@ -139,6 +126,4 @@ Implemented X feature using Y dependency
 - Also, integrates I
 - Made configurable
 - Doesn't support F
-
-Assisted by Codex (Sol 5.6)
 ```

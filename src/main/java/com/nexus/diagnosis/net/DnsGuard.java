@@ -1,42 +1,22 @@
 package com.nexus.diagnosis.net;
 
+import com.nexus.diagnosis.config.Settings;
+import com.nexus.diagnosis.data.DnsHealth;
+import org.xbill.DNS.*;
+import org.xbill.DNS.Record;
+
+import javax.net.ssl.SSLSocket;
+import javax.net.ssl.SSLSocketFactory;
 import java.io.IOException;
-import java.net.ConnectException;
-import java.net.InetSocketAddress;
-import java.net.SocketTimeoutException;
-import java.net.URI;
-import java.net.UnknownHostException;
+import java.net.*;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.net.http.HttpTimeoutException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
-import java.util.ArrayList;
-import java.util.Base64;
-import java.util.HashMap;
-import java.util.List;
-import java.util.Locale;
-import java.util.Map;
+import java.util.*;
 import java.util.concurrent.ThreadLocalRandom;
-
-import javax.net.ssl.SSLSocket;
-import javax.net.ssl.SSLSocketFactory;
-
-import com.nexus.diagnosis.data.DnsHealth;
-import org.xbill.DNS.DClass;
-import org.xbill.DNS.ExtendedFlags;
-import org.xbill.DNS.Flags;
-import org.xbill.DNS.Message;
-import org.xbill.DNS.Name;
-import org.xbill.DNS.OPTRecord;
-import org.xbill.DNS.Rcode;
-import org.xbill.DNS.Record;
-import org.xbill.DNS.Section;
-import org.xbill.DNS.SimpleResolver;
-import org.xbill.DNS.Type;
-
-import com.nexus.diagnosis.config.Settings;
 
 /**
  * Deteccion de manipulacion DNS por resolver. Reune, sin lanzar procesos, las señales de secuestro de NXDOMAIN,
@@ -44,7 +24,8 @@ import com.nexus.diagnosis.config.Settings;
  * por el fichero hosts. Produce datos ({@link DnsHealth}); el pintado vive en la capa de reporte/UI.
  */
 public final class DnsGuard {
-    private DnsGuard() {}
+    private DnsGuard() {
+    }
 
     // ANCLA ESTABLE PARA DIVERGENCIA + DOMINIOS DE PRUEBA DNSSEC (FIRMADO Y ROTO) + BASELINES PUBLICAS
     private static final String ANCHOR = "example.com";
@@ -62,7 +43,8 @@ public final class DnsGuard {
             Map.entry("94.140.15.15", "https://dns.adguard-dns.com/dns-query"),
             Map.entry("9.9.9.9", "https://dns.quad9.net/dns-query"));
 
-    private record Dnssec(boolean probed, boolean validates, boolean enforces) {}
+    private record Dnssec(boolean probed, boolean validates, boolean enforces) {
+    }
 
     /**
      * Inspecciona una lista de resolvers en una ronda: resuelve las baselines del ancla y genera un unico nombre
@@ -74,7 +56,8 @@ public final class DnsGuard {
         String rand = randomName("com");
         boolean dns53Risk = expensive && dns53Intercepted(timeoutMs);
         List<DnsHealth> out = new ArrayList<>(resolvers.size());
-        for (Settings.Resolver r: resolvers) out.add(inspect(r, hostname, rand, base1, base8, expensive, dns53Risk, timeoutMs));
+        for (Settings.Resolver r: resolvers)
+            out.add(inspect(r, hostname, rand, base1, base8, expensive, dns53Risk, timeoutMs));
         return out;
     }
 
@@ -83,7 +66,9 @@ public final class DnsGuard {
         return DnsCheck.query(baseIp, ANCHOR, "A", timeoutMs).answers();
     }
 
-    /** Genera un nombre inexistente: etiqueta aleatoria de 12 letras bajo el TLD dado. Uno por ronda, comun a todos. */
+    /**
+     * Genera un nombre inexistente: etiqueta aleatoria de 12 letras bajo el TLD dado. Uno por ronda, comun a todos.
+     */
     public static String randomName(String tld) {
         StringBuilder b = new StringBuilder(12);
         for (int i = 0; i < 12; i++) b.append((char) ('a' + ThreadLocalRandom.current().nextInt(26)));
@@ -180,7 +165,8 @@ public final class DnsGuard {
             HttpRequest req = Http.request(URI.create(endpoint + "?dns=" + dns))
                     .timeout(Duration.ofMillis(timeoutMs)).header("accept", "application/dns-message").GET().build();
             HttpResponse<byte[]> response = Http.http().send(req, HttpResponse.BodyHandlers.ofByteArray());
-            if (response.statusCode() != 200) return new DnsCheck.Result(DnsCheck.Status.ERROR, -1, false, false, List.of());
+            if (response.statusCode() != 200)
+                return new DnsCheck.Result(DnsCheck.Status.ERROR, -1, false, false, List.of());
             Message answer = new Message(response.body());
             List<String> answers = new ArrayList<>();
             boolean rrsig = false;
@@ -210,8 +196,14 @@ public final class DnsGuard {
     static boolean divergent(List<String> answers, List<String> base1, List<String> base8) {
         if (answers.isEmpty()) return false;
         boolean any = false, overlap = false;
-        if (!base1.isEmpty()) { any = true; overlap |= overlapOr24(answers, base1); }
-        if (!base8.isEmpty()) { any = true; overlap |= overlapOr24(answers, base8); }
+        if (!base1.isEmpty()) {
+            any = true;
+            overlap |= overlapOr24(answers, base1);
+        }
+        if (!base8.isEmpty()) {
+            any = true;
+            overlap |= overlapOr24(answers, base8);
+        }
         return any && !overlap;
     }
 
@@ -251,7 +243,10 @@ public final class DnsGuard {
             // TCP CONECTO PERO EL TLS NO CUAJO: NO ES UN DoT UTILIZABLE
             return DnsHealth.Probe.UNSUPPORTED;
         } finally {
-            if (sock != null) try { sock.close(); } catch (IOException ignored) {}
+            if (sock != null) try {
+                sock.close();
+            } catch (IOException ignored) {
+            }
         }
     }
 

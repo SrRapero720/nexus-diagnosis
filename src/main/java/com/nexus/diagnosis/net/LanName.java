@@ -1,31 +1,19 @@
 package com.nexus.diagnosis.net;
 
-import static com.nexus.diagnosis.config.Timing.*;
-
 import com.nexus.diagnosis.config.Settings;
+import org.apache.logging.log4j.Marker;
+import org.apache.logging.log4j.MarkerManager;
+import org.xbill.DNS.*;
+import org.xbill.DNS.Record;
 
-import java.net.DatagramPacket;
-import java.net.DatagramSocket;
-import java.net.InetAddress;
-import java.net.InetSocketAddress;
-import java.net.SocketTimeoutException;
+import java.net.*;
 import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 
-import org.apache.logging.log4j.Marker;
-import org.apache.logging.log4j.MarkerManager;
-import org.xbill.DNS.DClass;
-import org.xbill.DNS.Message;
-import org.xbill.DNS.Name;
-import org.xbill.DNS.PTRRecord;
-import org.xbill.DNS.Record;
-import org.xbill.DNS.ReverseMap;
-import org.xbill.DNS.Section;
-import org.xbill.DNS.Type;
-
 import static com.nexus.diagnosis.NexusDiagnosis.LOGGER;
+import static com.nexus.diagnosis.config.Timing.NAME_TIMEOUT;
 
 /**
  * Nombre local anunciado por un dispositivo de la LAN, cuando el DNS inverso (PTR) no lo conoce. Prueba primero
@@ -49,11 +37,16 @@ public final class LanName {
     // PETICION NBSTAT FIJA (50 BYTES): NOMBRE "*" RELLENO A 16 BYTES Y CODIFICADO EN PRIMER NIVEL, TIPO 0x0021, CLASE IN
     private static final byte[] NBSTAT_REQUEST = buildNbstatRequest();
 
-    private LanName() {}
+    private LanName() {
+    }
 
-    public static void invalidate() { CACHE.clear(); }
+    public static void invalidate() {
+        CACHE.clear();
+    }
 
-    /** Mejor nombre local anunciado para la IP (NBNS y si no mDNS), o "" si nadie responde. Puede bloquear. */
+    /**
+     * Mejor nombre local anunciado para la IP (NBNS y si no mDNS), o "" si nadie responde. Puede bloquear.
+     */
     public static String of(String ip, Settings config) {
         if (Thread.currentThread().isInterrupted()) return "";
         if (ip == null || ip.isBlank()) return "";
@@ -88,7 +81,10 @@ public final class LanName {
             int p = 12;
             // SALTA EL RR_NAME: PUNTERO DE COMPRESION (0xC0..) O ETIQUETA CON LONGITUD Y TERMINADOR 0x00
             if ((r[p] & 0xC0) == 0xC0) p += 2;
-            else { p += 1 + (r[p] & 0xFF); if (p < len && r[p] == 0) p++; }
+            else {
+                p += 1 + (r[p] & 0xFF);
+                if (p < len && r[p] == 0) p++;
+            }
             p += 2 + 2 + 4 + 2;             // TYPE + CLASS + TTL + RDLENGTH
             if (p >= len) return "";
             int num = r[p++] & 0xFF;
@@ -142,7 +138,8 @@ public final class LanName {
     // ARMA LA PETICION NBSTAT: HEADER + NOMBRE "*" (16 BYTES) CODIFICADO EN PRIMER NIVEL (CADA BYTE -> DOS NIBBLES+'A')
     private static byte[] buildNbstatRequest() {
         byte[] req = new byte[50];
-        req[0] = 0x4E; req[1] = 0x42;   // TRANSACTION ID ("NB")
+        req[0] = 0x4E;
+        req[1] = 0x42;   // TRANSACTION ID ("NB")
         req[5] = 0x01;                  // QDCOUNT = 1
         req[12] = 0x20;                 // LONGITUD DEL NOMBRE CODIFICADO = 32
         byte[] nb = new byte[16];

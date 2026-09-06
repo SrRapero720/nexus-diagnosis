@@ -3,20 +3,26 @@ package com.nexus.diagnosis.net;
 import java.io.IOException;
 import java.net.DatagramPacket;
 import java.net.DatagramSocket;
-import java.net.InetAddress;
 import java.net.Inet4Address;
+import java.net.InetAddress;
 import java.util.Arrays;
 import java.util.Locale;
 
-/** Acciones puntuales y acotadas para equipos ya descubiertos en la LAN. */
+/**
+ * Acciones puntuales y acotadas para equipos ya descubiertos en la LAN.
+ */
 public final class LanActions {
     private static final int WAKE_PORT = 9;
 
-    private LanActions() {}
+    private LanActions() {
+    }
 
-    public record WakeResult(String mac, String broadcast, boolean sent, String reason) {}
+    public record WakeResult(String mac, String broadcast, boolean sent, String reason) {
+    }
 
-    /** Envía un magic packet únicamente al broadcast dirigido de una red IPv4 privada on-link. */
+    /**
+     * Envía un magic packet únicamente al broadcast dirigido de una red IPv4 privada on-link.
+     */
     public static WakeResult wakeOnLan(String mac, String localAddress, int prefix) {
         String normalized = normalizeMac(mac);
         if (normalized == null) return new WakeResult(mac == null ? "" : mac, "", false, "MAC inválida");
