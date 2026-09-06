@@ -9,18 +9,11 @@ import com.nexus.diagnosis.report.DiagnosisReport.TopologyDevice;
 import java.util.*;
 import java.util.concurrent.ConcurrentHashMap;
 
-/**
- * Retencion del mapa de red del lado del modelo. La topologia se pintaba fila a fila en {@code DashboardView} y
- * el enriquecimiento (OUI + DNS inverso + tipo) se fusionaba solo en el hilo de JavaFX; leerlo de vuelta seria
- * raspar la UI. Este acumulador thread-safe se actualiza en los mismos dos puntos que alimentan la UI (el upsert
- * de {@code addSubnet} y el fin del enriquecimiento) para que el reporte muestre los mismos dispositivos
- * enriquecidos que la pantalla, sin duplicar la logica de descubrimiento.
- */
+// ACUMULADOR CONCURRENTE DEL MAPA DE RED: RECIBE LOS DESCUBRIMIENTOS Y SU ENRIQUECIMIENTO.
+// EL REPORTE CONSERVA LOS MISMOS DISPOSITIVOS QUE LA INTERFAZ SIN LEER NODOS DE JAVAFX NI DUPLICAR SONDAS.
 public final class LiveTopology {
 
-    /**
-     * Semilla de un dispositivo recien descubierto (sin enriquecer): IP, MAC, si es router, tipo base y sus IPv6.
-     */
+    // SEMILLA DE UN DISPOSITIVO RECIEN DESCUBIERTO (SIN ENRIQUECER): IP, MAC, SI ES ROUTER, TIPO BASE Y SUS IPV6.
     public record TopoSeed(String ip, String mac, boolean router, String baseKind, String v6, String v6Local,
                            HostEvidence evidence) {
         public TopoSeed {
@@ -139,9 +132,7 @@ public final class LiveTopology {
         updatedAt = System.currentTimeMillis();
     }
 
-    /**
-     * Reconcilia una ronda completa de topologia: una red ausente dos rondas seguidas deja de pertenecer al reporte.
-     */
+    // RECONCILIA UNA RONDA COMPLETA DE TOPOLOGIA: UNA RED AUSENTE DOS RONDAS SEGUIDAS DEJA DE PERTENECER AL REPORTE.
     public void reconcile(Set<String> seenCidrs) {
         Set<String> seen = seenCidrs == null ? Set.of() : Set.copyOf(seenCidrs);
         for (String cidr: subnets.keySet()) {

@@ -15,32 +15,24 @@ import java.util.regex.Pattern;
 import static com.nexus.diagnosis.NexusDiagnosis.LOGGER;
 import static com.nexus.diagnosis.config.Timing.HTTP_TIMEOUT;
 
-/**
- * Enriquecimiento RDAP: consulta {@code rdap.org/ip/<ip>} (que redirige al RIR que asigna el prefijo, LACNIC
- * para Mexico) y extrae el nombre de la red, el pais y la organizacion titular sin dependencia JSON, con
- * rastreo dirigido igual que hacia SystemInfo. El resultado se cachea por IP durante la sesion.
- */
+// ENRIQUECIMIENTO RDAP: CONSULTA RDAP.ORG/IP/<IP> (QUE REDIRIGE AL RIR QUE ASIGNA EL PREFIJO, LACNIC PARA MEXICO) Y EXTRAE EL
+// NOMBRE DE LA RED, EL PAIS Y LA ORGANIZACION TITULAR SIN DEPENDENCIA JSON, CON RASTREO DIRIGIDO IGUAL QUE HACIA SYSTEMINFO.
 public final class Rdap {
     private static final Marker IT = MarkerManager.getMarker(Rdap.class.getSimpleName());
     private static final Map<String, Info> CACHE = new ConcurrentHashMap<>();
     private static final int MAX_REDIRECTS = 4;
 
-    private Rdap() {
-    }
+    private Rdap() {}
 
-    /**
-     * Datos RDAP de una red: nombre de la red, pais y organizacion titular; {@link #best()} da el mejor rotulo.
-     */
+    // DATOS RDAP DE UNA RED: NOMBRE DE LA RED, PAIS Y ORGANIZACION TITULAR; #BEST() DA EL MEJOR ROTULO.
     public record Info(String name, String country, String org) {
         public String best() {
             return org != null && !org.isBlank() ? org : name;
         }
     }
 
-    /** Consulta cacheada por IP; null si no hay respuesta util o la IP es invalida. */
-    /**
-     * Consulta RDAP usando el timeout capturado por la sonda llamadora.
-     */
+    // CONSULTA CACHEADA POR IP; NULL SI NO HAY RESPUESTA UTIL O LA IP ES INVALIDA.
+    // CONSULTA RDAP USANDO EL TIMEOUT CAPTURADO POR LA SONDA LLAMADORA.
     public static Info of(String ip, Settings settings) {
         if (settings == null) throw new IllegalArgumentException("settings is null");
         return of(ip, candidate -> fetch(candidate, settings));
@@ -79,10 +71,8 @@ public final class Rdap {
         }
     }
 
-    /**
-     * Extrae de un cuerpo RDAP el nombre de la red (primer {@code name}), el pais y la organizacion titular
-     * (fn de la entidad con rol registrant o administrative). Defensivo: los RIR varian el formato del payload.
-     */
+    // EXTRAE DE UN CUERPO RDAP EL NOMBRE DE LA RED (PRIMER NAME), EL PAIS Y LA ORGANIZACION TITULAR (FN
+    // DE LA ENTIDAD CON ROL REGISTRANT O ADMINISTRATIVE). DEFENSIVO: LOS RIR VARIAN EL FORMATO DEL PAYLOAD.
     public static Info parse(String json) {
         String name = firstGroup(json, "\"name\"\\s*:\\s*\"([^\"]+)\"");
         String country = firstGroup(json, "\"country\"\\s*:\\s*\"([A-Za-z]{2})\"");

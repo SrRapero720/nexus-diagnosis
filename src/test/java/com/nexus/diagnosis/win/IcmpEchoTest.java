@@ -13,6 +13,20 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class IcmpEchoTest {
     @Test
+    void rejectsInvalidPayloadAndTimeoutBeforeAllocatingNativeMemory() throws Exception {
+        for (String host: List.of("127.0.0.1", "::1")) {
+            InetAddress address = InetAddress.getByName(host);
+            for (int payload: new int[]{Integer.MIN_VALUE, -1, 0, 65508, Integer.MAX_VALUE})
+                assertThrows(IllegalArgumentException.class, () -> IcmpEcho.probeDf(address, payload, 1000));
+            for (int timeout: new int[]{-1, 0, 60001, Integer.MAX_VALUE}) {
+                assertThrows(IllegalArgumentException.class, () -> IcmpEcho.probe(address, 64, timeout));
+                assertThrows(IllegalArgumentException.class, () -> IcmpEcho.rtt(address, timeout));
+            }
+        }
+        assertThrows(IllegalArgumentException.class, () -> IcmpEcho.probe(null, 64, 1000));
+    }
+
+    @Test
     @EnabledOnOs(OS.WINDOWS)
     void sourceBoundLoopbackUsesNativeEcho() throws Exception {
         InetAddress loopback = InetAddress.getByName("127.0.0.1");

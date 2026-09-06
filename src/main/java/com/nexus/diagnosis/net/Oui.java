@@ -14,18 +14,15 @@ import java.util.zip.GZIPInputStream;
 
 import static com.nexus.diagnosis.NexusDiagnosis.LOGGER;
 
-/**
- * Fabricante de una MAC por su OUI (prefijo MA-L de 6 hex) contra la base IEEE empaquetada offline
- * ({@code oui.tsv.gz}, ~40k entradas). Se carga perezosamente una sola vez a un mapa en memoria.
- */
+// FABRICANTE DE UNA MAC POR SU OUI (PREFIJO MA-L DE 6 HEX) CONTRA LA BASE IEEE EMPAQUETADA
+// OFFLINE (OUI.TSV.GZ, ~40K ENTRADAS). SE CARGA PEREZOSAMENTE UNA SOLA VEZ A UN MAPA EN MEMORIA.
 public final class Oui {
     private static final Marker IT = MarkerManager.getMarker(Oui.class.getSimpleName());
     private static final String RESOURCE = "/oui.tsv.gz";
     // CARGA PEREZOSA UNICA (volatile + DOBLE COMPROBACION); EL MAPA ES DE SOLO LECTURA TRAS PUBLICARSE
     private static volatile Map<String, String> table;
 
-    private Oui() {
-    }
+    private Oui() {}
 
     // NOMBRE DEL FABRICANTE, O null SI EL PREFIJO NO ESTA EN LA BASE
     public static String vendor(String mac) {

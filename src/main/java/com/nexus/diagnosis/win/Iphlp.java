@@ -17,14 +17,8 @@ import java.util.List;
 import static com.nexus.diagnosis.NexusDiagnosis.LOGGER;
 import static java.lang.foreign.ValueLayout.*;
 
-/**
- * Binding nativo de iphlpapi via java.lang.foreign: reemplaza a route/ipconfig/arp con llamadas directas.
- * {@code GetAdaptersAddresses} entrega adaptadores (nombre, MAC, MTU, velocidades, IPs con prefijo, DNS,
- * puertas de enlace, metricas y DHCP); {@code GetIpForwardTable2} entrega la tabla de rutas completa;
- * {@code GetIpInterfaceTable} entrega la MTU y la metrica por familia; {@code GetIpNetTable2} entrega la
- * tabla de vecinos ARP/NDP; {@code GetIfTable2} entrega los contadores y el estado de medio por interfaz.
- * Los offsets son los de la ABI x64 de Windows y se autovalidan donde se puede.
- */
+// CONSULTA ADAPTADORES, RUTAS, INTERFACES, VECINOS ARP/NDP Y CONTADORES MEDIANTE IPHLPAPI Y FFM.
+// LOS DESPLAZAMIENTOS CORRESPONDEN A LA ABI X64 DE WINDOWS Y SE VALIDAN DONDE ES POSIBLE.
 @SuppressWarnings("restricted")
 public final class Iphlp {
     private static final Marker IT = MarkerManager.getMarker(Iphlp.class.getSimpleName());
@@ -97,8 +91,7 @@ public final class Iphlp {
         public static final FunctionDescriptor RESOLVE_NEIGHBOR = FunctionDescriptor.of(JAVA_INT, ADDRESS, ADDRESS);
         public static final FunctionDescriptor FREE_MIB = FunctionDescriptor.ofVoid(ADDRESS);
 
-        private Desc() {
-        }
+        private Desc() {}
     }
 
     private static final Linker LINKER = Linker.nativeLinker();
@@ -129,21 +122,14 @@ public final class Iphlp {
         FREE_MIB = freeMib;
     }
 
-    private Iphlp() {
-    }
+    private Iphlp() {}
 
-    /**
-     * MTU, metrica y cantidad de sondas DAD de una interfaz/familia, de GetIpInterfaceTable.
-     */
+    // MTU, METRICA Y CANTIDAD DE SONDAS DAD DE UNA INTERFAZ/FAMILIA, DE GETIPINTERFACETABLE.
     public record IfRow(int family, int ifIndex, long mtu, long metric, int dadTransmits,
-                        int retransmitTimeMs) {
-    }
+                        int retransmitTimeMs) {}
 
-    /**
-     * Estado y contadores por interfaz de GetIfTable2: velocidades de enlace, tipo y conexion del medio, y los
-     * contadores crudos de octetos, paquetes unicast, errores y descartes por sentido. Los contadores son
-     * monotonos; la diferencia entre dos lecturas da la tasa de errores/descartes por segundo.
-     */
+    // ESTADO DEL MEDIO, VELOCIDADES Y CONTADORES ACUMULADOS DE OCTETOS, PAQUETES, ERRORES Y DESCARTES.
+    // LAS TASAS POR SEGUNDO SE OBTIENEN DIVIDIENDO LA DIFERENCIA ENTRE LECTURAS POR EL TIEMPO TRANSCURRIDO.
     public record IfStats(int ifIndex, String alias, String description, int mediaType, int physicalMediumType,
                           int mediaConnectState, int operStatus, int adminStatus, long txSpeed, long rxSpeed,
                           long inOctets, long inUcastPkts, long inNUcastPkts, long inMulticastOctets,
@@ -159,41 +145,30 @@ public final class Iphlp {
         }
     }
 
-    /**
-     * Un vecino de la tabla ARP/NDP: interfaz, IP, MAC y estado NL_NEIGHBOR_STATE.
-     */
+    // UN VECINO DE LA TABLA ARP/NDP: INTERFAZ, IP, MAC Y ESTADO NL_NEIGHBOR_STATE.
     public record Neighbor(int ifIndex, String ip, String mac, int state) {
         public boolean permanent() {
             return state == NLNS_PERMANENT;
         }
     }
 
-    /**
-     * Foto de la tabla vecinal que distingue una tabla vacía de un fallo de lectura nativo.
-     */
+    // FOTO DE LA TABLA VECINAL QUE DISTINGUE UNA TABLA VACÍA DE UN FALLO DE LECTURA NATIVO.
     public record NeighborSnapshot(boolean ok, List<Neighbor> neighbors) {
         public NeighborSnapshot {
             neighbors = neighbors == null ? List.of() : List.copyOf(neighbors);
         }
     }
 
-    /**
-     * Resultado de una resolución ARP fresca y dirigida a una interfaz concreta.
-     */
-    public record NeighborResolution(boolean checked, String mac, int code) {
-    }
+    // RESULTADO DE UNA RESOLUCIÓN ARP FRESCA Y DIRIGIDA A UNA INTERFAZ CONCRETA.
+    public record NeighborResolution(boolean checked, String mac, int code) {}
 
-    /**
-     * Indica si el binding contra iphlpapi quedo enlazado y las llamadas son invocables.
-     */
+    // INDICA SI EL ENLACE NATIVO CONTRA IPHLPAPI QUEDO ENLAZADO Y LAS LLAMADAS SON INVOCABLES.
     public static boolean available() {
         return GAA != null && GET_NEIGH != null && FREE_MIB != null;
     }
 
-    /**
-     * Fuerza una resolución ARP/NDP sobre la interfaz indicada. Una MAC vacía con {@code checked=true}
-     * significa que la consulta terminó sin encontrar un vecino; {@code checked=false} es un fallo no concluyente.
-     */
+    // RESUELVE ARP/NDP EN LA INTERFAZ INDICADA; UNA CONSULTA COMPROBADA CON MAC VACÍA NO ENCONTRÓ VECINO.
+    // UNA CONSULTA NO COMPROBADA INDICA UN FALLO SIN CONCLUSIÓN SOBRE LA OCUPACIÓN.
     public static NeighborResolution resolveNeighbor(int ifIndex, String ip) {
         if (RESOLVE_NEIGHBOR == null || ifIndex <= 0 || ip == null) return new NeighborResolution(false, "", -1);
         byte[] address;
@@ -387,9 +362,7 @@ public final class Iphlp {
         return neighborSnapshot().neighbors();
     }
 
-    /**
-     * Lee la tabla ARP/NDP conservando si la llamada nativa terminó correctamente.
-     */
+    // LEE LA TABLA ARP/NDP CONSERVANDO SI LA LLAMADA NATIVA TERMINÓ CORRECTAMENTE.
     public static NeighborSnapshot neighborSnapshot() {
         List<Neighbor> out = new ArrayList<>();
         if (GET_NEIGH == null) return new NeighborSnapshot(false, out);
@@ -422,9 +395,7 @@ public final class Iphlp {
         }
     }
 
-    /**
-     * Longitud del primer adaptador segun Windows; solo para la prueba de auto-validacion del layout.
-     */
+    // LONGITUD DEL PRIMER ADAPTADOR SEGUN WINDOWS; SOLO PARA LA PRUEBA DE AUTO-VALIDACION DEL LAYOUT.
     public static long adapterLengthField() {
         if (GAA == null) return -1;
         try (Arena ar = Arena.ofConfined()) {

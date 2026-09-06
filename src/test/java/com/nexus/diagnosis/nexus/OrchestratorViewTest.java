@@ -28,8 +28,7 @@ class OrchestratorViewTest {
     static void startFx() throws Exception {
         try {
             Platform.startup(() -> {});
-        } catch (IllegalStateException ignored) {
-        }
+        } catch (IllegalStateException ignored) {}
     }
 
     @Test

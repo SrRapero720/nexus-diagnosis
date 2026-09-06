@@ -17,6 +17,7 @@ import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class MainControllerBandwidthTest {
@@ -26,7 +27,7 @@ class MainControllerBandwidthTest {
 
     @BeforeEach
     void createController() throws Exception {
-        try { Platform.startup(() -> {}); } catch (IllegalStateException ignored) { }
+        try { Platform.startup(() -> {}); } catch (IllegalStateException ignored) {}
         previous = Settings.get();
         Settings config = previous.copy();
         config.bwConsent = false;
@@ -75,6 +76,36 @@ class MainControllerBandwidthTest {
             assertTrue(field(controller, "started").getBoolean(controller));
             assertFalse(field(controller, "measuring").getBoolean(controller));
             assertFalse(field(controller, "bandwidthRunning").getBoolean(controller));
+            return null;
+        });
+    }
+
+    @Test
+    void activeAdapterConfigurationBlocksManualBandwidthWithoutChangingConsent() throws Exception {
+        Method run = MainController.class.getDeclaredMethod("runBandwidth");
+        run.setAccessible(true);
+        fx(() -> {
+            Settings installed = Settings.get();
+            Settings active = (Settings) field(controller, "settings").get(controller);
+            long lastRun = active.bwLastRunAt;
+            assertFalse(active.bwConsent);
+            field(controller, "nexusMode").setBoolean(controller, false);
+            field(controller, "measuring").setBoolean(controller, false);
+            field(controller, "bandwidthRunning").setBoolean(controller, false);
+            field(controller, "configInFlight").setBoolean(controller, true);
+            try {
+                run.invoke(controller);
+                assertFalse(field(controller, "measuring").getBoolean(controller));
+                assertFalse(field(controller, "bandwidthRunning").getBoolean(controller));
+                assertFalse(field(controller, "started").getBoolean(controller));
+                assertTrue(field(controller, "configInFlight").getBoolean(controller));
+                assertSame(installed, Settings.get());
+                assertSame(active, field(controller, "settings").get(controller));
+                assertFalse(Settings.get().bwConsent);
+                assertEquals(lastRun, active.bwLastRunAt);
+            } finally {
+                field(controller, "nexusMode").setBoolean(controller, true);
+            }
             return null;
         });
     }

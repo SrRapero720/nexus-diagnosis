@@ -4,10 +4,7 @@ import java.io.BufferedReader;
 import java.io.InputStreamReader;
 import java.nio.charset.StandardCharsets;
 
-/**
- * Utilidad SOLO DE PRUEBAS: ejecuta PowerShell como verdad de campo contra la maquina real y devuelve su
- * salida. El codigo principal nunca lanza procesos (invariante); esto vive unicamente en src/test.
- */
+// UTILIDAD EXCLUSIVA DE PRUEBAS: EJECUTA POWERSHELL Y DEVUELVE SU SALIDA PARA CONTRASTAR DATOS REALES.
 public final class TestShell {
     private TestShell() {}
 

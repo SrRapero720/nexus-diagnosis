@@ -8,11 +8,8 @@ import java.lang.invoke.MethodHandle;
 
 import static com.nexus.diagnosis.NexusDiagnosis.LOGGER;
 
-/**
- * Tinte oscuro de la barra de titulo del SO via DWM (FFM puro). Localiza el HWND por titulo con
- * {@code FindWindowW} y activa {@code DWMWA_USE_IMMERSIVE_DARK_MODE}. Si algo falla, la ventana conserva
- * su decoracion por defecto: nunca tumba la UI.
- */
+// LOCALIZA LA VENTANA POR TÍTULO Y APLICA LA BARRA OSCURA MEDIANTE DWM Y FFM.
+// SI FALLA, CONSERVA LA DECORACIÓN PREDETERMINADA SIN INTERRUMPIR LA INTERFAZ.
 public final class WindowChrome {
     private static final Marker IT = MarkerManager.getMarker(WindowChrome.class.getSimpleName());
 
@@ -23,8 +20,7 @@ public final class WindowChrome {
         public static final FunctionDescriptor DWM_SET =
                 FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.JAVA_INT);
 
-        private Desc() {
-        }
+        private Desc() {}
     }
 
     // DWMWA_USE_IMMERSIVE_DARK_MODE: 20 EN WIN10 2004+, 19 EN 1809-1909
@@ -34,8 +30,7 @@ public final class WindowChrome {
     private static final MethodHandle FIND_WINDOW = bindFindWindow();
     private static final MethodHandle DWM_SET = bindDwmSet();
 
-    private WindowChrome() {
-    }
+    private WindowChrome() {}
 
     private static MethodHandle bindFindWindow() {
         try {

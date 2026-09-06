@@ -11,11 +11,8 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
-/**
- * Pruebas del binding SetupAPI/cfgmgr32 contra la maquina real: la enumeracion de dispositivos de red, la
- * version de driver del NIC activo cruzada contra PowerShell, el bus (PCI/USB) y la decodificacion de
- * problemas CM_PROB_*. Las que dependen de hardware se saltan con mensaje si el dispositivo no esta.
- */
+// CONTRASTA DISPOSITIVOS Y CONTROLADOR DEL NIC CON POWERSHELL; VERIFICA BUS PCI/USB Y CÓDIGOS CM_PROB_*.
+// LAS PRUEBAS DE HARDWARE SE OMITEN CUANDO NO ESTÁ DISPONIBLE EL DISPOSITIVO.
 class NicHardwareTest {
 
     @Test

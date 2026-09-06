@@ -8,10 +8,8 @@ import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
-/**
- * Pruebas del estado de privilegios contra la maquina real: la elevacion debe coincidir con la que reporta
- * PowerShell (IsInRole Administrator) y el tipo de elevacion debe ser coherente. Se saltan si el binding falta.
- */
+// PRUEBAS DEL ESTADO DE PRIVILEGIOS CONTRA LA MAQUINA REAL: LA ELEVACION DEBE COINCIDIR CON LA QUE REPORTA POWERSHELL
+// (ISINROLE ADMINISTRATOR) Y EL TIPO DE ELEVACION DEBE SER COHERENTE. SE SALTAN SI EL BINDING FALTA.
 class PrivilegeTest {
 
     @Test

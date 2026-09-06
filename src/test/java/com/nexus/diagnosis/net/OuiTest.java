@@ -8,10 +8,8 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 import com.nexus.diagnosis.win.Iphlp;
 
-/**
- * Pruebas de la base OUI offline: comprueba que el recurso gz carga y que resuelve prefijos conocidos,
- * incluido el del adaptador de esta maquina (via Iphlp) cuando el binding esta disponible.
- */
+// PRUEBAS DE LA BASE OUI OFFLINE: COMPRUEBA QUE EL RECURSO GZ CARGA Y QUE RESUELVE PREFIJOS CONOCIDOS, INCLUIDO EL DEL
+// ADAPTADOR DE ESTA MAQUINA (VIA IPHLP) CUANDO EL BINDING ESTA DISPONIBLE.
 class OuiTest {
 
     @Test

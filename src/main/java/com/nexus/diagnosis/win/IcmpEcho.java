@@ -14,11 +14,8 @@ import java.util.List;
 import static com.nexus.diagnosis.NexusDiagnosis.LOGGER;
 import static java.lang.foreign.ValueLayout.*;
 
-/**
- * Sonda ICMP nativa sobre iphlpapi (IcmpSendEcho para v4, Icmp6SendEcho2 para v6), sin privilegios de
- * administrador. Fuerza el TTL por IP_OPTION_INFORMATION y mide el RTT con nanoTime; base de Traceroute.
- * La variante {@link #probeDf} activa el bit Don't-Fragment y un payload variable para el sondeo de PMTU.
- */
+// SONDAS ICMP NATIVAS IPV4/IPV6 SIN ELEVACIÓN, CON TTL Y RTT PARA TRACEROUTE.
+// EL SONDEO PMTU USA CARGA VARIABLE Y EVITA FRAGMENTACIÓN.
 @SuppressWarnings("restricted")
 public final class IcmpEcho {
     private static final Marker IT = MarkerManager.getMarker(IcmpEcho.class.getSimpleName());
@@ -44,8 +41,7 @@ public final class IcmpEcho {
         public static final FunctionDescriptor SEND6 = FunctionDescriptor.of(JAVA_INT, ADDRESS, ADDRESS, ADDRESS, ADDRESS, ADDRESS, ADDRESS, ADDRESS, JAVA_SHORT, ADDRESS, ADDRESS, JAVA_INT, JAVA_INT);
         public static final Linker.Option CAPTURE = Linker.Option.captureCallState("GetLastError");
 
-        private Desc() {
-        }
+        private Desc() {}
     }
 
     private static final Linker LINKER = Linker.nativeLinker();
@@ -85,12 +81,9 @@ public final class IcmpEcho {
         SEND6 = send6;
     }
 
-    private IcmpEcho() {
-    }
+    private IcmpEcho() {}
 
-    /**
-     * Resultado de una sonda: estado IP_STATUS, quien respondio (null si nadie) y el RTT medido en ms.
-     */
+    // RESULTADO DE UNA SONDA: ESTADO IP_STATUS, QUIEN RESPONDIO (NULL SI NADIE) Y EL RTT MEDIDO EN MS.
     public record Reply(int status, InetAddress from, double ms) {
         public boolean reached() {
             return status == IP_SUCCESS;
@@ -105,18 +98,14 @@ public final class IcmpEcho {
         }
     }
 
-    /**
-     * Resultado ICMP y ruta IPv4 registrada por los routers que aceptaron la opcion Record Route.
-     */
+    // RESULTADO ICMP Y RUTA IPV4 REGISTRADA POR LOS ROUTERS QUE ACEPTARON LA OPCION RECORD ROUTE.
     public record RouteReply(Reply reply, List<InetAddress> route) {
         public RouteReply {
             route = List.copyOf(route);
         }
     }
 
-    /**
-     * Indica si el binding contra iphlpapi quedo enlazado y las sondas son invocables.
-     */
+    // INDICA SI EL ENLACE NATIVO CONTRA IPHLPAPI QUEDO ENLAZADO Y LAS SONDAS SON INVOCABLES.
     public static boolean available() {
         return SEND4 != null && SEND6 != null;
     }
@@ -127,9 +116,7 @@ public final class IcmpEcho {
                 : send4(null, dest, ttl, false, PAYLOAD & 0xFFFF, timeoutMs, false).reply();
     }
 
-    /**
-     * Sondea un destino desde una direccion concreta de la misma familia, sin sustituir el origen por la ruta predeterminada.
-     */
+    // SONDEA UN DESTINO DESDE UNA DIRECCION CONCRETA DE LA MISMA FAMILIA, SIN SUSTITUIR EL ORIGEN POR LA RUTA PREDETERMINADA.
     public static Reply probe(InetAddress source, InetAddress dest, int ttl, int timeoutMs) {
         if (source instanceof Inet6Address src6 && dest instanceof Inet6Address dst6) {
             validateSourceProbe(source, dest, ttl, timeoutMs);
@@ -137,16 +124,11 @@ public final class IcmpEcho {
         }
         if (!(source instanceof Inet4Address) || !(dest instanceof Inet4Address))
             throw new IllegalArgumentException("Source and destination must use the same IP family");
-        if (ttl < 1 || ttl > 255 || timeoutMs < 1)
-            throw new IllegalArgumentException("TTL must be 1..255 and timeout must be positive");
-        if (source.isAnyLocalAddress()) throw new IllegalArgumentException("Source must be a specific address");
-        if (SEND4_EX == null) throw new IllegalStateException("Source-bound native ICMP is unavailable");
+        validateSourceProbe(source, dest, ttl, timeoutMs);
         return send4(source, dest, ttl, false, PAYLOAD & 0xFFFF, timeoutMs, false).reply();
     }
 
-    /**
-     * Registra hasta nueve saltos IPv4 desde una direccion de origen concreta.
-     */
+    // REGISTRA HASTA NUEVE SALTOS IPV4 DESDE UNA DIRECCION DE ORIGEN CONCRETA.
     public static RouteReply route(InetAddress source, InetAddress dest, int timeoutMs) {
         if (!(source instanceof Inet4Address) || !(dest instanceof Inet4Address))
             throw new IllegalArgumentException("Record Route requires IPv4 source and destination");
@@ -161,11 +143,10 @@ public final class IcmpEcho {
                 : send4(null, dest, TTL_REACH, true, payload, timeoutMs, false).reply();
     }
 
-    /**
-     * RTT en ms al destino ya resuelto por familia, o -1 si se pierde el paquete. Sin el binding ICMP nativo
-     * degrada a tiempo de conexion TCP:443 como proxy de alcance para no reportar perdida total.
-     */
+    // RTT EN MILISEGUNDOS AL DESTINO RESUELTO, O -1 SI NO RESPONDE.
+    // SIN ICMP NATIVO, MIDE EL TIEMPO DE CONEXIÓN TCP AL PUERTO 443 COMO INDICIO DE ALCANCE.
     public static double rtt(InetAddress addr, int timeoutMs) {
+        validateProbe(addr, TTL_REACH, PAYLOAD, timeoutMs);
         if (available()) {
             Reply r = probe(addr, TTL_REACH, timeoutMs);
             // SIN ECO DE VUELTA = PERDIDA REAL; NO SE MAQUILLA CON UN TIEMPO TCP
@@ -187,6 +168,7 @@ public final class IcmpEcho {
 
     private static RouteReply send4(InetAddress source, InetAddress dest, int ttl, boolean df, int payload,
                                     int timeoutMs, boolean recordRoute) {
+        validateProbe(dest, ttl, payload, timeoutMs);
         byte[] a = dest.getAddress();
         // IPAddr VA EN ORDEN DE RED: EL DWORD LITTLE-ENDIAN DEBE TENER LOS OCTETOS a.b.c.d EN MEMORIA
         int dw = (a[0] & 0xFF) | ((a[1] & 0xFF) << 8) | ((a[2] & 0xFF) << 16) | ((a[3] & 0xFF) << 24);
@@ -202,7 +184,7 @@ public final class IcmpEcho {
             throw new IllegalStateException("IcmpCreateFile failed", t);
         }
         if (h.address() == -1L) return new RouteReply(new Reply(IP_REQ_TIMED_OUT, null, 0), List.of());
-        int size = Math.max(0, payload);
+        int size = payload;
         try (Arena ar = Arena.ofConfined()) {
             long optionPointer = ADDRESS.byteSize() == Long.BYTES ? 8 : 4;
             MemorySegment opt = ar.allocate(optionPointer + ADDRESS.byteSize());
@@ -289,17 +271,25 @@ public final class IcmpEcho {
         return route;
     }
 
+    // LA LONGITUD NATIVA ES USHORT: VALIDAR ANTES DE ASIGNAR MEMORIA O TRUNCAR EL PAYLOAD.
+    private static void validateProbe(InetAddress dest, int ttl, int payload, int timeoutMs) {
+        if (dest == null || dest.isAnyLocalAddress()) throw new IllegalArgumentException("A specific destination is required");
+        if (ttl < 1 || ttl > 255) throw new IllegalArgumentException("TTL must be 1..255");
+        if (payload < 1 || payload > 65507) throw new IllegalArgumentException("ICMP payload must be 1..65507 bytes");
+        if (timeoutMs < 1 || timeoutMs > 60000) throw new IllegalArgumentException("ICMP timeout must be 1..60000 ms");
+    }
+
     private static void validateSourceProbe(InetAddress source, InetAddress dest, int ttl, int timeoutMs) {
         if (source == null || dest == null || source.isAnyLocalAddress()
                 || source instanceof Inet4Address != dest instanceof Inet4Address)
             throw new IllegalArgumentException("Source and destination must be specific addresses of the same family");
-        if (ttl < 1 || ttl > 255 || timeoutMs < 1)
-            throw new IllegalArgumentException("TTL must be 1..255 and timeout must be positive");
+        validateProbe(dest, ttl, PAYLOAD, timeoutMs);
         if (source instanceof Inet4Address && SEND4_EX == null || source instanceof Inet6Address && SEND6 == null)
             throw new IllegalStateException("Source-bound native ICMP is unavailable");
     }
 
     private static Reply send6(Inet6Address source, Inet6Address dest, int ttl, int payload, int timeoutMs) {
+        validateProbe(dest, ttl, payload, timeoutMs);
         MemorySegment h;
         try {
             h = (MemorySegment) CREATE6.invokeExact();
@@ -307,7 +297,7 @@ public final class IcmpEcho {
             throw new IllegalStateException("Icmp6CreateFile failed", t);
         }
         if (h.address() == -1L) return new Reply(IP_REQ_TIMED_OUT, null, 0);
-        int size = Math.max(0, payload);
+        int size = payload;
         try (Arena ar = Arena.ofConfined()) {
             // sockaddr_in6: family@0, port@2, flowinfo@4, addr@8 (16), scope_id@24.
             MemorySegment src = ar.allocate(28);

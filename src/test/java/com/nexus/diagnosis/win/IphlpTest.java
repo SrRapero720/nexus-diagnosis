@@ -18,10 +18,8 @@ import static org.junit.jupiter.api.Assumptions.assumeTrue;
 import com.nexus.diagnosis.net.AdapterFacts;
 import com.nexus.diagnosis.net.NetConfig;
 
-/**
- * Pruebas de humo del binding Iphlp contra la maquina real: valida el layout por el campo Length y
- * cruza puerta de enlace, DNS y vecinos contra PowerShell. Se saltan si el binding no esta disponible.
- */
+// PRUEBAS DE HUMO DEL BINDING IPHLP CONTRA LA MAQUINA REAL: VALIDA EL LAYOUT POR EL CAMPO LENGTH Y CRUZA PUERTA DE
+// ENLACE, DNS Y VECINOS CONTRA POWERSHELL. SE SALTAN SI EL BINDING NO ESTA DISPONIBLE.
 class IphlpTest {
 
     @Test

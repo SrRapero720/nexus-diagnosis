@@ -4,10 +4,7 @@ import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
-/**
- * Pruebas de la heuristica de clasificacion: un fabricante multi-categoria no asigna tipo por si solo,
- * el hostname manda, y los fabricantes de una sola categoria si clasifican. Cubre el fallo Samsung=TV.
- */
+// VERIFICA LA CLASIFICACIÓN: PRIORIZA EL NOMBRE DEL HOST Y SOLO INFIERE POR FABRICANTES DE UNA CATEGORÍA.
 class DeviceKindTest {
 
     @Test

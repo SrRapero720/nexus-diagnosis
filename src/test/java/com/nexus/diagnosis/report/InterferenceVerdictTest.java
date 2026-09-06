@@ -17,10 +17,8 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-/**
- * Prueba pura (sin GUI) del mapeo de interferencia: verifica la calibracion de cada estado a su severidad correcta,
- * y las tres fases del ciclo de vida: sin medir, medido y fallido.
- */
+// PRUEBA PURA (SIN GUI) DEL MAPEO DE INTERFERENCIA: VERIFICA LA CALIBRACION DE CADA ESTADO A SU SEVERIDAD CORRECTA, Y
+// LAS TRES FASES DEL CICLO DE VIDA: SIN MEDIR, MEDIDO Y FALLIDO.
 class InterferenceVerdictTest {
 
     // ===================== TLS =====================

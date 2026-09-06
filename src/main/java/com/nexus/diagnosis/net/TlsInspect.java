@@ -21,15 +21,10 @@ import java.util.*;
 import java.util.concurrent.*;
 
 import static com.nexus.diagnosis.NexusDiagnosis.LOGGER;
+import static com.nexus.diagnosis.config.Settings.IPV6_DEFAULT_HOSTS;
 import static com.nexus.diagnosis.config.Timing.*;
 
-/**
- * Deteccion de interceptacion TLS contra las anclas de {@link Eyeballs}, sin privilegios. Por cada host,
- * en :443, hace tres handshakes: uno de captura (confia en todo) que registra la cadena presentada aunque las
- * validaciones rechacen, uno contra cacerts (bundle del JDK) y uno contra la tienda de Windows. Cruzando los
- * dos resultados de validacion con la auditoria de raices ({@link RootStore.Audit}) distingue una raiz de
- * interceptacion instalada localmente de un simple desfase de generacion entre cacerts y la tienda del sistema.
- */
+// DETECCION DE INTERCEPTACION TLS CONTRA LAS ANCLAS DE EYEBALLS, SIN PRIVILEGIOS.
 public final class TlsInspect {
     private static final Marker IT = MarkerManager.getMarker(TlsInspect.class.getSimpleName());
     private static final int PORT = 443;
@@ -94,36 +89,27 @@ public final class TlsInspect {
         WINDOWS_AVAILABLE = winAvail;
     }
 
-    private TlsInspect() {
-    }
+    private TlsInspect() {}
 
-    /**
-     * Estado de interceptacion por host, evaluado en el orden del clasificador.
-     */
+    // ESTADO DE INTERCEPTACION POR HOST, EVALUADO EN EL ORDEN DEL CLASIFICADOR.
     public enum State {CLEAN, ANCHOR_GAP, DISTRUSTED_BY_WINDOWS, INTERCEPTED, UNTRUSTED_INTERCEPTOR, UNREACHABLE}
 
-    /**
-     * Veredicto global: peor estado por precedencia, con los hosts que lo determinaron y los conteos.
-     */
+    // VEREDICTO GLOBAL: PEOR ESTADO POR PRECEDENCIA, CON LOS HOSTS QUE LO DETERMINARON Y LOS CONTEOS.
     public record Verdict(List<TlsChain> chains, State overall, List<String> flaggedHosts) {
         public long count(State s) {
             return chains.stream().filter(c -> c.state() == s).count();
         }
     }
 
-    /**
-     * Indica si las tres pruebas TLS estan disponibles (la de Windows exige el proveedor SunMSCAPI).
-     */
+    // INDICA SI LAS TRES PRUEBAS TLS ESTAN DISPONIBLES (LA DE WINDOWS EXIGE EL PROVEEDOR SUNMSCAPI).
     public static boolean available() {
         return CAPTURE_TLS != null && CACERTS_TLS != null;
     }
 
-    /**
-     * Inspecciona las anclas en paralelo (una por hilo del pool de barrido) y agrega el veredicto. La auditoria
-     * de raices se pasa como parametro: T2 corre antes y alimenta el oraculo de origen de las raices.
-     */
+    // INSPECCIONA LAS ANCLAS EN PARALELO (UNA POR HILO DEL POOL DE BARRIDO) Y AGREGA EL VEREDICTO. LA
+    // AUDITORIA DE RAICES SE PASA COMO PARAMETRO: T2 CORRE ANTES Y ALIMENTA EL ORACULO DE ORIGEN DE LAS RAICES.
     public static Verdict inspect(RootStore.Audit roots) {
-        String[] hosts = Eyeballs.ANCHORS;
+        String[] hosts = IPV6_DEFAULT_HOSTS.toArray(String[]::new);
         Settings settings = Settings.get();
         long deadline = System.nanoTime() + settings.millis(TLS_BUDGET) * 1_000_000L;
         int connectTimeout = settings.timing(TLS_CONNECT_TIMEOUT);
@@ -393,11 +379,9 @@ public final class TlsInspect {
     // TrustManager QUE ACEPTA CUALQUIER CADENA: SOLO PARA LA PASADA DE CAPTURA, NUNCA PARA DECIDIR CONFIANZA
     private static X509TrustManager trustAll() {
         return new X509TrustManager() {
-            public void checkClientTrusted(X509Certificate[] chain, String authType) {
-            }
+            public void checkClientTrusted(X509Certificate[] chain, String authType) {}
 
-            public void checkServerTrusted(X509Certificate[] chain, String authType) {
-            }
+            public void checkServerTrusted(X509Certificate[] chain, String authType) {}
 
             public X509Certificate[] getAcceptedIssuers() {
                 return new X509Certificate[0];
@@ -427,8 +411,7 @@ public final class TlsInspect {
     private static void closeQuiet(Socket s) {
         try {
             if (s != null) s.close();
-        } catch (IOException ignored) {
-        }
+        } catch (IOException ignored) {}
     }
 
     private static int remainingTimeout(int timeout, long deadline) throws SocketTimeoutException {

@@ -17,11 +17,8 @@ import java.lang.invoke.MethodHandle;
 import java.nio.file.Files;
 import java.nio.file.Path;
 
-/**
- * Punto de entrada de Nexus Diagnosis.
- * Vive fuera de {@link Application} para que JavaFX arranque desde el classpath sin modulos. El mismo binario
- * relanzado con {@code --helper=<id>} corre el helper elevado en vez de la GUI.
- */
+// ENTRADA DE NEXUS DIAGNOSIS FUERA DE APPLICATION PARA INICIAR JAVAFX DESDE EL CLASSPATH SIN MÓDULOS.
+// EL MISMO BINARIO PUEDE EJECUTAR EL HELPER ELEVADO EN LUGAR DE LA INTERFAZ.
 @SuppressWarnings("restricted")
 public final class NexusDiagnosis {
     static {
@@ -40,15 +37,13 @@ public final class NexusDiagnosis {
     public static final class Desc {
         public static final FunctionDescriptor GET_CMDLINE = FunctionDescriptor.of(ValueLayout.ADDRESS);
 
-        private Desc() {
-        }
+        private Desc() {}
     }
 
     public static final Logger LOGGER = LogManager.getLogger("NexusDiagnosis");
     private static final Marker IT = MarkerManager.getMarker(NexusDiagnosis.class.getSimpleName());
 
-    private NexusDiagnosis() {
-    }
+    private NexusDiagnosis() {}
 
     public static void main(String[] args) {
         CrashReporter.install();
@@ -72,10 +67,8 @@ public final class NexusDiagnosis {
         LOGGER.info(IT, "{} stopped", NAME);
     }
 
-    /**
-     * Carpeta de datos por usuario ({@code %LOCALAPPDATA%\NexusDiagnosis}) para el helper elevado, cuyo CWD lo
-     * hereda de {@code runas} y no es el de la aplicacion portable. No registra nada: corre antes que Log4j.
-     */
+    // CARPETA POR USUARIO DEL HELPER ELEVADO, CUYO DIRECTORIO DE TRABAJO PROVIENE DE RUNAS.
+    // SE RESUELVE ANTES DE INICIAR LOG4J, SIN EMITIR MENSAJES DE LOG.
     public static Path dataDir() {
         return CrashReporter.dataDir();
     }

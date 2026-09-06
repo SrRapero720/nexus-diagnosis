@@ -7,12 +7,8 @@ import com.nexus.diagnosis.net.NetConfig;
 import org.graalvm.nativeimage.hosted.Feature;
 import org.graalvm.nativeimage.hosted.RuntimeForeignAccess;
 
-/**
- * Registro programatico de todos los downcall FFM para que native-image pre-genere los stubs de enlace.
- * Cada descriptor es la misma constante que usa el binding en tiempo de ejecucion (via la clase interna
- * {@code Desc} de cada binding), garantizando que el registro nunca diverge del consumidor. Acceder a las
- * clases Desc no dispara la carga de DLL ni la creacion de MethodHandle de los bindings.
- */
+// REGISTRA LLAMADAS FFM EN LA IMAGEN NATIVA CON LOS MISMOS DESCRIPTORES USADOS DURANTE LA EJECUCIÓN.
+// LEER LOS DESCRIPTORES NO CARGA DLL NI CREA ENLACES NATIVOS.
 public final class ForeignFeature implements Feature {
 
     @Override
@@ -31,6 +27,8 @@ public final class ForeignFeature implements Feature {
         // --- WindowChrome (user32, dwmapi) ---
         RuntimeForeignAccess.registerForDowncall(WindowChrome.Desc.FIND_WINDOW);
         RuntimeForeignAccess.registerForDowncall(WindowChrome.Desc.DWM_SET);
+        RuntimeForeignAccess.registerForDowncall(UserFolders.Desc.KNOWN_FOLDER);
+        RuntimeForeignAccess.registerForDowncall(UserFolders.Desc.FREE);
 
         // --- IcmpEcho (iphlpapi) ---
         RuntimeForeignAccess.registerForDowncall(IcmpEcho.Desc.CREATE);

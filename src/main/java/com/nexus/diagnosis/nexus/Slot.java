@@ -2,13 +2,9 @@ package com.nexus.diagnosis.nexus;
 
 import javafx.beans.property.*;
 
-/**
- * Slot enlazable de una direccion IPv4 dentro de un grupo Nexus.
- */
+// SLOT ENLAZABLE DE UNA DIRECCION IPV4 DENTRO DE UN GRUPO NEXUS.
 public final class Slot {
-    /**
-     * Estado observado de la dirección durante el barrido LAN del orquestador.
-     */
+    // ESTADO OBSERVADO DE LA DIRECCIÓN DURANTE EL BARRIDO LAN DEL ORQUESTADOR.
     public enum Occupancy {UNKNOWN, FREE_NO_EVIDENCE, OWN, OCCUPIED}
 
     private final Group group;
@@ -24,93 +20,67 @@ public final class Slot {
         this.ipv4 = new SimpleStringProperty(this, "ipv4", group.base() + "." + octet);
     }
 
-    /**
-     * Devuelve el grupo propietario.
-     */
+    // DEVUELVE EL GRUPO PROPIETARIO.
     public Group group() {
         return group;
     }
 
-    /**
-     * Devuelve el ultimo octeto de la direccion.
-     */
+    // DEVUELVE EL ULTIMO OCTETO DE LA DIRECCION.
     public int octet() {
         return octet;
     }
 
-    /**
-     * Devuelve la direccion IPv4 derivada del grupo.
-     */
+    // DEVUELVE LA DIRECCION IPV4 DERIVADA DEL GRUPO.
     public String ipv4() {
         return ipv4.get();
     }
 
-    /**
-     * Expone la propiedad enlazable de IPv4.
-     */
+    // EXPONE LA PROPIEDAD ENLAZABLE DE IPV4.
     public StringProperty ipv4Property() {
         return ipv4;
     }
 
-    /**
-     * Devuelve el dispositivo asignado, o null.
-     */
+    // DEVUELVE EL DISPOSITIVO ASIGNADO, O NULL.
     public Device occupant() {
         return occupant.get();
     }
 
-    /**
-     * Expone el ocupante como propiedad de solo lectura.
-     */
+    // EXPONE EL OCUPANTE COMO PROPIEDAD DE SOLO LECTURA.
     public ReadOnlyObjectProperty<Device> occupantProperty() {
         return occupant.getReadOnlyProperty();
     }
 
-    /**
-     * Devuelve si el barrido no concluyó, no obtuvo respuesta, observó al cliente propio u otro ocupante.
-     */
+    // DEVUELVE SI EL BARRIDO NO CONCLUYÓ, NO OBTUVO RESPUESTA, OBSERVÓ AL CLIENTE PROPIO U OTRO OCUPANTE.
     public Occupancy occupancy() {
         return occupancy.get();
     }
 
-    /**
-     * Actualiza el resultado observado para el slot.
-     */
+    // ACTUALIZA EL RESULTADO OBSERVADO PARA EL SLOT.
     public void occupancy(Occupancy value) {
         occupancy.set(value == null ? Occupancy.UNKNOWN : value);
     }
 
-    /**
-     * Expone el estado de ocupación como propiedad enlazable.
-     */
+    // EXPONE EL ESTADO DE OCUPACIÓN COMO PROPIEDAD ENLAZABLE.
     public ObjectProperty<Occupancy> occupancyProperty() {
         return occupancy;
     }
 
-    /**
-     * Devuelve la MAC observada para la IPv4 del slot, vacía si la resolución no produjo vecino.
-     */
+    // DEVUELVE LA MAC OBSERVADA PARA LA IPV4 DEL SLOT, VACÍA SI LA RESOLUCIÓN NO PRODUJO VECINO.
     public String observedMac() {
         return observedMac.get();
     }
 
-    /**
-     * Actualiza la identidad ARP usada para distinguir al cliente propio de un ocupante externo.
-     */
+    // ACTUALIZA LA IDENTIDAD ARP USADA PARA DISTINGUIR AL CLIENTE PROPIO DE UN OCUPANTE EXTERNO.
     public void observedMac(String value) {
         observedMac.set(value == null ? "" : value);
     }
 
-    /**
-     * Deriva la direccion link-local del octeto del slot.
-     */
+    // DERIVA LA DIRECCION LINK-LOCAL DEL OCTETO DEL SLOT.
     public String linkLocal() {
         return "fe80::" + Integer.toHexString(octet);
     }
 
-    /**
-     * Deriva la GUA conservando el prefijo delegado antes de la diagonal.
-     */
+    // DERIVA LA GUA CONSERVANDO EL PREFIJO DELEGADO ANTES DE LA DIAGONAL.
     public String gua(String prefix) {
         if (prefix == null || prefix.isBlank()) throw new IllegalArgumentException("el prefijo no puede estar vacío");
         String base = prefix.trim();

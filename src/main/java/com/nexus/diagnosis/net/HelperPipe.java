@@ -15,17 +15,8 @@ import static com.nexus.diagnosis.NexusDiagnosis.LOGGER;
 import static java.lang.foreign.ValueLayout.ADDRESS;
 import static java.lang.foreign.ValueLayout.JAVA_INT;
 
-/**
- * Canal IPC parent-helper sobre una tuberia con nombre local (kernel32), enlazado por FFM como el resto del
- * proyecto. El padre CREA la tuberia {@code \\.\pipe\nexus-<random128>} antes de lanzar nada, con una DACL
- * restringida al SID del usuario actual y {@code FILE_FLAG_FIRST_PIPE_INSTANCE}; el helper la abre con
- * {@code CreateFileW}. Que sostiene el diseno: la DACL excluye a OTROS usuarios y el acceso remoto (el malware
- * del MISMO usuario comparte el SID, asi que quien lo frena es el chequeo de PID por
- * {@code GetNamedPipeClientProcessId}); el nombre aleatorio impide reclamar el nombre antes que el padre; y
- * como el espacio de nombres de tuberias es ENUMERABLE por cualquier proceso, ese nombre NO autentica a nadie:
- * el helper valida al servidor por {@code GetNamedPipeServerProcessId} y por el reto HMAC sobre el secreto que
- * solo viaja en su linea de comandos.
- */
+// CANAL IPC PARENT-HELPER SOBRE TUBERIA LOCAL CON DACL RESTRINGIDA Y PRIMERA INSTANCIA; EL HELPER VALIDA PID Y HMAC.
+// EL NOMBRE ALEATORIO NO AUTENTICA POR SI SOLO; CREAR, USAR Y CERRAR CADA EXTREMO OCURRE EN EL MISMO HILO.
 @SuppressWarnings("restricted")
 public final class HelperPipe {
     private static final Marker IT = MarkerManager.getMarker(HelperPipe.class.getSimpleName());
@@ -70,8 +61,7 @@ public final class HelperPipe {
         public static final FunctionDescriptor STR_TO_SD = FunctionDescriptor.of(JAVA_INT, ADDRESS, JAVA_INT, ADDRESS, ADDRESS);
         public static final Linker.Option CAPTURE = Linker.Option.captureCallState("GetLastError");
 
-        private Desc() {
-        }
+        private Desc() {}
     }
 
     private static final Linker LINKER = Linker.nativeLinker();
@@ -129,30 +119,20 @@ public final class HelperPipe {
         STR_TO_SD = strToSd;
     }
 
-    private HelperPipe() {
-    }
+    private HelperPipe() {}
 
-    /**
-     * Indica si el binding contra kernel32/advapi32 quedo enlazado.
-     */
+    // INDICA SI EL BINDING CONTRA KERNEL32/ADVAPI32 QUEDO ENLAZADO.
     public static boolean available() {
         return CREATE_PIPE != null && CONNECT != null && CLIENT_PID != null && SERVER_PID != null && READ_FILE != null;
     }
 
-    /**
-     * Nombre canonico de la tuberia para un id de 32 hex; padre y helper lo derivan igual.
-     */
+    // NOMBRE CANONICO DE LA TUBERIA PARA UN ID DE 32 HEX; PADRE Y HELPER LO DERIVAN IGUAL.
     public static String pipeName(String id) {
         return "\\\\.\\pipe\\nexus-" + id;
     }
 
-    /**
-     * Servidor de la tuberia en el lado del padre. Se enlaza ANTES de elevar; si {@link #create()} devuelve null
-     * el padre aborta sin elevar. El bucle de aceptacion valida el PID del par y rechaza a los impostores sin
-     * dejar de escuchar hasta que llega el par verificado o vence el plazo. Contrato de hilos: crear, aceptar y
-     * cerrar el servidor (y usar el {@link Peer} devuelto) en el MISMO hilo; las arenas son confinadas porque la
-     * imagen nativa no soporta cerrar arenas compartidas.
-     */
+    // SERVIDOR DE LA TUBERIA EN EL LADO DEL PADRE. CONTRATO DE HILOS: CREAR, ACEPTAR Y CERRAR EL SERVIDOR (Y USAR EL PEER
+    // DEVUELTO) EN EL MISMO HILO; LAS ARENAS SON CONFINADAS PORQUE LA IMAGEN NATIVA NO SOPORTA CERRAR ARENAS COMPARTIDAS.
     public static final class Server implements AutoCloseable {
         // CONFINADA AL HILO DEL PADRE: create/accept/close CORREN EN EL MISMO HILO. NUNCA COMPARTIDA:
         // CERRAR UNA Arena.ofShared EN LA IMAGEN NATIVA LANZA UnsupportedFeatureError (SharedArenaSupport OFF)
@@ -172,32 +152,23 @@ public final class HelperPipe {
             this.token = token;
         }
 
-        /**
-         * El id de 32 hex que viaja en la linea de comandos del helper (no la ruta completa).
-         */
+        // EL ID DE 32 HEX QUE VIAJA EN LA LINEA DE COMANDOS DEL HELPER (NO LA RUTA COMPLETA).
         public String id() {
             return id;
         }
 
-        /**
-         * Secreto compartido de 32 hex: prueba la identidad del padre ante el helper. Nunca se registra ni se muestra.
-         */
+        // SECRETO COMPARTIDO DE 32 HEX: PRUEBA LA IDENTIDAD DEL PADRE ANTE EL HELPER. NUNCA SE REGISTRA NI SE MUESTRA.
         public String token() {
             return token;
         }
 
-        /**
-         * Numero de conexiones rechazadas por PID no coincidente; para observar el bucle en pruebas.
-         */
+        // NUMERO DE CONEXIONES RECHAZADAS POR PID NO COINCIDENTE; PARA OBSERVAR EL BUCLE EN PRUEBAS.
         public long rejected() {
             return rejected;
         }
 
-        /**
-         * Espera al par cuyo PID sea {@code expectedPid} hasta {@code deadlineMs}. Un PID que no coincide se cierra
-         * y el bucle sigue escuchando (nunca muere en la primera conexion mala). Devuelve el par verificado, o null
-         * si vence el plazo. Un handle abierto del proceso lanzado fija el PID contra reuso (cierra el TOCTOU).
-         */
+        // ESPERA AL PAR CUYO PID SEA EXPECTEDPID HASTA DEADLINEMS. UN HANDLE
+        // ABIERTO DEL PROCESO LANZADO FIJA EL PID CONTRA REUSO (CIERRA EL TOCTOU).
         public Peer accept(long expectedPid, long deadlineMs) {
             long end = System.nanoTime() + deadlineMs * 1_000_000L;
             // BANDERA PURA (SET/GET): EL PLAZO PUEDE VENCER Y DEJAR LA LECTURA SIN HAPPENS-BEFORE CON EL HILO DEL BUCLE
@@ -279,11 +250,8 @@ public final class HelperPipe {
         }
     }
 
-    /**
-     * Extremo conectado del canal: implementa {@link HelperProtocol.Channel} sobre {@code ReadFile}/{@code WriteFile}
-     * bloqueantes. El par del servidor no posee el handle (lo cierra el {@link Server}); el par del cliente si.
-     * Se construye, se usa y se cierra en el MISMO hilo: su arena es confinada (ver nota en {@link Server}).
-     */
+    // EXTREMO CONECTADO DEL CANAL: IMPLEMENTA HELPERPROTOCOL.CHANNEL SOBRE READFILE/WRITEFILE
+    // BLOQUEANTES. SE CONSTRUYE, SE USA Y SE CIERRA EN EL MISMO HILO: SU ARENA ES CONFINADA (VER NOTA EN SERVER).
     public static final class Peer implements HelperProtocol.Channel, AutoCloseable {
         private final MemorySegment handle;
         private final boolean ownsHandle;
@@ -370,11 +338,7 @@ public final class HelperPipe {
 
     // ===================== CREACION Y CONEXION =====================
 
-    /**
-     * Crea la tuberia con la DACL del usuario actual y FIRST_PIPE_INSTANCE. Devuelve null si el binding falta,
-     * si no se puede resolver el SID o construir el descriptor, o si CreateNamedPipeW falla: el padre debe
-     * entonces abortar SIN elevar. Ninguna ruta crea una tuberia sin restringir.
-     */
+    // CREA LA TUBERIA CON LA DACL DEL USUARIO ACTUAL Y FIRST_PIPE_INSTANCE. NINGUNA RUTA CREA UNA TUBERIA SIN RESTRINGIR.
     public static Server create() {
         if (!available() || STR_TO_SD == null) return null;
         Arena arena = Arena.ofConfined();
@@ -439,12 +403,7 @@ public final class HelperPipe {
         }
     }
 
-    /**
-     * Lado del helper: abre la tuberia del padre reintentando dentro de {@code windowMs}. Un {@code ERROR_PIPE_BUSY}
-     * se reintenta via WaitNamedPipeW (reintento de CONEXION, nunca de elevacion). Exige que el servidor sea el
-     * proceso {@code expectedServerPid}: el nombre de la tuberia es publico, el PID del padre no se puede suplantar.
-     * Devuelve el par verificado o null.
-     */
+    // LADO DEL HELPER: ABRE LA TUBERIA DEL PADRE REINTENTANDO DENTRO DE WINDOWMS. DEVUELVE EL PAR VERIFICADO O NULL.
     public static Peer connect(String id, long expectedServerPid, long windowMs) {
         if (!available()) return null;
         long end = System.nanoTime() + windowMs * 1_000_000L;

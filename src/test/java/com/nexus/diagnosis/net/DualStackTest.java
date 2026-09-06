@@ -14,10 +14,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 import com.nexus.diagnosis.win.Iphlp;
 
-/**
- * Comprueba que la señal de puerta de enlace IPv6 de la evaluacion de doble pila coincide con la que
- * reporta Get-NetIPConfiguration para el adaptador activo. Se salta si el binding no esta disponible.
- */
+// COMPRUEBA QUE LA SEÑAL DE PUERTA DE ENLACE IPV6 DE LA EVALUACION DE DOBLE PILA COINCIDE CON LA QUE REPORTA
+// GET-NETIPCONFIGURATION PARA EL ADAPTADOR ACTIVO. SE SALTA SI EL BINDING NO ESTA DISPONIBLE.
 class DualStackTest {
 
     @Test

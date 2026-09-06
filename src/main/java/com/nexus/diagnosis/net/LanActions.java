@@ -8,21 +8,15 @@ import java.net.InetAddress;
 import java.util.Arrays;
 import java.util.Locale;
 
-/**
- * Acciones puntuales y acotadas para equipos ya descubiertos en la LAN.
- */
+// ACCIONES PUNTUALES Y ACOTADAS PARA EQUIPOS YA DESCUBIERTOS EN LA LAN.
 public final class LanActions {
     private static final int WAKE_PORT = 9;
 
-    private LanActions() {
-    }
+    private LanActions() {}
 
-    public record WakeResult(String mac, String broadcast, boolean sent, String reason) {
-    }
+    public record WakeResult(String mac, String broadcast, boolean sent, String reason) {}
 
-    /**
-     * Envía un magic packet únicamente al broadcast dirigido de una red IPv4 privada on-link.
-     */
+    // ENVÍA UN MAGIC PACKET ÚNICAMENTE AL BROADCAST DIRIGIDO DE UNA RED IPV4 PRIVADA ON-LINK.
     public static WakeResult wakeOnLan(String mac, String localAddress, int prefix) {
         String normalized = normalizeMac(mac);
         if (normalized == null) return new WakeResult(mac == null ? "" : mac, "", false, "MAC inválida");

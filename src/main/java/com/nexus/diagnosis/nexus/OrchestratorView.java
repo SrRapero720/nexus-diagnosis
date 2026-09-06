@@ -1,6 +1,7 @@
 package com.nexus.diagnosis.nexus;
 
 import com.nexus.diagnosis.boot.CrashReporter;
+import com.nexus.diagnosis.config.DnsPreset;
 import com.nexus.diagnosis.net.*;
 import com.nexus.diagnosis.nexus.Dispatch.Status;
 import com.nexus.diagnosis.nexus.NexusProtocol.Type;
@@ -38,9 +39,7 @@ import java.util.concurrent.*;
 import static com.nexus.diagnosis.NexusDiagnosis.LOGGER;
 import static com.nexus.diagnosis.ui.Fluent.*;
 
-/**
- * Editor autoritario de asignaciones Nexus con modelos persistentes y transporte UDP automatico.
- */
+// EDITOR AUTORITARIO DE ASIGNACIONES NEXUS CON MODELOS PERSISTENTES Y TRANSPORTE UDP AUTOMATICO.
 public final class OrchestratorView implements AutoCloseable {
     private static final Marker IT = MarkerManager.getMarker(OrchestratorView.class.getSimpleName());
     private static final PseudoClass OFFLINE = PseudoClass.getPseudoClass("offline");
@@ -61,10 +60,8 @@ public final class OrchestratorView implements AutoCloseable {
     private final TextField[] dnsV4 = {dnsField("DNS IPv4 primario"), dnsField("DNS IPv4 alternativo")};
     private final TextField[] dnsV6 = {dnsField("DNS IPv6 primario"), dnsField("DNS IPv6 alternativo")};
     private final TextField groupRange = new TextField();
-    private final Button saveButton = iconButton(I_SAVE, "Guardar asignaciones", () -> {
-    });
-    private final Button applyButton = iconButton(I_NETWORK, "Aplicar en clientes", () -> {
-    });
+    private final Button saveButton = iconButton(I_SAVE, "Guardar asignaciones", () -> {});
+    private final Button applyButton = iconButton(I_NETWORK, "Aplicar en clientes", () -> {});
     private final Button addGroupButton = button("Crear grupo", I_ADD, false);
     private final List<Group> groups = new ArrayList<>();
     private final Map<Long, Device> devices = new LinkedHashMap<>();
@@ -88,19 +85,14 @@ public final class OrchestratorView implements AutoCloseable {
     private NetworkKey assignedNetwork;
     private volatile boolean closed;
 
-    /**
-     * Construye la vista e inicia inmediatamente el orquestador en la LAN.
-     */
+    // CONSTRUYE LA VISTA E INICIA INMEDIATAMENTE EL ORQUESTADOR EN LA LAN.
     public OrchestratorView(Runnable onExit) {
-        this.onExit = onExit == null ? () -> {
-        } : onExit;
+        this.onExit = onExit == null ? () -> {} : onExit;
         build();
         start();
     }
 
-    /**
-     * Devuelve la raiz JavaFX de la vista.
-     */
+    // DEVUELVE LA RAIZ JAVAFX DE LA VISTA.
     public Node node() {
         return root;
     }
@@ -201,12 +193,9 @@ public final class OrchestratorView implements AutoCloseable {
         VBox v6 = new VBox(6, styled("DNS IPv6", "nx-kicker"), dnsV6[0], dnsV6[1]);
         HBox.setHgrow(v4, Priority.ALWAYS);
         HBox.setHgrow(v6, Priority.ALWAYS);
-        Button cloudflare = preset("Cloudflare", "1.1.1.1", "1.0.0.1", "2606:4700:4700::1111",
-                "2606:4700:4700::1001");
-        Button google = preset("Google", "8.8.8.8", "8.8.4.4", "2001:4860:4860::8888",
-                "2001:4860:4860::8844");
-        Button adguard = preset("AdGuard", "94.140.14.14", "94.140.15.15", "2a10:50c0::ad1:ff",
-                "2a10:50c0::ad2:ff");
+        Button cloudflare = preset(DnsPreset.CLOUDFLARE);
+        Button google = preset(DnsPreset.GOOGLE);
+        Button adguard = preset(DnsPreset.ADGUARD);
         temporaryIpv6All.setDisable(true);
         temporaryIpv6All.setId("nexus-temporary-ipv6-all");
         temporaryIpv6All.setTooltip(new Tooltip("Activa IPv6 temporal en todos los dispositivos y bloquea sus controles individuales."));
@@ -313,8 +302,7 @@ public final class OrchestratorView implements AutoCloseable {
         name.textProperty().bindBidirectional(group.nameProperty());
         name.getStyleClass().add("nx-nexus-group-name");
         Label range = mono(group.base() + '.' + group.lo() + '-' + group.hi(), Fluent.SCALE_TAG, ACCENT_300);
-        Button remove = iconButton(I_DELETE, "Eliminar grupo", () -> {
-        });
+        Button remove = iconButton(I_DELETE, "Eliminar grupo", () -> {});
         VBox rows = new VBox(6);
         for (Slot slot: group.slots()) {
             if (reservedV4.contains(slot.ipv4())) slot.occupancy(Occupancy.OCCUPIED);
@@ -954,14 +942,15 @@ public final class OrchestratorView implements AutoCloseable {
         if (!v6.isEmpty() && dnsV6[0].getText().isBlank() && dnsV6[1].getText().isBlank()) fill(dnsV6, v6);
     }
 
-    private Button preset(String name, String v41, String v42, String v61, String v62) {
-        Button button = button(name, I_GLOBE, false);
+    private Button preset(DnsPreset preset) {
+        Button button = button(preset.label(), I_GLOBE, false);
         button.getStyleClass().add("nx-btn-sm");
+        button.setTooltip(new Tooltip(preset.description()));
         button.setOnAction(e -> {
-            dnsV4[0].setText(v41);
-            dnsV4[1].setText(v42);
-            dnsV6[0].setText(v61);
-            dnsV6[1].setText(v62);
+            dnsV4[0].setText(preset.ipv4().get(0));
+            dnsV4[1].setText(preset.ipv4().get(1));
+            dnsV6[0].setText(preset.ipv6().get(0));
+            dnsV6[1].setText(preset.ipv6().get(1));
         });
         return button;
     }
@@ -992,9 +981,7 @@ public final class OrchestratorView implements AutoCloseable {
         return new Local(facts, new Identity(facts.hostName(), facts.localV4(), mac, helper), adapters);
     }
 
-    /**
-     * Detiene el barrido y libera el socket UDP; es seguro llamarlo mas de una vez.
-     */
+    // DETIENE EL BARRIDO Y LIBERA EL SOCKET UDP; ES SEGURO LLAMARLO MAS DE UNA VEZ.
     @Override
     public synchronized void close() {
         if (closed) return;
@@ -1005,8 +992,7 @@ public final class OrchestratorView implements AutoCloseable {
         if (current != null) current.close();
     }
 
-    private record Local(SystemInfo.Facts facts, Identity identity, AdapterFacts.Snapshot adapters) {
-    }
+    private record Local(SystemInfo.Facts facts, Identity identity, AdapterFacts.Snapshot adapters) {}
 
     private final class DeviceTile {
         private final Device device;

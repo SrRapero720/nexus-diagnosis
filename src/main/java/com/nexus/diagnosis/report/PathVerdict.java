@@ -10,14 +10,10 @@ import com.nexus.diagnosis.net.Pmtu;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
-/**
- * Mapeo puro (sin JavaFX) de los veredictos de ruta y enlace a estados de pildora y a texto en español. Reune
- * la logica de las tarjetas de la seccion "Ruta y enlace" (bufferbloat, doble pila, PMTU, NIC, WiFi, ruta y
- * tunel) fuera de la GUI para poder probarla sin arrancar el toolkit; DashboardView solo pinta lo que devuelve.
- */
+// MAPEO PURO DE BUFFERBLOAT, DOBLE PILA, PMTU, NIC, WI-FI, RUTAS Y TÚNELES A ESTADOS Y TEXTO EN ESPAÑOL.
+// COMPARTE LOS VEREDICTOS DE LA INTERFAZ Y EL REPORTE SIN DEPENDER DE JAVAFX.
 public final class PathVerdict {
-    private PathVerdict() {
-    }
+    private PathVerdict() {}
 
     // UN DRIVER SE MARCA DESACTUALIZADO SI SU FECHA SUPERA ESTE NUMERO DE AÑOS
     public static final int MAX_DRIVER_AGE = 3;

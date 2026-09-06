@@ -34,14 +34,14 @@ import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.jupiter.api.Assertions.*;
 
-/** Comprueba que la pantalla edita un borrador completo y no toca la configuracion activa. */
+// COMPRUEBA QUE LA PANTALLA EDITA UN BORRADOR COMPLETO Y NO TOCA LA CONFIGURACION ACTIVA.
 class ConfigViewTest {
     private static final AtomicBoolean FX_STARTED = new AtomicBoolean();
 
     @BeforeAll
     static void startFx() throws Exception {
         if (FX_STARTED.compareAndSet(false, true)) {
-            try { Platform.startup(() -> {}); } catch (IllegalStateException ignored) { }
+            try { Platform.startup(() -> {}); } catch (IllegalStateException ignored) {}
         }
     }
 
@@ -73,6 +73,7 @@ class ConfigViewTest {
             server.getSelectionModel().select(Settings.BW_CUSTOM);
             ((ToggleButton) config.node().lookup("#bandwidth-ipv6")).setSelected(true);
             field(config, "bandwidth-duration").setText("8");
+            field(config, "bandwidth-retries").setText("5");
             field(config, "bandwidth-custom-host").setText("speed.example");
             ((ToggleButton) config.node().lookup("#bandwidth-protocol-http")).setSelected(true);
             ((CheckBox) config.node().lookup("#bandwidth-consent")).setSelected(true);
@@ -104,6 +105,7 @@ class ConfigViewTest {
         assertEquals(Settings.BW_CUSTOM, draft.bwServer);
         assertEquals("IPv6", draft.bwFamily);
         assertEquals(8, draft.bwDurationSec);
+        assertEquals(5, draft.bwRetries);
         assertEquals("HTTP", draft.bwCustomProtocol);
         assertTrue(draft.bwConsent);
         assertEquals(3, draft.wifiRefreshSeconds);
@@ -302,6 +304,97 @@ class ConfigViewTest {
             assertEquals(2, root.getChildren().size());
             assertFalse(config.node().isDisabled());
             close.run();
+            return null;
+        });
+    }
+
+    @Test
+    void dnsRowsAndRecordsCannotBeSavedEmptyOrMalformed() throws Exception {
+        for (int scenario = 0; scenario < 4; scenario++) {
+            int selected = scenario;
+            AtomicReference<Settings> published = new AtomicReference<>();
+            runFx(() -> {
+                Settings live = Settings.get().copy();
+                if (selected == 3) live.dnsRecords.clear();
+                ConfigView config = new ConfigView(live, () -> {}, published::set, () -> {});
+                StackPane root = new StackPane(config.node());
+                themedScene(root, 800, 600);
+                root.applyCss();
+                if (selected == 0)
+                    for (Node row: List.copyOf(config.node().lookupAll("#dns-delete"))) ((Button) row).fire();
+                else if (selected == 1) field(config, "dns-resolver-ip").setText("999.1.1.1");
+                else if (selected == 2) field(config, "dns-resolver-ip").setText("");
+                click(config, "Guardar cambios");
+                assertNull(published.get());
+                assertNotNull(root.lookup("#message-popup"));
+                assertFalse(live.resolvers.isEmpty());
+                return null;
+            });
+        }
+    }
+
+    @Test
+    void additionalDualStackDestinationsKeepTheDefaultsAndRejectUrls() throws Exception {
+        AtomicReference<Settings> published = new AtomicReference<>();
+        runFx(() -> {
+            Settings live = Settings.get().copy();
+            live.ipv6Hosts.clear();
+            ConfigView config = new ConfigView(live, () -> {}, published::set, () -> {});
+            StackPane root = new StackPane(config.node());
+            themedScene(root, 800, 600);
+            root.applyCss();
+            assertEquals(3, config.node().lookupAll("#ipv6-default-host").size());
+            ((Button) config.node().lookup("#ipv6-add")).fire();
+            field(config, "ipv6-host").setText("Example.COM");
+            click(config, "Guardar cambios");
+            assertNotNull(published.get());
+            assertEquals(List.of("example.com"), published.get().ipv6Hosts);
+            assertEquals(List.of("google.com", "cloudflare.com", "wikipedia.org", "example.com"), published.get().ipv6Targets());
+            assertTrue(live.ipv6Hosts.isEmpty());
+
+            published.set(null);
+            field(config, "ipv6-host").setText("https://example.com");
+            click(config, "Guardar cambios");
+            assertNull(published.get());
+            assertNotNull(root.lookup("#message-popup"));
+            assertEquals(3, config.node().lookupAll("#ipv6-default-host").size());
+            return null;
+        });
+    }
+
+    @Test
+    void bandwidthRetryInputAcceptsZeroAndRejectsInvalidLimits() throws Exception {
+        runFx(() -> {
+            for (String value: List.of("0", "-1", "6", "2147483648", "invalid", "")) {
+                AtomicReference<Settings> published = new AtomicReference<>();
+                ConfigView config = new ConfigView(Settings.get().copy(), () -> {}, published::set, () -> {});
+                Scene scene = new Scene(new StackPane(config.node()));
+                scene.getRoot().applyCss();
+                field(config, "bandwidth-retries").setText(value);
+                click(config, "Guardar cambios");
+                if (value.equals("0")) {
+                    assertNotNull(published.get());
+                    assertEquals(0, published.get().bwRetries);
+                } else assertNull(published.get(), "bandwidth-retries=" + value);
+            }
+            return null;
+        });
+    }
+
+    @Test
+    void negativeExcessiveAndNonNumericInputsNeverPublish() throws Exception {
+        runFx(() -> {
+            for (String id: List.of("ping-count", "ping-interval", "ping-timeout", "trace-max-hops", "bandwidth-duration", "timing-EYE_BUDGET")) {
+                for (String value: List.of("-1", "0", "2147483648", "invalid", "")) {
+                    AtomicReference<Settings> published = new AtomicReference<>();
+                    ConfigView config = new ConfigView(Settings.get().copy(), () -> {}, published::set, () -> {});
+                    Scene scene = new Scene(new StackPane(config.node()));
+                    scene.getRoot().applyCss();
+                    field(config, id).setText(value);
+                    click(config, "Guardar cambios");
+                    assertNull(published.get(), id + "=" + value);
+                }
+            }
             return null;
         });
     }

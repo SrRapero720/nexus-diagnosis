@@ -1,8 +1,6 @@
 package com.nexus.diagnosis.data;
 
-/**
- * Evidencia estructurada que explica el origen de la IPv6 global y la identidad Android de un host.
- */
+// EVIDENCIA ESTRUCTURADA QUE EXPLICA EL ORIGEN DE LA IPV6 GLOBAL Y LA IDENTIDAD ANDROID DE UN HOST.
 public record HostEvidence(Ipv6Source ipv6Source, boolean adbConnect, boolean adbPairing, boolean adbLegacy,
                            String model, String announcedName, int adbMisses) {
     private static final int MAX_ADB_MISSES = 3;

@@ -6,9 +6,7 @@ import javafx.beans.property.StringProperty;
 import javafx.collections.FXCollections;
 import javafx.collections.ObservableList;
 
-/**
- * Grupo editable que administra un rango fijo de slots IPv4.
- */
+// GRUPO EDITABLE QUE ADMINISTRA UN RANGO FIJO DE SLOTS IPV4.
 public final class Group {
     private static final Object ASSIGN_LOCK = new Object();
 
@@ -18,9 +16,7 @@ public final class Group {
     private final int hi;
     private final ObservableList<Slot> slots;
 
-    /**
-     * Crea un grupo sobre una base A.B.C y un rango inclusivo de hosts.
-     */
+    // CREA UN GRUPO SOBRE UNA BASE A.B.C Y UN RANGO INCLUSIVO DE HOSTS.
     public Group(String name, String base, int lo, int hi) {
         this.base = validBase(base);
         if (lo < 1 || hi > 254 || lo > hi) throw new IllegalArgumentException("rango de hosts inválido");
@@ -32,58 +28,42 @@ public final class Group {
         slots = FXCollections.unmodifiableObservableList(created);
     }
 
-    /**
-     * Devuelve el nombre editable del grupo.
-     */
+    // DEVUELVE EL NOMBRE EDITABLE DEL GRUPO.
     public String name() {
         return name.get();
     }
 
-    /**
-     * Cambia el nombre visible del grupo.
-     */
+    // CAMBIA EL NOMBRE VISIBLE DEL GRUPO.
     public void name(String value) {
         name.set(value == null ? "" : value);
     }
 
-    /**
-     * Expone la propiedad editable del nombre.
-     */
+    // EXPONE LA PROPIEDAD EDITABLE DEL NOMBRE.
     public StringProperty nameProperty() {
         return name;
     }
 
-    /**
-     * Devuelve la base IPv4 A.B.C validada.
-     */
+    // DEVUELVE LA BASE IPV4 A.B.C VALIDADA.
     public String base() {
         return base;
     }
 
-    /**
-     * Devuelve el primer octeto de host del rango.
-     */
+    // DEVUELVE EL PRIMER OCTETO DE HOST DEL RANGO.
     public int lo() {
         return lo;
     }
 
-    /**
-     * Devuelve el ultimo octeto de host del rango.
-     */
+    // DEVUELVE EL ULTIMO OCTETO DE HOST DEL RANGO.
     public int hi() {
         return hi;
     }
 
-    /**
-     * Devuelve la lista observable y estructuralmente inmutable de slots.
-     */
+    // DEVUELVE LA LISTA OBSERVABLE Y ESTRUCTURALMENTE INMUTABLE DE SLOTS.
     public ObservableList<Slot> slots() {
         return slots;
     }
 
-    /**
-     * Asigna o mueve un dispositivo y permuta ocupantes cuando corresponde.
-     */
+    // ASIGNA O MUEVE UN DISPOSITIVO Y PERMUTA OCUPANTES CUANDO CORRESPONDE.
     public boolean assign(Device device, Slot target) {
         if (device == null) throw new NullPointerException("device");
         if (target == null) throw new NullPointerException("target");
@@ -123,9 +103,7 @@ public final class Group {
         }
     }
 
-    /**
-     * Libera el dispositivo si pertenece a este grupo.
-     */
+    // LIBERA EL DISPOSITIVO SI PERTENECE A ESTE GRUPO.
     public boolean release(Device device) {
         if (device == null) throw new NullPointerException("device");
         synchronized (ASSIGN_LOCK) {
@@ -138,18 +116,14 @@ public final class Group {
         }
     }
 
-    /**
-     * Busca el slot de un dispositivo dentro de este grupo.
-     */
+    // BUSCA EL SLOT DE UN DISPOSITIVO DENTRO DE ESTE GRUPO.
     public Slot slotFor(Device device) {
         if (device == null) throw new NullPointerException("device");
         Slot slot = device.slot();
         return slot != null && slot.group() == this ? slot : null;
     }
 
-    /**
-     * Busca un slot por su direccion IPv4 exacta.
-     */
+    // BUSCA UN SLOT POR SU DIRECCION IPV4 EXACTA.
     public Slot findByIpv4(String ipv4) {
         if (ipv4 == null) return null;
         for (Slot slot: slots) if (ipv4.equals(slot.ipv4())) return slot;

@@ -1,8 +1,6 @@
 package com.nexus.diagnosis.config;
 
-/**
- * Tiempos editables de diagnóstico, con unidades y límites compartidos por archivo e interfaz.
- */
+// TIEMPOS EDITABLES DE DIAGNÓSTICO, CON UNIDADES Y LÍMITES COMPARTIDOS POR ARCHIVO E INTERFAZ.
 public enum Timing {
     GATEWAY_INTERVAL("monitor.gateway.interval.s", "Monitorización", "Comprobación de puerta de enlace", "s", 5, 1, 3600),
     EYE_INTERVAL("monitor.ipv6.interval.s", "Monitorización", "Comprobación de Internet IPv4 / IPv6", "s", 5, 1, 3600),
@@ -45,6 +43,7 @@ public enum Timing {
     BW_CONNECT_TIMEOUT("bandwidth.connect.timeout.ms", "Tiempos de ancho de banda", "Conexión de ancho de banda", "ms", 6000, 100, 60000),
     BW_CONTROL_TIMEOUT("bandwidth.control.timeout.ms", "Tiempos de ancho de banda", "Lectura de control de iPerf", "ms", 8000, 100, 60000),
     BW_DATA_TIMEOUT("bandwidth.data.timeout.ms", "Tiempos de ancho de banda", "Lectura de datos de iPerf", "ms", 5000, 100, 60000),
+    DEEP_INTERVAL("deep.interval.s", "Diagnóstico profundo", "Intervalo entre diagnósticos", "s", 300, 30, 3600),
     ETW_SAMPLE("deep.etw.sample.ms", "Diagnóstico profundo", "Muestra de contadores ETW", "ms", 2500, 500, 30000),
     ETW_EVENTS("deep.etw.events.ms", "Diagnóstico profundo", "Captura de eventos ETW", "ms", 3000, 500, 30000),
     DHCP_WINDOW("deep.dhcp.window.ms", "Diagnóstico profundo", "Ventana de observación DHCP", "ms", 4000, 1000, 30000),

@@ -12,12 +12,8 @@ import static com.nexus.diagnosis.NexusDiagnosis.LOGGER;
 import static java.lang.foreign.ValueLayout.ADDRESS;
 import static java.lang.foreign.ValueLayout.JAVA_INT;
 
-/**
- * Estado de los servicios de red de Windows via el SCM de advapi32, sin privilegios de administrador.
- * Consulta los servicios cuya caida produce sintomas de red confusos (BFE, Dnscache, Dhcp, NlaSvc...) y de
- * cada uno saca estado de ejecucion (QueryServiceStatusEx), tipo de arranque y nombre visible
- * (QueryServiceConfigW). El resumen de salud marca los que estan detenidos debiendo correr. No lanza procesos.
- */
+// CONSULTA ESTADO, ARRANQUE Y NOMBRE DE SERVICIOS DE RED MEDIANTE EL SCM DE WINDOWS.
+// NO REQUIERE ELEVACIÓN NI LANZA PROCESOS.
 @SuppressWarnings("restricted")
 public final class NetServices {
     private static final Marker IT = MarkerManager.getMarker(NetServices.class.getSimpleName());
@@ -42,8 +38,7 @@ public final class NetServices {
         public static final FunctionDescriptor QUERY_CONFIG = FunctionDescriptor.of(JAVA_INT, ADDRESS, ADDRESS, JAVA_INT, ADDRESS);
         public static final FunctionDescriptor CLOSE_SC = FunctionDescriptor.of(JAVA_INT, ADDRESS);
 
-        private Desc() {
-        }
+        private Desc() {}
     }
 
     private static final Linker LINKER = Linker.nativeLinker();
@@ -69,13 +64,10 @@ public final class NetServices {
         CLOSE_SVC = close;
     }
 
-    private NetServices() {
-    }
+    private NetServices() {}
 
-    /**
-     * Estado de un servicio: nombre corto, nombre visible, estado (SERVICE_STATUS.dwCurrentState) y tipo de
-     * arranque (2 automatico, 3 manual, 4 deshabilitado); estado -1 si no se pudo abrir/consultar.
-     */
+    // ESTADO DEL SERVICIO Y ARRANQUE: 2 AUTOMÁTICO, 3 MANUAL, 4 DESHABILITADO.
+    // EL ESTADO -1 INDICA QUE NO PUDO ABRIRSE O CONSULTARSE.
     public record Service(String name, String display, int state, int startType) {
         public boolean running() {
             return state == SERVICE_RUNNING;
@@ -114,9 +106,7 @@ public final class NetServices {
         }
     }
 
-    /**
-     * Indica si el binding contra el SCM quedo enlazado y las consultas son invocables.
-     */
+    // INDICA SI EL ENLACE NATIVO CONTRA EL SCM QUEDO ENLAZADO Y LAS CONSULTAS SON INVOCABLES.
     public static boolean available() {
         return OPEN_SCM != null && QUERY_STATUS != null && QUERY_CONFIG != null;
     }

@@ -8,11 +8,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 import com.nexus.diagnosis.net.HelperPipe;
 
-/**
- * Pruebas del lanzador de elevacion SIN disparar jamas un UAC real. Bajo pruebas (no imagen nativa y sin
- * {@code -Dnexus.dev.elevate}) {@code launch} debe devolver {@code UNAVAILABLE_IN_DEV} ANTES de cualquier
- * llamada nativa, y el tamano calculado de SHELLEXECUTEINFOW debe coincidir con el {@code cbSize} que se fija.
- */
+// PRUEBA UNAVAILABLE_IN_DEV SIN UAC NI LLAMADAS NATIVAS EN DESARROLLO SIN HABILITACIÓN EXPLÍCITA.
+// VERIFICA EL TAMAÑO DE SHELLEXECUTEINFOW Y SU COHERENCIA CON EL TAMAÑO DECLARADO.
 class ElevateTest {
 
     @Test

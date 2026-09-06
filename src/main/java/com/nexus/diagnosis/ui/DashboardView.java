@@ -34,11 +34,8 @@ import java.util.function.Consumer;
 
 import static com.nexus.diagnosis.ui.Fluent.*;
 
-/**
- * Vista principal del dashboard: franja de identidad de red, mosaico de pruebas (Ping, Traceroute,
- * Ancho de banda, DNS) y tabla de dispositivos. Construye el arbol una vez guardando los nodos
- * mutables y expone metodos de actualizacion que el controlador alimenta con datos en vivo.
- */
+// VISTA PRINCIPAL: IDENTIDAD DE RED, PRUEBAS Y DISPOSITIVOS; CONSTRUYE EL ÁRBOL UNA VEZ.
+// EL CONTROLADOR ACTUALIZA LOS NODOS MUTABLES CON DATOS EN VIVO.
 final class DashboardView {
     private static final PseudoClass ACTIVE = PseudoClass.getPseudoClass("active");
     private static final PseudoClass UPLOAD = PseudoClass.getPseudoClass("upload");
@@ -126,16 +123,11 @@ final class DashboardView {
     private static final String PLACEHOLDER_CIDR = "Buscando…";
     private DeviceActions deviceActions;
 
-    /**
-     * Una subred del mapa de red: CIDR, tipo, icono y filas de dispositivos ya formateadas.
-     */
+    // UNA SUBRED DEL MAPA DE RED: CIDR, TIPO, ICONO Y FILAS DE DISPOSITIVOS YA FORMATEADAS.
     record Subnet(String cidr, String kind, String glyph, Topology.Kind topologyKind, Topology.Layout layout,
-                  int order, List<DeviceRow> devices, String coverage, String detail) {
-    }
+                  int order, List<DeviceRow> devices, String coverage, String detail) {}
 
-    /**
-     * Una fila de dispositivo ya formateada para la tabla de la red local; {@code hostname} es el nombre anunciado (NBNS/mDNS).
-     */
+    // UNA FILA DE DISPOSITIVO YA FORMATEADA PARA LA TABLA DE LA RED LOCAL; HOSTNAME ES EL NOMBRE ANUNCIADO (NBNS/MDNS).
     record DeviceRow(String glyph, String glyphColor, String name, String kindLabel, String vendor,
                      String ipv4, String ipv6Public, String ipv6Local, String mac, String status, String statusColor,
                      String hostname, HostEvidence evidence) {
@@ -151,9 +143,7 @@ final class DashboardView {
         }
     }
 
-    /**
-     * Estado de un resolver DNS tras comprobar sus registros: OK, degradado (algún registro cae) o error (todos).
-     */
+    // ESTADO DNS: CORRECTO, DEGRADADO SI FALLAN ALGUNOS REGISTROS, ERROR SI FALLAN TODOS O DESACTIVADO.
     enum DnsStatus {
         OK(State.GOOD), DEGRADED(State.AMBER), ERROR(State.BAD), DISABLED(State.NEUTRAL);
         final State state;
@@ -165,20 +155,15 @@ final class DashboardView {
 
     // CUATRO PILDORAS DE UNA FILA DNS (DoH, DoT, DNSSEC, FUGAS), REPINTADAS POR IP AL LLEGAR CADA BARRIDO
     private record RowPills(Fluent.StatePill doh, Fluent.StatePill dot, Fluent.StatePill dnssec,
-                            Fluent.StatePill leaks) {
-    }
+                            Fluent.StatePill leaks) {}
 
-    /**
-     * Destino de un veredicto vivo que puede aparecer como aviso en el estado general.
-     */
+    // DESTINO DE UN VEREDICTO VIVO QUE PUEDE APARECER COMO AVISO EN EL ESTADO GENERAL.
     @FunctionalInterface
     interface NoticeSink {
         void update(String id, String title, State state, boolean measured, Node target, Runnable reveal);
     }
 
-    /**
-     * Acciones puntuales de una fila LAN; la vista solo entrega el dispositivo y nunca ejecuta red.
-     */
+    // ACCIONES PUNTUALES DE UNA FILA LAN; LA VISTA SOLO ENTREGA EL DISPOSITIVO Y NUNCA EJECUTA RED.
     interface DeviceActions {
         void ping(DeviceRow device);
 
@@ -187,15 +172,11 @@ final class DashboardView {
         void scan(DeviceRow device);
     }
 
-    private record Notice(String id, String title, State state, boolean measured, Node target, Runnable reveal) {
-    }
+    private record Notice(String id, String title, State state, boolean measured, Node target, Runnable reveal) {}
 
-    /**
-     * Una fila de dispositivo ya formateada para enriquecimiento: solo identidad, nunca estado de conexion.
-     */
+    // UNA FILA DE DISPOSITIVO YA FORMATEADA PARA ENRIQUECIMIENTO: SOLO IDENTIDAD, NUNCA ESTADO DE CONEXION.
     record DeviceFacts(String ip, String mac, String glyph, String glyphColor, String name, String kindLabel,
-                       String vendor, String hostname) {
-    }
+                       String vendor, String hostname) {}
 
     DashboardView() {
         overviewBanner();
@@ -242,6 +223,10 @@ final class DashboardView {
 
     void setIpEditAction(Consumer<AdapterFacts.Nic> action) {
         path.setIpEditAction(action);
+    }
+
+    void setAdapterActions(Consumer<AdapterFacts.Nic> settings, Consumer<AdapterFacts.Nic> report) {
+        path.setAdapterActions(settings, report);
     }
 
     void setDeviceActions(DeviceActions actions) {
@@ -428,7 +413,7 @@ final class DashboardView {
                 statBit(I_UP, AMBER, "máx", pingMax), hgrow(), statBit(null, null, "jitter", pingJitter));
         footer.setAlignment(Pos.CENTER_LEFT);
 
-        pingSub = styled("→ 8.8.8.8", "nx-sub");
+        pingSub = styled("→ " + Settings.get().pingHost, "nx-sub");
         return card(12, head(I_HEART, "Ping", pingSub, null), stat, pingChart, footer);
     }
 
@@ -828,13 +813,13 @@ final class DashboardView {
                 ? colored("—", Fluent.SCALE_LABEL, N500)
                 : copyCell(d.hostname(), Fluent.SCALE_LABEL, N300);
 
-        Button ping = iconButton(I_TARGET, "Ping", () -> {
+        Button ping = iconButton(I_HEART, "Ping", () -> {
             if (deviceActions != null) deviceActions.ping(d);
         });
         Button wake = iconButton(I_POWER, "Wake-on-LAN", () -> {
             if (deviceActions != null) deviceActions.wake(d);
         });
-        Button scan = iconButton(I_SCAN, "Escanear puertos", () -> {
+        Button scan = iconButton(I_PORTS, "Escanear puertos", () -> {
             if (deviceActions != null) deviceActions.scan(d);
         });
         wake.setDisable(d.mac() == null || !d.mac().matches("(?i)([0-9a-f]{2}:){5}[0-9a-f]{2}"));
@@ -857,8 +842,8 @@ final class DashboardView {
 
     // ===================== ACTUALIZACIONES EN VIVO =====================
 
-    void updateIdentity(String isp, String asn, String pubV4, String pubV6, String guid) {
-        path.updateIdentity(isp, asn, pubV4, pubV6, guid);
+    void updateIdentity(String pubV4, String pubV6, String guid, String v6Guid) {
+        path.updateIdentity(pubV4, pubV6, guid, v6Guid);
     }
 
     void setCgnat(TopologyUpstream.CgnatCriterion reason) {

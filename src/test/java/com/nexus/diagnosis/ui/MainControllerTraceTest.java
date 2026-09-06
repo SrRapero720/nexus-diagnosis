@@ -19,15 +19,14 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-/** Verifica la compactación visual de TTL sin alterar la traza cruda. */
+// VERIFICA LA COMPACTACIÓN VISUAL DE TTL SIN ALTERAR LA TRAZA CRUDA.
 class MainControllerTraceTest {
 
     @BeforeAll
     static void startFx() {
         try {
             Platform.startup(() -> {});
-        } catch (IllegalStateException ignored) {
-        }
+        } catch (IllegalStateException ignored) {}
     }
 
     @Test

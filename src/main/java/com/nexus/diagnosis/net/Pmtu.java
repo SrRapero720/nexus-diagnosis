@@ -12,12 +12,8 @@ import java.net.UnknownHostException;
 import static com.nexus.diagnosis.NexusDiagnosis.LOGGER;
 import static com.nexus.diagnosis.config.Timing.PMTU_TIMEOUT;
 
-/**
- * Descubrimiento del Path MTU por busqueda binaria de ecos ICMP con Don't-Fragment: encuentra el mayor
- * payload que llega a un destino publico y clasifica el resultado. Distingue una reduccion legitima
- * (el router responde "Packet Too Big", tipico de PPPoE 1492 o tunel 1480) de un agujero negro de MTU
- * (el DF grande se pierde en silencio, sin respuesta ICMP), la causa clasica de "algunas paginas cuelgan".
- */
+// DESCUBRIMIENTO DEL PATH MTU POR BUSQUEDA BINARIA DE ECOS ICMP CON DON'T-FRAGMENT:
+// ENCUENTRA EL MAYOR PAYLOAD QUE LLEGA A UN DESTINO PUBLICO Y CLASIFICA EL RESULTADO.
 public final class Pmtu {
     private static final Marker IT = MarkerManager.getMarker(Pmtu.class.getSimpleName());
     // SUELO 1200 (MINIMO PRACTICO IPv6) Y TECHO 1500 (ETHERNET); LA MTU DE INTERNET NO SUELE PASAR DE 1500
@@ -29,20 +25,14 @@ public final class Pmtu {
 
     public static final String CLEAN = "CLEAN", REDUCED = "REDUCED", BLACK_HOLE = "BLACK_HOLE", UNKNOWN = "UNKNOWN";
 
-    private Pmtu() {
-    }
+    private Pmtu() {}
 
-    /**
-     * Path MTU medido, veredicto (CLEAN/REDUCED/BLACK_HOLE/UNKNOWN) y el destino contra el que se midio.
-     */
-    public record PathMtu(int mtu, String verdict, String target) {
-    }
+    // PATH MTU MEDIDO, VEREDICTO (CLEAN/REDUCED/BLACK_HOLE/UNKNOWN) Y EL DESTINO CONTRA EL QUE SE MIDIO.
+    public record PathMtu(int mtu, String verdict, String target) {}
 
     // MIDE EL PATH MTU HACIA EL HOST DE TRAZA SI ES PUBLICO, SI NO A 1.1.1.1. BLOQUEANTE: LANZAR EN UN HILO DE FONDO
 
-    /**
-     * Mide una ruta usando la foto de ajustes recibida durante toda la busqueda binaria.
-     */
+    // MIDE UNA RUTA USANDO LA FOTO DE AJUSTES RECIBIDA DURANTE TODA LA BUSQUEDA BINARIA.
     public static PathMtu discover(String traceHost, Settings settings) {
         if (settings == null) throw new IllegalArgumentException("settings is null");
         String target = publicTarget(traceHost);

@@ -19,10 +19,8 @@ import static com.nexus.diagnosis.config.Timing.DHCP_RETRY;
 import static com.nexus.diagnosis.config.Timing.DHCP_WINDOW;
 import static java.lang.foreign.ValueLayout.*;
 
-/**
- * Sonda DHCPv4 elevada sobre Winsock raw. Valida GUID e IPv4 contra el adaptador real, escucha con SIO_RCVALL
- * y emite dos DHCPINFORM acotados sin enlazar ni desplazar al servicio DHCP de Windows de UDP/68.
- */
+// SONDA DHCPV4 ELEVADA CON WINSOCK RAW Y SIO_RCVALL; VALIDA GUID E IPV4 CONTRA EL ADAPTADOR REAL.
+// EMITE DOS DHCPINFORM SIN ENLAZAR UDP/68 NI DESPLAZAR AL SERVICIO DHCP DE WINDOWS.
 @SuppressWarnings("restricted")
 public final class DhcpRaw {
     private static final Marker IT = MarkerManager.getMarker(DhcpRaw.class.getSimpleName());
@@ -34,9 +32,7 @@ public final class DhcpRaw {
     private static final long INVALID_SOCKET = -1L;
     private static final int RECEIVE_MS = 180, PACKET_CAP = 50_000, IF_TYPE_LOOPBACK = 24, IF_TYPE_TUNNEL = 131;
 
-    /**
-     * Descriptores FFM puros para el registro anticipado de native-image.
-     */
+    // DESCRIPTORES FFM PUROS PARA EL REGISTRO ANTICIPADO DE NATIVE-IMAGE.
     public static final class Desc {
         public static final FunctionDescriptor STARTUP = FunctionDescriptor.of(JAVA_INT, JAVA_SHORT, ADDRESS);
         public static final FunctionDescriptor CLEANUP = FunctionDescriptor.of(JAVA_INT);
@@ -51,8 +47,7 @@ public final class DhcpRaw {
         public static final FunctionDescriptor RECV = FunctionDescriptor.of(JAVA_INT, JAVA_LONG, ADDRESS, JAVA_INT, JAVA_INT);
         public static final FunctionDescriptor LAST_ERROR = FunctionDescriptor.of(JAVA_INT);
 
-        private Desc() {
-        }
+        private Desc() {}
     }
 
     private static final Linker LINKER = Linker.nativeLinker();
@@ -89,21 +84,16 @@ public final class DhcpRaw {
         LAST_ERROR = lastError;
     }
 
-    private DhcpRaw() {
-    }
+    private DhcpRaw() {}
 
-    /**
-     * Indica si todos los simbolos Winsock requeridos quedaron enlazados.
-     */
+    // INDICA SI TODOS LOS SIMBOLOS WINSOCK REQUERIDOS QUEDARON ENLAZADOS.
     public static boolean available() {
         return STARTUP != null && CLEANUP != null && SOCKET != null && CLOSE != null && BIND != null
                 && SET_OPT != null && IOCTL != null && SEND_TO != null && RECV != null && LAST_ERROR != null;
     }
 
-    /**
-     * Audita el adaptador identificado por GUID e IPv4. Ambos deben coincidir con la misma interfaz activa; la
-     * operacion exige elevacion y termina en menos de cinco segundos aun si no llega ninguna respuesta.
-     */
+    // AUDITA EL ADAPTADOR CUYO GUID E IPV4 COINCIDEN CON LA MISMA INTERFAZ ACTIVA; REQUIERE ELEVACIÓN.
+    // ACOTA LA OBSERVACIÓN AL PLAZO EN MILISEGUNDOS, AUN SI NO LLEGA NINGUNA RESPUESTA.
     public static DhcpScan audit(String ifGuid, String localV4, int windowMs, int retryMs) {
         if (windowMs != DHCP_WINDOW.clamp(windowMs) || retryMs != DHCP_RETRY.clamp(retryMs) || retryMs >= windowMs)
             throw new IllegalArgumentException("invalid DHCP observation timing");

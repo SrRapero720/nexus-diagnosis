@@ -17,23 +17,17 @@ import static com.nexus.diagnosis.NexusDiagnosis.LOGGER;
 import static com.nexus.diagnosis.config.Timing.DNS_TIMEOUT;
 import static com.nexus.diagnosis.config.Timing.TRACE_TIMEOUT;
 
-/**
- * Traceroute nativo por ICMP (iphlpapi) con el TTL forzado salto a salto por IP_OPTION_INFORMATION.
- * Lanza todas las sondas en paralelo — no salto a salto como tracert — y las emite en orden para el
- * revelado progresivo, cortando en el destino. El RTT sale de nanoTime, con precision sub-ms en la LAN.
- */
+// TRACEROUTE NATIVO POR ICMP (IPHLPAPI) CON EL TTL FORZADO SALTO A SALTO POR
+// IP_OPTION_INFORMATION. EL RTT SALE DE NANOTIME, CON PRECISION SUB-MS EN LA LAN.
 public final class Traceroute {
     private static final Marker IT = MarkerManager.getMarker(Traceroute.class.getSimpleName());
 
-    private Traceroute() {
-    }
+    private Traceroute() {}
 
-    public record Hop(int n, String ip, String host, boolean ok, String ms) {
-    }
+    public record Hop(int n, String ip, String host, boolean ok, String ms) {}
 
     // SONDA RESUELTA: LA RESPUESTA ICMP Y SU PTR (VACIO SI NO SE PIDIO O NO RESUELVE)
-    private record Probed(IcmpEcho.Reply reply, Future<String> host) {
-    }
+    private record Probed(IcmpEcho.Reply reply, Future<String> host) {}
 
     @FunctionalInterface
     interface Probe {

@@ -13,11 +13,8 @@ import com.nexus.diagnosis.win.Elevate;
 import com.nexus.diagnosis.win.Privilege;
 import com.nexus.diagnosis.win.Wfp;
 
-/**
- * Prueba de la entrada unica del diagnostico profundo SIN disparar UAC. Elevado: corre en proceso y da OK (o
- * REQUIRES_ELEVATION con el codigo). Sin elevar y en desarrollo (no imagen nativa, sin la propiedad dev): enlaza
- * el endpoint, intenta elevar, obtiene {@code UNAVAILABLE_IN_DEV} y lo devuelve sin lanzar ningun proceso.
- */
+// PRUEBA LA ENTRADA AL DIAGNÓSTICO PROFUNDO SIN UAC: ELEVADO EJECUTA EN PROCESO Y REPORTA EL ESTADO REAL.
+// EN DESARROLLO SIN ELEVACIÓN NI HABILITACIÓN EXPLÍCITA DEVUELVE UNAVAILABLE_IN_DEV SIN LANZAR PROCESOS.
 class DeepDiagnosisTest {
 
     @Test

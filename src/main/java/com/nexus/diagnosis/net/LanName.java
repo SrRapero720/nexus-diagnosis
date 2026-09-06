@@ -15,12 +15,7 @@ import java.util.concurrent.ConcurrentHashMap;
 import static com.nexus.diagnosis.NexusDiagnosis.LOGGER;
 import static com.nexus.diagnosis.config.Timing.NAME_TIMEOUT;
 
-/**
- * Nombre local anunciado por un dispositivo de la LAN, cuando el DNS inverso (PTR) no lo conoce. Prueba primero
- * NetBIOS Node Status (NBSTAT), la via habitual en Windows, y si calla cae a mDNS inverso (PTR sobre 224.0.0.251
- * / ff02::fb), la via de los equipos .local. Devuelve "" si nadie anuncia: nunca inventa un nombre. Cacheado con
- * TTL como {@link SystemInfo#reverseName} porque el barrido reconsulta las mismas IP. Bloquea: fuera del hilo FX.
- */
+// NOMBRE LOCAL ANUNCIADO POR UN DISPOSITIVO DE LA LAN, CUANDO EL DNS INVERSO (PTR) NO LO CONOCE. BLOQUEA: FUERA DEL HILO FX.
 public final class LanName {
     private static final Marker IT = MarkerManager.getMarker(LanName.class.getSimpleName());
 
@@ -37,16 +32,13 @@ public final class LanName {
     // PETICION NBSTAT FIJA (50 BYTES): NOMBRE "*" RELLENO A 16 BYTES Y CODIFICADO EN PRIMER NIVEL, TIPO 0x0021, CLASE IN
     private static final byte[] NBSTAT_REQUEST = buildNbstatRequest();
 
-    private LanName() {
-    }
+    private LanName() {}
 
     public static void invalidate() {
         CACHE.clear();
     }
 
-    /**
-     * Mejor nombre local anunciado para la IP (NBNS y si no mDNS), o "" si nadie responde. Puede bloquear.
-     */
+    // MEJOR NOMBRE LOCAL ANUNCIADO PARA LA IP (NBNS Y SI NO MDNS), O "" SI NADIE RESPONDE. PUEDE BLOQUEAR.
     public static String of(String ip, Settings config) {
         if (Thread.currentThread().isInterrupted()) return "";
         if (ip == null || ip.isBlank()) return "";

@@ -17,11 +17,8 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-/**
- * Pruebas puras del framing parent-helper: ida y vuelta de toda peticion/respuesta, rechazo de payload
- * sobredimensionado en ambos lados, opcode desconocido que produce respuesta de error (no accion) y trama
- * truncada que ni cuelga ni sobre-asigna. Sin nativo: un canal en memoria basta.
- */
+// PRUEBA TRAMAS PADRE/HELPER EN MEMORIA: IDA/VUELTA, LÍMITES DE CARGA Y RESPUESTA A OPERACIONES DESCONOCIDAS.
+// LAS TRAMAS TRUNCADAS DEBEN TERMINAR SIN BLOQUEOS NI RESERVAS DE MEMORIA DESMEDIDAS.
 class HelperProtocolTest {
 
     // CANAL EN MEMORIA: writeAll ACUMULA, readFully CONSUME DESDE EL FRENTE (MODELA UNA TUBERIA)
@@ -95,6 +92,29 @@ class HelperProtocolTest {
         Loopback ch = new Loopback();
         ch.raw(new byte[]{0x4E, 0x01, (byte) Op.PING.code(), (byte) 0xFF, (byte) 0xFF});
         assertThrows(HelperProtocol.ProtocolException.class, () -> HelperProtocol.readRequest(ch));
+    }
+
+    @Test
+    void adapterBatchesHaveTheirOwnBoundWithoutWideningOtherOperations() throws Exception {
+        byte[] batch = new byte[HelperProtocol.MAX_ADAPTER_PAYLOAD];
+        Loopback channel = new Loopback();
+        HelperProtocol.writeRequest(channel, Op.SET_ADAPTER_SETTINGS, batch);
+        Request request = HelperProtocol.readRequest(channel);
+        assertEquals(Op.SET_ADAPTER_SETTINGS, request.op());
+        assertArrayEquals(batch, request.payload());
+        assertThrows(IllegalArgumentException.class, () -> HelperProtocol.writeRequest(new Loopback(),
+                Op.SET_ADAPTER_SETTINGS, new byte[HelperProtocol.MAX_ADAPTER_PAYLOAD + 1]));
+        for (Op op: Op.values()) {
+            if (op == Op.SET_ADAPTER_SETTINGS) continue;
+            assertThrows(IllegalArgumentException.class,
+                    () -> HelperProtocol.writeRequest(new Loopback(), op, new byte[HelperProtocol.MAX_REQUEST_PAYLOAD + 1]));
+            Loopback oversized = new Loopback();
+            oversized.raw(new byte[]{0x4e, 1, (byte) op.code(), 0x04, 0x01});
+            assertThrows(HelperProtocol.ProtocolException.class, () -> HelperProtocol.readRequest(oversized));
+        }
+        Loopback oversized = new Loopback();
+        oversized.raw(new byte[]{0x4e, 1, (byte) Op.SET_ADAPTER_SETTINGS.code(), (byte) 0x80, 0x01});
+        assertThrows(HelperProtocol.ProtocolException.class, () -> HelperProtocol.readRequest(oversized));
     }
 
     @Test

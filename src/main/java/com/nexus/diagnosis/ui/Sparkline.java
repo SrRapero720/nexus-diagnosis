@@ -10,10 +10,8 @@ import javafx.scene.paint.Stop;
 import javafx.scene.shape.StrokeLineCap;
 import javafx.scene.shape.StrokeLineJoin;
 
-/**
- * Grafica de linea del historial de latencia: relleno degradado, guias de min/max y trazo del acento.
- * Redibuja al cambiar de tamano o de muestras; el eje vertical se auto-escala al rango observado.
- */
+// GRAFICA DE LINEA DEL HISTORIAL DE LATENCIA: RELLENO DEGRADADO, GUIAS DE MIN/MAX Y TRAZO DEL ACENTO. REDIBUJA AL
+// CAMBIAR DE TAMANO O DE MUESTRAS; EL EJE VERTICAL SE AUTO-ESCALA AL RANGO OBSERVADO.
 final class Sparkline extends Pane {
     private final Canvas canvas = new Canvas();
     private double[] samples = new double[0];

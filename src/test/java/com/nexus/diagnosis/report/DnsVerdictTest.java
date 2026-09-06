@@ -10,10 +10,8 @@ import com.nexus.diagnosis.net.Text;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
-/**
- * Prueba pura (sin GUI) del mapeo salud->pildora: cada estado de Probe, la escala DNSSEC incluyendo la ventana
- * "sin sondear", las señales de manipulacion (hijack/divergent/hostsShadowed) y el agregado de peor caso.
- */
+// PRUEBA PURA (SIN GUI) DEL MAPEO SALUD->PILDORA: CADA ESTADO DE PROBE, LA ESCALA DNSSEC INCLUYENDO LA VENTANA "SIN
+// SONDEAR", LAS SEÑALES DE MANIPULACION (HIJACK/DIVERGENT/HOSTSSHADOWED) Y EL AGREGADO DE PEOR CASO.
 class DnsVerdictTest {
 
     private static DnsHealth h(Probe dot, Probe doh, boolean validates, boolean enforces, boolean probed,

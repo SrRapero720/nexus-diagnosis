@@ -18,12 +18,7 @@ import static com.nexus.diagnosis.NexusDiagnosis.LOGGER;
 import static com.nexus.diagnosis.config.Timing.HTTP_TIMEOUT;
 import static com.nexus.diagnosis.config.Timing.IDENTITY_DNS_TIMEOUT;
 
-/**
- * Identidad externa real de esta maquina. La IP publica se descubre primero por DNS (OpenDNS
- * {@code myip.opendns.com} y el cross-check {@code whoami.cloudflare} CHAOS), con HTTP (ipify) solo como
- * respaldo; el ASN sale de Team Cymru, y el nombre humano del operador se enriquece con RDAP. La cache
- * {@code asnOf} tambien resuelve el ASN de los saltos de la topologia.
- */
+// IDENTIDAD EXTERNA REAL DE ESTA MAQUINA. LA CACHE ASNOF TAMBIEN RESUELVE EL ASN DE LOS SALTOS DE LA TOPOLOGIA.
 public final class IdentityProbe {
     private static final Marker IT = MarkerManager.getMarker(IdentityProbe.class.getSimpleName());
     private static final String OPENDNS_V4 = "208.67.222.222";
@@ -34,13 +29,10 @@ public final class IdentityProbe {
     // SOLO LOS DATOS COMPLETOS SE RETIENEN; UN FALLO TEMPORAL DE DNS DEBE PODER RECUPERARSE.
     private static final Map<String, Asn> ASN_CACHE = new ConcurrentHashMap<>();
 
-    private IdentityProbe() {
-    }
+    private IdentityProbe() {}
 
-    /**
-     * Identidad externa: IPs publicas v4/v6, sus ASN (nullable), el mejor rotulo de ISP y una nota de origen.
-     * Los campos de texto nunca son null (cadena vacia si no hay dato) para no romper a los consumidores de UI.
-     */
+    // IDENTIDAD EXTERNA: IPS PUBLICAS V4/V6, SUS ASN (NULLABLE), EL MEJOR ROTULO DE ISP Y UNA NOTA DE ORIGEN.
+    // LOS CAMPOS DE TEXTO NUNCA SON NULL (CADENA VACIA SI NO HAY DATO) PARA NO ROMPER A LOS CONSUMIDORES DE UI.
     public record Identity(String publicV4, String publicV6, Asn asnV4, Asn asnV6, String isp, String source) {
         public String asnLabel() {
             return asnV4 != null ? asnV4.label() : asnV6 != null ? asnV6.label() : "";
@@ -49,9 +41,7 @@ public final class IdentityProbe {
 
     // ARMA LA IDENTIDAD COMPLETA; BLOQUEANTE (DNS + HTTP), LLAMAR EN UN HILO DE FONDO
 
-    /**
-     * Arma una identidad completa con una sola foto de timeouts.
-     */
+    // ARMA UNA IDENTIDAD COMPLETA CON UNA SOLA FOTO DE TIMEOUTS.
     public static Identity identity(Settings settings) {
         if (settings == null) throw new IllegalArgumentException("settings is null");
         String v4 = publicV4(settings);
@@ -72,13 +62,9 @@ public final class IdentityProbe {
         return id;
     }
 
-    /**
-     * ASN de una IP publica, cacheado por la sesion, via Team Cymru. Devuelve null para IPs privadas/CGNAT o
-     * cuando ninguna fuente resuelve.
-     */
-    /**
-     * Busca ASN con el timeout de la ronda, incluido cuando la topologia corre subtrabajos.
-     */
+    // ASN DE UNA IP PUBLICA, CACHEADO POR LA SESION, VIA TEAM CYMRU.
+    // DEVUELVE NULL PARA IPS PRIVADAS/CGNAT O CUANDO NINGUNA FUENTE RESUELVE.
+    // BUSCA ASN CON EL TIMEOUT DE LA RONDA, INCLUIDO CUANDO LA TOPOLOGIA CORRE SUBTRABAJOS.
     public static Asn asnOf(String ip, Settings settings) {
         if (settings == null) throw new IllegalArgumentException("settings is null");
         return asnOf(ip, candidate -> Cymru.lookup(candidate, settings));

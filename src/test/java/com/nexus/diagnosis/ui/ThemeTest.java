@@ -37,7 +37,7 @@ import static org.junit.jupiter.api.Assertions.*;
 class ThemeTest {
     @Test
     void packagedGlyphsAndControlStatesSurviveTheApplicationStylesheet() throws Exception {
-        try { Platform.startup(() -> {}); } catch (IllegalStateException ignored) { }
+        try { Platform.startup(() -> {}); } catch (IllegalStateException ignored) {}
         FutureTask<Void> task = new FutureTask<>(() -> {
             Font solid;
             Font brands;

@@ -21,15 +21,14 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 
-/** Comprueba el fondo temático de todas las capas internas del resultado de puertos. */
+// COMPRUEBA EL FONDO TEMÁTICO DE TODAS LAS CAPAS INTERNAS DEL RESULTADO DE PUERTOS.
 class PortScanThemeTest {
 
     @BeforeAll
     static void startFx() {
         try {
             Platform.startup(() -> {});
-        } catch (IllegalStateException ignored) {
-        }
+        } catch (IllegalStateException ignored) {}
     }
 
     @Test

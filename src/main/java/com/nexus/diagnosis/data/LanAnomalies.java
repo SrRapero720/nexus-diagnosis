@@ -2,10 +2,8 @@ package com.nexus.diagnosis.data;
 
 import java.util.List;
 
-/**
- * Foto de anomalías de la LAN: servidores DHCP que respondieron, presión broadcast/non-unicast y conflictos
- * de direcciones observados por DAD o por cambios de MAC en la tabla de vecinos.
- */
+// FOTO DE ANOMALÍAS DE LA LAN: SERVIDORES DHCP QUE RESPONDIERON, PRESIÓN BROADCAST/NON-UNICAST Y CONFLICTOS DE
+// DIRECCIONES OBSERVADOS POR DAD O POR CAMBIOS DE MAC EN LA TABLA DE VECINOS.
 public record LanAnomalies(long at, List<Access> access, DhcpScan dhcp, List<Traffic> traffic,
                            Level conflictLevel, String conflictReason, List<IpConflict> conflicts) {
     public LanAnomalies {
@@ -16,14 +14,10 @@ public record LanAnomalies(long at, List<Access> access, DhcpScan dhcp, List<Tra
         conflicts = conflicts == null ? List.of() : List.copyOf(conflicts);
     }
 
-    /**
-     * Nivel de evidencia medido; UNKNOWN significa que la sonda no pudo concluir.
-     */
+    // NIVEL DE EVIDENCIA MEDIDO; UNKNOWN SIGNIFICA QUE LA SONDA NO PUDO CONCLUIR.
     public enum Level {GOOD, WARNING, DANGER, UNKNOWN}
 
-    /**
-     * Estado de acceso de la interfaz primaria: asignacion IPv4/DHCP y alcance L2 de la puerta de enlace.
-     */
+    // ESTADO DE ACCESO DE LA INTERFAZ PRIMARIA: ASIGNACION IPV4/DHCP Y ALCANCE L2 DE LA PUERTA DE ENLACE.
     public record Access(int ifIndex, String adapter, String category, boolean primary, boolean dhcpEnabled,
                          String ipv4, String dhcpServer, String gateway, long gatewayCheckedAt,
                          Level dhcpLevel, String dhcpReason, Level gatewayLevel, String gatewayReason) {
@@ -40,9 +34,7 @@ public record LanAnomalies(long at, List<Access> access, DhcpScan dhcp, List<Tra
         }
     }
 
-    /**
-     * Resultado de la auditoría DHCPINFORM; un error vacío significa que la captura sí pudo ejecutarse.
-     */
+    // RESULTADO DE LA AUDITORÍA DHCPINFORM; UN ERROR VACÍO SIGNIFICA QUE LA CAPTURA SÍ PUDO EJECUTARSE.
     public record DhcpScan(long at, boolean attempted, String error, boolean identityConflict,
                            List<DhcpServer> servers) {
         public DhcpScan {
@@ -51,9 +43,7 @@ public record LanAnomalies(long at, List<Access> access, DhcpScan dhcp, List<Tra
         }
     }
 
-    /**
-     * Una respuesta DHCP identificada por Server Identifier y sus opciones de red principales.
-     */
+    // UNA RESPUESTA DHCP IDENTIFICADA POR SERVER IDENTIFIER Y SUS OPCIONES DE RED PRINCIPALES.
     public record DhcpServer(String serverId, String source, String offeredIp, String subnetMask,
                              String gateway, List<String> dns, String domain, String search, String wpad,
                              List<String> routes, long leaseSeconds) {
@@ -63,20 +53,15 @@ public record LanAnomalies(long at, List<Access> access, DhcpScan dhcp, List<Tra
         }
     }
 
-    /**
-     * Tasas observadas en una interfaz durante una ventana corta, separando dirección, broadcast y multicast.
-     */
+    // TASAS OBSERVADAS EN UNA INTERFAZ DURANTE UNA VENTANA CORTA, SEPARANDO DIRECCIÓN, BROADCAST Y MULTICAST.
     public record Traffic(int ifIndex, String adapter, long sampleMs,
                           long inBroadcastBps, long outBroadcastBps,
                           long inMulticastBps, long outMulticastBps,
                           long inNonUnicastPps, long outNonUnicastPps,
                           double nonUnicastPct, double broadcastPct, double broadcastPartPct,
-                          Level level, String reason) {
-    }
+                          Level level, String reason) {}
 
-    /**
-     * Una IP local marcada duplicada por Windows o asociada a más de una MAC en la misma interfaz.
-     */
+    // UNA IP LOCAL MARCADA DUPLICADA POR WINDOWS O ASOCIADA A MÁS DE UNA MAC EN LA MISMA INTERFAZ.
     public record IpConflict(int ifIndex, String adapter, String ip, List<String> macs, Level level,
                              String evidence) {
         public IpConflict {

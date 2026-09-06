@@ -13,12 +13,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 import com.nexus.diagnosis.win.RootStore;
 
-/**
- * Pruebas del clasificador de interceptacion TLS: la logica de veredicto se prueba pura con cadenas y
- * auditorias sinteticas (sin red ni certificados), cubriendo cada rama y la precedencia del veredicto global.
- * Ademas una corrida en vivo contra las anclas publicas comprueba que la pasada cacerts valida y se recupera
- * un ancla publica; se salta con mensaje si no hay red.
- */
+// PRUEBA LAS RAMAS Y PRECEDENCIA DEL CLASIFICADOR TLS CON EVIDENCIA SINTÉTICA, SIN RED NI CERTIFICADOS.
+// CON RED VERIFICA CACERTS Y UN ANCLA PÚBLICA; ESA CORRIDA SE OMITE SI NO HAY SALIDA.
 class TlsInspectTest {
 
     private static final RootStore.Audit EMPTY = new RootStore.Audit(45, 45, List.of(), List.of(), List.of(), List.of(), 0);

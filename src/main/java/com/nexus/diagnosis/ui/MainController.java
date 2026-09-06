@@ -26,6 +26,7 @@ import org.apache.logging.log4j.MarkerManager;
 import java.io.File;
 import java.io.IOException;
 import java.nio.file.Files;
+import java.nio.charset.StandardCharsets;
 import java.time.Year;
 import java.util.*;
 import java.util.concurrent.*;
@@ -36,10 +37,8 @@ import static com.nexus.diagnosis.NexusDiagnosis.LOGGER;
 import static com.nexus.diagnosis.config.Timing.*;
 import static com.nexus.diagnosis.ui.Fluent.*;
 
-/**
- * Controlador raiz: arma el marco de ventana, alterna dashboard/configuracion y orquesta las sondas
- * de red en hilos de fondo segun los ajustes editables, volcando cada resultado al hilo de JavaFX.
- */
+// CONTROLADOR RAIZ: ARMA EL MARCO DE VENTANA, ALTERNA DASHBOARD/CONFIGURACION Y ORQUESTA LAS SONDAS DE RED EN HILOS DE
+// FONDO SEGUN LOS AJUSTES EDITABLES, VOLCANDO CADA RESULTADO AL HILO DE JAVAFX.
 public final class MainController {
     private static final Marker IT = MarkerManager.getMarker(MainController.class.getSimpleName());
     // OUI/PTR/NBNS SON MAS CAROS Y SOLO SE REPITEN CUANDO CADUCA SU IDENTIDAD.
@@ -67,7 +66,7 @@ public final class MainController {
     // GATE DE PAUSA: MIENTRAS EL MODO NEXUS ESTA ACTIVO, LAS SONDAS PROGRAMADAS SE SALTAN
     private volatile boolean nexusMode;
     // CONTROL DEL DIAGNOSTICO PROFUNDO: BOTON CON ESCUDO UAC Y LINEA DE RESULTADO HONESTA
-    private Button deepBtn;
+    private boolean deepStarted;
     private Label deepResult;
 
     // SONDAS: POOL PUNTUAL, POOL DE ENRIQUECIMIENTO Y UN PROGRAMADOR (HILOS DAEMON DE ThreadTool)
@@ -79,6 +78,9 @@ public final class MainController {
     private final ExecutorService enrich = Executors.newFixedThreadPool(6, ThreadTool.daemon("nexus-enrich"));
     // DIAGNOSTICO PROFUNDO APARTE: RETIENE SU HILO HASTA ~68 s (PROMPT DEL UAC + reap) Y AHOGARIA EL POOL DE SONDAS
     private final ExecutorService deepPool = Executors.newSingleThreadExecutor(ThreadTool.daemon("nexus-deep"));
+    private final ExecutorService driverPool = Executors.newSingleThreadExecutor(ThreadTool.daemon("nexus-driver"));
+    private Future<?> driverInventory;
+    private long driverGeneration;
     private final ScheduledExecutorService scheduler = Executors.newSingleThreadScheduledExecutor(ThreadTool.daemon("nexus-ping"));
     private final ProbeLoop pingLoop = new ProbeLoop("ping", scheduler, monitor);
     private final ProbeLoop eyeLoop = new ProbeLoop("IPv4/IPv6", scheduler, monitor);
@@ -165,6 +167,7 @@ public final class MainController {
         root.getStyleClass().add("nx-app-bg");
         dashboard = new DashboardView();
         dashboard.setIpEditAction(this::openIpEditor);
+        dashboard.setAdapterActions(nic -> openAdapterDriver(nic, true), nic -> openAdapterDriver(nic, false));
         dashboard.itf().setRootsAction(audit -> InterferenceView.showRoots(root, audit));
         dashboard.setDeviceActions(new DashboardView.DeviceActions() {
             @Override
@@ -250,6 +253,8 @@ public final class MainController {
         dnsPool.shutdownNow();
         enrich.shutdownNow();
         deepPool.shutdownNow();
+        driverGeneration++;
+        driverPool.shutdownNow();
     }
 
     // REUNE LOS HANDOFFS Y DELEGA EN EL COLECTOR; NO SONDEA NI TOCA NODOS FX.
@@ -302,6 +307,8 @@ public final class MainController {
         fc.setTitle("Guardar reporte en PDF");
         fc.getExtensionFilters().add(new FileChooser.ExtensionFilter("PDF", "*.pdf"));
         fc.setInitialFileName(PdfReportRenderer.suggestedName(System.currentTimeMillis()));
+        File documents = UserFolders.documents();
+        if (documents != null) fc.setInitialDirectory(documents);
         File target = fc.showSaveDialog(root.getScene().getWindow());
         if (target == null) return;
         // MISMO CUIDADO QUE EN runBandwidth: FOCO FUERA DEL BOTON ANTES DE DESHABILITARLO
@@ -323,13 +330,7 @@ public final class MainController {
 
     private Region titleBar() {
         deepResult = styled("", "nx-sub");
-        deepBtn = iconButton(I_SHIELD, "Diagnóstico profundo", this::runDeepDiagnosis);
-        deepBtn.setId("deep-diagnosis-button");
 
-        Button reportBtn = iconButton(I_SAVE, "Reporte en PDF", () -> {
-        });
-        reportBtn.setId("report-button");
-        reportBtn.setOnAction(e -> exportReport(reportBtn));
         Button nexusBtn = iconButton(nexusLogo(), "Modo Nexus", this::chooseNexusRole);
         nexusBtn.setId("nexus-mode-button");
         eventsBtn = iconButton(I_STREAM, "Registro de eventos", this::openEvents);
@@ -337,7 +338,7 @@ public final class MainController {
         Button configBtn = iconButton(I_SETTING, "Configuración", this::openConfig);
         configBtn.setId("config-button");
         Node generalState = dashboard.overviewNode();
-        HBox header = toolbar(generalState, reportBtn, nexusBtn, deepBtn, eventsBtn, configBtn);
+        HBox header = toolbar(generalState, nexusBtn, eventsBtn, configBtn);
         header.widthProperty().addListener((observable, oldWidth, newWidth) ->
                 dashboard.setOverviewCompact(newWidth.doubleValue() < 800));
         return header;
@@ -345,7 +346,7 @@ public final class MainController {
 
     private void openEvents() {
         if (eventView != null && eventView.showing()) return;
-        eventView = new EventLogView(root);
+        eventView = new EventLogView(root, this::exportReport);
         eventView.refresh(events.log(), bandwidthRunning || nexusMode);
     }
 
@@ -374,12 +375,9 @@ public final class MainController {
         cancel.getStyleClass().add("nx-btn");
         HBox actions = new HBox(10, orch, cli);
         actions.setAlignment(Pos.CENTER);
-        VBox cardBox = new VBox(14, styled("Modo Nexus", "nx-card-title-lg"),
-                styled("¿Este equipo reparte la configuración o la recibe?", "nx-sub"), actions, cancel);
-        cardBox.getStyleClass().add("nx-card");
-        cardBox.setAlignment(Pos.CENTER);
-        Runnable dismiss = popup(root, cardBox, 460, 230, () -> {
-        });
+        VBox cardBox = dialogPanel(I_NETWORK, "Modo Nexus", "¿Este equipo reparte la configuración o la recibe?",
+                new VBox(actions), cancel);
+        Runnable dismiss = popup(root, cardBox, 460, 230, () -> {});
         orch.setOnAction(e -> {
             dismiss.run();
             openNexus(true);
@@ -443,7 +441,7 @@ public final class MainController {
     private void saveConfig(Settings draft) {
         Settings previous = settings;
         if (!Settings.persistAndInstall(draft)) {
-            message(root, State.BAD, "Configuración", "No se pudo guardar connection.properties. Los cambios no se aplicaron.");
+            message(root, I_SETTING, State.BAD, "Configuración", "No se pudo guardar connection.properties. Los cambios no se aplicaron.");
             return;
         }
         settings = draft;
@@ -479,9 +477,130 @@ public final class MainController {
         openIpEditor(null);
     }
 
+    // EL INVENTARIO DEL DRIVER ES INDEPENDIENTE DE LAS SONDAS; CANCELAR DESCARTA SU RESPUESTA TARDIA.
+    private void openAdapterDriver(AdapterFacts.Nic nic, boolean edit) {
+        if (closed) return;
+        if (configInFlight || edit && bandwidthRunning) {
+            message(root, edit ? I_SETTING : I_STREAM, State.AMBER, "Adaptador",
+                    configInFlight ? "Ya existe una edición o consulta de red en curso."
+                            : "Espera a que termine la medición de ancho de banda.");
+            return;
+        }
+        NetConfig.Target target = new NetConfig.Target(nic.ifIndex() > 0 ? nic.ifIndex() : nic.ipv6IfIndex(), nic.guid());
+        if (!NetConfig.validTarget(target)) {
+            message(root, edit ? I_SETTING : I_STREAM, State.NEUTRAL, "Adaptador", "Windows no proporcionó una identidad válida para consultar este adaptador.");
+            return;
+        }
+        configInFlight = true;
+        long generation = ++driverGeneration;
+        Button cancel = button("Cancelar", null, false);
+        Label pending = styled("Leyendo las propiedades y los valores publicados por Windows…", "nx-sub");
+        pending.setWrapText(true);
+        ProgressBar progress = new ProgressBar();
+        progress.setMaxWidth(Double.MAX_VALUE);
+        VBox body = new VBox(12, pending, progress);
+        VBox panel = dialogPanel(edit ? I_SETTING : I_STREAM, edit ? "Ajustes del adaptador" : "Informe del adaptador",
+                nic.friendly(), body, cancel);
+        panel.setId("adapter-driver-loading");
+        Runnable dismiss = popup(root, panel, 560, 240, () -> {
+            if (driverGeneration != generation) return;
+            driverGeneration++;
+            configInFlight = false;
+            Future<?> inventory = driverInventory;
+            if (inventory != null) inventory.cancel(true);
+        });
+        cancel.setOnAction(event -> dismiss.run());
+        driverInventory = driverPool.submit(() -> {
+            AdapterDriver.Snapshot captured = AdapterDriver.capture(target);
+            AdapterDriver.Snapshot snapshot = captured.name().isBlank()
+                    ? new AdapterDriver.Snapshot(captured.target(), captured.deviceId(), nic.friendly(), captured.capturedAt(),
+                    captured.settings(), captured.values(), captured.notes()) : captured;
+            Platform.runLater(() -> {
+                if (closed || generation != driverGeneration) return;
+                dismiss.run();
+                if (nexusMode) return;
+                configInFlight = true;
+                if (edit) AdapterDriverDialog.settings(root, snapshot, selected -> {
+                    configInFlight = true;
+                    applyAdapterDriver(snapshot, selected);
+                }, () -> configInFlight = false);
+                else AdapterDriverDialog.report(root, snapshot, () -> configInFlight = false);
+            });
+        });
+    }
+
+    private void applyAdapterDriver(AdapterDriver.Snapshot snapshot, AdapterDriver.Edit edit) {
+        if (closed) return;
+        String problem = AdapterDriver.validate(edit, snapshot);
+        if (!problem.isEmpty()) {
+            configInFlight = false;
+            message(root, I_SETTING, State.BAD, "Ajustes del adaptador", problem);
+            return;
+        }
+        byte[] request;
+        try {
+            request = AdapterDriver.encode(edit);
+        } catch (IllegalArgumentException e) {
+            configInFlight = false;
+            message(root, I_SETTING, State.BAD, "Ajustes del adaptador", "El lote de ajustes no es válido: " + e.getMessage());
+            return;
+        }
+        Runnable progress = message(root, I_SETTING, State.NEUTRAL, "Ajustes del adaptador",
+                edit.restart() ? "Aplicando ajustes y reiniciando el adaptador. La conexión se interrumpirá temporalmente."
+                        : "Guardando ajustes. Los cambios que lo necesiten quedarán pendientes de reiniciar el adaptador.");
+        driverPool.submit(() -> {
+            AdapterDriver.Result result;
+            try {
+                if (Privilege.elevated()) result = AdapterDriver.apply(edit);
+                else {
+                    Elevated.Session<AdapterDriver.Result> session = Elevated.run(true,
+                            peer -> exchangeAdapterSettings(peer, request));
+                    result = switch (session.outcome()) {
+                        case OK -> session.value();
+                        case DECLINED -> new AdapterDriver.Result(false, false, false, "Se canceló la solicitud de permisos; no se aplicaron cambios.");
+                        case UNAVAILABLE_IN_DEV -> new AdapterDriver.Result(false, false, false, "La elevación no está disponible.");
+                        case FAILED -> new AdapterDriver.Result(false, false, false, "No se pudo iniciar el proceso con permisos de administrador (" + session.code() + ").");
+                    };
+                }
+            } catch (RuntimeException | LinkageError e) {
+                LOGGER.error(IT, "adapter settings failed", e);
+                result = new AdapterDriver.Result(false, false, true,
+                        "No se pudo confirmar el resultado. Consulta el informe del adaptador. " + Text.dash(e.getMessage()));
+            }
+            AdapterDriver.Result finished = result;
+            Platform.runLater(() -> {
+                configInFlight = false;
+                if (closed) return;
+                progress.run();
+                message(root, I_SETTING, finished.applied() ? State.GOOD : finished.reverted() ? State.AMBER : State.BAD,
+                        "Ajustes del adaptador", finished.reason());
+                adapterLoop.request();
+                hardwareLoop.request();
+                identityLoop.request();
+                wifiLoop.request();
+            });
+        });
+    }
+
+    static AdapterDriver.Result exchangeAdapterSettings(HelperProtocol.Channel peer, byte[] request) {
+        try {
+            HelperProtocol.writeRequest(peer, HelperProtocol.Op.SET_ADAPTER_SETTINGS, request);
+            HelperProtocol.Response response = HelperProtocol.readResponse(peer);
+            if (response != null && (response.status() == HelperProtocol.Status.OK || response.status() == HelperProtocol.Status.ERROR)) {
+                AdapterDriver.Result result = AdapterDriver.decodeResult(response.payload());
+                if (result != null && result.applied() == (response.status() == HelperProtocol.Status.OK)) return result;
+            }
+            String reason = response != null && response.status() == HelperProtocol.Status.BAD_REQUEST
+                    ? new String(response.payload(), StandardCharsets.UTF_8) : "El proceso elevado no confirmó el resultado; consulta el informe.";
+            return new AdapterDriver.Result(false, false, true, reason);
+        } catch (IOException e) {
+            return new AdapterDriver.Result(false, false, true, "Se perdió la comunicación con el proceso elevado; consulta el informe. " + Text.dash(e.getMessage()));
+        }
+    }
+
     private void openIpEditor(AdapterFacts.Nic requested) {
         if (bandwidthRunning || configInFlight) {
-            message(root, State.AMBER, "Configuración de red",
+            message(root, I_EDIT, State.AMBER, "Configuración de red",
                     bandwidthRunning ? "Espera a que termine la medición de ancho de banda."
                             : "Ya existe una edición o transacción de red en curso.");
             return;
@@ -503,13 +622,13 @@ public final class MainController {
             NetConfig.TemporaryAddressState privacy = NetConfig.temporaryAddressState();
             Platform.runLater(() -> {
                 // UNA CAPTURA TARDIA NO REABRE EL EDITOR TRAS CERRAR O SUSTITUIR SU DIALOGO.
-                if (configClose != configOwner || nexusMode) {
+                if (closed || configClose != configOwner || nexusMode) {
                     configInFlight = false;
                     return;
                 }
                 if (target == null) {
                     configInFlight = false;
-                    message(root, State.AMBER, "Configuración de red",
+                    message(root, I_EDIT, State.AMBER, "Configuración de red",
                             "El adaptador ya no está disponible o Windows cambió su identidad.");
                     return;
                 }
@@ -535,16 +654,16 @@ public final class MainController {
         if (request.privacyChanged()) plan.add(NetConfig.temporaryAddresses(target, request.temporaryAddresses()));
         if (plan.isEmpty()) {
             configInFlight = false;
-            message(root, State.NEUTRAL, "Configuración de red", "No hay cambios que aplicar.");
+            message(root, I_EDIT, State.NEUTRAL, "Configuración de red", "No hay cambios que aplicar.");
             return;
         }
         if (plan.stream().anyMatch(java.util.Objects::isNull)) {
             configInFlight = false;
-            message(root, State.BAD, "Configuración de red",
+            message(root, I_EDIT, State.BAD, "Configuración de red",
                     "La solicitud no superó la validación local; no se pidió elevación.");
             return;
         }
-        Runnable progressDialog = message(root, State.AMBER, "Configuración de red",
+        Runnable progressDialog = message(root, I_EDIT, State.AMBER, "Configuración de red",
                 "Windows solicitará elevación. Nexus revertirá los cambios si la dirección, puerta de enlace o DNS no reaparecen en 20 segundos.");
         pool.submit(() -> {
             try {
@@ -564,7 +683,7 @@ public final class MainController {
                 Platform.runLater(() -> {
                     if (adapters != null) dashboard.path().updateRoutes(adapters, Iphlp.ifStats(), adaptersAt);
                     progressDialog.run();
-                    message(root, result.committed() ? State.NEUTRAL : State.BAD,
+                    message(root, I_EDIT, result.committed() ? State.NEUTRAL : State.BAD,
                             "Configuración de red", result.committed()
                                     ? "Configuración aplicada y conectividad revalidada."
                                     : result.reverted() ? "La validación falló y Nexus restauró la configuración anterior."
@@ -629,7 +748,8 @@ public final class MainController {
             active.addAll(nic.dnsV6());
             if (request.dnsAutomatic()) {
                 return !active.isEmpty();
-            } else return active.containsAll(request.dns());
+            } else return request.dns().stream().allMatch(server ->
+                    active.stream().anyMatch(address -> IpTools.sameIp(server, address)));
         }
         return true;
     }
@@ -650,13 +770,13 @@ public final class MainController {
     private void wakeDevice(DashboardView.DeviceRow device) {
         IphlpUnicast local = localNetworkFor(device.ipv4());
         if (local == null) {
-            message(root, State.AMBER, "Wake-on-LAN",
+            message(root, I_POWER, State.AMBER, "Wake-on-LAN",
                     "El dispositivo no pertenece a una red privada directamente conectada.");
             return;
         }
         pool.submit(() -> {
             LanActions.WakeResult result = LanActions.wakeOnLan(device.mac(), local.ip(), local.prefix());
-            Platform.runLater(() -> message(root, result.sent() ? State.NEUTRAL : State.BAD,
+            Platform.runLater(() -> message(root, I_POWER, result.sent() ? State.NEUTRAL : State.BAD,
                     "Wake-on-LAN · " + device.name(), result.reason()
                             + (result.broadcast().isBlank() ? "" : " · " + result.broadcast() + ":9")));
         });
@@ -664,25 +784,24 @@ public final class MainController {
 
     private void scanDevice(DashboardView.DeviceRow device) {
         if (activePortScan != null && !activePortScan.completion().isDone()) {
-            message(root, State.AMBER, "Escaneo de puertos", "Ya existe un escaneo activo.");
+            message(root, I_PORTS, State.AMBER, "Escaneo de puertos", "Ya existe un escaneo activo.");
             return;
         }
         List<PortScanner.Network> networks = onLinkNetworks();
         PortScanner.Scope scope = new PortScanner.Scope(List.of(), networks);
         String invalid = PortScanner.validate(device.ipv4(), scope, PortScanner.MIN_PORT, PortScanner.MAX_PORT);
         if (invalid != null) {
-            message(root, State.AMBER, "Escaneo de puertos", invalid);
+            message(root, I_PORTS, State.AMBER, "Escaneo de puertos", invalid);
             return;
         }
         Label detail = styled("El escaneo puede tardar varios minutos. Solo se probará este dispositivo del enlace local y podrás cancelarlo.", "nx-sub");
         detail.setWrapText(true);
-        Button scan = button("Escanear", I_SCAN, true);
+        Button scan = button("Escanear", I_PORTS, true);
         Button cancel = button("Cancelar", null, false);
-        VBox panel = dialogPanel("Escanear 65,535 puertos", device.name() + " · " + device.ipv4(),
+        VBox panel = dialogPanel(I_PORTS, "Escanear 65,535 puertos", device.name() + " · " + device.ipv4(),
                 new VBox(detail), cancel, scan);
         panel.setId("port-scan-confirmation");
-        Runnable dismiss = popup(root, panel, 600, 250, () -> {
-        });
+        Runnable dismiss = popup(root, panel, 600, 250, () -> {});
         cancel.setOnAction(event -> dismiss.run());
         scan.setOnAction(event -> {
             dismiss.run();
@@ -694,7 +813,7 @@ public final class MainController {
     private void showPortScan(DashboardView.DeviceRow device, PortScanner.Scope scope) {
         String invalid = PortScanner.validate(device.ipv4(), scope, PortScanner.MIN_PORT, PortScanner.MAX_PORT);
         if (invalid != null) {
-            message(root, State.AMBER, "Escaneo de puertos", invalid);
+            message(root, I_PORTS, State.AMBER, "Escaneo de puertos", invalid);
             return;
         }
         Label progressText = styled("Iniciando…", "nx-sub");
@@ -709,7 +828,7 @@ public final class MainController {
         VBox.setVgrow(openPorts, Priority.ALWAYS);
         VBox body = new VBox(10, progressText, progress, openPorts);
         Button cancel = button("Cancelar", null, false);
-        VBox panel = dialogPanel("Puertos · " + device.name(), device.ipv4() + " · TCP 1–65535", body, cancel);
+        VBox panel = dialogPanel(I_PORTS, "Puertos · " + device.name(), device.ipv4() + " · TCP 1–65535", body, cancel);
         panel.setId("port-scan-popup");
 
         synchronized (portScanner) {
@@ -840,11 +959,12 @@ public final class MainController {
 
     private void eyeballsTick(ProbeLoop.Run run) {
         if (bandwidthRunning || nexusMode) return;
+        Settings config = settings;
         long eventEpoch = events.epoch();
         AdapterFacts.Snapshot before = AdapterFacts.capture();
         String path = pathKey(before, Iphlp.ifStats());
         AdapterFacts.Nic primary = before.primary();
-        Eyeballs.Report eye = Eyeballs.run(primary != null && primary.hasGlobalV6());
+        Eyeballs.Report eye = Eyeballs.run(primary != null && primary.hasGlobalV6(), config);
         if (!path.equals(pathKey(AdapterFacts.capture(), Iphlp.ifStats()))) return;
         Assessment ds = DualStack.assess(primary, eye);
         long at = System.currentTimeMillis();
@@ -859,7 +979,8 @@ public final class MainController {
 
     private void multiWanTick(ProbeLoop.Run run) {
         if (bandwidthRunning || nexusMode) return;
-        MultiWan.Result result = MultiWan.detect(settings, () -> run.current() && !bandwidthRunning && !nexusMode);
+        Settings config = settings;
+        MultiWan.Result result = MultiWan.detect(config, () -> run.current() && !bandwidthRunning && !nexusMode);
         long at = System.currentTimeMillis();
         run.publish(() -> {
             if (bandwidthRunning || nexusMode) return;
@@ -871,6 +992,10 @@ public final class MainController {
                 if (!bandwidthRunning && !nexusMode) dashboard.updateMultiWan(result);
             }));
         });
+        Set<String> ips = new LinkedHashSet<>();
+        for (MultiWan.Path path: result.paths())
+            for (MultiWan.Exit exit: path.exits()) ips.add(exit.publicIp());
+        updatePublicProviders(ips, config, run);
     }
 
     private void lanTick(ProbeLoop.Run run, LanMonitor currentLan) {
@@ -962,7 +1087,8 @@ public final class MainController {
                 egressAsn = null;
                 Platform.runLater(() -> run.publish(() -> {
                     dashboard.path().updatePmtu(null, 0, 0, "", at);
-                    dashboard.updateIdentity("", "", "", "", "");
+                    dashboard.updateIdentity("", "", "", "");
+                    dashboard.path().updatePublicProviders(null);
                     dashboard.updateAsnDetail("");
                 }));
                 pmtuLoop.request();
@@ -975,11 +1101,15 @@ public final class MainController {
     }
 
     private static String pathKey(AdapterFacts.Snapshot adapters, List<Iphlp.IfStats> stats) {
-        String guid = AdapterHeaderModel.effectiveV4Guid(adapters, stats);
+        return adapterPathKey(adapters, AdapterHeaderModel.effectiveV4Guid(adapters, stats)) + "||"
+                + adapterPathKey(adapters, AdapterHeaderModel.effectiveV6Guid(adapters, stats));
+    }
+
+    private static String adapterPathKey(AdapterFacts.Snapshot adapters, String guid) {
         if (adapters == null) return "";
         for (AdapterFacts.Nic nic: adapters.nics())
             if (guid.equalsIgnoreCase(nic.guid()))
-                return guid + "|" + nic.gatewayV4() + "|" + nic.unicastV4() + "|" + nic.unicastV6();
+                return guid + "|" + nic.gatewayV4() + "|" + nic.gatewayV6() + "|" + nic.unicastV4() + "|" + nic.unicastV6();
         return "";
     }
 
@@ -990,19 +1120,47 @@ public final class MainController {
         List<Iphlp.IfStats> stats = Iphlp.ifStats();
         String path = pathKey(before, stats);
         String guid = AdapterHeaderModel.effectiveV4Guid(before, stats);
+        String guidV6 = AdapterHeaderModel.effectiveV6Guid(before, stats);
+        String pathV6 = adapterPathKey(before, guidV6);
         IdentityProbe.Identity id = IdentityProbe.identity(config);
-        if (!path.equals(pathKey(AdapterFacts.capture(), Iphlp.ifStats()))) return;
+        AdapterFacts.Snapshot after = AdapterFacts.capture();
+        List<Iphlp.IfStats> afterStats = Iphlp.ifStats();
+        if (!path.equals(pathKey(after, afterStats))
+                || !guidV6.equals(AdapterHeaderModel.effectiveV6Guid(after, afterStats))
+                || !pathV6.equals(adapterPathKey(after, guidV6))) return;
         long at = System.currentTimeMillis();
         run.publish(() -> {
             publicAsn = id.asnV4();
             lastIdentity = id;
             lastIdentityAt = at;
             Platform.runLater(() -> run.publish(() -> {
-                dashboard.updateIdentity(id.isp(), id.asnLabel(), id.publicV4(), id.publicV6(), guid);
+                Map<String, Asn> providers = new LinkedHashMap<>();
+                if (id.asnV4() != null) providers.put(id.publicV4(), id.asnV4());
+                if (id.asnV6() != null) providers.put(id.publicV6(), id.asnV6());
+                dashboard.path().updatePublicProviders(providers);
+                dashboard.updateIdentity(id.publicV4(), id.publicV6(), guid, guidV6);
                 dashboard.updateAsnDetail(id.source());
             }));
             maybeCgnatByPublic();
         });
+        Set<String> ips = new LinkedHashSet<>(List.of(id.publicV4(), id.publicV6()));
+        for (AdapterFacts.Nic nic: before.nics()) {
+            if (!nic.up()) continue;
+            for (IphlpUnicast address: nic.unicastV6())
+                if (IpTools.isGlobalV6(address.ip())) ips.add(address.ip());
+        }
+        updatePublicProviders(ips, config, run);
+    }
+
+    // CADA IP CONSERVA SU PROPIO ASN; UNA RESPUESTA FALLIDA SE REINTENTA EN LA SIGUIENTE RONDA.
+    private void updatePublicProviders(Set<String> ips, Settings config, ProbeLoop.Run run) {
+        Map<String, Asn> providers = new LinkedHashMap<>();
+        for (String ip: ips) {
+            if (!run.current() || closed || bandwidthRunning || nexusMode) return;
+            Asn provider = IdentityProbe.asnOf(ip, config);
+            if (provider != null) providers.put(ip, provider);
+        }
+        Platform.runLater(() -> run.publish(() -> dashboard.path().updatePublicProviders(providers)));
     }
 
     private void hardwareTick(ProbeLoop.Run run) {
@@ -1072,35 +1230,37 @@ public final class MainController {
                 down.stream().map(NetServices.Service::name).toList(), i.etw().available(), i.etw().reason());
     }
 
-    // DIAGNOSTICO PROFUNDO INICIADO POR EL USUARIO: CORRE FUERA DEL HILO FX Y GUARDA EL RESULTADO.
-    // NO SE LLAMA AL ARRANCAR NI EN NINGUN TEMPORIZADOR
-    void runDeepDiagnosis() {
-        Settings config = settings;
-        // MISMO CUIDADO QUE EN runBandwidth: FOCO FUERA DEL BOTON ANTES DE DESHABILITARLO PARA NO SALTAR EL SCROLL
-        root.requestFocus();
-        deepBtn.setDisable(true);
-        deepResult.setText("Ejecutando…");
+    // EL ARRANQUE ABRE UNA SOLA SESION ELEVADA; SUS RONDAS RESPETAN LA EXCLUSION DEL ANCHO DE BANDA.
+    void startDeepDiagnosis() {
+        if (closed || deepStarted) return;
+        deepStarted = true;
+        deepResult.setText("Solicitando permisos…");
         deepPool.submit(() -> {
-            DeepDiagnosis.DeepResult run;
             try {
-                run = DeepDiagnosis.run(config);
+                DeepDiagnosis.monitor(() -> settings, () -> !closed && !bandwidthRunning && !nexusMode,
+                        () -> Platform.runLater(() -> {
+                            if (!closed) deepResult.setText("Ejecutando…");
+                        }), this::publishDeepResult);
             } catch (Throwable t) {
-                // submit(Runnable) TRAGA THROWABLES EN EL FutureTask: SIN ESTA GUARDA LA UI QUEDARIA EN "EJECUTANDO…"
                 LOGGER.error(IT, "deep diagnosis failed unexpectedly", t);
-                run = new DeepDiagnosis.DeepResult(DeepDiagnosis.State.FAILED, false, -1);
+                publishDeepResult(new DeepDiagnosis.DeepResult(DeepDiagnosis.State.FAILED, false, -1));
             }
-            DeepDiagnosis.DeepResult r = run;
-            lastDeepDiagnosis = r;
-            lastDeepDiagnosisAt = System.currentTimeMillis();
-            if (r.dhcp() != null) lanMonitor.updateDhcp(r.dhcp());
-            LOGGER.info(IT, "Deep diagnosis: state={} wfpOpened={} code={}", r.state(), r.wfpEngineOpened(), r.wfpCode());
-            Platform.runLater(() -> showDeepResult(r));
+        });
+    }
+
+    private void publishDeepResult(DeepDiagnosis.DeepResult result) {
+        if (closed) return;
+        lastDeepDiagnosis = result;
+        lastDeepDiagnosisAt = System.currentTimeMillis();
+        if (result.dhcp() != null) lanMonitor.updateDhcp(result.dhcp());
+        LOGGER.info(IT, "Deep diagnosis: state={} wfpOpened={} code={}", result.state(), result.wfpEngineOpened(), result.wfpCode());
+        Platform.runLater(() -> {
+            if (!closed) showDeepResult(result);
         });
     }
 
     // PINTA EL RESULTADO SIN INFERIR: ESTADO + CODIGO OBSERVADO. DECLINED/UNAVAILABLE NO SON ERRORES; FAILED SI LO ES
     private void showDeepResult(DeepDiagnosis.DeepResult r) {
-        deepBtn.setDisable(false);
         deepResult.setText("");   // LAS PILDORAS YA CUENTAN EL RESULTADO; LA ETIQUETA SOLO VIVE DURANTE LA CORRIDA
         dashboard.itf().updateDeepDiagnosis(r);
     }
@@ -1466,7 +1626,7 @@ public final class MainController {
     }
 
     private void runBandwidth() {
-        if (closed || measuring || nexusMode) return;
+        if (closed || measuring || nexusMode || configInFlight) return;
         Settings config = settings.copy();
         // PULSAR EL BOTON ES LA ACCION EXPLICITA QUE CONCEDE EL CONSENTIMIENTO; EL SELLO ACOTA LA CADENCIA AUTOMATICA
         config.bwConsent = true;
@@ -1502,16 +1662,34 @@ public final class MainController {
 
     // CUERPO DE LA MEDICION (FUERA DEL HILO FX): BUFFERBLOAT + CARGA; LOS CALLBACKS LIBERAN EL GATE VIA onBandwidthDone
     private void runBandwidth(Bandwidth.Target target, boolean ipv6, Settings config) {
-        // BUFFERBLOAT: MUESTREA LATENCIA BAJO CARGA DENTRO DE LA VENTANA EXCLUSIVA
-        Bufferbloat bloat = Bufferbloat.forAnchor(factsGatewayV4, config);
-        bloat.start();
-        // LINEA BASE EN REPOSO ANTES DE LANZAR LA CARGA
-        try {
-            Thread.sleep(config.millis(BLOAT_BASELINE));
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-        }
-        Bandwidth.run(new Bandwidth.Listener() {
+        var listener = new Bandwidth.Listener() {
+            private Bufferbloat bloat;
+
+            @Override
+            public void starting(int attempt, int attempts) throws InterruptedException {
+                if (closed) throw new InterruptedException();
+                bloat = Bufferbloat.forAnchor(factsGatewayV4, config);
+                bloat.start();
+                Platform.runLater(() -> {
+                    if (closed) return;
+                    dashboard.setBandwidthResults("—", "—", "—");
+                    dashboard.updateBandwidth(0, false, "PREPARANDO", "",
+                            "Intento " + attempt + "/" + attempts + " · midiendo latencia en reposo…");
+                });
+                Thread.sleep(config.millis(BLOAT_BASELINE));
+            }
+
+            @Override
+            public void retrying(int retry, int retries, String reason) {
+                // DESCARTA LA MUESTRA FALLIDA ANTES DE CREAR OTRA LINEA BASE Y OTROS SOCKETS.
+                if (bloat != null) bloat.finish();
+                bloat = null;
+                Platform.runLater(() -> {
+                    if (!closed) dashboard.updateBandwidth(0, false, "REINTENTO", "",
+                            "Reintento " + retry + "/" + retries + " · " + Text.dash(reason));
+                });
+            }
+
             @Override
             public void phase(boolean upload) {
                 bloat.phase(upload ? Bufferbloat.Phase.UPLOAD : Bufferbloat.Phase.DOWNLOAD);
@@ -1557,6 +1735,7 @@ public final class MainController {
             @Override
             public void finished(double dl, double ul, double jitter) {
                 BufferbloatResult r = bloat.finish();
+                bloat = null;
                 lastBloat = r;
                 lastBloatAt = System.currentTimeMillis();
                 // RETIENE EL RESULTADO DE ANCHO DE BANDA (ANTES SE PINTABA Y SE DESCARTABA)
@@ -1579,7 +1758,9 @@ public final class MainController {
 
             @Override
             public void failed(String reason) {
-                BufferbloatResult r = bloat.finish();   // DETIENE EL MUESTREADOR LIMPIAMENTE AUNQUE LA PRUEBA ABORTE
+                BufferbloatResult r = bloat != null ? bloat.finish()
+                        : new BufferbloatResult(-1, -1, -1, "N/A", -1, -1, false);
+                bloat = null;
                 lastBloat = r;
                 lastBloatAt = System.currentTimeMillis();
                 // ESTADO FALLIDO HONESTO: SIN VELOCIDADES (NaN -> null EN EL JSON), CON EL MOTIVO
@@ -1593,7 +1774,12 @@ public final class MainController {
                     onBandwidthDone();
                 });
             }
-        }, target, config.bwDurationSec, ipv6, config);
+        };
+        try {
+            Bandwidth.run(listener, target, config.bwDurationSec, ipv6, config);
+        } finally {
+            if (listener.bloat != null) listener.bloat.finish();
+        }
     }
 
     // FIN DEL ANCHO DE BANDA: LIBERA EL GATE Y, LA PRIMERA VEZ, DISPARA LA PRIMERA RONDA DE TODO LO DEMAS

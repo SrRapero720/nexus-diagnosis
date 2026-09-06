@@ -14,9 +14,7 @@ import java.util.function.IntConsumer;
 
 import static com.nexus.diagnosis.config.Timing.PORT_TIMEOUT;
 
-/**
- * Escáner TCP cancelable y limitado a un destino IPv4 privado observado o on-link.
- */
+// ESCÁNER TCP CANCELABLE Y LIMITADO A UN DESTINO IPV4 PRIVADO OBSERVADO O ON-LINK.
 public final class PortScanner implements AutoCloseable {
     public static final int MIN_PORT = 1;
     public static final int MAX_PORT = 65_535;
@@ -29,23 +27,16 @@ public final class PortScanner implements AutoCloseable {
     private final Set<ScanState> active = ConcurrentHashMap.newKeySet();
     private volatile boolean closed;
 
-    /**
-     * Crea el socket de una sonda; el constructor de pruebas evita acceder a la red real.
-     */
+    // CREA EL SOCKET DE UNA SONDA; EL CONSTRUCTOR DE PRUEBAS EVITA ACCEDER A LA RED REAL.
     @FunctionalInterface
     interface SocketFactory {
         Socket create();
     }
 
-    /**
-     * Describe una interfaz on-link permitida para el escaneo.
-     */
-    public record Network(String address, int prefix) {
-    }
+    // DESCRIBE UNA INTERFAZ ON-LINK PERMITIDA PARA EL ESCANEO.
+    public record Network(String address, int prefix) {}
 
-    /**
-     * Allowlist de IPs observadas y redes directamente conectadas.
-     */
+    // ALLOWLIST DE IPS OBSERVADAS Y REDES DIRECTAMENTE CONECTADAS.
     public record Scope(List<String> observed, List<Network> onLink) {
         public Scope {
             observed = observed == null ? List.of() : List.copyOf(observed);
@@ -60,12 +51,10 @@ public final class PortScanner implements AutoCloseable {
 
     public enum Status {OPEN, CLOSED, ERROR, CANCELLED}
 
-    public record Result(String address, int port, Status status, long latencyMs) {
-    }
+    public record Result(String address, int port, Status status, long latencyMs) {}
 
     public record Summary(String address, int firstPort, int lastPort, int started, int tested, int open,
-                          int closed, int errors, boolean cancelled) {
-    }
+                          int closed, int errors, boolean cancelled) {}
 
     public interface Handle extends AutoCloseable {
         boolean cancel();
@@ -83,13 +72,11 @@ public final class PortScanner implements AutoCloseable {
     }
 
     public PortScanner(int concurrency) {
-        this(concurrency, Socket::new, port -> {
-        });
+        this(concurrency, Socket::new, port -> {});
     }
 
     PortScanner(int concurrency, SocketFactory socketFactory) {
-        this(concurrency, socketFactory, port -> {
-        });
+        this(concurrency, socketFactory, port -> {});
     }
 
     PortScanner(int concurrency, SocketFactory socketFactory, IntConsumer claimedHook) {
@@ -103,9 +90,7 @@ public final class PortScanner implements AutoCloseable {
         executor = Executors.newFixedThreadPool(concurrency, ThreadTool.daemon("nexus-port-scan"));
     }
 
-    /**
-     * Escanea el rango indicado, notificando cada puerto desde un hilo de trabajo.
-     */
+    // ESCANEA EL RANGO INDICADO, NOTIFICANDO CADA PUERTO DESDE UN HILO DE TRABAJO.
     public synchronized Handle scan(String address, Scope scope, int firstPort, int lastPort, int timeoutMs,
                                     Consumer<Result> onResult) {
         String reason = validate(address, scope, firstPort, lastPort);
@@ -122,9 +107,7 @@ public final class PortScanner implements AutoCloseable {
         return scan(address, scope, MIN_PORT, MAX_PORT, Settings.get().timing(PORT_TIMEOUT), onResult);
     }
 
-    /**
-     * Valida sin abrir sockets que el destino pertenece al alcance privado autorizado.
-     */
+    // VALIDA SIN ABRIR SOCKETS QUE EL DESTINO PERTENECE AL ALCANCE PRIVADO AUTORIZADO.
     public static String validate(String address, Scope scope, int firstPort, int lastPort) {
         Inet4Address target = privateV4(address);
         if (target == null) return "solo se permiten literales IPv4 privadas";

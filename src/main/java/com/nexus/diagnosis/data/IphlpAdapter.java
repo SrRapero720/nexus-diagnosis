@@ -2,9 +2,7 @@ package com.nexus.diagnosis.data;
 
 import java.util.List;
 
-/**
- * Un adaptador de red con sus datos crudos; {@link #up()} indica IfOperStatusUp. El guid es el AdapterName {8-4-4-4-12}.
- */
+// DATOS CRUDOS DEL ADAPTADOR: EL ESTADO OPERATIVO 1 INDICA ENLACE ACTIVO; EL GUID NATIVO USA EL FORMATO {8-4-4-4-12}.
 public record IphlpAdapter(String friendly, String description, String mac, String guid, int ifIndex, int ipv6IfIndex,
                            int mtu, int ifType, int operStatus, long txSpeed, long rxSpeed,
                            int ipv4Metric, int ipv6Metric, List<IphlpUnicast> unicastV4, List<IphlpUnicast> unicastV6,

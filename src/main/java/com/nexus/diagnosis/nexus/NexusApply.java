@@ -18,9 +18,7 @@ import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
 import java.util.function.Supplier;
 
-/**
- * Traduce una asignacion Nexus a una transaccion privilegiada sobre el adaptador local.
- */
+// TRADUCE UNA ASIGNACION NEXUS A UNA TRANSACCION PRIVILEGIADA SOBRE EL ADAPTADOR LOCAL.
 final class NexusApply implements Configurator {
     private final Supplier<Identity> identity;
     private UUID appliedId;

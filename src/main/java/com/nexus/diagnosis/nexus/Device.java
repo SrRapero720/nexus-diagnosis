@@ -2,9 +2,7 @@ package com.nexus.diagnosis.nexus;
 
 import javafx.beans.property.*;
 
-/**
- * Modelo enlazable de un dispositivo Nexus con identidad estable.
- */
+// MODELO ENLAZABLE DE UN DISPOSITIVO NEXUS CON IDENTIDAD ESTABLE.
 public final class Device {
     private final long sid;
     private final StringProperty host = new SimpleStringProperty(this, "host", "");
@@ -21,24 +19,18 @@ public final class Device {
     private final LongProperty lastSeen = new SimpleLongProperty(this, "lastSeen");
     private final ReadOnlyObjectWrapper<Slot> slot = new ReadOnlyObjectWrapper<>(this, "slot");
 
-    /**
-     * Crea un dispositivo con un identificador positivo e inmutable.
-     */
+    // CREA UN DISPOSITIVO CON UN IDENTIFICADOR POSITIVO E INMUTABLE.
     public Device(long sid) {
         if (sid <= 0) throw new IllegalArgumentException("sid must be positive");
         this.sid = sid;
     }
 
-    /**
-     * Devuelve la identidad estable del dispositivo.
-     */
+    // DEVUELVE LA IDENTIDAD ESTABLE DEL DISPOSITIVO.
     public long sid() {
         return sid;
     }
 
-    /**
-     * Actualiza el estado observado sin reemplazar la instancia enlazada.
-     */
+    // ACTUALIZA EL ESTADO OBSERVADO SIN REEMPLAZAR LA INSTANCIA ENLAZADA.
     public void update(String host, String assignedName, String ipv4, String mac, boolean online, boolean nexus,
                        boolean hasHelper, String orchestratorHost, String stagedSummary, String appliedSummary,
                        long lastSeen) {
@@ -55,198 +47,142 @@ public final class Device {
         this.lastSeen.set(lastSeen);
     }
 
-    /**
-     * Devuelve el host observado.
-     */
+    // DEVUELVE EL HOST OBSERVADO.
     public String host() {
         return host.get();
     }
 
-    /**
-     * Expone la propiedad enlazable del host.
-     */
+    // EXPONE LA PROPIEDAD ENLAZABLE DEL HOST.
     public StringProperty hostProperty() {
         return host;
     }
 
-    /**
-     * Devuelve el nombre asignado por el tecnico.
-     */
+    // DEVUELVE EL NOMBRE ASIGNADO POR EL TECNICO.
     public String assignedName() {
         return assignedName.get();
     }
 
-    /**
-     * Cambia el nombre asignado por el tecnico.
-     */
+    // CAMBIA EL NOMBRE ASIGNADO POR EL TECNICO.
     public void assignedName(String value) {
         assignedName.set(text(value));
     }
 
-    /**
-     * Expone la propiedad editable del nombre asignado.
-     */
+    // EXPONE LA PROPIEDAD EDITABLE DEL NOMBRE ASIGNADO.
     public StringProperty assignedNameProperty() {
         return assignedName;
     }
 
-    /**
-     * Devuelve la IPv4 observada.
-     */
+    // DEVUELVE LA IPV4 OBSERVADA.
     public String ipv4() {
         return ipv4.get();
     }
 
-    /**
-     * Expone la propiedad enlazable de IPv4.
-     */
+    // EXPONE LA PROPIEDAD ENLAZABLE DE IPV4.
     public StringProperty ipv4Property() {
         return ipv4;
     }
 
-    /**
-     * Devuelve la direccion MAC observada.
-     */
+    // DEVUELVE LA DIRECCION MAC OBSERVADA.
     public String mac() {
         return mac.get();
     }
 
-    /**
-     * Expone la propiedad enlazable de MAC.
-     */
+    // EXPONE LA PROPIEDAD ENLAZABLE DE MAC.
     public StringProperty macProperty() {
         return mac;
     }
 
-    /**
-     * Indica si el dispositivo sigue visible.
-     */
+    // INDICA SI EL DISPOSITIVO SIGUE VISIBLE.
     public boolean online() {
         return online.get();
     }
 
-    /**
-     * Expone la propiedad enlazable de presencia.
-     */
+    // EXPONE LA PROPIEDAD ENLAZABLE DE PRESENCIA.
     public BooleanProperty onlineProperty() {
         return online;
     }
 
-    /**
-     * Indica si el dispositivo participa en Modo Nexus.
-     */
+    // INDICA SI EL DISPOSITIVO PARTICIPA EN MODO NEXUS.
     public boolean nexus() {
         return nexus.get();
     }
 
-    /**
-     * Expone la propiedad enlazable de participacion Nexus.
-     */
+    // EXPONE LA PROPIEDAD ENLAZABLE DE PARTICIPACION NEXUS.
     public BooleanProperty nexusProperty() {
         return nexus;
     }
 
-    /**
-     * Indica si el cliente dispone del ayudante privilegiado.
-     */
+    // INDICA SI EL CLIENTE DISPONE DEL AYUDANTE PRIVILEGIADO.
     public boolean hasHelper() {
         return hasHelper.get();
     }
 
-    /**
-     * Expone la propiedad enlazable del ayudante.
-     */
+    // EXPONE LA PROPIEDAD ENLAZABLE DEL AYUDANTE.
     public BooleanProperty hasHelperProperty() {
         return hasHelper;
     }
 
-    /**
-     * Indica si este dispositivo debe recibir una GUA temporal.
-     */
+    // INDICA SI ESTE DISPOSITIVO DEBE RECIBIR UNA GUA TEMPORAL.
     public boolean temporaryIpv6() {
         return temporaryIpv6.get();
     }
 
-    /**
-     * Cambia la preferencia de GUA temporal de este dispositivo.
-     */
+    // CAMBIA LA PREFERENCIA DE GUA TEMPORAL DE ESTE DISPOSITIVO.
     public void temporaryIpv6(boolean value) {
         temporaryIpv6.set(value);
     }
 
-    /**
-     * Expone la preferencia enlazable de GUA temporal.
-     */
+    // EXPONE LA PREFERENCIA ENLAZABLE DE GUA TEMPORAL.
     public BooleanProperty temporaryIpv6Property() {
         return temporaryIpv6;
     }
 
-    /**
-     * Devuelve el host del orquestador conectado.
-     */
+    // DEVUELVE EL HOST DEL ORQUESTADOR CONECTADO.
     public String orchestratorHost() {
         return orchestratorHost.get();
     }
 
-    /**
-     * Expone la propiedad enlazable del orquestador.
-     */
+    // EXPONE LA PROPIEDAD ENLAZABLE DEL ORQUESTADOR.
     public StringProperty orchestratorHostProperty() {
         return orchestratorHost;
     }
 
-    /**
-     * Devuelve el resumen preparado pendiente de aplicar.
-     */
+    // DEVUELVE EL RESUMEN PREPARADO PENDIENTE DE APLICAR.
     public String stagedSummary() {
         return stagedSummary.get();
     }
 
-    /**
-     * Expone la propiedad enlazable del resumen preparado.
-     */
+    // EXPONE LA PROPIEDAD ENLAZABLE DEL RESUMEN PREPARADO.
     public StringProperty stagedSummaryProperty() {
         return stagedSummary;
     }
 
-    /**
-     * Devuelve el resumen de la configuracion aplicada.
-     */
+    // DEVUELVE EL RESUMEN DE LA CONFIGURACION APLICADA.
     public String appliedSummary() {
         return appliedSummary.get();
     }
 
-    /**
-     * Expone la propiedad enlazable del resumen aplicado.
-     */
+    // EXPONE LA PROPIEDAD ENLAZABLE DEL RESUMEN APLICADO.
     public StringProperty appliedSummaryProperty() {
         return appliedSummary;
     }
 
-    /**
-     * Devuelve el instante de la ultima observacion.
-     */
+    // DEVUELVE EL INSTANTE DE LA ULTIMA OBSERVACION.
     public long lastSeen() {
         return lastSeen.get();
     }
 
-    /**
-     * Expone la propiedad enlazable de la ultima observacion.
-     */
+    // EXPONE LA PROPIEDAD ENLAZABLE DE LA ULTIMA OBSERVACION.
     public LongProperty lastSeenProperty() {
         return lastSeen;
     }
 
-    /**
-     * Devuelve el slot actualmente ocupado, o null.
-     */
+    // DEVUELVE EL SLOT ACTUALMENTE OCUPADO, O NULL.
     public Slot slot() {
         return slot.get();
     }
 
-    /**
-     * Expone el slot como propiedad de solo lectura.
-     */
+    // EXPONE EL SLOT COMO PROPIEDAD DE SOLO LECTURA.
     public ReadOnlyObjectProperty<Slot> slotProperty() {
         return slot.getReadOnlyProperty();
     }

@@ -5,7 +5,7 @@ import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-/** Verifica la serializacion de parametros compatible con servidores iperf3 3.16. */
+// VERIFICA LA SERIALIZACION DE PARAMETROS COMPATIBLE CON SERVIDORES IPERF3 3.16.
 class Iperf3ParametersTest {
     @Test
     void reverseIsOnlySentForDownload() {

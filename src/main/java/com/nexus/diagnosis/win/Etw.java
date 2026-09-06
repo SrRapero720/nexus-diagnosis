@@ -17,17 +17,8 @@ import static com.nexus.diagnosis.config.Timing.ETW_EVENTS;
 import static com.nexus.diagnosis.config.Timing.ETW_SAMPLE;
 import static java.lang.foreign.ValueLayout.*;
 
-/**
- * ETW: la sonda de capacidad {@link #probe()} responde si el proceso PODRIA consumir ETW (por estar elevado o
- * por pertenecer a Performance Log Users) sin arrancar nada. La muestra {@link #sample()} —que solo tiene
- * sentido en el helper elevado— levanta una sesion de traza en tiempo real acotada contra
- * Microsoft-Windows-TCPIP con {@code StartTraceW}/{@code EnableTraceEx2}, la deja correr unos segundos, lee
- * los contadores de la sesion con {@code ControlTraceW(QUERY)} y la para con {@code ControlTraceW(STOP)}. Es
- * una prueba honesta del ciclo de vida de la sesion mas los contadores propios (buffers escritos, eventos
- * perdidos); NO consume eventos uno a uno ni deriva metricas de retransmision/reset (eso exigiria un upcall
- * consumidor y TDH, superficie que no se puede validar sin imagen nativa ni UAC). La sesion se PARA siempre,
- * incluso ante fallo: una sesion de traza huerfana sobrevive al proceso.
- */
+// COMPRUEBA CAPACIDAD ETW Y MUESTREA MICROSOFT-WINDOWS-TCPIP MEDIANTE CONTADORES DE SESIÓN O EVENTOS.
+// LAS SESIONES SON ACOTADAS Y SE INTENTA DETENERLAS INCLUSO ANTE FALLOS.
 @SuppressWarnings("restricted")
 public final class Etw {
     private static final Marker IT = MarkerManager.getMarker(Etw.class.getSimpleName());
@@ -110,8 +101,7 @@ public final class Etw {
         // CAPTURA GetLastError DE OpenTraceW (DEVUELVE INVALID_PROCESSTRACE_HANDLE Y EL MOTIVO VIVE AHI)
         public static final Linker.Option CAPTURE = Linker.Option.captureCallState("GetLastError");
 
-        private Desc() {
-        }
+        private Desc() {}
     }
 
     private static final Linker LINKER = Linker.nativeLinker();
@@ -149,53 +139,30 @@ public final class Etw {
         CLOSE_TRACE = close;
     }
 
-    private Etw() {
-    }
+    private Etw() {}
 
-    /**
-     * Capacidad de consumir ETW: si es posible y por que (elevado, grupo Performance Log Users, o ninguno).
-     */
-    public record EtwCapability(boolean available, String reason) {
-    }
+    // CAPACIDAD DE CONSUMIR ETW: SI ES POSIBLE Y POR QUE (ELEVADO, GRUPO PERFORMANCE LOG USERS, O NINGUNO).
+    public record EtwCapability(boolean available, String reason) {}
 
-    /**
-     * Muestra acotada de una sesion ETW en tiempo real: si arranco la sesion y si se enlazo el proveedor, el
-     * codigo Win32 del primer paso que fallo (0 si todo bien), los ms realmente transcurridos y los contadores
-     * propios de la sesion leidos con QUERY. Sin consumo evento-a-evento: {@code buffersWritten} es la senal de
-     * actividad y {@code eventsLost}/{@code realtimeLost} el descarte esperado al no haber un consumidor.
-     */
+    // MUESTRA SIN CONSUMIDOR: INICIO, PROVEEDOR, CÓDIGO DE APERTURA, DURACIÓN EN MILISEGUNDOS Y CONTADORES.
+    // LOS BÚFERES ESCRITOS INDICAN ACTIVIDAD; LOS EVENTOS Y BÚFERES PERDIDOS REGISTRAN DESCARTES.
     public record Sample(boolean started, boolean providerEnabled, int code, int elapsedMs, long numberOfBuffers,
-                         long buffersWritten, long eventsLost, long realtimeLost) {
-    }
+                         long buffersWritten, long eventsLost, long realtimeLost) {}
 
-    /**
-     * Una entrada del histograma: el id crudo de EventDescriptor.Id y su cuenta observada, sin interpretacion.
-     */
-    public record IdCount(int id, long count) {
-    }
+    // UNA ENTRADA DEL HISTOGRAMA: EL ID CRUDO DE EVENTDESCRIPTOR.ID Y SU CUENTA OBSERVADA, SIN INTERPRETACION.
+    public record IdCount(int id, long count) {}
 
-    /**
-     * Resumen del consumidor ETW por evento: si el consumidor corrio de punta a punta ({@code started}), el codigo
-     * Win32 del fallo (0 si todo bien), los ms transcurridos, el total de eventos vistos y un histograma top-N de
-     * EventDescriptor.Id CRUDOS. Cuando el consumidor arranca, {@code mapped} queda true (se aplico la tabla de
-     * ids local) y los contadores derivados —retransmisiones, RST entrante/saliente y fallos de conexion— son la
-     * suma exacta de sus ids sobre el histograma completo; sin elevacion nada arranca, mapped queda false y los
-     * contadores en 0. Los ids no mapeados siguen sin etiqueta en el histograma.
-     */
+    // CONSUMO ETW: APERTURA, CÓDIGO, MILISEGUNDOS, TOTAL E HISTOGRAMA PARCIAL DE IDS CRUDOS.
+    // EL MAPEO LOCAL SUMA RETRANSMISIONES, RST Y FALLOS SOBRE EL HISTOGRAMA COMPLETO; SIN APERTURA QUEDAN EN CERO.
     public record Events(boolean started, int code, int elapsedMs, long eventsSeen, List<IdCount> histogram,
-                         boolean mapped, long retrans, long rstIn, long rstOut, long connFail) {
-    }
+                         boolean mapped, long retrans, long rstIn, long rstOut, long connFail) {}
 
-    /**
-     * Indica si el binding contra las APIs de control de traza quedo enlazado.
-     */
+    // INDICA SI EL ENLACE NATIVO CONTRA LAS APIS DE CONTROL DE TRAZA QUEDO ENLAZADO.
     public static boolean available() {
         return START_TRACE != null && CONTROL_TRACE != null && ENABLE_TRACE != null;
     }
 
-    /**
-     * Indica si el binding del consumidor (OpenTraceW/ProcessTrace/CloseTrace) quedo enlazado ademas del control.
-     */
+    // INDICA SI EL ENLACE NATIVO DEL CONSUMIDOR (OPENTRACEW/PROCESSTRACE/CLOSETRACE) QUEDO ENLAZADO ADEMAS DEL CONTROL.
     public static boolean eventsAvailable() {
         return available() && OPEN_TRACE != null && PROCESS_TRACE != null && CLOSE_TRACE != null;
     }
@@ -214,12 +181,8 @@ public final class Etw {
         return cap;
     }
 
-    /**
-     * Levanta una sesion de traza en tiempo real acotada contra Microsoft-Windows-TCPIP, la deja correr unos
-     * segundos y devuelve sus contadores. Sin elevacion ni pertenencia a Performance Log Users, {@code StartTraceW}
-     * devuelve {@code ERROR_ACCESS_DENIED} y la muestra sale honesta (started=false con el codigo). La sesion se
-     * para siempre, incluso ante fallo.
-     */
+    // MUESTREA CONTADORES TCPIP DURANTE EL PLAZO EN MILISEGUNDOS; REQUIERE PERMISOS ETW.
+    // REPORTA EL ERROR DE APERTURA E INTENTA DETENER LA SESIÓN INCLUSO ANTE FALLOS.
     public static Sample sample(int durationMs) {
         if (durationMs != ETW_SAMPLE.clamp(durationMs))
             throw new IllegalArgumentException("invalid ETW sample duration");
@@ -291,14 +254,8 @@ public final class Etw {
         }
     }
 
-    /**
-     * Levanta la misma sesion en tiempo real contra Microsoft-Windows-TCPIP y le ADJUNTA un consumidor por evento:
-     * {@code OpenTraceW} + {@code ProcessTrace} en un hilo dedicado (que bloquea), con dos upcall —el de evento
-     * cuenta por EventDescriptor.Id en un histograma acotado, el de buffer es el freno que aborta ProcessTrace—. El
-     * hilo principal para la sesion tras una ventana acotada (lo que hace retornar ProcessTrace) y espera al hilo.
-     * Sin elevacion ni pertenencia a Performance Log Users la sesion no arranca y el resumen sale honesto
-     * (started=false con el codigo). La sesion se para siempre, incluso ante fallo.
-     */
+    // CONSUME EVENTOS TCPIP EN UN HILO CON HISTOGRAMA POR ID Y FRENO POR VOLUMEN; REQUIERE PERMISOS ETW.
+    // ESPERA AL HILO CON LÍMITE TRAS EL PLAZO EN MILISEGUNDOS E INTENTA DETENER LA SESIÓN TAMBIÉN SI FALLA.
     public static Events events(int durationMs) {
         if (durationMs != ETW_EVENTS.clamp(durationMs))
             throw new IllegalArgumentException("invalid ETW event duration");
@@ -393,8 +350,7 @@ public final class Etw {
     }
 
     // CUENTAS DERIVADAS DEL MAPEO: SUMA POR CATEGORIA DE LOS IDS DEL MANIFIESTO DE ESTA MAQUINA
-    record Mapped(long retrans, long rstIn, long rstOut, long connFail) {
-    }
+    record Mapped(long retrans, long rstIn, long rstOut, long connFail) {}
 
     // SUMA DEL HISTOGRAMA COMPLETO (NO DEL TOP-N) POR CATEGORIA: UN ID DE CUENTA BAJA NO SE PIERDE EN EL TOP-N.
     // CORRE EN EL PRINCIPAL TRAS join(); LEE EL ARRAY DEL CONSUMIDOR POR INDICE EXACTO (LOS IDS SON USHORT)

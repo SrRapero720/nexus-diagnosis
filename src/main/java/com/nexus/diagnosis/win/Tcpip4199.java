@@ -17,10 +17,8 @@ import static com.nexus.diagnosis.NexusDiagnosis.LOGGER;
 import static java.lang.foreign.ValueLayout.ADDRESS;
 import static java.lang.foreign.ValueLayout.JAVA_INT;
 
-/**
- * Lector incremental del evento System/Tcpip 4199. EvtRender entrega XML estructurado, por lo que ni el
- * idioma de Windows ni el texto localizado del mensaje intervienen en la detección.
- */
+// LEE INCREMENTALMENTE EL EVENTO SYSTEM/TCPIP 4199 MEDIANTE EL XML ESTRUCTURADO DE EVTRENDER.
+// LA DETECCIÓN NO DEPENDE DEL IDIOMA DE WINDOWS NI DEL TEXTO LOCALIZADO DEL MENSAJE.
 @SuppressWarnings("restricted")
 public final class Tcpip4199 {
     private static final Marker IT = MarkerManager.getMarker(Tcpip4199.class.getSimpleName());
@@ -41,8 +39,7 @@ public final class Tcpip4199 {
         public static final FunctionDescriptor RENDER = FunctionDescriptor.of(JAVA_INT, ADDRESS, ADDRESS, JAVA_INT, JAVA_INT, ADDRESS, ADDRESS, ADDRESS);
         public static final FunctionDescriptor CLOSE = FunctionDescriptor.of(JAVA_INT, ADDRESS);
 
-        private Desc() {
-        }
+        private Desc() {}
     }
 
     private static final Linker LINKER = Linker.nativeLinker();
@@ -66,29 +63,17 @@ public final class Tcpip4199 {
         CLOSE = close;
     }
 
-    /**
-     * Evento 4199 normalizado desde XML, antes de correlacionarlo con las NIC locales.
-     */
-    public record Event(long recordId, long atMillis, String ip, String mac) {
-    }
+    // EVENTO 4199 NORMALIZADO DESDE XML, ANTES DE CORRELACIONARLO CON LAS NIC LOCALES.
+    public record Event(long recordId, long atMillis, String ip, String mac) {}
 
-    /**
-     * Evento ya confirmado contra una IPv4 y MAC local actualmente activas.
-     */
-    public record Observation(int ifIndex, String adapter, String ip, String foreignMac, int dadState, long recordId) {
-    }
+    // EVENTO YA CONFIRMADO CONTRA UNA IPV4 Y MAC LOCAL ACTUALMENTE ACTIVAS.
+    public record Observation(int ifIndex, String adapter, String ip, String foreignMac, int dadState, long recordId) {}
 
-    /**
-     * Resultado de una lectura; la primera llamada rechaza historial anterior al inicio del monitor.
-     */
-    public record Poll(boolean available, boolean initialized, int code, List<Event> events) {
-    }
+    // RESULTADO DE UNA LECTURA; LA PRIMERA LLAMADA RECHAZA HISTORIAL ANTERIOR AL INICIO DEL MONITOR.
+    public record Poll(boolean available, boolean initialized, int code, List<Event> events) {}
 
-    /**
-     * Siguiente marca de agua calculada sin API nativa, para conservar la semántica comprobable en pruebas.
-     */
-    record Watermark(boolean initialized, long recordId, List<Event> events) {
-    }
+    // SIGUIENTE MARCA DE AGUA CALCULADA SIN API NATIVA, PARA CONSERVAR LA SEMÁNTICA COMPROBABLE EN PRUEBAS.
+    record Watermark(boolean initialized, long recordId, List<Event> events) {}
 
     private boolean initialized;
     private long watermark;
@@ -98,9 +83,7 @@ public final class Tcpip4199 {
         return QUERY != null && NEXT != null && RENDER != null && CLOSE != null;
     }
 
-    /**
-     * Lee exclusivamente los 4199 posteriores al arranque o a la anterior llamada correcta.
-     */
+    // LEE EXCLUSIVAMENTE LOS 4199 POSTERIORES AL ARRANQUE O A LA ANTERIOR LLAMADA CORRECTA.
     public synchronized Poll poll() {
         if (!available()) return new Poll(false, initialized, -1, List.of());
         try {
@@ -122,9 +105,7 @@ public final class Tcpip4199 {
         }
     }
 
-    /**
-     * Correlaciona únicamente IPv4 unicast actualmente locales con una MAC extranjera válida.
-     */
+    // CORRELACIONA ÚNICAMENTE IPV4 UNICAST ACTUALMENTE LOCALES CON UNA MAC EXTRANJERA VÁLIDA.
     public static List<Observation> relevant(List<Event> events, AdapterFacts.Snapshot adapters) {
         if (events == null || adapters == null || adapters.nics() == null) return List.of();
         Map<String, Local> locals = new HashMap<>();
@@ -303,8 +284,7 @@ public final class Tcpip4199 {
         }
     }
 
-    private record Local(int ifIndex, String adapter, String mac, int dadState) {
-    }
+    private record Local(int ifIndex, String adapter, String mac, int dadState) {}
 
     private static final class NativeFailure extends RuntimeException {
         private final int code;

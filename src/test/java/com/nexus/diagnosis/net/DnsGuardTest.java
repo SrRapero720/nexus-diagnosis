@@ -14,10 +14,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeFalse;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
-/**
- * Verifica el guardia DNS: handshake DoT a 1.1.1.1:853, sonda DoH a 1.1.1.1, el analizador del fichero hosts y
- * la logica de divergencia frente a baselines. Las pruebas de red se saltan con mensaje cuando no hay salida.
- */
+// VERIFICA DOT EN 1.1.1.1:853, DOH EN 1.1.1.1, HOSTS Y DIVERGENCIA FRENTE A REFERENCIAS.
+// LAS PRUEBAS DE RED SE OMITEN CUANDO NO HAY SALIDA.
 class DnsGuardTest {
     private static final String CF = "1.1.1.1";
 

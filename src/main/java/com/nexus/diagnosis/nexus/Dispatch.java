@@ -13,32 +13,22 @@ import java.security.SecureRandom;
 import java.util.*;
 import java.util.random.RandomGenerator;
 
-/**
- * Coordina el lote ASSIGN/APPLY y no permite aplicar hasta cerrar el barrier de asignaciones.
- */
+// COORDINA EL LOTE ASSIGN/APPLY Y ESPERA LA CONFIRMACIÓN DE TODAS LAS ASIGNACIONES ANTES DE APLICAR.
 public final class Dispatch {
     private static final SecureRandom IPV6_RANDOM = new SecureRandom();
 
-    /**
-     * Estado agregado del lote actual.
-     */
+    // ESTADO AGREGADO DEL LOTE ACTUAL.
     public enum State {IDLE, ASSIGNING, READY, APPLYING, APPLIED, REVERTING, FAILED}
 
-    /**
-     * Foto inmutable del progreso para la interfaz.
-     */
+    // FOTO INMUTABLE DEL PROGRESO PARA LA INTERFAZ.
     public record Status(State state, int completed, int total, String detail) {
-        /**
-         * Indica si el barrier permite enviar APPLY.
-         */
+        // INDICA SI TODAS LAS ASIGNACIONES ESTÁN CONFIRMADAS PARA ENVIAR APPLY.
         public boolean canApply() {
             return state == State.READY;
         }
     }
 
-    /**
-     * Observador ligero del progreso del lote.
-     */
+    // OBSERVADOR LIGERO DEL PROGRESO DEL LOTE.
     public interface Listener {
         void changed(Status status);
     }
@@ -73,9 +63,7 @@ public final class Dispatch {
     private boolean rollbackMode;
     private String rollbackReason = "";
 
-    /**
-     * Crea un coordinador sobre el socket del orquestador.
-     */
+    // CREA UN COORDINADOR SOBRE EL SOCKET DEL ORQUESTADOR.
     public Dispatch(Orchestrator orchestrator, Listener listener) {
         if (orchestrator == null) throw new NullPointerException("orchestrator");
         this.sender = new Sender() {
@@ -94,20 +82,16 @@ public final class Dispatch {
                 return orchestrator.revert(sid, applyId);
             }
         };
-        this.listener = listener == null ? status -> {
-        } : listener;
+        this.listener = listener == null ? status -> {} : listener;
     }
 
     Dispatch(Sender sender, Listener listener) {
         this.sender = sender;
-        this.listener = listener == null ? status -> {
-        } : listener;
+        this.listener = listener == null ? status -> {} : listener;
     }
 
-    /**
-     * Construye y envia una asignacion para cada dispositivo colocado en un slot. El prefijo IPv4 es /24 y una
-     * GUA solo se emite cuando existe prefijo delegado; puede usar un identificador estable o uno temporal aleatorio.
-     */
+    // ENVÍA UNA ASIGNACIÓN IPV4 /24 POR DISPOSITIVO CON SLOT; SOLO GENERA GUA SI HAY PREFIJO DELEGADO.
+    // LA GUA PUEDE USAR UN IDENTIFICADOR ESTABLE O UNO TEMPORAL ALEATORIO.
     public boolean assign(Collection<Device> devices, List<String> dnsV4, List<String> dnsV6, String gatewayV4,
                           String delegatedPrefix, boolean temporaryIpv6All) {
         List<String> v4 = dns(dnsV4, false), v6 = dns(dnsV6, true);
@@ -181,9 +165,7 @@ public final class Dispatch {
         return true;
     }
 
-    /**
-     * Consume un ACK fiable del transporte y avanza el barrier si pertenece al lote vigente.
-     */
+    // PROCESA EL ACK FIABLE DEL LOTE VIGENTE Y ACTUALIZA SU PROGRESO.
     public void delivered(Delivery delivery) {
         if (delivery == null || delivery.applyId() == null) return;
         Status changed = null;
@@ -253,9 +235,7 @@ public final class Dispatch {
         for (Assignment assignment: rollback) sendRevert(assignment);
     }
 
-    /**
-     * Envia APPLY para los UUID staged solo cuando todos los ASSIGN_ACK fueron correctos.
-     */
+    // ENVÍA APPLY PARA LOS UUID PREPARADOS SOLO CUANDO TODOS LOS ASSIGN_ACK FUERON CORRECTOS.
     public boolean apply() {
         List<Assignment> assignments;
         Status applying;
@@ -297,9 +277,7 @@ public final class Dispatch {
         return true;
     }
 
-    /**
-     * Revierte un cliente aplicado usando la instantanea firmada que guardo antes de escribir.
-     */
+    // REVIERTE UN CLIENTE APLICADO USANDO LA INSTANTANEA FIRMADA QUE GUARDO ANTES DE ESCRIBIR.
     public boolean revert(long sid) {
         Assignment assignment;
         Status revertingStatus;
@@ -320,35 +298,27 @@ public final class Dispatch {
         return false;
     }
 
-    /**
-     * Indica si el cliente tiene una asignacion aplicada que puede revertirse.
-     */
+    // INDICA SI EL CLIENTE TIENE UNA ASIGNACION APLICADA QUE PUEDE REVERTIRSE.
     public synchronized boolean canRevert(long sid) {
         Entry entry = batch.get(sid);
         return (status.state() == State.APPLIED || status.state() == State.FAILED)
                 && entry != null && entry.applied() && !reverting.contains(sid);
     }
 
-    /**
-     * Indica si un lote nuevo puede sustituir al actual sin abandonar configuraciones ya aplicadas.
-     */
+    // INDICA SI UN LOTE NUEVO PUEDE SUSTITUIR AL ACTUAL SIN ABANDONAR CONFIGURACIONES YA APLICADAS.
     public synchronized boolean canAssign() {
         return status.state() != State.ASSIGNING && status.state() != State.APPLYING
                 && status.state() != State.REVERTING && appliedCount() == 0;
     }
 
-    /**
-     * Devuelve una copia del lote por sid.
-     */
+    // DEVUELVE UNA COPIA DEL LOTE POR SID.
     public synchronized Map<Long, Assignment> assignments() {
         Map<Long, Assignment> copy = new LinkedHashMap<>();
         for (Map.Entry<Long, Entry> entry: batch.entrySet()) copy.put(entry.getKey(), entry.getValue().assignment());
         return Map.copyOf(copy);
     }
 
-    /**
-     * Devuelve el estado actual del barrier.
-     */
+    // DEVUELVE EL ESTADO ACTUAL DE LA BARRERA DE CONFIRMACIONES.
     public synchronized Status status() {
         return status;
     }
@@ -446,8 +416,7 @@ public final class Dispatch {
         return new Ipv6Prefix(network, length);
     }
 
-    private record Ipv6Prefix(byte[] address, int length) {
-    }
+    private record Ipv6Prefix(byte[] address, int length) {}
 
     private static String label(Entry entry) {
         String host = entry.assignment().hostName();

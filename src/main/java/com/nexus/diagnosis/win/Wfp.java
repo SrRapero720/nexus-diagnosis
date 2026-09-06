@@ -14,15 +14,8 @@ import java.util.Map;
 import static com.nexus.diagnosis.NexusDiagnosis.LOGGER;
 import static java.lang.foreign.ValueLayout.*;
 
-/**
- * Lecturas de solo lectura del motor de filtros de Windows (WFP) via fwpuclnt. {@link #probeEngine()} abre el
- * motor con {@code FwpmEngineOpen0}, devuelve OK o el codigo Win32 exacto y lo cierra: la prueba de que el limite
- * elevado alcanza territorio WFP. {@link #filterSummary()} enumera los filtros de las capas ALE de autorizacion
- * (connect/recv) con {@code FwpmFilterCreateEnumHandle0}/{@code FwpmFilterEnum0} y devuelve un resumen COMPACTO
- * —totales, filtros de accion BLOCK y los proveedores que los poseen— nunca structs crudos. Todo es enumerar y
- * cerrar; jamas crear ni borrar un filtro. Un usuario sin elevacion puede o no abrir/enumerar segun el ACL del
- * motor y la pertenencia a grupos, por eso se reporta el codigo observado, no uno fijo.
- */
+// CONSULTA EL MOTOR WFP Y RESUME FILTROS ALE, BLOQUEOS Y PROVEEDORES SIN CREAR NI BORRAR FILTROS.
+// EL ACCESO DEPENDE DE PERMISOS; SE DEVUELVE EL CÓDIGO WIN32 OBSERVADO Y SE CIERRAN LOS RECURSOS.
 @SuppressWarnings("restricted")
 public final class Wfp {
     private static final Marker IT = MarkerManager.getMarker(Wfp.class.getSimpleName());
@@ -59,8 +52,7 @@ public final class Wfp {
         public static final FunctionDescriptor ENUM_DESTROY = FunctionDescriptor.of(JAVA_INT, ADDRESS, ADDRESS);
         public static final FunctionDescriptor FREE_MEM = FunctionDescriptor.ofVoid(ADDRESS);
 
-        private Desc() {
-        }
+        private Desc() {}
     }
 
     private static final Linker LINKER = Linker.nativeLinker();
@@ -92,38 +84,25 @@ public final class Wfp {
         FREE_MEM = freeMem;
     }
 
-    private Wfp() {
-    }
+    private Wfp() {}
 
-    /**
-     * Resultado de abrir el motor WFP: si se abrio y el codigo Win32 exacto ({@code ERROR_SUCCESS} = 0 al abrir,
-     * o el error real observado). {@link #requiresElevation()} es cierto cuando no se pudo abrir.
-     */
+    // RESULTADO DE APERTURA WFP: CERO SI ABRIÓ O EL CÓDIGO OBSERVADO SI FALLÓ.
+    // INDICA QUE REQUIERE ELEVACIÓN SI EL MOTOR NO ABRIÓ.
     public record EngineProbe(boolean opened, int code) {
         public boolean requiresElevation() {
             return !opened;
         }
     }
 
-    /**
-     * Resumen compacto de los filtros WFP en las capas ALE de autorizacion: si el motor abrio, el codigo del primer
-     * fallo de enumeracion (0 si todas las capas se leyeron), el total enumerado (acotado), cuantos son de accion
-     * BLOCK, si se alcanzo el tope, los proveedores nombrados y cuantos hay en total. Es la respuesta a "¿hay una
-     * capa de firewall/filtrado interfiriendo?".
-     */
+    // RESUMEN ALE: APERTURA, PRIMER ERROR DE ENUMERACIÓN, TOTAL Y BLOQUEOS, TOPE Y PROVEEDORES.
+    // EL CÓDIGO CERO INDICA QUE NO HUBO FALLOS AL ENUMERAR LAS CAPAS.
     public record FilterSummary(boolean opened, int code, int total, int blocking, boolean capped,
-                                List<ProviderBlock> providers, int providerTotal) {
-    }
+                                List<ProviderBlock> providers, int providerTotal) {}
 
-    /**
-     * Un proveedor (firewall/AV/VPN o el propio Windows) y cuantos filtros BLOCK posee en las capas ALE.
-     */
-    public record ProviderBlock(String name, int blocking) {
-    }
+    // UN PROVEEDOR (FIREWALL/AV/VPN O EL PROPIO WINDOWS) Y CUANTOS FILTROS BLOCK POSEE EN LAS CAPAS ALE.
+    public record ProviderBlock(String name, int blocking) {}
 
-    /**
-     * Indica si el binding contra fwpuclnt quedo enlazado.
-     */
+    // INDICA SI EL ENLACE NATIVO CONTRA FWPUCLNT QUEDO ENLAZADO.
     public static boolean available() {
         return ENGINE_OPEN != null && ENGINE_CLOSE != null;
     }
@@ -145,12 +124,8 @@ public final class Wfp {
         }
     }
 
-    /**
-     * Enumera los filtros de las cuatro capas ALE de autorizacion y devuelve el resumen compacto. Abre el motor,
-     * itera por capa con una plantilla acotada al {@code layerKey} (el template NULL devolveria miles de filtros
-     * de todas las capas), cuenta total y BLOCK, dedup de los proveedores de los BLOCK, resuelve sus nombres via
-     * {@code FwpmProviderGetByKey0} y libera cada bloque con {@code FwpmFreeMemory0}. Solo lectura de principio a fin.
-     */
+    // ENUMERA LAS CUATRO CAPAS ALE CON UN LÍMITE Y CUENTA FILTROS TOTALES Y BLOCK POR PROVEEDOR.
+    // RESUELVE NOMBRES Y LIBERA CADA BLOQUE NATIVO; TODA LA OPERACIÓN ES DE SOLO LECTURA.
     public static FilterSummary filterSummary() {
         if (!available()) return new FilterSummary(false, -1, 0, 0, false, List.of(), 0);
         if (ENUM_CREATE == null || FILTER_ENUM == null || FREE_MEM == null) {

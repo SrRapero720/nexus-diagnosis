@@ -6,11 +6,15 @@ import org.apache.logging.log4j.Marker;
 import org.apache.logging.log4j.MarkerManager;
 
 import java.io.IOException;
+import java.io.EOFException;
 import java.io.InputStream;
 import java.net.InetAddress;
 import java.net.URI;
+import java.net.SocketException;
+import java.net.SocketTimeoutException;
 import java.net.http.HttpClient;
 import java.net.http.HttpResponse;
+import java.net.http.HttpTimeoutException;
 import java.time.Duration;
 import java.util.concurrent.*;
 import java.util.concurrent.atomic.AtomicLong;
@@ -20,20 +24,19 @@ import static com.nexus.diagnosis.NexusDiagnosis.LOGGER;
 import static com.nexus.diagnosis.config.Timing.BLOAT_TIMEOUT;
 import static com.nexus.diagnosis.config.Timing.BW_CONNECT_TIMEOUT;
 
-/**
- * Prueba de ancho de banda con dos rutas segun el objetivo elegido: iperf3 real (descarga + subida contra
- * un servidor propio) o descarga HTTP generica contra una URL. En ambos casos el rendimiento se mide en el
- * cliente y el jitter se estima por dispersion de RTT al destino.
- */
+// PRUEBA DE ANCHO DE BANDA CON DOS RUTAS SEGUN EL OBJETIVO ELEGIDO: IPERF3 REAL
+// (DESCARGA + SUBIDA CONTRA UN SERVIDOR PROPIO) O DESCARGA HTTP GENERICA CONTRA UNA URL.
 public final class Bandwidth {
     private static final Marker IT = MarkerManager.getMarker(Bandwidth.class.getSimpleName());
     private static final long TICK_NS = 250_000_000L;
     private static final long MIN_REQUEST_MS = 50;
 
-    /**
-     * Recibe el progreso instantaneo y el resultado; el controlador lo lleva al hilo FX.
-     */
+    // RECIBE EL PROGRESO INSTANTANEO Y EL RESULTADO; EL CONTROLADOR LO LLEVA AL HILO FX.
     public interface Listener {
+        void starting(int attempt, int attempts) throws InterruptedException;
+
+        void retrying(int retry, int retries, String reason);
+
         void phase(boolean upload);
 
         void progress(boolean upload, double mbps);
@@ -45,67 +48,112 @@ public final class Bandwidth {
         void failed(String reason);
     }
 
-    /**
-     * Ruta de medicion: servidor iperf3 propio o descarga HTTP generica.
-     */
+    // RUTA DE MEDICION: SERVIDOR IPERF3 PROPIO O DESCARGA HTTP GENERICA.
     public enum Mode {IPERF, HTTP}
 
-    /**
-     * Objetivo de la prueba; el puerto solo aplica a {@link Mode#IPERF}.
-     */
-    public record Target(Mode mode, String host, int port) {
-    }
+    // OBJETIVO DE LA PRUEBA; EL PUERTO SOLO APLICA A MODE#IPERF.
+    public record Target(Mode mode, String host, int port) {}
 
-    private Bandwidth() {
-    }
+    private Bandwidth() {}
 
     public static void run(Listener l, Target target, int durationSec, boolean ipv6, Settings settings) {
         if (settings == null) throw new IllegalArgumentException("settings is null");
-        int connectTimeout = settings.timing(BW_CONNECT_TIMEOUT);
-        try {
-            if (target.mode() == Mode.IPERF) {
-                BandwidthResult r = Iperf3.run(target.host(), target.port(), durationSec, ipv6, new Iperf3.Listener() {
-                    @Override
-                    public void phase(boolean upload) {
-                        l.phase(upload);
-                    }
+        run(l, settings.bwRetries, () -> measure(l, target, durationSec, ipv6, settings));
+    }
 
-                    @Override
-                    public void progress(boolean upload, double mbps) {
-                        l.progress(upload, mbps);
-                    }
+    @FunctionalInterface
+    interface Attempt {
+        BandwidthResult measure() throws IOException, InterruptedException;
+    }
 
-                    @Override
-                    public void settle(boolean upload, boolean nextPhase) {
-                        l.settle(upload, nextPhase);
+    // CADA INTENTO ABARCA DESCARGA Y SUBIDA; SOLO PUBLICA LA PAREJA COMPLETA DE UN MISMO INTENTO.
+    static void run(Listener l, int retries, Attempt measurement) {
+        if (retries < Settings.BANDWIDTH_RETRIES_MIN || retries > Settings.BANDWIDTH_RETRIES_MAX) {
+            l.failed("Cantidad de reintentos fuera de rango");
+            return;
+        }
+        for (int attempt = 0; attempt <= retries; attempt++) {
+            BandwidthResult result;
+            try {
+                if (Thread.currentThread().isInterrupted()) throw new InterruptedException();
+                l.starting(attempt + 1, retries + 1);
+                if (Thread.currentThread().isInterrupted()) throw new InterruptedException();
+                result = measurement.measure();
+                if (Thread.currentThread().isInterrupted()) throw new InterruptedException();
+            } catch (IOException e) {
+                if (Thread.currentThread().isInterrupted()) {
+                    l.failed("interrumpido");
+                    return;
+                }
+                LOGGER.warn(IT, "bandwidth attempt {}/{} failed", attempt + 1, retries + 1, e);
+                boolean transientFailure = false;
+                for (Throwable cause = e; cause != null; cause = cause.getCause()) {
+                    if (cause instanceof SocketException || cause instanceof SocketTimeoutException
+                            || cause instanceof EOFException || cause instanceof HttpTimeoutException || cause instanceof TimeoutException) {
+                        transientFailure = true;
+                        break;
                     }
-                }, settings);
-                l.finished(r.dlMbps(), r.ulMbps(), r.jitterMs());
+                }
+                if (!transientFailure || attempt == retries) {
+                    l.failed(e.getMessage());
+                    return;
+                }
+                l.retrying(attempt + 1, retries, e.getMessage());
+                try {
+                    Thread.sleep(1000);
+                } catch (InterruptedException interrupted) {
+                    Thread.currentThread().interrupt();
+                    l.failed("interrumpido");
+                    return;
+                }
+                continue;
+            } catch (RuntimeException e) {
+                LOGGER.warn(IT, "bandwidth test failed (invalid target)", e);
+                l.failed(e.getMessage());
+                return;
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                l.failed("interrumpido");
                 return;
             }
-            // HTTP SOLO MIDE DESCARGA: TODA LA DURACION CONFIGURADA ES VENTANA DE TRANSFERENCIA.
-            long dlMs = Math.max(1, durationSec * 1000L);
-            String url = url(target.host());
-            // CLIENTE PROPIO (NO EL COMPARTIDO): localAddress FUERZA LA FAMILIA v4/v6 SIN ROMPER SNI/TLS;
-            // SE CIERRA AL TERMINAR PARA NO FILTRAR SU SELECTOR/EXECUTOR EN CADA MEDICION
-            try (HttpClient c = HttpClient.newBuilder()
-                    .connectTimeout(Duration.ofMillis(connectTimeout)).version(HttpClient.Version.HTTP_2)
-                    .localAddress(InetAddress.getByName(ipv6 ? "::" : "0.0.0.0")).build()) {
-                l.phase(false);
-                double dl = download(c, l, url, dlMs);
-                l.settle(false, false);
-                l.finished(dl, 0, jitter(URI.create(url).getHost(), ipv6, settings.timing(BLOAT_TIMEOUT)));
-            }
-        } catch (IOException e) {
-            LOGGER.warn(IT, "bandwidth test failed", e);
-            l.failed(e.getMessage());
-        } catch (RuntimeException e) {
-            // HOST/URL PERSONALIZADO VACIO O MALFORMADO: URI/HttpClient LANZAN UNCHECKED; NO DEJAR LA UI COLGADA
-            LOGGER.warn(IT, "bandwidth test failed (invalid target)", e);
-            l.failed(e.getMessage());
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-            l.failed("interrumpido");
+            l.finished(result.dlMbps(), result.ulMbps(), result.jitterMs());
+            return;
+        }
+    }
+
+    private static BandwidthResult measure(Listener l, Target target, int durationSec, boolean ipv6, Settings settings)
+            throws IOException, InterruptedException {
+        int connectTimeout = settings.timing(BW_CONNECT_TIMEOUT);
+        if (target.mode() == Mode.IPERF) {
+            return Iperf3.run(target.host(), target.port(), durationSec, ipv6, new Iperf3.Listener() {
+                @Override
+                public void phase(boolean upload) {
+                    l.phase(upload);
+                }
+
+                @Override
+                public void progress(boolean upload, double mbps) {
+                    l.progress(upload, mbps);
+                }
+
+                @Override
+                public void settle(boolean upload, boolean nextPhase) {
+                    l.settle(upload, nextPhase);
+                }
+            }, settings);
+        }
+        // HTTP SOLO MIDE DESCARGA: TODA LA DURACION CONFIGURADA ES VENTANA DE TRANSFERENCIA.
+        long dlMs = Math.max(1, durationSec * 1000L);
+        String url = url(target.host());
+        // CLIENTE PROPIO: localAddress FUERZA LA FAMILIA SIN ROMPER SNI/TLS.
+        // EL CIERRE LIBERA SU SELECTOR Y EXECUTOR ANTES DE UN POSIBLE REINTENTO.
+        try (HttpClient c = HttpClient.newBuilder()
+                .connectTimeout(Duration.ofMillis(connectTimeout)).version(HttpClient.Version.HTTP_2)
+                .localAddress(InetAddress.getByName(ipv6 ? "::" : "0.0.0.0")).build()) {
+            l.phase(false);
+            double dl = download(c, l, url, dlMs);
+            l.settle(false, false);
+            return new BandwidthResult(dl, 0, jitter(URI.create(url).getHost(), ipv6, settings.timing(BLOAT_TIMEOUT)), true, "");
         }
     }
 
@@ -163,8 +211,7 @@ public final class Bandwidth {
             InputStream in = body.getAndSet(closed);
             if (in != null && in != closed) try {
                 in.close();
-            } catch (IOException ignored) {
-            }
+            } catch (IOException ignored) {}
             reader.shutdownNow();
         }
     }

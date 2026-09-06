@@ -15,20 +15,14 @@ import java.util.List;
 import static com.nexus.diagnosis.config.Timing.BLOAT_INTERVAL;
 import static com.nexus.diagnosis.config.Timing.BLOAT_TIMEOUT;
 
-/**
- * Medicion de latencia bajo carga (bufferbloat) dentro de la ventana exclusiva del ancho de banda: un hilo
- * daemon sondea ICMP a un ancla fija (1.1.1.1, o la puerta de enlace si no hay internet) con cadencia editable y
- * clasifica cada muestra por fase (reposo, descarga, subida). La hinchazon de cada fase es la mediana bajo
- * carga menos la mediana en reposo, y se califica sobre su media en la escala de Waveform (A+..F).
- */
+// MEDICION DE LATENCIA BAJO CARGA DENTRO DE LA VENTANA EXCLUSIVA DEL ANCHO DE BANDA.
+// SONDEA ICMP A 1.1.1.1 O AL GATEWAY, CLASIFICA FASES Y CALIFICA LA HINCHAZON EN ESCALA WAVEFORM.
 public final class Bufferbloat {
     private static final Marker IT = MarkerManager.getMarker(Bufferbloat.class.getSimpleName());
     private static final String ANCHOR = "1.1.1.1";
     private static final int TTL = 128;
 
-    /**
-     * Fase de la prueba que etiqueta cada muestra de latencia.
-     */
+    // FASE DE LA PRUEBA QUE ETIQUETA CADA MUESTRA DE LATENCIA.
     public enum Phase {IDLE, DOWNLOAD, TRANSITION, UPLOAD, DONE}
 
     private final InetAddress anchor;
@@ -51,9 +45,7 @@ public final class Bufferbloat {
         this.intervalMs = intervalMs;
     }
 
-    /**
-     * Crea el medidor eligiendo el ancla: 1.1.1.1 si responde al eco, si no la puerta de enlace v4 dada.
-     */
+    // CREA EL MEDIDOR ELIGIENDO EL ANCLA: 1.1.1.1 SI RESPONDE AL ECO, SI NO LA PUERTA DE ENLACE V4 DADA.
     public static Bufferbloat forAnchor(String gatewayV4, Settings settings) {
         if (settings == null) throw new IllegalArgumentException("settings is null");
         int timeoutMs = settings.timing(BLOAT_TIMEOUT);
@@ -83,16 +75,12 @@ public final class Bufferbloat {
         phase = p;
     }
 
-    /**
-     * Ultima muestra de latencia en ms, o -1 si aun no hay muestra (o no hay ICMP/ancla).
-     */
+    // ULTIMA MUESTRA DE LATENCIA EN MS, O -1 SI AUN NO HAY MUESTRA (O NO HAY ICMP/ANCLA).
     public int lastMs() {
         return lastMs;
     }
 
-    /**
-     * Detiene el muestreador, espera su cierre y calcula el resultado; grade "N/A" si no hubo linea base.
-     */
+    // DETIENE EL MUESTREADOR, ESPERA SU CIERRE Y CALCULA EL RESULTADO; GRADE "N/A" SI NO HUBO LINEA BASE.
     public BufferbloatResult finish() {
         phase = Phase.DONE;
         running = false;

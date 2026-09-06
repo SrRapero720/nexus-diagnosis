@@ -2,17 +2,12 @@ package com.nexus.diagnosis.net;
 
 import java.util.Locale;
 
-/**
- * Clasifica un dispositivo de red por su hostname y su fabricante (OUI) para que la UI elija el icono.
- * El hostname manda: un fabricante multi-categoria (Samsung, Apple, Xiaomi...) nunca asigna tipo por si
- * solo; solo los fabricantes de una sola categoria (impresoras, camaras, NAS, redes) lo hacen.
- */
+// CLASIFICA UN DISPOSITIVO DE RED POR SU HOSTNAME Y SU FABRICANTE (OUI) PARA QUE LA UI ELIJA EL ICONO.
 public enum DeviceKind {
     ROUTER, LAPTOP, DESKTOP, PHONE, ANDROID, WATCH, TV, PRINTER, CONSOLE, SPEAKER, IOT, NAS, CAMERA, GENERIC;
 
     // REGLA: UNA CATEGORIA Y LAS PALABRAS QUE LA DISPARAN (SUBCADENAS EN MINUSCULAS)
-    private record Rule(DeviceKind kind, String... words) {
-    }
+    private record Rule(DeviceKind kind, String... words) {}
 
     // PISTAS DE HOSTNAME: TIPO DE DISPOSITIVO O MODELO. UNICA VIA QUE ASCIENDE DE CATEGORIA; SE MIRA PRIMERO
     private static final Rule[] HOST_HINTS = {

@@ -25,11 +25,8 @@ import static com.nexus.diagnosis.config.Timing.ETW_SAMPLE;
 import com.nexus.diagnosis.win.Etw;
 import com.nexus.diagnosis.win.Wfp;
 
-/**
- * Prueba del transporte entre DOS procesos SIN elevar (las pruebas si pueden lanzar procesos): la autenticacion
- * acepta al par legitimo por su PID y rechaza al impostor SIN dejar de escuchar hasta el plazo. El caso
- * elevado<->sin-elevar NO se automatiza (necesita un clic de UAC): queda como paso manual documentado.
- */
+// PRUEBA DOS PROCESOS SIN ELEVAR: AUTENTICA EL PID LEGÍTIMO Y RECHAZA IMPOSTORES HASTA VENCER EL PLAZO.
+// EL ENLACE ENTRE PROCESOS CON DISTINTA ELEVACIÓN REQUIERE UAC Y SE COMPRUEBA MANUALMENTE.
 class HelperPipeTest {
 
     // LANZA EL MISMO BINARIO EN MODO HELPER CON EL JUEGO COMPLETO DE INTERRUPTORES; SIN elevacion, SIN UAC

@@ -95,7 +95,7 @@ class HighlightLayoutTest {
     }
 
     private static void runFx(Runnable action) throws Exception {
-        try { Platform.startup(() -> {}); } catch (IllegalStateException ignored) { }
+        try { Platform.startup(() -> {}); } catch (IllegalStateException ignored) {}
         FutureTask<Void> task = new FutureTask<>(() -> { action.run(); return null; });
         Platform.runLater(task);
         task.get(30, TimeUnit.SECONDS);

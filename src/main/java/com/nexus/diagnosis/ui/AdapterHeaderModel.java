@@ -8,9 +8,7 @@ import com.nexus.diagnosis.win.NicHardware;
 
 import java.util.*;
 
-/**
- * Mapea una foto coherente de cada adaptador para la cabecera del dashboard.
- */
+// MAPEA UNA FOTO COHERENTE DE CADA ADAPTADOR PARA LA CABECERA DEL DASHBOARD.
 final class AdapterHeaderModel {
     enum Category {ETHERNET, WIFI, BLUETOOTH, TUNNEL, OTHER}
 
@@ -34,8 +32,7 @@ final class AdapterHeaderModel {
         }
     }
 
-    private AdapterHeaderModel() {
-    }
+    private AdapterHeaderModel() {}
 
     static Snapshot map(AdapterFacts.Snapshot source, List<Iphlp.IfStats> stats,
                         List<NicHardware.NicDevice> hardware, LanAnomalies anomalies,
@@ -131,10 +128,19 @@ final class AdapterHeaderModel {
     }
 
     static String effectiveV4Guid(AdapterFacts.Snapshot source, List<Iphlp.IfStats> stats) {
+        return effectiveGuid(source, stats, false);
+    }
+
+    static String effectiveV6Guid(AdapterFacts.Snapshot source, List<Iphlp.IfStats> stats) {
+        return effectiveGuid(source, stats, true);
+    }
+
+    private static String effectiveGuid(AdapterFacts.Snapshot source, List<Iphlp.IfStats> stats, boolean v6) {
         if (source == null) return "";
-        int effective = AdapterFacts.effectiveDefaultIfIndex(source, stats, false);
+        int effective = AdapterFacts.effectiveDefaultIfIndex(source, stats, v6);
         for (AdapterFacts.Nic nic: safe(source.nics()))
-            if (nic != null && nic.ifIndex() == effective) return safe(nic.guid());
+            if (nic != null && (v6 && nic.ipv6IfIndex() > 0 ? nic.ipv6IfIndex() : nic.ifIndex()) == effective)
+                return safe(nic.guid());
         return "";
     }
 

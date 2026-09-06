@@ -31,11 +31,8 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
-/**
- * Verifica el criterio (c) de CGNAT afinado con ASN ({@link Topology#cgnatByAsn}) con cadenas y ASN sinteticos:
- * hay CGNAT solo cuando existe una capa privada por encima del gateway y el primer salto publico comparte AS
- * con la IP publica.
- */
+// VERIFICA CGNAT POR ASN CON DATOS SINTÉTICOS: EXIGE CAPA PRIVADA SOBRE LA PUERTA DE ENLACE
+// Y QUE EL PRIMER SALTO PÚBLICO COMPARTA AS CON LA IP PÚBLICA.
 class TopologyCgnatTest {
     private static final int ICMP_TIMEOUT = Settings.get().timing(DEVICE_ICMP_TIMEOUT);
     private static final int TCP_TIMEOUT = Settings.get().timing(DEVICE_TCP_TIMEOUT);

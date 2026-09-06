@@ -9,11 +9,8 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-/**
- * Pruebas de la frontera de entrada del helper (T0): el interruptor es la unica entrada de un proceso a punto
- * de tener derechos de administrador, asi que se prueba fuerte que solo un hex de 32 caracteres pasa, y que
- * todo lo demas (malformado, sobredimensionado, no-hex, tipo ruta) se rechaza.
- */
+// PRUEBA LA ENTRADA DEL HELPER: SOLO ACEPTA IDENTIFICADORES HEXADECIMALES DE 32 CARACTERES.
+// RECHAZA VALORES MALFORMADOS, SOBREDIMENSIONADOS, NO HEXADECIMALES O CON FORMA DE RUTA.
 class HelperTest {
     @Test
     void elevatedAnalysisRejectsUnboundedOrMalformedDurations() {

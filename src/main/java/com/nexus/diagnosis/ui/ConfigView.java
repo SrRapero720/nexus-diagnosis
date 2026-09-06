@@ -16,12 +16,11 @@ import java.util.function.Consumer;
 
 import static com.nexus.diagnosis.config.Timing.DHCP_RETRY;
 import static com.nexus.diagnosis.config.Timing.DHCP_WINDOW;
+import static com.nexus.diagnosis.config.Settings.*;
 import static com.nexus.diagnosis.ui.Fluent.*;
 
-/**
- * Pantalla de configuracion: parametros de Ping, Traceroute, Ancho de banda y servidores DNS. Carga los
- * valores actuales de {@link Settings}, y al guardar los vuelca de vuelta para que el controlador persista y aplique.
- */
+// PANTALLA DE CONFIGURACIÓN: EDITA UN BORRADOR DE LOS AJUSTES DE SONDAS Y SERVIDORES DNS.
+// AL GUARDAR, ENTREGA LOS VALORES AL CONTROLADOR PARA PERSISTIRLOS Y APLICARLOS.
 final class ConfigView {
     private static final String[] RECORD_TYPES = {"A", "AAAA", "MX", "TXT", "NS"};
     private static final double CONFIG_GAP = 14;
@@ -44,7 +43,7 @@ final class ConfigView {
     private TextField traceHostF, traceMaxF;
     private CheckBox traceResolveF;
     private ComboBox<String> bwServerF;
-    private TextField bwDurationF, bwCustomHostF;
+    private TextField bwDurationF, bwRetriesF, bwCustomHostF;
     private CheckBox bwConsentF;
     private ComboBox<Integer> wifiRefreshF;
     private final ToggleGroup bwProto = new ToggleGroup();
@@ -53,6 +52,7 @@ final class ConfigView {
     private final ToggleGroup bwFamily = new ToggleGroup();
     private TextField dnsHostnameF;
     private VBox dnsRowsBox;
+    private VBox ipv6RowsBox;
     private final List<Label> recordTags = new ArrayList<>();
     private final Map<Timing, TextField> timingFields = new EnumMap<>(Timing.class);
 
@@ -64,6 +64,12 @@ final class ConfigView {
         save.setOnAction(e -> {
             if (!validTimings()) return;
             gather();
+            String error = this.settings.validationError();
+            if (!error.isEmpty()) {
+                if (save.getScene() != null && save.getScene().getRoot() instanceof StackPane owner)
+                    message(owner, I_WARN, State.AMBER, "Parámetro de análisis no válido", error);
+                return;
+            }
             onSave.accept(this.settings);
         });
 
@@ -73,7 +79,7 @@ final class ConfigView {
         content = new VBox(CONFIG_GAP);
         content.setId("config-content");
         content.setMinWidth(0);
-        List<VBox> sections = new ArrayList<>(List.of(pingCard(), traceCard(), bwCard(), dnsCard(), wifiCard(), networkCard(onNetwork)));
+        List<VBox> sections = new ArrayList<>(List.of(pingCard(), traceCard(), bwCard(), dnsCard(), ipv6Card(), wifiCard(), networkCard(onNetwork)));
         for (String group: Arrays.stream(Timing.values()).map(Timing::group).distinct().toList()) {
             VBox fields = new VBox(10);
             for (Timing timing: Timing.values())
@@ -127,7 +133,7 @@ final class ConfigView {
         scroll.getStyleClass().add("nx-edge-scroll");
         scroll.viewportBoundsProperty().addListener((o, oldBounds, bounds) -> reflowConfig(bounds.getWidth()));
 
-        node = dialogPanel("Configuración", "Parámetros de las pruebas y monitorización automática", scroll, cancel, save);
+        node = dialogPanel(I_SETTING, "Configuración", "Parámetros de las pruebas y monitorización automática", scroll, cancel, save);
         node.setId("config-dialog");
         node.getStyleClass().add("nx-config-dialog");
         reflowConfig(1100);
@@ -281,13 +287,19 @@ final class ConfigView {
 
         bwDurationF = input(Integer.toString(settings.bwDurationSec));
         bwDurationF.setId("bandwidth-duration");
+        bwRetriesF = input(Integer.toString(settings.bwRetries));
+        bwRetriesF.setId("bandwidth-retries");
+        bwRetriesF.setPromptText(BANDWIDTH_RETRIES_MIN + "–" + BANDWIDTH_RETRIES_MAX);
+        Label retryNote = styled("0 desactiva; adicionales al intento inicial.", "nx-sub");
+        retryNote.setWrapText(true);
         bwConsentF = new CheckBox("Permitir pruebas automáticas después del intervalo configurado");
         bwConsentF.setId("bandwidth-consent");
         bwConsentF.setWrapText(true);
         bwConsentF.setSelected(settings.bwConsent);
 
         return card(11.2, head(I_SPEED, "Prueba de ancho de banda", "Capacidad bajo carga · requiere consentimiento"),
-                serverFamilyRow(bwServerF), customRow, field("Duración total (s; iPerf usa valores pares)", bwDurationF), bwConsentF);
+                serverFamilyRow(bwServerF), customRow, field("Duración total (s; iPerf usa valores pares)", bwDurationF),
+                field("Reintentos máximos", bwRetriesF), retryNote, bwConsentF);
     }
 
     // FILA HOST/SERVIDOR + SELECTOR DE FAMILIA IPv4/IPv6
@@ -360,6 +372,7 @@ final class ConfigView {
         for (Settings.Resolver r: settings.resolvers) dnsRowsBox.getChildren().add(dnsRow(r.name(), r.ip()));
 
         Button add = button("Añadir servidor DNS", I_ADD, false);
+        add.setId("dns-add");
         add.setOnAction(e -> {
             dnsRowsBox.getChildren().add(dnsRow("", ""));
             requestConfigLayout();
@@ -370,6 +383,44 @@ final class ConfigView {
 
         return card(11.2, head(I_GLOBE, "Comprobación DNS", "Resolución, cifrado y DNSSEC"), field("Nombre de host a comprobar", dnsHostnameF),
                 dnsRowsBox, add, field("Registros a comprobar", records));
+    }
+
+    private VBox ipv6Card() {
+        VBox defaults = new VBox(5);
+        for (String host: IPV6_DEFAULT_HOSTS) {
+            Label name = styled(host, "nx-mono");
+            name.setId("ipv6-default-host");
+            defaults.getChildren().add(name);
+        }
+        ipv6RowsBox = new VBox(8);
+        for (String host: settings.ipv6Hosts) ipv6RowsBox.getChildren().add(ipv6Row(host));
+        Button add = button("Añadir destino de doble pila", I_ADD, false);
+        add.setId("ipv6-add");
+        add.setOnAction(event -> {
+            ipv6RowsBox.getChildren().add(ipv6Row(""));
+            requestConfigLayout();
+        });
+        Label note = styled("Se conservan los tres destinos predeterminados. Añade nombres con IPv4 e IPv6 y HTTPS en el puerto 443. Máximo "
+                + IPV6_HOSTS_MAX + " destinos en total.", "nx-sub");
+        note.setWrapText(true);
+        return card(11.2, head(I_GLOBE, "Doble pila / IPv6", "Conexiones TCP y TLS por IPv4 e IPv6"),
+                field("Destinos predeterminados", defaults), ipv6RowsBox, add, note);
+    }
+
+    private HBox ipv6Row(String host) {
+        TextField field = input(host);
+        field.setId("ipv6-host");
+        field.setPromptText("dominio, p. ej. example.com");
+        HBox.setHgrow(field, Priority.ALWAYS);
+        Button remove = iconButton(I_DELETE, "Eliminar destino adicional", () -> {});
+        HBox row = new HBox(8, field, remove);
+        row.setAlignment(Pos.CENTER_LEFT);
+        row.setMinWidth(0);
+        remove.setOnAction(event -> {
+            ipv6RowsBox.getChildren().remove(row);
+            requestConfigLayout();
+        });
+        return row;
     }
 
     private VBox wifiCard() {
@@ -403,8 +454,8 @@ final class ConfigView {
         i.getStyleClass().add("nx-mono");
         HBox.setHgrow(n, Priority.ALWAYS);
         HBox.setHgrow(i, Priority.ALWAYS);
-        Button del = iconButton(I_DELETE, "Eliminar servidor DNS", () -> {
-        });
+        Button del = iconButton(I_DELETE, "Eliminar servidor DNS", () -> {});
+        del.setId("dns-delete");
         HBox row = new HBox(8, n, i, del);
         row.setMinWidth(0);
         row.setAlignment(Pos.CENTER_LEFT);
@@ -442,13 +493,13 @@ final class ConfigView {
     // VUELCA LOS CONTROLES A Settings; SE LLAMA SOLO AL GUARDAR (CANCELAR DESCARTA)
     private void gather() {
         timingFields.forEach((timing, field) -> settings.timing(timing, Integer.parseInt(field.getText().trim())));
-        settings.pingHost = textOr(pingHostF, settings.pingHost);
+        settings.pingHost = pingHostF.getText().trim();
         settings.pingCount = intOr(pingCountF, settings.pingCount);
         settings.pingIntervalMs = intOr(pingIntervalF, settings.pingIntervalMs);
         settings.pingTimeoutMs = intOr(pingTimeoutF, settings.pingTimeoutMs);
         settings.pingFamily = selected(pingFamily, settings.pingFamily);
 
-        settings.traceHost = textOr(traceHostF, settings.traceHost);
+        settings.traceHost = traceHostF.getText().trim();
         settings.traceMaxHops = intOr(traceMaxF, settings.traceMaxHops);
         settings.traceResolve = traceResolveF.isSelected();
         settings.traceFamily = selected(traceFamily, settings.traceFamily);
@@ -459,6 +510,7 @@ final class ConfigView {
         settings.bwDurationSec = Settings.normalizeBandwidthDuration(settings.bwServer,
                 settings.bwCustomProtocol, intOr(bwDurationF, settings.bwDurationSec));
         bwDurationF.setText(Integer.toString(settings.bwDurationSec));
+        settings.bwRetries = intOr(bwRetriesF, settings.bwRetries);
         settings.bwFamily = selected(bwFamily, settings.bwFamily);
         settings.bwCustomHost = bwCustomHostF.getText().trim();
         settings.bwConsent = bwConsentF.isSelected();
@@ -466,13 +518,13 @@ final class ConfigView {
         if (wifiRefreshF.getValue() != null)
             settings.wifiRefreshSeconds = Settings.clampWifiRefreshSeconds(wifiRefreshF.getValue());
 
-        settings.dnsHostname = textOr(dnsHostnameF, settings.dnsHostname);
+        settings.dnsHostname = dnsHostnameF.getText().trim();
         settings.resolvers.clear();
         for (Node n: dnsRowsBox.getChildren()) {
             HBox row = (HBox) n;
             String name = ((TextField) row.getChildren().get(0)).getText().trim();
             String ip = ((TextField) row.getChildren().get(1)).getText().trim();
-            if (!ip.isBlank()) settings.resolvers.add(new Settings.Resolver(name.isBlank() ? ip : name, ip));
+            settings.resolvers.add(new Settings.Resolver(name.isBlank() ? ip : name, ip));
         }
 
         List<String> unknownRecords = settings.dnsRecords.stream()
@@ -481,6 +533,11 @@ final class ConfigView {
         settings.dnsRecords.addAll(unknownRecords);
         for (Label t: recordTags)
             if (t.getStyleClass().contains("nx-tag-outline")) settings.dnsRecords.add(t.getText());
+        settings.ipv6Hosts.clear();
+        for (Node node: ipv6RowsBox.getChildren()) {
+            TextField host = (TextField) ((HBox) node).getChildren().getFirst();
+            settings.ipv6Hosts.add(host.getText().trim().toLowerCase(Locale.ROOT));
+        }
     }
 
     // ===================== HELPERS =====================
@@ -494,11 +551,12 @@ final class ConfigView {
         if (!validRange(timingFields.get(DHCP_RETRY), DHCP_RETRY.min(),
                 Math.min(DHCP_RETRY.max(), intOr(timingFields.get(DHCP_WINDOW), 0) - 1), "Espera entre reintentos DHCP (ms)"))
             return false;
-        return validRange(pingIntervalF, 200, 3600000, "Intervalo de Ping (ms)")
-                && validRange(pingTimeoutF, 100, 60000, "Tiempo de espera de Ping (ms)")
-                && validRange(pingCountF, 2, 10000, "Cantidad de muestras de Ping")
-                && validRange(traceMaxF, 1, 255, "Saltos de traceroute")
-                && validRange(bwDurationF, 4, 300, "Duración del ancho de banda (s)");
+        return validRange(pingIntervalF, PING_INTERVAL_MIN, PING_INTERVAL_MAX, "Intervalo de Ping (ms)")
+                && validRange(pingTimeoutF, PING_TIMEOUT_MIN, PING_TIMEOUT_MAX, "Tiempo de espera de Ping (ms)")
+                && validRange(pingCountF, PING_COUNT_MIN, PING_COUNT_MAX, "Cantidad de muestras de Ping")
+                && validRange(traceMaxF, TRACE_HOPS_MIN, TRACE_HOPS_MAX, "Saltos de traceroute")
+                && validRange(bwDurationF, BANDWIDTH_DURATION_MIN, BANDWIDTH_DURATION_MAX, "Duración del ancho de banda (s)")
+                && validRange(bwRetriesF, BANDWIDTH_RETRIES_MIN, BANDWIDTH_RETRIES_MAX, "Reintentos máximos de ancho de banda");
     }
 
     private boolean validRange(TextField field, int min, int max, String label) {
@@ -506,7 +564,7 @@ final class ConfigView {
         if (value >= min && value <= max) return true;
         field.requestFocus();
         if (field.getScene() != null && field.getScene().getRoot() instanceof StackPane owner)
-            message(owner, State.AMBER, "Parámetro de análisis no válido", label + ": ingresa un número entero entre " + min + " y " + max + ".");
+            message(owner, I_WARN, State.AMBER, "Parámetro de análisis no válido", label + ": ingresa un número entero entre " + min + " y " + max + ".");
         return false;
     }
 
@@ -552,11 +610,6 @@ final class ConfigView {
     private static String selected(ToggleGroup group, String def) {
         ToggleButton t = (ToggleButton) group.getSelectedToggle();
         return t != null ? t.getText() : def;
-    }
-
-    private static String textOr(TextField f, String def) {
-        String v = f.getText().trim();
-        return v.isBlank() ? def : v;
     }
 
     private static int intOr(TextField f, int def) {

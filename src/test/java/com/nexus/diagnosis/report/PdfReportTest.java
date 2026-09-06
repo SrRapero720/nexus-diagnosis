@@ -19,12 +19,8 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
-/**
- * Pruebas headless del renderizador PDF (sin arrancar JavaFX): comprueba que el fichero es un PDF valido a
- * grandes rasgos (cabecera %PDF-, marca %%EOF y al menos una pagina), que con la compresion desactivada las
- * cadenas españolas de los mapeadores viajan tal cual, que una seccion ausente no aparece y una medida-pero-vacia
- * deja su nota, y que con la compresion activada esas mismas cadenas ya no estan en crudo. Reusa ReportFixtures.
- */
+// PRUEBA EL PDF SIN JAVAFX: ESTRUCTURA, TEXTO DEL MODELO, PAGINACIÓN, AUSENCIAS Y SECCIONES VACÍAS.
+// VERIFICA QUE DEFLATE COMPRIMA EL CONTENIDO Y REUTILIZA LAS ENTRADAS SINTÉTICAS DEL REPORTE.
 class PdfReportTest {
 
     // ===================== (a) REPORTE LLENO: PDF VALIDO CON EL TEXTO VERBATIM DEL MODELO =====================

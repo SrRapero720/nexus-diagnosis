@@ -18,9 +18,7 @@ import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
 import java.time.Instant;
 
-/**
- * Persiste excepciones no capturadas y stderr fuera del directorio de trabajo, incluso en la imagen nativa sin consola.
- */
+// PERSISTE EXCEPCIONES NO CAPTURADAS Y STDERR FUERA DEL DIRECTORIO DE TRABAJO, INCLUSO EN LA IMAGEN NATIVA SIN CONSOLA.
 @SuppressWarnings("restricted")
 public final class CrashReporter {
     public static final class Desc {
@@ -38,8 +36,7 @@ public final class CrashReporter {
         public static final FunctionDescriptor WRITE_FD = FunctionDescriptor.of(ValueLayout.JAVA_INT,
                 ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.JAVA_INT);
 
-        private Desc() {
-        }
+        private Desc() {}
     }
 
     private static final Path DIR = dataDir().resolve("crash");
@@ -52,21 +49,16 @@ public final class CrashReporter {
     private static MemorySegment nativeStderr = MemorySegment.NULL;
     private static boolean handlerReady, javaStderrReady, nativeStderrReady, loggingReady;
 
-    private CrashReporter() {
-    }
+    private CrashReporter() {}
 
-    /**
-     * Carpeta estable por usuario compartida por el reporter, los logs elevados y los datos de soporte.
-     */
+    // CARPETA ESTABLE POR USUARIO COMPARTIDA POR EL REPORTER, LOS LOGS ELEVADOS Y LOS DATOS DE SOPORTE.
     public static Path dataDir() {
         String local = System.getenv("LOCALAPPDATA");
         if (local == null || local.isBlank()) local = System.getProperty("user.home") + "\\AppData\\Local";
         return Path.of(local, "NexusDiagnosis");
     }
 
-    /**
-     * Prepara el archivo de emergencia sin inicializar Log4j; puede ejecutarse desde el bootstrap estatico.
-     */
+    // PREPARA EL ARCHIVO DE EMERGENCIA SIN INICIALIZAR LOG4J; PUEDE EJECUTARSE DESDE EL BOOTSTRAP ESTATICO.
     public static synchronized void prepare() {
         if (!handlerReady) {
             Thread.setDefaultUncaughtExceptionHandler(HANDLER);
@@ -90,9 +82,7 @@ public final class CrashReporter {
             nativeStderrReady = redirectNativeStderr();
     }
 
-    /**
-     * Activa el reporter completo una vez que el bootstrap ya fijo el archivo correcto de Log4j para GUI o helper.
-     */
+    // ACTIVA EL REPORTER COMPLETO UNA VEZ QUE EL BOOTSTRAP YA FIJO EL ARCHIVO CORRECTO DE LOG4J PARA GUI O HELPER.
     public static synchronized void install() {
         prepare();
         loggingReady = true;
@@ -100,16 +90,12 @@ public final class CrashReporter {
                 "Crash diagnostics active at {}", DIR);
     }
 
-    /**
-     * Asocia el hilo actual al mismo reporter global; JavaFX instala politicas propias durante su arranque.
-     */
+    // ASOCIA EL HILO ACTUAL AL MISMO REPORTER GLOBAL; JAVAFX INSTALA POLITICAS PROPIAS DURANTE SU ARRANQUE.
     public static void attach() {
         Thread.currentThread().setUncaughtExceptionHandler(HANDLER);
     }
 
-    /**
-     * Escribe un punto de progreso sincronico para delimitar una posible caida dentro de codigo nativo.
-     */
+    // ESCRIBE UN PUNTO DE PROGRESO SINCRONICO PARA DELIMITAR UNA POSIBLE CAIDA DENTRO DE CODIGO NATIVO.
     public static void breadcrumb(String detail) {
         write("BREADCRUMB", Thread.currentThread(), null, detail);
     }

@@ -1,5 +1,6 @@
 package com.nexus.diagnosis.report;
 
+import com.nexus.diagnosis.report.DiagnosisReport.SettingGroup;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -16,10 +17,8 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-/**
- * Pruebas headless del modelo canonico: verifica que el extracto de log queda acotado, que ausencias se
- * reportan como nulas y que el veredicto DNS de las pildoras llega al modelo. No construye MainController.
- */
+// PRUEBAS HEADLESS DEL MODELO CANONICO: VERIFICA QUE EL EXTRACTO DE LOG QUEDA ACOTADO, QUE AUSENCIAS SE REPORTAN COMO
+// NULAS Y QUE EL VEREDICTO DNS DE LAS PILDORAS LLEGA AL MODELO. NO CONSTRUYE MAINCONTROLLER.
 class ReportTest {
 
     @Test
@@ -51,6 +50,36 @@ class ReportTest {
         assertTrue(r.dns().manipulation(), "no se detecto la manipulacion DNS del fixture");
         assertTrue(r.dns().resolvers().stream().anyMatch(x -> "BAD".equals(x.leaksState())),
                 "DnsVerdict.leaks no clasifico el secuestro como BAD");
+    }
+
+    @Test
+    void effectiveSettingsIncludeDefaultAndAdditionalDualStackDestinations() {
+        ReportInput input = ReportFixtures.fullInput();
+        input.settings().ipv6Hosts.clear();
+        input.settings().ipv6Hosts.add("extra.example");
+        DiagnosisReport report = ReportCollector.collect(input);
+        SettingGroup group = report.settings().groups().stream()
+                .filter(value -> value.name().equals("Doble pila / IPv6")).findFirst().orElseThrow();
+        assertEquals("google.com, cloudflare.com, wikipedia.org, extra.example", group.values().getFirst().value());
+        assertEquals("ipv6.targets", group.values().getFirst().key());
+        assertEquals("extra.example", group.values().getLast().value());
+        assertEquals("ipv6.hosts", group.values().getLast().key());
+        input.settings().ipv6Hosts.clear();
+        assertTrue(group.values().getFirst().value().contains("extra.example"));
+    }
+
+    @Test
+    void effectiveSettingsRetainTheBandwidthRetryLimit() {
+        ReportInput input = ReportFixtures.fullInput();
+        input.settings().bwRetries = 5;
+        DiagnosisReport report = ReportCollector.collect(input);
+        SettingGroup group = report.settings().groups().stream()
+                .filter(value -> value.name().equals("Ancho de banda")).findFirst().orElseThrow();
+        assertEquals("5", group.values().stream().filter(value -> value.key().equals("bandwidth.retries"))
+                .findFirst().orElseThrow().value());
+        input.settings().bwRetries = 0;
+        assertEquals("5", group.values().stream().filter(value -> value.key().equals("bandwidth.retries"))
+                .findFirst().orElseThrow().value());
     }
 
     @Test

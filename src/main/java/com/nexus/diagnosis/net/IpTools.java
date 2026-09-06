@@ -5,18 +5,12 @@ import java.net.Inet6Address;
 import java.net.InetAddress;
 import java.net.UnknownHostException;
 
-/**
- * Utilidades de direcciones IP compartidas por la capa de red: reconoce literales IPv4/IPv6, rangos privados
- * (RFC 1918), CGNAT (RFC 6598) y global unicast v6 (2000::/3), normaliza la zona de un IPv6, resuelve un
- * destino segun la familia elegida y ofrece la aritmetica de subred v4 (entero, mascara, bloque /24, difusion).
- */
+// UTILIDADES IP: RECONOCE LITERALES, RANGOS PRIVADOS/CGNAT Y GLOBAL UNICAST V6, Y NORMALIZA ZONAS IPV6.
+// TAMBIEN RESUELVE DESTINOS POR FAMILIA Y OFRECE ARITMETICA DE SUBRED IPV4.
 public final class IpTools {
-    private IpTools() {
-    }
+    private IpTools() {}
 
-    /**
-     * Valida un nombre de equipo contra el limite NetBIOS y el charset de hostname DNS.
-     */
+    // VALIDA UN NOMBRE DE EQUIPO CONTRA EL LIMITE NETBIOS Y EL CHARSET DE HOSTNAME DNS.
     public static String validHostName(String name) {
         if (name == null || name.isEmpty() || name.length() > 15) return "nombre fuera de 1..15";
         if (name.charAt(0) == '-' || name.charAt(name.length() - 1) == '-') return "nombre empieza o acaba en guion";
@@ -27,18 +21,14 @@ public final class IpTools {
         return null;
     }
 
-    /**
-     * Valida el estado intermedio editable de un hostname; permite un guion final mientras se completa el nombre.
-     */
+    // VALIDA EL ESTADO INTERMEDIO EDITABLE DE UN HOSTNAME; PERMITE UN GUION FINAL MIENTRAS SE COMPLETA EL NOMBRE.
     public static boolean validHostNameEdit(String name) {
         if (name == null || name.length() > 15 || !name.isEmpty() && name.charAt(0) == '-') return false;
         for (int i = 0; i < name.length(); i++) if (!hostNameChar(name.charAt(i))) return false;
         return true;
     }
 
-    /**
-     * Compara dos literales IP por sus bytes, independientemente de la representacion textual IPv6.
-     */
+    // COMPARA DOS LITERALES IP POR SUS BYTES, INDEPENDIENTEMENTE DE LA REPRESENTACION TEXTUAL IPV6.
     public static boolean sameIp(String first, String second) {
         InetAddress a = parseIp(first), b = parseIp(second);
         return a != null && a.equals(b);
@@ -129,9 +119,7 @@ public final class IpTools {
         return v;
     }
 
-    /**
-     * Ordena literales IPv4 por sus 32 bits; valores no IPv4 quedan al final con desempate textual.
-     */
+    // ORDENA LITERALES IPV4 POR SUS 32 BITS; VALORES NO IPV4 QUEDAN AL FINAL CON DESEMPATE TEXTUAL.
     public static int compareV4(String first, String second) {
         if (first == null) return second == null ? 0 : 1;
         if (second == null) return -1;

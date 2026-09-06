@@ -18,15 +18,14 @@ import com.nexus.diagnosis.data.DnsHealth;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-/** Comprueba que una redirección DNS/53 aislada sea visible pero no se eleve a advertencia. */
+// COMPRUEBA QUE UNA REDIRECCIÓN DNS/53 AISLADA SEA VISIBLE PERO NO SE ELEVE A ADVERTENCIA.
 class DashboardDnsNeutralTest {
 
     @BeforeAll
     static void startFx() {
         try {
             Platform.startup(() -> {});
-        } catch (IllegalStateException ignored) {
-        }
+        } catch (IllegalStateException ignored) {}
     }
 
     @Test

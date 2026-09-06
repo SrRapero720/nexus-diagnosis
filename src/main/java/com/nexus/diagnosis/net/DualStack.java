@@ -6,21 +6,14 @@ import org.apache.logging.log4j.MarkerManager;
 
 import static com.nexus.diagnosis.NexusDiagnosis.LOGGER;
 
-/**
- * Evaluacion de doble pila (IPv4/IPv6) del adaptador activo: cruza las señales de configuracion de
- * {@link AdapterFacts} (direccion, puerta de enlace y DNS por familia) con el egreso real observado por
- * {@link Eyeballs} (conexiones TCP/TLS a anclas publicas). El caso critico es {@code V6_BROKEN}: hay IPv6
- * global pero no hay salida v6, el precursor de "algunas paginas cuelgan".
- */
+// EVALUACION DE DOBLE PILA (IPV4/IPV6) DEL ADAPTADOR ACTIVO: CRUZA LAS SEÑALES DE CONFIGURACION DE ADAPTERFACTS
+// (DIRECCION, PUERTA DE ENLACE Y DNS POR FAMILIA) CON EL EGRESO REAL OBSERVADO POR EYEBALLS (CONEXIONES TCP/TLS A ANCLAS PUBLICAS).
 public final class DualStack {
     private static final Marker IT = MarkerManager.getMarker(DualStack.class.getSimpleName());
 
-    private DualStack() {
-    }
+    private DualStack() {}
 
-    /**
-     * Veredicto de doble pila del adaptador activo.
-     */
+    // VEREDICTO DE DOBLE PILA DEL ADAPTADOR ACTIVO.
     public enum Verdict {DUAL_OK, V6_BROKEN, V4_ONLY, V6_ONLY, V4_BROKEN}
 
     // MAPEA EL REPORTE DE Eyeballs A LAS SEÑALES DE EGRESO: v4 = ALGUN connect v4 OK, v6 = EGRESO v6 REAL DEL REPORTE

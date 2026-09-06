@@ -1,15 +1,10 @@
 package com.nexus.diagnosis.net;
 
-/**
- * Conversion hexadecimal compartida por las capas cripto y de tramas del proyecto. {@code hex} produce
- * minusculas; {@code unhex} devuelve null ante una entrada nula, de longitud impar o con un caracter no
- * hexadecimal, sin lanzar nunca, para que una trama o un fichero adulterado se rechace sin romper el flujo.
- */
+// CONVERSION HEXADECIMAL COMPARTIDA POR LAS CAPAS CRIPTO Y DE TRAMAS DEL PROYECTO.
 public final class Hex {
     private static final char[] DIGITS = "0123456789abcdef".toCharArray();
 
-    private Hex() {
-    }
+    private Hex() {}
 
     // BYTES A HEX EN MINUSCULAS; "" SI LA ENTRADA ES null
     public static String hex(byte[] b) {

@@ -10,11 +10,8 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
-/**
- * Pruebas del estado de servicios via SCM contra la maquina real: el estado de ejecucion de BFE/Dnscache/Dhcp
- * se cruza contra Get-Service y el tipo de arranque contra su StartType. El resumen de "detenido debiendo
- * correr" no debe marcar un servicio en ejecucion. Se saltan si el binding SCM no esta disponible.
- */
+// CONTRASTA EJECUCIÓN Y ARRANQUE DE BFE/DNSCACHE/DHCP CON POWERSHELL; OMITE SIN ENLACE SCM.
+// EL RESUMEN DE SERVICIOS DETENIDOS NO DEBE INCLUIR LOS QUE ESTÁN EN EJECUCIÓN.
 class NetServicesTest {
 
     @Test

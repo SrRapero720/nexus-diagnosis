@@ -11,12 +11,8 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
-/**
- * Prueba de la sonda WFP. Sin elevacion, abrir el motor suele fallar y se reporta el codigo Win32 EXACTO (no se
- * fija a 5, porque el acceso depende del ACL del motor y de la pertenencia a grupos). Cuando el proceso YA esta
- * elevado (el usuario corrio {@code gradle test} desde una consola de administrador, sin UAC de por medio),
- * ademas se verifica que {@code FwpmEngineOpen0} abre y cierra: es la ruta real sobre la que se monta el resumen.
- */
+// VERIFICA APERTURA/CIERRE WFP Y EL CÓDIGO WIN32 REAL SEGÚN LOS PRIVILEGIOS, SIN SOLICITAR UAC.
+// EL ACCESO DEPENDE DE LA ACL Y LOS GRUPOS; NO SE PRESUPONE UN CÓDIGO DE DENEGACIÓN FIJO.
 class WfpTest {
 
     @Test
@@ -70,13 +66,8 @@ class WfpTest {
         assertTrue(f.providerTotal() >= f.providers().size(), "the provider total cannot be below the named ones");
     }
 
-    /**
-     * Guarda del layout de FWPM_FILTER0. Los conteos anteriores son satisfechos por un cero: si {@code action.type}
-     * se lee en el offset equivocado, {@code blocking} sale 0, la lista de proveedores sale vacia y TODA asercion de
-     * cota se cumple igual mientras la UI pinta "0 BLOCK" en verde. Windows siempre trae filtros BLOCK en las capas
-     * ALE de autorizacion (el propio Firewall de Windows los pone), asi que leer filtros y no ver NINGUN BLOCK
-     * delata el offset, no una maquina sin cortafuegos.
-     */
+    // VERIFICA EL LAYOUT FWPM_FILTER0 CON FILTROS ALE LEGIBLES: DEBEN DECODIFICARSE ACCIONES BLOCK.
+    // UN CONTEO CERO NO VALIDA EL DESPLAZAMIENTO DEL CAMPO DE ACCIÓN NI LOS PROVEEDORES.
     @Test
     @Timeout(30)
     void blockingFiltersAreActuallyDecodedWhenTheLayerIsReadable() {

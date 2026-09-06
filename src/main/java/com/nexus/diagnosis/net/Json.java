@@ -5,17 +5,12 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
-/**
- * JSON minimo y acotado para los cuerpos del plano de control Nexus: escritura de objetos planos y lectura de
- * objetos/arrays/cadenas/numeros/booleanos/null. Sin reflexion (native-image limpio) y con guarda de profundidad;
- * los cuerpos ya llegan topados por el transporte. Un texto malformado lanza {@link IllegalArgumentException}.
- * Lo comparten el servidor (cuerpos de peticion) y el cliente de descubrimiento (cuerpos de respuesta).
- */
+// JSON MINIMO Y ACOTADO PARA LOS CUERPOS DEL PLANO DE CONTROL NEXUS: ESCRITURA
+// DE OBJETOS PLANOS Y LECTURA DE OBJETOS/ARRAYS/CADENAS/NUMEROS/BOOLEANOS/NULL.
 public final class Json {
     private static final int MAX_DEPTH = 16;
 
-    private Json() {
-    }
+    private Json() {}
 
     // ===================== ESCRITURA (OBJETO PLANO) =====================
 

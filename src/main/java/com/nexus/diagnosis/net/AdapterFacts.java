@@ -9,27 +9,20 @@ import java.net.InetAddress;
 import java.util.ArrayList;
 import java.util.List;
 
-/**
- * Modelo de diagnostico por adaptador construido sobre {@link Iphlp}: cruza los adaptadores con la tabla
- * de rutas y la tabla de interfaces para exponer, por NIC, velocidades de enlace, categoria de medio,
- * MTU y metrica por familia, servidor DHCP, prefijos, DNS y puertas de enlace. No lanza procesos.
- */
+// MODELO DE DIAGNOSTICO POR ADAPTADOR SOBRE IPHLP: CRUZA NIC, RUTAS E INTERFACES.
+// EXPONE ENLACE, MEDIO, MTU, METRICAS, DHCP, PREFIJOS, DNS Y PUERTAS DE ENLACE SIN LANZAR PROCESOS.
 public final class AdapterFacts {
     private static final int AF_INET = 2, AF_INET6 = 23;
     // IANA ifType: 6 ETHERNET, 71 802.11 (WIFI), 24 LOOPBACK, 131 TUNNEL, 144 IEEE1394; EL RESTO OTHER
     private static final int IF_ETHERNET = 6, IF_WIFI = 71, IF_LOOPBACK = 24, IF_TUNNEL = 131;
 
-    private AdapterFacts() {
-    }
+    private AdapterFacts() {}
 
-    /**
-     * Categoria del medio fisico del adaptador, derivada del ifType de Windows.
-     */
+    // CATEGORIA DEL MEDIO FISICO DEL ADAPTADOR, DERIVADA DEL IFTYPE DE WINDOWS.
     public enum Category {ETHERNET, WIFI, TUNNEL, LOOPBACK, OTHER}
 
-    /**
-     * Datos de diagnostico de un adaptador: enlace, categoria, MTU/metrica por familia, DHCP, prefijos. El guid es el AdapterName {8-4-4-4-12}.
-     */
+    // DATOS DE DIAGNOSTICO DE UN ADAPTADOR: ENLACE, CATEGORIA, MTU/METRICA
+    // POR FAMILIA, DHCP, PREFIJOS. EL GUID ES EL ADAPTERNAME {8-4-4-4-12}.
     public record Nic(String friendly, String description, String mac, String guid, Category category, boolean up,
                       int ifType,
                       int ifIndex, int ipv6IfIndex, long txSpeed, long rxSpeed, int mtuV4, int mtuV6, int ipv4Metric,
@@ -50,17 +43,13 @@ public final class AdapterFacts {
             return !dnsV6.isEmpty();
         }
 
-        /**
-         * Prefijo on-link de la primera dirección GUA del adaptador, o vacío cuando no existe.
-         */
+        // PREFIJO ON-LINK DE LA PRIMERA DIRECCIÓN GUA DEL ADAPTADOR, O VACÍO CUANDO NO EXISTE.
         public String guaPrefix() {
             return delegatedPrefix(unicastV6);
         }
     }
 
-    /**
-     * Foto completa: NICs con su diagnostico, el adaptador activo y la tabla de rutas cruda.
-     */
+    // FOTO COMPLETA: NICS CON SU DIAGNOSTICO, EL ADAPTADOR ACTIVO Y LA TABLA DE RUTAS CRUDA.
     public record Snapshot(List<Nic> nics, Nic primary, List<IphlpRoute> routes) {
         // PREFIJO IPv6 DELEGADO POR EL ISP (PD) DEL ADAPTADOR ACTIVO, "<red>::/<len>"; "" SI NO HAY GUA
         public String delegatedPrefixV6() {
@@ -119,9 +108,7 @@ public final class AdapterFacts {
         return new Snapshot(nics, primary, routes);
     }
 
-    /**
-     * Índice de la ruta predeterminada efectiva para una familia, sumando las métricas de ruta e interfaz.
-     */
+    // ÍNDICE DE LA RUTA PREDETERMINADA EFECTIVA PARA UNA FAMILIA, SUMANDO LAS MÉTRICAS DE RUTA E INTERFAZ.
     public static int effectiveDefaultIfIndex(Snapshot snapshot, List<Iphlp.IfStats> stats, boolean ipv6) {
         if (snapshot == null || snapshot.nics() == null || snapshot.routes() == null) return -1;
         long bestMetric = Long.MAX_VALUE;

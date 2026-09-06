@@ -9,22 +9,17 @@ import java.net.InetAddress;
 import java.nio.charset.StandardCharsets;
 import java.util.*;
 
-/**
- * Codec DHCPv4 acotado para la sonda LAN: construye DHCPINFORM sobre UDP crudo, valida respuestas IPv4 completas
- * y agrega como maximo ocho servidores por Server Identifier (o IP origen si falta la opcion 54).
- */
+// CODEC DHCPV4 ACOTADO PARA LA SONDA LAN: CONSTRUYE DHCPINFORM SOBRE UDP CRUDO, VALIDA RESPUESTAS IPV4
+// COMPLETAS Y AGREGA COMO MAXIMO OCHO SERVIDORES POR SERVER IDENTIFIER (O IP ORIGEN SI FALTA LA OPCION 54).
 public final class DhcpProbe {
     private static final int DHCP_BYTES = 300, UDP_HEADER = 8, COOKIE_AT = 236, OPTIONS_AT = 240;
     private static final int DHCP_OFFER = 2, DHCP_ACK = 5, MAX_SERVERS = 8, MAX_DNS = 4, MAX_OPTIONS = 128;
     private static final byte[] COOKIE = {99, (byte) 130, 83, 99};
     private static final byte[] REQUESTED = {1, 3, 6, 15, 26, 54, 119, 121, (byte) 249, (byte) 252};
 
-    private DhcpProbe() {
-    }
+    private DhcpProbe() {}
 
-    /**
-     * Construye UDP/68→67 con un DHCPINFORM de 300 bytes; la IPv4 debe estar asignada al adaptador real.
-     */
+    // CONSTRUYE UDP/68→67 CON UN DHCPINFORM DE 300 BYTES; LA IPV4 DEBE ESTAR ASIGNADA AL ADAPTADOR REAL.
     public static byte[] inform(String localV4, String mac, int xid) {
         byte[] local = ipv4Bytes(localV4);
         byte[] hardware = macBytes(mac);
@@ -63,9 +58,7 @@ public final class DhcpProbe {
         return udp;
     }
 
-    /**
-     * Crea el agregador estricto de respuestas para una transaccion y una MAC concretas.
-     */
+    // CREA EL AGREGADOR ESTRICTO DE RESPUESTAS PARA UNA TRANSACCION Y UNA MAC CONCRETAS.
     public static Collector collector(int xid, String mac, String localV4) {
         byte[] hardware = macBytes(mac);
         byte[] local = ipv4Bytes(localV4);
@@ -73,9 +66,7 @@ public final class DhcpProbe {
         return new Collector(xid, hardware, local);
     }
 
-    /**
-     * Indica si dos respuestas conocidas difieren en mascara, puerta de enlace o lista ordenada de DNS.
-     */
+    // INDICA SI DOS RESPUESTAS CONOCIDAS DIFIEREN EN MASCARA, PUERTA DE ENLACE O LISTA ORDENADA DE DNS.
     public static boolean divergent(DhcpScan scan) {
         if (scan == null) return false;
         if (scan.identityConflict()) return true;
@@ -89,9 +80,7 @@ public final class DhcpProbe {
         return false;
     }
 
-    /**
-     * Codifica el resultado acotado para transportarlo por el canal autenticado del helper.
-     */
+    // CODIFICA EL RESULTADO ACOTADO PARA TRANSPORTARLO POR EL CANAL AUTENTICADO DEL HELPER.
     public static byte[] encode(DhcpScan scan) {
         DhcpScan value = scan == null ? new DhcpScan(System.currentTimeMillis(), false,
                 "Resultado DHCP ausente", false, List.of()) : scan;
@@ -130,9 +119,7 @@ public final class DhcpProbe {
         }
     }
 
-    /**
-     * Decodifica el resultado del helper; devuelve null ante versión, cotas o contenido malformados.
-     */
+    // DECODIFICA EL RESULTADO DEL HELPER; DEVUELVE NULL ANTE VERSIÓN, COTAS O CONTENIDO MALFORMADOS.
     public static DhcpScan decode(byte[] payload) {
         if (payload == null || payload.length < 4 || payload.length > HelperProtocol.MAX_RESPONSE_PAYLOAD) return null;
         try {
@@ -181,9 +168,7 @@ public final class DhcpProbe {
         }
     }
 
-    /**
-     * Agregador incremental; descarta trafico ajeno y nunca conserva mas de ocho identidades DHCP.
-     */
+    // AGREGADOR INCREMENTAL; DESCARTA TRAFICO AJENO Y NUNCA CONSERVA MAS DE OCHO IDENTIDADES DHCP.
     public static final class Collector {
         private final int xid;
         private final byte[] mac, local;
@@ -197,9 +182,7 @@ public final class DhcpProbe {
             this.local = local;
         }
 
-        /**
-         * Consume un datagrama IPv4 completo recibido por SIO_RCVALL.
-         */
+        // CONSUME UN DATAGRAMA IPV4 COMPLETO RECIBIDO POR SIO_RCVALL.
         public void accept(byte[] packet, int length) {
             DhcpServer server = parse(packet, length, xid, mac, local, false);
             if (server == null) return;
@@ -213,9 +196,7 @@ public final class DhcpProbe {
             }
         }
 
-        /**
-         * Devuelve una foto inmutable de las respuestas aceptadas.
-         */
+        // DEVUELVE UNA FOTO INMUTABLE DE LAS RESPUESTAS ACEPTADAS.
         public DhcpScan result() {
             return new DhcpScan(at, true, "", identityConflict, List.copyOf(servers.values()));
         }

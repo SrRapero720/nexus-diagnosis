@@ -9,9 +9,11 @@ import org.apache.logging.log4j.MarkerManager;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.io.EOFException;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.net.Socket;
+import java.net.SocketTimeoutException;
 import java.nio.charset.StandardCharsets;
 import java.util.concurrent.*;
 import java.util.concurrent.atomic.AtomicLong;
@@ -19,11 +21,7 @@ import java.util.concurrent.atomic.AtomicLong;
 import static com.nexus.diagnosis.NexusDiagnosis.LOGGER;
 import static com.nexus.diagnosis.config.Timing.*;
 
-/**
- * Cliente iperf3 en Java puro sobre el protocolo de control estandar (JSON con prefijo de longitud sobre
- * TCP). Corre descarga (reverse) y luego subida contra host:port y mide el rendimiento en los sockets de
- * datos del propio cliente, sin confiar en el JSON de resultados del servidor.
- */
+// CLIENTE IPERF3 EN JAVA PURO SOBRE EL PROTOCOLO DE CONTROL ESTANDAR (JSON CON PREFIJO DE LONGITUD SOBRE TCP).
 public final class Iperf3 {
     private static final Marker IT = MarkerManager.getMarker(Iperf3.class.getSimpleName());
     private static final int PARALLEL = 4;
@@ -39,9 +37,7 @@ public final class Iperf3 {
             CREATE_STREAMS = 10, SERVER_TERMINATE = 11, EXCHANGE_RESULTS = 13, DISPLAY_RESULTS = 14,
             IPERF_DONE = 16, ACCESS_DENIED = -1, SERVER_ERROR = -2;
 
-    /**
-     * Recibe el rendimiento instantaneo de la fase en curso (upload indica descarga/subida).
-     */
+    // RECIBE EL RENDIMIENTO INSTANTANEO DE LA FASE EN CURSO (UPLOAD INDICA DESCARGA/SUBIDA).
     public interface Listener {
         void phase(boolean upload);
 
@@ -50,13 +46,10 @@ public final class Iperf3 {
         void settle(boolean upload, boolean nextPhase);
     }
 
-    private Iperf3() {
-    }
+    private Iperf3() {}
 
-    /**
-     * Corre descarga y luego subida contra host:port con ventanas iguales y mide el rendimiento
-     * en los sockets de datos del cliente. Lanza {@link IOException} si el handshake o la conexion fallan.
-     */
+    // CORRE DESCARGA Y LUEGO SUBIDA CONTRA HOST:PORT CON VENTANAS IGUALES Y MIDE EL RENDIMIENTO
+    // EN LOS SOCKETS DE DATOS DEL CLIENTE. LANZA IOEXCEPTION SI EL HANDSHAKE O LA CONEXION FALLAN.
     public static BandwidthResult run(String host, int port, int durationSec, boolean ipv6, Listener l, Settings settings) throws IOException {
         if (settings == null) throw new IllegalArgumentException("settings is null");
         Limits limits = new Limits(settings.timing(BW_CONNECT_TIMEOUT), settings.timing(BW_CONTROL_TIMEOUT),
@@ -100,8 +93,8 @@ public final class Iperf3 {
                 return task.get(timeoutMs, TimeUnit.MILLISECONDS);
             } catch (TimeoutException e) {
                 task.cancel(true);
-                throw new java.net.SocketTimeoutException("iperf3 DNS timed out");
-            } catch (java.util.concurrent.ExecutionException e) {
+                throw new SocketTimeoutException("iperf3 DNS timed out");
+            } catch (ExecutionException e) {
                 Throwable cause = e.getCause();
                 if (cause instanceof IOException io) throw io;
                 throw new IOException("iperf3 DNS failed", cause);
@@ -130,7 +123,7 @@ public final class Iperf3 {
             boolean running = false;
             while (!running) {
                 int raw = cin.read();
-                if (raw < 0) throw new IOException("iperf3 control closed during handshake");
+                if (raw < 0) throw new EOFException("iperf3 control closed during handshake");
                 byte st = (byte) raw;
                 switch (st) {
                     case PARAM_EXCHANGE -> sendBlob(cout, params);
@@ -268,15 +261,13 @@ public final class Iperf3 {
     private static void closeQuiet(Socket s) {
         if (s != null) try {
             s.close();
-        } catch (IOException ignored) {
-        }
+        } catch (IOException ignored) {}
     }
 
-    private record Limits(int connectTimeoutMs, int controlTimeoutMs, int dataTimeoutMs, int bloatTimeoutMs) {
-    }
+    private record Limits(int connectTimeoutMs, int controlTimeoutMs, int dataTimeoutMs, int bloatTimeoutMs) {}
 
     // TRANSFERENCIA PARALELA: N HILOS DE PLATAFORMA LEEN O ESCRIBEN BLOQUES Y EL HILO DE FASE MUESTREA
-    private static final class Transfer {
+    static final class Transfer {
         private final Socket[] data;
         private final boolean reverse;
         private final AtomicLong bytes = new AtomicLong();
@@ -293,47 +284,54 @@ public final class Iperf3 {
         }
 
         // CORRE phaseSec SEGUNDOS Y DEVUELVE EL MBPS MEDIO MEDIDO EN EL CLIENTE
-        double run(int phaseSec, Listener l) {
+        double run(int phaseSec, Listener l) throws IOException {
             boolean upload = !reverse;
             Thread[] w = new Thread[data.length];
-            for (int i = 0; i < data.length; i++) {
-                Socket s = data[i];
-                // HILOS DE PLATAFORMA (DAEMON): EL SCHEDULER DE VIRTUALES CONTAMINA LAS MUESTRAS DE LATENCIA
-                w[i] = ThreadTool.daemon("iperf3-stream-" + i).newThread(() -> pump(s));
-                w[i].start();
-            }
             long start = System.nanoTime();
             long deadline = start + phaseSec * 1_000_000_000L;
-            long lastTick = start, lastBytes = 0;
+            this.deadline = deadline;
             try {
-                while (System.nanoTime() < deadline) {
-                    Thread.sleep(50);
-                    long t = System.nanoTime();
-                    if (t - lastTick >= TICK_NS) {
-                        long b = bytes.get();
-                        l.progress(upload, Text.mbps(b - lastBytes, t - lastTick));
-                        lastTick = t;
-                        lastBytes = b;
-                    }
+                for (int i = 0; i < data.length; i++) {
+                    Socket s = data[i];
+                    // HILOS DE PLATAFORMA (DAEMON): EL SCHEDULER DE VIRTUALES CONTAMINA LAS MUESTRAS DE LATENCIA
+                    w[i] = ThreadTool.daemon("iperf3-stream-" + i).newThread(() -> pump(s));
+                    w[i].start();
                 }
-            } catch (InterruptedException e) {
-                Thread.currentThread().interrupt();
-            }
-            // MEDIDA CONSISTENTE: PAREJA (bytes, tiempo) TOMADA JUNTA; stop DETIENE LOS HILOS EN LA SIGUIENTE VUELTA
-            long elapsed = System.nanoTime() - start;
-            finalBytes = bytes.get();
-            stop = true;
-            // CERRAR DESBLOQUEA UNA ESCRITURA TCP CUANDO EL SERVIDOR DEJA DE LEER.
-            for (Socket s: data) closeQuiet(s);
-            for (Thread worker: w) {
+                long lastTick = start, lastBytes = 0;
                 try {
-                    worker.join(100);
+                    while (failure == null && System.nanoTime() < deadline) {
+                        Thread.sleep(50);
+                        long t = System.nanoTime();
+                        if (t - lastTick >= TICK_NS) {
+                            long b = bytes.get();
+                            l.progress(upload, Text.mbps(b - lastBytes, t - lastTick));
+                            lastTick = t;
+                            lastBytes = b;
+                        }
+                    }
                 } catch (InterruptedException e) {
                     Thread.currentThread().interrupt();
-                    break;
+                    failure = new IOException("iperf3 transfer interrupted", e);
+                }
+                // MEDIDA CONSISTENTE: PAREJA (bytes, TIEMPO) TOMADA JUNTA.
+                long elapsed = System.nanoTime() - start;
+                finalBytes = bytes.get();
+                if (failure != null) throw failure;
+                if (finalBytes == 0) throw new SocketTimeoutException("iperf3 transfer ended without response data");
+                return Text.mbps(finalBytes, elapsed);
+            } finally {
+                stop = true;
+                // CERRAR DESBLOQUEA UNA ESCRITURA TCP CUANDO EL SERVIDOR DEJA DE LEER.
+                for (Socket s: data) closeQuiet(s);
+                for (Thread worker: w) {
+                    if (worker == null) continue;
+                    try {
+                        worker.join(100);
+                    } catch (InterruptedException e) {
+                        Thread.currentThread().interrupt();
+                    }
                 }
             }
-            return Text.mbps(finalBytes, elapsed);
         }
 
         // LEE (reverse) O ESCRIBE (forward) BLOQUES DE 128 KiB HASTA stop, EOF O CIERRE DEL SOCKET
@@ -344,6 +342,9 @@ public final class Iperf3 {
                     InputStream in = s.getInputStream();
                     int n;
                     while (!stop && (n = in.read(buf)) >= 0) bytes.addAndGet(n);
+                    // IPERF3 CIERRA LOS STREAMS TRAS TEST_END; CUALQUIER EOF ANTES DEL DEADLINE ES PREMATURO.
+                    if (!stop && System.nanoTime() < deadline)
+                        failure = new EOFException("iperf3 data stream closed before phase deadline");
                 } else {
                     // PATRON NO NULO PARA EVITAR DEDUP EN LA RUTA
                     for (int i = 0; i < buf.length; i++) buf[i] = (byte) i;
@@ -354,8 +355,11 @@ public final class Iperf3 {
                     }
                 }
             } catch (IOException e) {
-                // stop O SOCKET CERRADO: FIN NORMAL DE LA FASE
+                if (!stop && System.nanoTime() < deadline) failure = e;
             }
         }
+
+        private volatile long deadline;
+        private volatile IOException failure;
     }
 }

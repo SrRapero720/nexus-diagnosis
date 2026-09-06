@@ -5,21 +5,13 @@ import java.nio.ByteOrder;
 import java.util.UUID;
 import java.util.zip.CRC32;
 
-/**
- * Codec binario acotado para el transporte UDP v2 del modo Nexus.
- */
+// CODEC BINARIO ACOTADO PARA EL TRANSPORTE UDP V2 DEL MODO NEXUS.
 public final class NexusProtocol {
-    /**
-     * Version de la trama Nexus UDP.
-     */
+    // VERSION DE LA TRAMA NEXUS UDP.
     public static final int VERSION = 2;
-    /**
-     * Tamano maximo de un datagrama, seguro para una MTU Ethernet normal.
-     */
+    // TAMANO MAXIMO DE UN DATAGRAMA, SEGURO PARA UNA MTU ETHERNET NORMAL.
     public static final int MAX_DATAGRAM_BYTES = 1400;
-    /**
-     * Tamano maximo del payload de una trama.
-     */
+    // TAMANO MAXIMO DEL PAYLOAD DE UNA TRAMA.
     public static final int MAX_PAYLOAD_BYTES = 1346;
 
     private static final byte[] MAGIC = {'N', 'X', 'S', '2'};
@@ -29,12 +21,9 @@ public final class NexusProtocol {
     private static final int MIN_FRAME_BYTES = PREFIX_BYTES + CRC_BYTES;
     private static final byte[] EMPTY = new byte[0];
 
-    private NexusProtocol() {
-    }
+    private NexusProtocol() {}
 
-    /**
-     * Tipos cerrados de mensaje del plano UDP Nexus.
-     */
+    // TIPOS CERRADOS DE MENSAJE DEL PLANO UDP NEXUS.
     public enum Type {
         HELLO(1), OFFER(2), HEARTBEAT(3), STATE(4), ASSIGN(5), ASSIGN_ACK(6), APPLY(7), APPLY_ACK(8),
         REVERT(9), REVERT_ACK(10), BYE(11);
@@ -51,26 +40,20 @@ public final class NexusProtocol {
         }
     }
 
-    /**
-     * Trama Nexus decodificada; el payload siempre entra y sale mediante copia defensiva.
-     */
+    // TRAMA NEXUS DECODIFICADA; EL PAYLOAD SIEMPRE ENTRA Y SALE MEDIANTE COPIA DEFENSIVA.
     public record Frame(Type type, long sid, long seq, long ack, UUID applyId, byte[] payload) {
         public Frame {
             payload = payload == null ? EMPTY : payload.clone();
         }
 
-        /**
-         * Devuelve una copia independiente del payload.
-         */
+        // DEVUELVE UNA COPIA INDEPENDIENTE DEL PAYLOAD.
         @Override
         public byte[] payload() {
             return payload.clone();
         }
     }
 
-    /**
-     * Codifica una trama completa en orden big-endian.
-     */
+    // CODIFICA UNA TRAMA COMPLETA EN ORDEN BIG-ENDIAN.
     public static byte[] encode(Frame frame) {
         if (frame == null) throw new IllegalArgumentException("frame is null");
         if (frame.type() == null) throw new IllegalArgumentException("type is null");
@@ -102,9 +85,7 @@ public final class NexusProtocol {
         return out.array();
     }
 
-    /**
-     * Decodifica una region exacta; devuelve null ante cualquier trama invalida.
-     */
+    // DECODIFICA UNA REGION EXACTA; DEVUELVE NULL ANTE CUALQUIER TRAMA INVALIDA.
     public static Frame decode(byte[] data, int offset, int length) {
         if (data == null || offset < 0 || length < MIN_FRAME_BYTES || length > MAX_DATAGRAM_BYTES) return null;
         if (offset > data.length || length > data.length - offset) return null;

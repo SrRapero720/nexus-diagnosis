@@ -29,16 +29,13 @@ import java.util.Map;
 
 import static com.nexus.diagnosis.NexusDiagnosis.LOGGER;
 
-/**
- * Fabrica de componentes Nexus con paleta Fluent e iconos Font Awesome.
- * Es la fuente unica de la paleta: expone cada color como constante y como token {@code -nx-*} via {@link #tokens()}.
- */
+// FÁBRICA DE COMPONENTES NEXUS CON PALETA FLUENT E ICONOS FONT AWESOME.
+// FUENTE ÚNICA DE LOS COLORES, PUBLICADOS COMO CONSTANTES Y TOKENS CSS.
 public final class Fluent {
     private static final Marker IT = MarkerManager.getMarker(Fluent.class.getSimpleName());
     private static final Object POPUPS = new Object();
 
-    private record PopupState(Map<Node, Boolean> disabled, List<StackPane> layers, Node focus) {
-    }
+    private record PopupState(Map<Node, Boolean> disabled, List<StackPane> layers, Node focus) {}
 
     // TIPOGRAFIAS: TEXTO DEL SISTEMA E ICONOS FONT AWESOME SOLID EMPAQUETADOS
     static final String MONO_FONT = "Consolas";
@@ -117,14 +114,13 @@ public final class Fluent {
             I_PRINT = "\uF02F", I_CONSOLE = "\uF11B", I_SPEAKER = "\uF028", I_BULB = "\uF0EB",
             I_VIDEO = "\uF03D", I_HDD = "\uF0A0", I_BACK = "\uF060", I_WATCH = "\uF2F2",
             I_ADD = "\uF067", I_DELETE = "\uF2ED", I_CHECK = "\uF00C", I_STREAM = "\uF550",
-            I_EDIT = "\uF044", I_SCAN = "\uF002", I_POWER = "\uF011", I_TARGET = "\uF05B";
+            I_EDIT = "\uF044", I_SCAN = "\uF002", I_POWER = "\uF011", I_PORTS = "\uF796";
 
-    static final String I_MORE = "\uF141", I_EYE = "\uF06E", I_TABLET = "\uF3FA";
+    static final String I_MORE = "\uF141", I_EYE = "\uF06E", I_EYE_SLASH = "\uF070", I_TABLET = "\uF3FA";
     static final String I_WIFI = "\uF1EB", I_BLUETOOTH = "\uF293";
     public static final String I_SAVE = "\uF0C7";
 
-    private Fluent() {
-    }
+    private Fluent() {}
 
     private static String iconFamily(String resource) {
         try (InputStream in = Fluent.class.getResourceAsStream(resource)) {
@@ -243,8 +239,14 @@ public final class Fluent {
         return bar;
     }
 
-    static VBox dialogPanel(String title, String subtitle, Region body, Button... buttons) {
-        VBox heading = new VBox(4, styled(title, "nx-card-title-lg"));
+    static VBox dialogPanel(String glyph, String title, String subtitle, Region body, Button... buttons) {
+        Label name = styled(title, "nx-card-title-lg");
+        name.setWrapText(true);
+        name.setMinSize(0, Region.USE_PREF_SIZE);
+        HBox titleRow = new HBox(12, iconChip(glyph), name);
+        titleRow.getStyleClass().add("nx-dialog-heading");
+        titleRow.setAlignment(Pos.CENTER_LEFT);
+        VBox heading = new VBox(4, titleRow);
         if (subtitle != null && !subtitle.isBlank()) {
             Label detail = styled(subtitle, "nx-sub");
             detail.setWrapText(true);
@@ -260,7 +262,7 @@ public final class Fluent {
         return panel;
     }
 
-    static Runnable message(StackPane owner, State state, String title, String message) {
+    static Runnable message(StackPane owner, String glyph, State state, String title, String message) {
         Label description = styled(message, "nx-body");
         description.setWrapText(true);
         description.setMaxWidth(Double.MAX_VALUE);
@@ -268,11 +270,10 @@ public final class Fluent {
         content.setFitToWidth(true);
         content.getStyleClass().add("nx-edge-scroll");
         Button accept = button("Aceptar", null, false);
-        VBox panel = dialogPanel(title, null, content, accept);
+        VBox panel = dialogPanel(glyph, title, null, content, accept);
         panel.setId("message-popup");
         boxState(panel, state);
-        Runnable dismiss = popup(owner, panel, 600, 280, () -> {
-        });
+        Runnable dismiss = popup(owner, panel, 600, 280, () -> {});
         accept.setOnAction(event -> dismiss.run());
         accept.requestFocus();
         return dismiss;
@@ -400,9 +401,7 @@ public final class Fluent {
         return l;
     }
 
-    /**
-     * Variante semantica de una badge compacta.
-     */
+    // VARIANTE SEMÁNTICA DE UNA INSIGNIA COMPACTA.
     public enum BadgeVariant {
         AMBER("nx-badge-amber"),
         GREEN("nx-badge-green"),
@@ -423,9 +422,7 @@ public final class Fluent {
         return l;
     }
 
-    /**
-     * Crea una badge con el tono semantico indicado; AMBER conserva el estilo historico.
-     */
+    // CREA UNA INSIGNIA CON EL TONO SEMÁNTICO INDICADO; AMBER USA EL ESTILO PREDETERMINADO.
     public static Label badge(String text, BadgeVariant variant) {
         Label l = badge(text);
         if (variant != null && variant != BadgeVariant.AMBER) {
@@ -486,8 +483,7 @@ public final class Fluent {
     // ===================== INFRAESTRUCTURA COMPARTIDA DE VISTAS =====================
 
     // COLUMNA DE TABLA: TITULO DE ENCABEZADO, ANCHO BASE, ALINEACION Y SI ABSORBE EL SOBRANTE
-    record Col(String title, double width, Pos align, boolean grow) {
-    }
+    record Col(String title, double width, Pos align, boolean grow) {}
 
     // PILDORA DE ESTADO CONMUTABLE: GLIFO + COLOR (POR CLASE CSS) SEGUN State, CON TOOLTIP DE SELLO DE TIEMPO
     static final class StatePill {
@@ -519,8 +515,7 @@ public final class Fluent {
     }
 
     // LINEA DE VEREDICTO: GLIFO DE FORMA DISTINTA + VALOR CON COLOR DE ESTADO Y TOOLTIP; NUNCA COLOR SOLO
-    record VLine(StatePill pill, Label value) {
-    }
+    record VLine(StatePill pill, Label value) {}
 
     static String stateGlyph(State s) {
         return switch (s) {

@@ -9,11 +9,8 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
-/**
- * Verifica el mapeo IP→ASN de Team Cymru: la construccion del nombre de consulta (octetos v4 e invertidos y
- * nibbles v6, matematica pura y determinista) y, contra la red, que 1.1.1.1 resuelve a AS13335 CLOUDFLARENET.
- * La prueba de red se salta con mensaje cuando no hay salida.
- */
+// VERIFICA CONSULTAS CYMRU CON OCTETOS IPV4 Y DÍGITOS HEXADECIMALES IPV6 INVERTIDOS; 1.1.1.1 DEBE DAR AS13335.
+// LA COMPROBACIÓN REAL SE OMITE SI NO HAY SALIDA A LA RED.
 class CymruTest {
 
     @Test

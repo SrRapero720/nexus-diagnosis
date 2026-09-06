@@ -5,6 +5,7 @@ import com.nexus.diagnosis.net.HelperProtocol.Op;
 import com.nexus.diagnosis.net.HelperProtocol.Request;
 import com.nexus.diagnosis.net.HelperProtocol.Status;
 import com.nexus.diagnosis.win.DhcpRaw;
+import com.nexus.diagnosis.win.AdapterDriver;
 import com.nexus.diagnosis.win.Etw;
 import com.nexus.diagnosis.win.Wfp;
 import org.apache.logging.log4j.Marker;
@@ -21,34 +22,23 @@ import java.util.Map;
 import static com.nexus.diagnosis.NexusDiagnosis.LOGGER;
 import static com.nexus.diagnosis.config.Timing.*;
 
-/**
- * Runtime del helper elevado (el mismo binario relanzado con {@code --helper=<id> --token=<secreto> --parent=<pid>}):
- * valida los interruptores, se conecta de vuelta a la tuberia del padre dentro de una ventana acotada, exige que el
- * servidor sea el proceso que lo lanzo Y que pruebe el secreto compartido, sirve el conjunto CERRADO de operaciones
- * de solo lectura y se autotermina (EOF, violacion de protocolo o el tope absoluto de vida de ~3 min). No acepta
- * ninguna cadena que dirija lo que ejecuta: solo opcodes.
- */
+// RUNTIME DEL HELPER ELEVADO: VALIDA --HELPER, --TOKEN Y --PARENT, Y SE CONECTA A LA TUBERIA DEL PADRE.
+// EXIGE EL PID ESPERADO, AUTENTICA EL SECRETO Y SIRVE SOLO OPCODES VALIDOS.
 public final class Helper {
     private static final Marker IT = MarkerManager.getMarker(Helper.class.getSimpleName());
 
     // ID Y TOKEN SON DE 128 BITS EN HEX: EXACTAMENTE 32 CARACTERES [0-9a-f]
     public static final int HEX_LEN = 32;
-    private static final long CONNECT_WINDOW_MS = 10_000, LIFETIME_CAP_MS = 180_000;
+    private static final long CONNECT_WINDOW_MS = 10_000, IDLE_CAP_MS = 180_000;
     // CODIGOS DE SALIDA DEL PROCESO HELPER
     private static final int EXIT_OK = 0, EXIT_NO_CONNECT = 3, EXIT_LIFETIME = 4, EXIT_UNAUTHORIZED = 5;
 
-    private Helper() {
-    }
+    private Helper() {}
 
-    /**
-     * Interruptores validados del helper: endpoint, secreto compartido y PID del padre que lo lanzo.
-     */
-    public record Switches(String id, String token, long parentPid) {
-    }
+    // INTERRUPTORES VALIDADOS DEL HELPER: ENDPOINT, SECRETO COMPARTIDO Y PID DEL PADRE QUE LO LANZO.
+    public record Switches(String id, String token, long parentPid) {}
 
-    /**
-     * Indica si hay un interruptor de helper en los argumentos (presente pero invalido es distinto de ausente).
-     */
+    // INDICA SI HAY UN INTERRUPTOR DE HELPER EN LOS ARGUMENTOS (PRESENTE PERO INVALIDO ES DISTINTO DE AUSENTE).
     public static boolean hasHelperSwitch(String[] args) {
         for (String a: args) {
             if (a.startsWith("--helper=") || a.startsWith("--token=") || a.startsWith("--parent=")) return true;
@@ -56,9 +46,7 @@ public final class Helper {
         return false;
     }
 
-    /**
-     * Valida un id/token: exactamente {@link #HEX_LEN} caracteres hexadecimales. Rechaza rutas, texto y longitudes raras.
-     */
+    // VALIDA UN ID/TOKEN: EXACTAMENTE #HEX_LEN CARACTERES HEXADECIMALES. RECHAZA RUTAS, TEXTO Y LONGITUDES RARAS.
     public static boolean validHex(String s) {
         if (s == null || s.length() != HEX_LEN) return false;
         for (int i = 0; i < s.length(); i++) {
@@ -69,12 +57,8 @@ public final class Helper {
         return true;
     }
 
-    /**
-     * Extrae y valida los tres interruptores. Los tres son OBLIGATORIOS y estrictos: sin secreto no hay forma de
-     * distinguir al padre de un servidor impostor, asi que no existe ruta degradada. Devuelve null si falta o esta
-     * malformado cualquiera (el llamador entonces arranca la GUI o sale). Es la frontera de entrada de un proceso a
-     * punto de tener derechos de administrador: sin rutas, sin texto libre, sin sorpresas de longitud.
-     */
+    // EXTRAE Y VALIDA LOS TRES INTERRUPTORES. ES LA FRONTERA DE ENTRADA DE UN PROCESO A PUNTO
+    // DE TENER DERECHOS DE ADMINISTRADOR: SIN RUTAS, SIN TEXTO LIBRE, SIN SORPRESAS DE LONGITUD.
     public static Switches switches(String[] args) {
         String id = null, token = null, parent = null;
         for (String a: args) {
@@ -93,9 +77,7 @@ public final class Helper {
         return new Switches(id, token, pid);
     }
 
-    /**
-     * Corre el bucle del helper para los interruptores ya validados; devuelve el codigo de salida del proceso.
-     */
+    // CORRE EL BUCLE DEL HELPER PARA LOS INTERRUPTORES YA VALIDADOS; DEVUELVE EL CODIGO DE SALIDA DEL PROCESO.
     public static int run(Switches sw) {
         if (!HelperPipe.available()) {
             LOGGER.warn(IT, "helper transport unavailable");
@@ -106,15 +88,17 @@ public final class Helper {
             LOGGER.warn(IT, "helper could not connect to (or verify) the parent within {} ms", CONNECT_WINDOW_MS);
             return EXIT_NO_CONNECT;
         }
-        // TOPE ABSOLUTO DE VIDA: SI EL PADRE CUELGA LA SESION, EL PROCESO SE AUTOTERMINA
+        SessionActivity activity = new SessionActivity();
+        // LOS LATIDOS MANTIENEN VIVA LA SESION; UN PADRE AUSENTE O INACTIVO NO RETIENE PRIVILEGIOS.
         Thread life = ThreadTool.daemon("nexus-helper-life").newThread(() -> {
             try {
-                Thread.sleep(LIFETIME_CAP_MS);
+                while (ProcessHandle.of(sw.parentPid()).map(ProcessHandle::isAlive).orElse(false)
+                        && !activity.expired(System.nanoTime())) Thread.sleep(1000);
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
                 return;
             }
-            LOGGER.warn(IT, "helper lifetime cap reached, terminating");
+            LOGGER.warn(IT, "helper parent exited or session became idle, terminating");
             System.exit(EXIT_LIFETIME);
         });
         life.start();
@@ -124,22 +108,24 @@ public final class Helper {
                 LOGGER.warn(IT, "pipe server failed the challenge, refusing to serve");
                 return EXIT_UNAUTHORIZED;
             }
-            serve(peer);
+            serve(peer, activity);
             return EXIT_OK;
         } catch (IOException e) {
             LOGGER.warn(IT, "helper handshake failed: {}", e.getMessage());
             return EXIT_UNAUTHORIZED;
         } finally {
+            life.interrupt();
             peer.close();
         }
     }
 
     // SIRVE HASTA EOF; ConfigSession ARMA EL WATCHDOG EN EL HELPER Y NUNCA TOCA Peer FUERA DE SU HILO PROPIETARIO
-    private static void serve(HelperPipe.Peer peer) {
+    private static void serve(HelperPipe.Peer peer, SessionActivity activity) {
         ConfigSession configs = new ConfigSession();
         try {
             Request req;
             while ((req = HelperProtocol.readRequest(peer)) != null) {
+                activity.lastRequest = System.nanoTime();
                 Op op = req.op();
                 if (op == Op.PING) {
                     HelperProtocol.writeResponse(peer, Status.OK, null);
@@ -184,6 +170,15 @@ public final class Helper {
                             HelperProtocol.writeResponse(peer, Status.BAD_REQUEST, bytes(begin.reason()));
                         else HelperProtocol.writeResponse(peer, Status.OK, bytes(begin.reason()));
                     }
+                } else if (op == Op.SET_ADAPTER_SETTINGS) {
+                    AdapterDriver.Edit edit = AdapterDriver.decodeEdit(req.payload());
+                    if (configs.current() != null || edit == null) {
+                        HelperProtocol.writeResponse(peer, Status.BAD_REQUEST,
+                                bytes(configs.current() != null ? "hay una transacción IP pendiente" : "ajustes del adaptador inválidos"));
+                    } else {
+                        AdapterDriver.Result result = AdapterDriver.apply(edit);
+                        HelperProtocol.writeResponse(peer, result.applied() ? Status.OK : Status.ERROR, AdapterDriver.encode(result));
+                    }
                 } else if (op == Op.SET_IPV4 || op == Op.SET_IPV6 || op == Op.SET_DNS
                         || op == Op.SET_NAME || op == Op.ADAPTER_BOUNCE || op == Op.TO_DHCP
                         || op == Op.SET_IPV6_PRIVACY || op == Op.SET_IPV6_GATEWAY) {
@@ -224,6 +219,14 @@ public final class Helper {
             LOGGER.info(IT, "helper channel closed: {}", e.getMessage());
         } finally {
             configs.close("fin o fallo de la tuberia");
+        }
+    }
+
+    static final class SessionActivity {
+        volatile long lastRequest = System.nanoTime();
+
+        boolean expired(long now) {
+            return now - lastRequest >= IDLE_CAP_MS * 1_000_000L;
         }
     }
 

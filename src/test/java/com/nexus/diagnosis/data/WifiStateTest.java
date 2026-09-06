@@ -8,7 +8,7 @@ import java.util.Map;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 
-/** Verifica consolidación de BSSID, señal RSSI y ocupación estimada por emisor Wi-Fi. */
+// VERIFICA CONSOLIDACIÓN DE BSSID, SEÑAL RSSI Y OCUPACIÓN ESTIMADA POR EMISOR WI-FI.
 class WifiStateTest {
     @Test
     void overlapMapDeduplicatesEmittersAcrossAdjacentChannelsAndSeparatesBands() {

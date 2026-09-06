@@ -27,7 +27,7 @@ class TracerouteTimingTest {
                     (address, ttl, timeout) -> new IcmpEcho.Reply(ttl == 2 ? 0 : 11013, address, 1),
                     ip -> {
                         while (release.getCount() != 0) {
-                            try { release.await(); } catch (InterruptedException ignored) { }
+                            try { release.await(); } catch (InterruptedException ignored) {}
                         }
                         return "late name";
                     });

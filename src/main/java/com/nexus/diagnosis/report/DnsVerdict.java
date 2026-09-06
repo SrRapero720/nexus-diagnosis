@@ -6,13 +6,10 @@ import com.nexus.diagnosis.data.DnsHealth.Probe;
 import java.util.List;
 import java.util.function.Function;
 
-/**
- * Mapeo puro (sin JavaFX) de la salud de un resolver a los estados de pildora de seguridad DNS. Vive sin
- * dependencias de la GUI para que su logica pueda probarse sin arrancar el toolkit; DashboardView solo pinta.
- */
+// MAPEO PURO DE LA SALUD DNS A ESTADOS VISUALES, COMPARTIDO POR LA INTERFAZ Y EL REPORTE.
+// LA LÓGICA NO DEPENDE DE JAVAFX Y PUEDE PROBARSE SIN INICIAR LA INTERFAZ.
 public final class DnsVerdict {
-    private DnsVerdict() {
-    }
+    private DnsVerdict() {}
 
     // ===================== POR RESOLVER =====================
 

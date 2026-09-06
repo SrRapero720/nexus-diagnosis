@@ -14,9 +14,7 @@ import java.util.Locale;
 
 import static com.nexus.diagnosis.config.Timing.*;
 
-/**
- * Traduce mediciones reales a incidentes de conectividad sin inferir fallos desde textos de la UI.
- */
+// TRADUCE MEDICIONES REALES A INCIDENTES DE CONECTIVIDAD SIN INFERIR FALLOS DESDE TEXTOS DE LA UI.
 public final class ConnectionEvents {
     private final EventLog log = new EventLog();
     private AdapterFacts.Nic primary;

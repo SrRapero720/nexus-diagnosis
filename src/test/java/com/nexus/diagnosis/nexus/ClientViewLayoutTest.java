@@ -22,15 +22,14 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-/** Verifica que el estado compacto del cliente permanezca en la cabecera fija. */
+// VERIFICA QUE EL ESTADO COMPACTO DEL CLIENTE PERMANEZCA EN LA CABECERA FIJA.
 class ClientViewLayoutTest {
 
     @BeforeAll
     static void startFx() {
         try {
             Platform.startup(() -> {});
-        } catch (IllegalStateException ignored) {
-        }
+        } catch (IllegalStateException ignored) {}
     }
 
     @Test

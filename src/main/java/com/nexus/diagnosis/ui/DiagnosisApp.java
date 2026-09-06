@@ -26,9 +26,7 @@ import java.util.Base64;
 import static com.nexus.diagnosis.NexusDiagnosis.LOGGER;
 import static com.nexus.diagnosis.NexusDiagnosis.NAME;
 
-/**
- * Aplicacion JavaFX: monta la ventana principal por codigo y aplica la hoja de estilos Fluent y la paleta -nx- empaquetadas.
- */
+// APLICACIÓN JAVAFX: CONSTRUYE LA VENTANA PRINCIPAL Y APLICA EL TEMA FLUENT Y LA PALETA EMPAQUETADOS.
 public final class DiagnosisApp extends Application {
     private static final Marker IT = MarkerManager.getMarker(DiagnosisApp.class.getSimpleName());
     private static final String THEME = "/ui/nexus.css";
@@ -69,6 +67,7 @@ public final class DiagnosisApp extends Application {
         stage.setMinWidth(560);
         stage.setMinHeight(520);
         stage.show();
+        controller.startDeepDiagnosis();
         LOGGER.info(IT, "UI ready");
 
         applyDarkChrome(0);

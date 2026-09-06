@@ -11,12 +11,8 @@ import java.util.List;
 import static com.nexus.diagnosis.NexusDiagnosis.LOGGER;
 import static java.lang.foreign.ValueLayout.*;
 
-/**
- * Metadatos de hardware y driver de las tarjetas de red via SetupAPI y cfgmgr32, sin privilegios de
- * administrador. Enumera la clase de dispositivos GUID_DEVCLASS_NET presentes y de cada uno saca nombre,
- * fabricante, tipo de bus (PCI/USB, del hardware id), version/fecha/proveedor del driver (leidos de la
- * subclave Control\Class del registro) y el codigo de problema del nodo (CM_PROB_*). No lanza procesos.
- */
+// ENUMERA TARJETAS DE RED PRESENTES CON SETUPAPI Y CFGMGR32, SIN ELEVACIÓN NI PROCESOS AUXILIARES.
+// LEE FABRICANTE, BUS PCI/USB, VERSIÓN, FECHA Y PROVEEDOR DEL CONTROLADOR, Y CÓDIGO DE PROBLEMA.
 @SuppressWarnings("restricted")
 public final class NicHardware {
     private static final Marker IT = MarkerManager.getMarker(NicHardware.class.getSimpleName());
@@ -47,8 +43,7 @@ public final class NicHardware {
         public static final FunctionDescriptor REG_OPEN = FunctionDescriptor.of(JAVA_INT, ADDRESS, ADDRESS, JAVA_INT, JAVA_INT, ADDRESS);
         public static final FunctionDescriptor REG_QUERY = FunctionDescriptor.of(JAVA_INT, ADDRESS, ADDRESS, ADDRESS, ADDRESS, ADDRESS, ADDRESS);
 
-        private Desc() {
-        }
+        private Desc() {}
     }
 
     private static final Linker LINKER = Linker.nativeLinker();
@@ -86,13 +81,10 @@ public final class NicHardware {
         REG_CLOSE = regClose;
     }
 
-    private NicHardware() {
-    }
+    private NicHardware() {}
 
-    /**
-     * Metadatos de un dispositivo de red: nombre, fabricante, bus (PCI/USB), driver (version/fecha/proveedor)
-     * y el codigo de problema del nodo con su descripcion. {@link #healthy()} es cierto sin problema (codigo 0).
-     */
+    // METADATOS DEL DISPOSITIVO: NOMBRE, FABRICANTE, BUS, CONTROLADOR Y PROBLEMA.
+    // EL CÓDIGO DE PROBLEMA CERO INDICA UN DISPOSITIVO SANO.
     public record NicDevice(String friendly, String manufacturer, String busType, String driverVersion,
                             String driverDate, String driverProvider, int problemCode, String problemText) {
         public boolean healthy() {
@@ -100,9 +92,7 @@ public final class NicHardware {
         }
     }
 
-    /**
-     * Indica si el binding contra SetupAPI quedo enlazado y la enumeracion es invocable.
-     */
+    // INDICA SI EL ENLACE NATIVO CONTRA SETUPAPI QUEDO ENLAZADO Y LA ENUMERACION ES INVOCABLE.
     public static boolean available() {
         return SETUP_GET != null && SETUP_ENUM != null && SETUP_PROP != null;
     }
@@ -154,9 +144,7 @@ public final class NicHardware {
         return null;
     }
 
-    /**
-     * Traduce un codigo CM_PROB_* de nodo de dispositivo a un texto legible; publico para pruebas.
-     */
+    // TRADUCE UN CODIGO CM_PROB_* DE NODO DE DISPOSITIVO A UN TEXTO LEGIBLE; PUBLICO PARA PRUEBAS.
     public static String problemText(int code) {
         return switch (code) {
             case 0 -> "Correcto";

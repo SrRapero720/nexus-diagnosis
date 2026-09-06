@@ -5,11 +5,8 @@ import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
 import java.util.Locale;
 
-/**
- * Formateo de texto compartido por las capas de red, reporte e interfaz: tasas de transferencia (Mbps/Gbps),
- * latencias en ms, sellos de tiempo y el guion largo para valores ausentes. Una sola definicion evita que los
- * formatos diverjan.
- */
+// FORMATEO DE TEXTO COMPARTIDO POR LAS CAPAS DE RED, REPORTE E INTERFAZ: TASAS DE TRANSFERENCIA (MBPS/GBPS), LATENCIAS
+// EN MS, SELLOS DE TIEMPO Y EL GUION LARGO PARA VALORES AUSENTES. UNA SOLA DEFINICION EVITA QUE LOS FORMATOS DIVERJAN.
 public final class Text {
     // GUION LARGO PARA UN VALOR AUSENTE O EN BLANCO
     private static final String DASH = "—";
@@ -19,8 +16,7 @@ public final class Text {
     private static final DateTimeFormatter FMT_STAMP = DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss");
     private static final DateTimeFormatter FMT_HUMAN = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
 
-    private Text() {
-    }
+    private Text() {}
 
     // MBPS A PARTIR DE BYTES TRANSFERIDOS Y EL TIEMPO EN NANOSEGUNDOS
     public static double mbps(long bytes, long nanos) {

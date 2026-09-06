@@ -18,14 +18,9 @@ import java.time.Duration;
 import java.util.*;
 import java.util.concurrent.ThreadLocalRandom;
 
-/**
- * Deteccion de manipulacion DNS por resolver. Reune, sin lanzar procesos, las señales de secuestro de NXDOMAIN,
- * divergencia frente a baselines publicas, validacion DNSSEC (AD y enforcing), soporte de DoT/DoH y sombreado
- * por el fichero hosts. Produce datos ({@link DnsHealth}); el pintado vive en la capa de reporte/UI.
- */
+// DETECCION DE MANIPULACION DNS POR RESOLVER. PRODUCE DATOS (DNSHEALTH); EL PINTADO VIVE EN LA CAPA DE REPORTE/UI.
 public final class DnsGuard {
-    private DnsGuard() {
-    }
+    private DnsGuard() {}
 
     // ANCLA ESTABLE PARA DIVERGENCIA + DOMINIOS DE PRUEBA DNSSEC (FIRMADO Y ROTO) + BASELINES PUBLICAS
     private static final String ANCHOR = "example.com";
@@ -43,13 +38,10 @@ public final class DnsGuard {
             Map.entry("94.140.15.15", "https://dns.adguard-dns.com/dns-query"),
             Map.entry("9.9.9.9", "https://dns.quad9.net/dns-query"));
 
-    private record Dnssec(boolean probed, boolean validates, boolean enforces) {
-    }
+    private record Dnssec(boolean probed, boolean validates, boolean enforces) {}
 
-    /**
-     * Inspecciona una lista de resolvers en una ronda: resuelve las baselines del ancla y genera un unico nombre
-     * aleatorio (comparabilidad), luego llama a {@link #inspect} por cada uno. Bloqueante; correr en un pool de fondo.
-     */
+    // INSPECCIONA UNA LISTA DE RESOLVERS EN UNA RONDA: RESUELVE LAS BASELINES DEL ANCLA Y GENERA UN UNICO
+    // NOMBRE ALEATORIO (COMPARABILIDAD), LUEGO LLAMA A #INSPECT POR CADA UNO. BLOQUEANTE; CORRER EN UN POOL DE FONDO.
     public static List<DnsHealth> sweep(List<Settings.Resolver> resolvers, String hostname, boolean expensive, int timeoutMs) {
         List<String> base1 = baseline(BASE_1, timeoutMs);
         List<String> base8 = baseline(BASE_8, timeoutMs);
@@ -66,20 +58,14 @@ public final class DnsGuard {
         return DnsCheck.query(baseIp, ANCHOR, "A", timeoutMs).answers();
     }
 
-    /**
-     * Genera un nombre inexistente: etiqueta aleatoria de 12 letras bajo el TLD dado. Uno por ronda, comun a todos.
-     */
+    // GENERA UN NOMBRE INEXISTENTE: ETIQUETA ALEATORIA DE 12 LETRAS BAJO EL TLD DADO. UNO POR RONDA, COMUN A TODOS.
     public static String randomName(String tld) {
         StringBuilder b = new StringBuilder(12);
         for (int i = 0; i < 12; i++) b.append((char) ('a' + ThreadLocalRandom.current().nextInt(26)));
         return b.append('.').append(tld).toString();
     }
 
-    /**
-     * Inspecciona un resolver. Las partes baratas (NXDOMAIN, divergencia, hosts) corren siempre; las caras
-     * (DNSSEC, DoT, DoH) solo cuando {@code expensive}. Las baselines del ancla se pasan ya resueltas para no
-     * repetirlas por resolver. Bloqueante: llamar en un pool de fondo, nunca en el hilo de JavaFX.
-     */
+    // INSPECCIONA UN RESOLVER. BLOQUEANTE: LLAMAR EN UN POOL DE FONDO, NUNCA EN EL HILO DE JAVAFX.
     public static DnsHealth inspect(Settings.Resolver r, String hostname, String randomName,
                                     List<String> base1, List<String> base8, boolean expensive, int timeoutMs) {
         return inspect(r, hostname, randomName, base1, base8, expensive,
@@ -245,8 +231,7 @@ public final class DnsGuard {
         } finally {
             if (sock != null) try {
                 sock.close();
-            } catch (IOException ignored) {
-            }
+            } catch (IOException ignored) {}
         }
     }
 

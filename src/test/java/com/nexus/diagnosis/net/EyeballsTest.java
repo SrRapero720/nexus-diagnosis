@@ -3,6 +3,9 @@ package com.nexus.diagnosis.net;
 import org.junit.jupiter.api.Test;
 import com.nexus.diagnosis.config.Settings;
 import java.net.InetAddress;
+import java.util.List;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import static com.nexus.diagnosis.config.Timing.EYE_BUDGET;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -10,12 +13,25 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
-/**
- * Verifica el motor de Happy Eyeballs: la decision de veredicto es pura y determinista (todas las ramas,
- * incluida NO_V6 cuando no resuelve AAAA), y una carrera en vivo contra las anclas es coherente en esta
- * maquina de doble pila. La prueba de red se salta con mensaje cuando no hay salida IPv4.
- */
+// VERIFICA LOS VEREDICTOS HAPPY EYEBALLS, INCLUIDO NO_V6 SIN AAAA, Y UNA CARRERA REAL DE DOBLE PILA.
+// LA PRUEBA DE RED SE OMITE CUANDO NO HAY SALIDA IPV4.
 class EyeballsTest {
+    @Test
+    void configuredDestinationsParticipateAlongsideEveryDefault() {
+        Settings settings = Settings.get().copy();
+        settings.ipv6Hosts.clear();
+        settings.ipv6Hosts.addAll(List.of("first.example", "second.example"));
+        Set<String> resolved = ConcurrentHashMap.newKeySet();
+        Eyeballs.Report report = Eyeballs.run(true, settings, host -> {
+            resolved.add(host);
+            return new InetAddress[0];
+        });
+        assertEquals(settings.ipv6Targets(), report.races().stream().map(Eyeballs.Race::host).toList());
+        assertEquals(Set.copyOf(settings.ipv6Targets()), resolved);
+        assertEquals(5, report.races().size());
+        assertEquals(Eyeballs.Verdict.NO_V6, report.verdict());
+    }
+
     @Test
     void blockedDnsIsIncludedInTheRoundBudget() {
         Settings settings = Settings.get();

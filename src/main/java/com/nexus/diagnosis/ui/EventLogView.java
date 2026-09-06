@@ -16,12 +16,11 @@ import java.time.Instant;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
 import java.util.List;
+import java.util.function.Consumer;
 
 import static com.nexus.diagnosis.ui.Fluent.*;
 
-/**
- * Panel de historial superpuesto dentro de la escena principal, con filas virtualizadas.
- */
+// PANEL DE HISTORIAL SUPERPUESTO DENTRO DE LA ESCENA PRINCIPAL, CON FILAS VIRTUALIZADAS.
 final class EventLogView {
     private static final DateTimeFormatter DATE = DateTimeFormatter.ofPattern("dd/MM/yyyy · HH:mm:ss")
             .withZone(ZoneId.systemDefault());
@@ -36,11 +35,14 @@ final class EventLogView {
     private long revision = -1;
     private boolean showing = true;
 
-    EventLogView(StackPane root) {
+    EventLogView(StackPane root, Consumer<Button> export) {
+        Button save = iconButton(I_SAVE, "Guardar reporte en PDF", () -> {});
+        save.setId("report-button");
+        save.setOnAction(event -> export.accept(save));
         Button close = button("Cerrar", null, false);
         close.setId("event-log-close");
         Label heading = styled("Registro de eventos", "nx-card-title-lg");
-        HBox title = new HBox(12, iconChip(I_STREAM), heading, hgrow(), close);
+        HBox title = new HBox(12, iconChip(I_STREAM), heading, hgrow(), save, close);
         title.setAlignment(Pos.CENTER_LEFT);
         Label subtitle = styled("Cambios de conexión, incidencias y recuperaciones. Los síntomas relacionados se reúnen en un solo evento.", "nx-sub");
         subtitle.setWrapText(true);

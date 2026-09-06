@@ -1,12 +1,8 @@
 package com.nexus.diagnosis.data;
 
-/**
- * Una direccion unicast con su longitud de prefijo on-link, origen de prefijo/sufijo y estado DAD de Windows.
- */
+// UNA DIRECCION UNICAST CON SU LONGITUD DE PREFIJO ON-LINK, ORIGEN DE PREFIJO/SUFIJO Y ESTADO DAD DE WINDOWS.
 public record IphlpUnicast(String ip, int prefix, int dadState, int prefixOrigin, int suffixOrigin) {
-    /**
-     * Medio principal con el que Windows obtuvo la direccion IPv6.
-     */
+    // MEDIO PRINCIPAL CON EL QUE WINDOWS OBTUVO LA DIRECCION IPV6.
     public enum Assignment {
         SLAAC("SLAAC"), DHCPV6("DHCPv6"), FIXED("FIJA"), UNKNOWN("");
 
@@ -21,16 +17,12 @@ public record IphlpUnicast(String ip, int prefix, int dadState, int prefixOrigin
         }
     }
 
-    /**
-     * Indica que Windows detectó otra interfaz usando la dirección.
-     */
+    // INDICA QUE WINDOWS DETECTÓ OTRA INTERFAZ USANDO LA DIRECCIÓN.
     public boolean duplicate() {
         return dadState == 2;
     }
 
-    /**
-     * Clasifica la asignación combinando el origen de la red y el del identificador de interfaz.
-     */
+    // CLASIFICA LA ASIGNACIÓN COMBINANDO EL ORIGEN DE LA RED Y EL DEL IDENTIFICADOR DE INTERFAZ.
     public Assignment assignment() {
         if (prefixOrigin == 1 || suffixOrigin == 1) return Assignment.FIXED;
         if (prefixOrigin == 3 || suffixOrigin == 3) return Assignment.DHCPV6;
@@ -38,9 +30,7 @@ public record IphlpUnicast(String ip, int prefix, int dadState, int prefixOrigin
         return Assignment.UNKNOWN;
     }
 
-    /**
-     * Evidencia legible de los dos orígenes que Windows reporta por separado.
-     */
+    // EVIDENCIA LEGIBLE DE LOS DOS ORÍGENES QUE WINDOWS REPORTA POR SEPARADO.
     public String assignmentDetail() {
         return "Prefijo: " + prefixOriginText(prefixOrigin) + " · Sufijo: " + suffixOriginText(suffixOrigin);
     }

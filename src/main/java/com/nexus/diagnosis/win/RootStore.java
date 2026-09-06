@@ -22,13 +22,8 @@ import java.util.*;
 import static com.nexus.diagnosis.NexusDiagnosis.LOGGER;
 import static java.lang.foreign.ValueLayout.*;
 
-/**
- * Auditoria del almacen de certificados raiz via crypt32, sin privilegios de administrador. Enumera las
- * tiendas ROOT de LocalMachine y CurrentUser POR SEPARADO (nunca la vista fusionada), parsea cada certificado
- * con JCA y saca sujeto, emisor, huella SHA-1, ventana de validez, si es autofirmado y de que tienda vino.
- * El diff contra el baseline publico de cacerts marca las raices ajenas, que por si solas no son alarma: son
- * sospechosas las de fabricante de inspeccion TLS u origen de usuario, o las recientes con validez desmedida.
- */
+// AUDITA LAS RAÍCES DE MÁQUINA Y USUARIO POR SEPARADO MEDIANTE CRYPT32, SIN ELEVACIÓN.
+// COMPARA CON CACERTS Y CLASIFICA INDICIOS; ESTAR FUERA DE LA BASE PÚBLICA NO BASTA PARA SER SOSPECHOSA.
 @SuppressWarnings("restricted")
 public final class RootStore {
     private static final Marker IT = MarkerManager.getMarker(RootStore.class.getSimpleName());
@@ -54,8 +49,7 @@ public final class RootStore {
         public static final FunctionDescriptor ENUM_CERTS = FunctionDescriptor.of(ADDRESS, ADDRESS, ADDRESS);
         public static final FunctionDescriptor CLOSE_STORE = FunctionDescriptor.of(JAVA_INT, ADDRESS, JAVA_INT);
 
-        private Desc() {
-        }
+        private Desc() {}
     }
 
     private static final Linker LINKER = Linker.nativeLinker();
@@ -77,13 +71,10 @@ public final class RootStore {
         CLOSE_STORE = close;
     }
 
-    private RootStore() {
-    }
+    private RootStore() {}
 
-    /**
-     * Un certificado raiz de una tienda: tienda de origen, sujeto y emisor (DN), huella SHA-1, ventana de
-     * validez, si es autofirmado y el hash SHA-256 de su clave publica (SPKI, clave estable ante renombrados).
-     */
+    // CERTIFICADO RAÍZ: ALMACÉN, SUJETO, EMISOR, HUELLA SHA-1, VALIDEZ Y AUTOFIRMA.
+    // EL HASH SHA-256 DE LA CLAVE PÚBLICA SPKI PERMITE RECONOCERLA AUNQUE CAMBIE EL NOMBRE.
     public record RootCert(String store, String subject, String issuer, String thumbprint, Instant notBefore,
                            Instant notAfter, boolean selfSigned, String spki) {
         public boolean expired() {
@@ -96,10 +87,8 @@ public final class RootStore {
         }
     }
 
-    /**
-     * Resultado de la auditoria: totales por tienda, la lista unica de raices, las instaladas por el usuario,
-     * las que quedan fuera del baseline publico de cacerts, el subconjunto sospechoso y las raices caducadas.
-     */
+    // AUDITORÍA: TOTALES POR ALMACÉN, RAÍCES ÚNICAS E INSTALADAS POR EL USUARIO.
+    // INCLUYE RAÍCES FUERA DE CACERTS, EL SUBCONJUNTO SOSPECHOSO Y EL TOTAL CADUCADO.
     public record Audit(int lmTotal, int cuTotal, List<RootCert> all, List<RootCert> userInstalled,
                         List<RootCert> outsideBaseline, List<RootCert> suspicious, int expired) {
         // ¿HAY UNA RAIZ INSTALADA POR EL USUARIO CON ESTE SPKI? SENAL DE INTERCEPTACION QUE CONSUME T1
@@ -109,9 +98,7 @@ public final class RootStore {
         }
     }
 
-    /**
-     * Indica si el binding contra crypt32 quedo enlazado y la enumeracion es invocable.
-     */
+    // INDICA SI EL ENLACE NATIVO CONTRA CRYPT32 QUEDO ENLAZADO Y LA ENUMERACION ES INVOCABLE.
     public static boolean available() {
         return OPEN_STORE != null && ENUM_CERTS != null;
     }

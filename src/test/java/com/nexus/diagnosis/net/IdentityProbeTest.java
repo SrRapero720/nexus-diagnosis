@@ -7,10 +7,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeFalse;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
-/**
- * Verifica la identidad externa end-to-end: la IP publica (DNS primero, HTTP de respaldo) es un literal valido
- * y, cuando hay ASN, la etiqueta tiene forma AS&lt;n&gt;. Se salta con mensaje cuando no hay salida a internet.
- */
+// VERIFICA IP PÚBLICA LITERAL MEDIANTE DNS/HTTP Y ETIQUETA ASN CON NÚMERO; SE OMITE SIN SALIDA A INTERNET.
 class IdentityProbeTest {
 
     @Test

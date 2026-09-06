@@ -14,12 +14,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import com.nexus.diagnosis.win.Etw;
 import com.nexus.diagnosis.win.Wfp;
 
-/**
- * Pruebas del formato binario de los payloads del helper profundo (WFP_FILTER_SUMMARY y ETW_SAMPLE): la
- * codificacion del helper y la decodificacion estricta del padre hacen ida y vuelta exacta, la lista de
- * proveedores se acota a {@link Wfp#MAX_PROVIDER_NAMES}, los nombres largos se recortan sin partir UTF-8, y un
- * payload malformado o corto se rechaza a null (el padre nunca confia ciego en lo que viene del proceso elevado).
- */
+// VERIFICA IDA/VUELTA DE CARGAS WFP/ETW, LÍMITES DE PROVEEDORES Y RECORTE DE NOMBRES SIN PARTIR UTF-8.
+// LAS CARGAS MALFORMADAS O TRUNCADAS DEBEN RECHAZARSE CON RESULTADO NULO.
 class DeepPayloadCodecTest {
 
     @Test

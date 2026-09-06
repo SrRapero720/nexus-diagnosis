@@ -1,22 +1,30 @@
 package com.nexus.diagnosis.config;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 import java.io.StringReader;
 import java.io.StringWriter;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Properties;
+import java.util.List;
+import java.util.function.Consumer;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static com.nexus.diagnosis.config.Timing.*;
 
-/** Verifica los límites persistibles de los ajustes sin tocar el archivo del usuario. */
+// VERIFICA LOS LÍMITES PERSISTIBLES DE LOS AJUSTES SIN TOCAR EL ARCHIVO DEL USUARIO.
 class SettingsTest {
     @Test
     void pingDefaultsToOneSecondAndConnectionChecksToFiveSeconds() {
         Settings settings = new Settings();
+        assertEquals("usc-tx-p25-a10-s.kineticpanel.net", settings.pingHost);
+        assertEquals(80, settings.pingCount);
+        assertEquals(2, settings.bwRetries);
         assertEquals(1000, settings.pingIntervalMs);
         for (Timing timing: new Timing[]{GATEWAY_INTERVAL, EYE_INTERVAL, DEVICE_INTERVAL, DNS_INTERVAL})
             assertEquals(5000, settings.millis(timing));
@@ -68,17 +76,23 @@ class SettingsTest {
     void copyIsolatedAndKeepsAllTimingValues() {
         Settings live = new Settings();
         live.pingHost = "192.0.2.1";
+        live.bwRetries = 4;
+        live.resolvers.clear();
+        live.dnsRecords.clear();
         live.resolvers.add(new Settings.Resolver("local", "192.0.2.53"));
         live.dnsRecords.add("CNAME");
         live.timing(EYE_INTERVAL, 17);
 
         Settings draft = live.copy();
+        assertEquals(4, draft.bwRetries);
         draft.pingHost = "198.51.100.1";
+        draft.bwRetries = 1;
         draft.resolvers.clear();
         draft.dnsRecords.clear();
         draft.timing(EYE_INTERVAL, 23);
 
         assertEquals("192.0.2.1", live.pingHost);
+        assertEquals(4, live.bwRetries);
         assertEquals(1, live.resolvers.size());
         assertEquals("CNAME", live.dnsRecords.get(0));
         assertEquals(17, live.timing(EYE_INTERVAL));
@@ -86,7 +100,7 @@ class SettingsTest {
     }
 
     @Test
-    void explicitlyEmptyDnsPropertiesClearListsAndFamiliesNormalize() {
+    void explicitlyEmptyDnsPropertiesRejectTheWholeDraft() {
         Properties properties = new Properties();
         properties.setProperty("dns.resolvers", "");
         properties.setProperty("dns.records", "");
@@ -95,15 +109,147 @@ class SettingsTest {
         properties.setProperty("bandwidth.family", "IPv4 ");
         properties.setProperty("bandwidth.custom.protocol", "invalid");
         Settings settings = new Settings();
-        settings.resolvers.add(new Settings.Resolver("old", "192.0.2.53"));
-        settings.dnsRecords.add("CNAME");
         settings.overlay(properties);
-        assertTrue(settings.resolvers.isEmpty());
-        assertTrue(settings.dnsRecords.isEmpty());
+        assertEquals(Settings.DEFAULT_RESOLVERS, settings.resolvers);
+        assertEquals(List.of("A", "AAAA", "NS"), settings.dnsRecords);
         assertEquals("IPv4", settings.pingFamily);
-        assertEquals("IPv6", settings.traceFamily);
+        assertEquals("IPv4", settings.traceFamily);
         assertEquals("IPv4", settings.bwFamily);
         assertEquals("IPERF", settings.bwCustomProtocol);
+    }
+
+    @Test
+    void defaultResolversExcludeTotalplayAndExtraIpv6HostsKeepAnchors() {
+        Settings source = new Settings();
+        assertEquals(List.of(new Settings.Resolver("Cloudflare", "1.1.1.1"), new Settings.Resolver("Google", "8.8.8.8"),
+                new Settings.Resolver("Quad9", "9.9.9.9")), source.resolvers);
+        source.ipv6Hosts.add("example.com");
+        Settings restored = new Settings();
+        restored.overlay(source.properties());
+        assertEquals(List.of("example.com"), restored.ipv6Hosts);
+        assertEquals(List.of("google.com", "cloudflare.com", "wikipedia.org", "example.com"), restored.ipv6Targets());
+        restored.ipv6Hosts.clear();
+        assertEquals(Settings.IPV6_DEFAULT_HOSTS, restored.ipv6Targets());
+        assertEquals(List.of("example.com"), source.ipv6Hosts);
+    }
+
+    @Test
+    void invalidDraftsCannotWriteOrReplaceActiveSettings(@TempDir Path directory) throws Exception {
+        List<Consumer<Settings>> invalid = List.of(
+                settings -> settings.pingCount = -1,
+                settings -> settings.pingCount = 1,
+                settings -> settings.pingCount = Settings.PING_COUNT_MAX + 1,
+                settings -> settings.pingIntervalMs = Settings.PING_INTERVAL_MIN - 1,
+                settings -> settings.pingIntervalMs = Integer.MAX_VALUE,
+                settings -> settings.pingTimeoutMs = -10,
+                settings -> settings.pingTimeoutMs = Settings.PING_TIMEOUT_MAX + 1,
+                settings -> settings.traceMaxHops = 0,
+                settings -> settings.traceMaxHops = Settings.TRACE_HOPS_MAX + 1,
+                settings -> settings.bwDurationSec = -10,
+                settings -> settings.bwDurationSec = Settings.BANDWIDTH_DURATION_MAX + 1,
+                settings -> settings.bwDurationSec = 15,
+                settings -> settings.bwRetries = -1,
+                settings -> settings.bwRetries = Settings.BANDWIDTH_RETRIES_MAX + 1,
+                settings -> settings.bwRetries = Integer.MAX_VALUE,
+                settings -> settings.pingHost = "",
+                settings -> settings.traceHost = "999.999.999.999",
+                settings -> settings.pingFamily = null,
+                settings -> settings.bwCustomProtocol = null,
+                settings -> settings.bwLastRunAt = -1,
+                settings -> settings.wifiRefreshSeconds = 0,
+                settings -> settings.wifiRefreshSeconds = 6,
+                settings -> settings.dnsHostname = "https://example.com",
+                settings -> settings.resolvers.clear(),
+                settings -> settings.resolvers.add(null),
+                settings -> settings.resolvers.add(new Settings.Resolver("Broken", "999.1.1.1")),
+                settings -> settings.resolvers.add(new Settings.Resolver("Missing", "")),
+                settings -> settings.resolvers.add(new Settings.Resolver("Multicast", "224.0.0.1")),
+                settings -> settings.resolvers.add(new Settings.Resolver("Duplicate", "1.1.1.1")),
+                settings -> settings.resolvers.add(new Settings.Resolver("Invalid;name", "192.0.2.53")),
+                settings -> settings.dnsRecords.clear(),
+                settings -> settings.dnsRecords.add("NOT-A-TYPE"),
+                settings -> settings.dnsRecords.add(null),
+                settings -> settings.ipv6Hosts.add(""),
+                settings -> settings.ipv6Hosts.add("https://example.com"),
+                settings -> settings.ipv6Hosts.add("1.1.1.1"),
+                settings -> settings.ipv6Hosts.add("GOOGLE.COM"),
+                settings -> settings.ipv6Hosts.add("example.com."),
+                settings -> settings.ipv6Hosts.add(null),
+                settings -> { for (int i = 0; i < Settings.IPV6_HOSTS_MAX; i++) settings.ipv6Hosts.add("probe" + i + ".example"); },
+                settings -> { settings.timing(DHCP_WINDOW, 1000); settings.timing(DHCP_RETRY, 1000); },
+                settings -> { settings.bwServer = Settings.BW_CUSTOM; settings.bwCustomHost = ""; },
+                settings -> { settings.bwServer = Settings.BW_CUSTOM; settings.bwCustomProtocol = "HTTP"; settings.bwCustomHost = "https://example.com:99999/file"; });
+        Path target = directory.resolve("settings.properties");
+        String sentinel = "keep this configuration unchanged";
+        Files.writeString(target, sentinel);
+        Settings live = Settings.get();
+        for (int i = 0; i < invalid.size(); i++) {
+            Settings draft = new Settings();
+            invalid.get(i).accept(draft);
+            assertFalse(draft.validationError().isEmpty(), "invalid case " + i);
+            assertFalse(assertDoesNotThrow(() -> draft.save(target)), "invalid case " + i);
+            assertFalse(assertDoesNotThrow(() -> Settings.persistAndInstall(draft)), "invalid case " + i);
+            assertFalse(assertDoesNotThrow(() -> Settings.install(draft)), "invalid case " + i);
+            assertSame(live, Settings.get());
+            assertEquals(sentinel, Files.readString(target));
+        }
+        try (var files = Files.list(directory)) { assertEquals(1, files.count()); }
+        assertFalse(Settings.install(null));
+        assertFalse(Settings.persistAndInstall(null));
+    }
+
+    @Test
+    void corruptedPropertiesStartWithValidDefaultsAndRemainUntouched(@TempDir Path directory) throws Exception {
+        Path file = directory.resolve("settings.properties");
+        for (String contents: List.of("dns.resolvers=\nping.host=other.example\n", "dns.records=\n",
+                "dns.resolvers=" + "\\" + "uZZZZ\n", "ipv6.hosts=https://example.com\n", "ping.host=\n",
+                "bandwidth.retries=-1\nping.host=other.example\n", "bandwidth.retries=6\nping.host=other.example\n")) {
+            Files.writeString(file, contents);
+            Settings loaded = assertDoesNotThrow(() -> Settings.load(file));
+            assertEquals("", loaded.validationError());
+            assertEquals(Settings.DEFAULT_RESOLVERS, loaded.resolvers);
+            assertEquals(80, loaded.pingCount);
+            assertEquals("usc-tx-p25-a10-s.kineticpanel.net", loaded.pingHost);
+            assertEquals(2, loaded.bwRetries);
+            assertEquals(contents, Files.readString(file));
+        }
+    }
+
+    @Test
+    void bandwidthRetryLimitsRoundTripAndMalformedValuesKeepDefaults(@TempDir Path directory) throws Exception {
+        Path target = directory.resolve("settings.properties");
+        for (int value: new int[]{Settings.BANDWIDTH_RETRIES_MIN, 2, Settings.BANDWIDTH_RETRIES_MAX}) {
+            Settings source = new Settings();
+            source.bwRetries = value;
+            assertEquals("", source.validationError());
+            assertTrue(source.save(target));
+            Settings restored = Settings.load(target);
+            assertEquals(value, restored.bwRetries);
+            assertEquals(Integer.toString(value), restored.properties().getProperty("bandwidth.retries"));
+        }
+        for (String value: List.of("invalid", "", "2147483648")) {
+            Files.writeString(target, "bandwidth.retries=" + value + "\n");
+            Settings loaded = assertDoesNotThrow(() -> Settings.load(target));
+            assertEquals(2, loaded.bwRetries);
+            assertEquals("", loaded.validationError());
+            assertEquals("bandwidth.retries=" + value + "\n", Files.readString(target));
+        }
+    }
+
+    @Test
+    void invalidTimingBoundsNeverReachThePropertiesFile(@TempDir Path directory) throws Exception {
+        Path target = directory.resolve("settings.properties");
+        Files.writeString(target, "unchanged");
+        for (Timing timing: Timing.values()) {
+            for (int value: new int[]{Integer.MIN_VALUE, timing.min() - 1, timing.max() + 1, Integer.MAX_VALUE}) {
+                Settings settings = new Settings();
+                settings.timing(timing, value);
+                assertEquals(value, settings.timing(timing));
+                assertFalse(settings.validationError().isEmpty(), timing.name() + "=" + value);
+                assertFalse(settings.save(target));
+                assertEquals("unchanged", Files.readString(target));
+            }
+        }
     }
 
     @Test

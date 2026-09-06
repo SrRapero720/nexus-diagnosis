@@ -9,37 +9,28 @@ import java.util.function.Function;
 
 import static com.nexus.diagnosis.NexusDiagnosis.LOGGER;
 
-/**
- * Orquestacion del lado del padre para una sesion con el helper elevado, compartida por el diagnostico
- * profundo y la escritura de configuracion: enlaza el endpoint ANTES de elevar, lanza el helper, acepta su
- * conexion, responde el reto del secreto y entrega un peer autenticado al cuerpo. Nunca dispara un UAC fuera
- * de la accion explicita del usuario que la invoca. El desenlace conserva DECLINED / UNAVAILABLE_IN_DEV /
- * FAILED para que cada llamador lo mapee a su propio resultado sin perder informacion.
- */
+// ORQUESTACION DEL PADRE PARA UNA SESION CON EL HELPER ELEVADO, USADA POR DIAGNOSTICO PROFUNDO Y CONFIGURACION.
+// ENLAZA ANTES DE ELEVAR, AUTENTICA EL RETO Y CONSERVA EL DESENLACE PARA QUE CADA LLAMADOR LO MAPEE.
 public final class Elevated {
     private static final Marker IT = MarkerManager.getMarker(Elevated.class.getSimpleName());
     private static final long ACCEPT_DEADLINE_MS = 60_000;   // EL USUARIO PUEDE TARDAR EN EL PROMPT DEL UAC
     private static final int REAP_TIMEOUT_MS = 8_000;
 
-    private Elevated() {
-    }
+    private Elevated() {}
 
-    /**
-     * Desenlace de una sesion elevada.
-     */
+    // DESENLACE DE UNA SESION ELEVADA.
     public enum Outcome {OK, DECLINED, UNAVAILABLE_IN_DEV, FAILED}
 
-    /**
-     * Resultado de {@link #run}: el desenlace, el codigo Win32 de la elevacion (0 salvo fallo de lanzamiento) y el valor.
-     */
-    public record Session<T>(Outcome outcome, int code, T value) {
+    // RESULTADO DE #RUN: EL DESENLACE, EL CODIGO WIN32 DE LA ELEVACION (0 SALVO FALLO DE LANZAMIENTO) Y EL VALOR.
+    public record Session<T>(Outcome outcome, int code, T value) {}
+
+    // CORRE LA SESION ELEVADA E INVOCA BODY CON UN PEER YA AUTENTICADO; EL CUERPO CAPTURA SUS
+    // PROPIAS IOEXCEPTION Y LAS MAPEA A SU TIPO. ES LA RUTA DEL PADRE QUE ELEVA: NO DEBE USARSE YA ELEVADO.
+    public static <T> Session<T> run(Function<HelperPipe.Peer, T> body) {
+        return run(Boolean.getBoolean("nexus.dev.elevate"), body);
     }
 
-    /**
-     * Corre la sesion elevada e invoca {@code body} con un peer ya autenticado; el cuerpo captura sus propias
-     * IOException y las mapea a su tipo. Es la ruta del padre que eleva: no debe usarse ya elevado.
-     */
-    public static <T> Session<T> run(Function<HelperPipe.Peer, T> body) {
+    public static <T> Session<T> run(boolean development, Function<HelperPipe.Peer, T> body) {
         if (!HelperPipe.available() || !Elevate.available()) {
             LOGGER.warn(IT, "elevation unavailable: native transport/elevation not bound");
             return new Session<>(Outcome.FAILED, -1, null);
@@ -51,7 +42,7 @@ public final class Elevated {
             return new Session<>(Outcome.FAILED, -1, null);
         }
         try {
-            Elevate.Result el = Elevate.launch(server.id(), server.token());
+            Elevate.Result el = Elevate.launch(server.id(), server.token(), development);
             switch (el.state()) {
                 case DECLINED -> {
                     return new Session<>(Outcome.DECLINED, 0, null);
@@ -59,8 +50,7 @@ public final class Elevated {
                 case UNAVAILABLE_IN_DEV -> {
                     return new Session<>(Outcome.UNAVAILABLE_IN_DEV, 0, null);
                 }
-                case LAUNCHED -> {
-                }
+                case LAUNCHED -> {}
                 default -> {
                     return new Session<>(Outcome.FAILED, el.error(), null);
                 }

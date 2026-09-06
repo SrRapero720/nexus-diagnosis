@@ -11,14 +11,8 @@ import java.lang.invoke.VarHandle;
 import static com.nexus.diagnosis.NexusDiagnosis.LOGGER;
 import static java.lang.foreign.ValueLayout.*;
 
-/**
- * Lanzador de elevacion via shell32 {@code ShellExecuteExW} con el verbo {@code runas}: es la UNICA forma de
- * elevar aqui (la creacion normal de procesos devuelve {@code ERROR_ELEVATION_REQUIRED}). Relanza NUESTRO propio
- * binario con el interruptor del helper y nada mas; el {@code lpFile} sale del proceso en ejecucion
- * ({@code GetModuleFileNameW} en la imagen nativa), nunca de configuracion ni de entrada del usuario. La
- * elevacion NUNCA es automatica: la dispara una accion explicita del usuario, una sola vez; el rechazo del UAC
- * ({@code ERROR_CANCELLED}) da un {@code DECLINED} limpio sin reintentos ni insistencia.
- */
+// ELEVA EL PROPIO EJECUTABLE COMO AYUDANTE MEDIANTE SHELL32 Y EL VERBO RUNAS.
+// LA RUTA PROCEDE DEL PROCESO ACTUAL; EL RECHAZO DE UAC DEVUELVE DECLINED SIN REINTENTAR.
 @SuppressWarnings("restricted")
 public final class Elevate {
     private static final Marker IT = MarkerManager.getMarker(Elevate.class.getSimpleName());
@@ -51,8 +45,7 @@ public final class Elevate {
         public static final FunctionDescriptor CO_UNINIT = FunctionDescriptor.ofVoid();
         public static final Linker.Option CAPTURE = Linker.Option.captureCallState("GetLastError");
 
-        private Desc() {
-        }
+        private Desc() {}
     }
 
     private static final Linker LINKER = Linker.nativeLinker();
@@ -93,24 +86,16 @@ public final class Elevate {
         CO_UNINIT = coUninit;
     }
 
-    private Elevate() {
-    }
+    private Elevate() {}
 
-    /**
-     * Estado del lanzamiento elevado.
-     */
+    // ESTADO DEL LANZAMIENTO ELEVADO.
     public enum State {LAUNCHED, DECLINED, FAILED, UNAVAILABLE_IN_DEV}
 
-    /**
-     * Resultado del lanzamiento: estado, PID e handle del proceso (abierto, para fijar el PID durante la sesion),
-     * y el codigo Win32 en caso de fallo. El llamador cierra el handle con {@link #reap(long, int)} al terminar.
-     */
-    public record Result(State state, long pid, long process, int error) {
-    }
+    // RESULTADO DEL LANZAMIENTO: ESTADO, PID, HANDLE ABIERTO Y CÓDIGO WIN32 DEL FALLO.
+    // EL LLAMADOR DEBE ESPERAR Y CERRAR EL HANDLE AL TERMINAR.
+    public record Result(State state, long pid, long process, int error) {}
 
-    /**
-     * Indica si el binding contra shell32 quedo enlazado.
-     */
+    // INDICA SI EL ENLACE NATIVO CONTRA SHELL32 QUEDO ENLAZADO.
     public static boolean available() {
         return SHELL_EXEC != null;
     }
@@ -120,17 +105,17 @@ public final class Elevate {
         return "runtime".equals(System.getProperty("org.graalvm.nativeimage.imagecode"));
     }
 
-    /**
-     * Lanza el helper elevado con el endpoint, el secreto compartido y el PID de este proceso. En la imagen nativa
-     * eleva el propio {@code .exe}; en desarrollo solo eleva {@code java.exe} si se pasa
-     * {@code -Dnexus.dev.elevate=true} (si no, devuelve {@code UNAVAILABLE_IN_DEV} sin lanzar nada). Nunca dispara
-     * un UAC automatico: es responsabilidad del llamador invocarlo solo tras una accion explicita del usuario.
-     */
+    // LANZA EL AYUDANTE CON ENDPOINT, SECRETO Y PID LOCAL PARA UNA SESION AUTORIZADA POR UAC.
+    // EN DESARROLLO REQUIERE ACTIVAR LA OPCIÓN DE ELEVACIÓN; SIN ELLA DEVUELVE UNAVAILABLE_IN_DEV.
     public static Result launch(String helperId, String token) {
+        return launch(helperId, token, Boolean.getBoolean("nexus.dev.elevate"));
+    }
+
+    public static Result launch(String helperId, String token, boolean development) {
         if (SHELL_EXEC == null) return new Result(State.FAILED, 0, 0, -1);
         boolean image = imageRuntime();
         // DEV SIN LA PROPIEDAD EXPLICITA: NO SE ELEVA NADA (Y NO SE DISPARA NINGUN UAC EN PRUEBAS)
-        if (!image && !Boolean.getBoolean("nexus.dev.elevate")) {
+        if (!image && !development) {
             LOGGER.info(IT, "Elevation unavailable in dev (not a native image, -Dnexus.dev.elevate not set)");
             return new Result(State.UNAVAILABLE_IN_DEV, 0, 0, 0);
         }
@@ -148,7 +133,7 @@ public final class Elevate {
         } else {
             // DEV: RELANZA java.exe EN MODO CLASSPATH; EL UAC MUESTRA MARCA JAVA Y LA IDENTIDAD POR IMAGEN NO APLICA
             file = ProcessHandle.current().info().command().orElse(System.getProperty("java.home") + "\\bin\\java.exe");
-            params = "-cp \"" + System.getProperty("java.class.path") + "\" " + NexusDiagnosis.class.getName() + " " + switches;
+            params = "--enable-native-access=ALL-UNNAMED -cp \"" + System.getProperty("java.class.path") + "\" " + NexusDiagnosis.class.getName() + " " + switches;
         }
 
         boolean coInit = coInitialize();
@@ -192,9 +177,7 @@ public final class Elevate {
         }
     }
 
-    /**
-     * Espera a que el helper termine (hasta {@code timeoutMs}), lee su codigo de salida y cierra el handle.
-     */
+    // ESPERA AL AYUDANTE HASTA EL PLAZO EN MILISEGUNDOS, LEE EL CÓDIGO DE SALIDA Y CIERRA EL HANDLE.
     public static int reap(long hProcess, int timeoutMs) {
         if (hProcess == 0 || WAIT_OBJECT == null) return -1;
         MemorySegment h = MemorySegment.ofAddress(hProcess);

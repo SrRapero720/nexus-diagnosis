@@ -2,10 +2,13 @@ package com.nexus.diagnosis.config;
 
 import org.apache.logging.log4j.Marker;
 import org.apache.logging.log4j.MarkerManager;
+import org.xbill.DNS.Type;
 
 import java.io.IOException;
 import java.io.Reader;
 import java.io.Writer;
+import java.net.InetAddress;
+import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -16,18 +19,22 @@ import static com.nexus.diagnosis.config.Timing.*;
 import static java.nio.file.StandardCopyOption.ATOMIC_MOVE;
 import static java.nio.file.StandardCopyOption.REPLACE_EXISTING;
 
-/**
- * Ajustes editables de las pruebas. Se siembran con los valores por defecto y se sobrescriben con el
- * fichero externo {@code connection.properties} del directorio de trabajo, que la pantalla de Configuracion escribe.
- */
+// AJUSTES EDITABLES INICIALIZADOS CON VALORES PREDETERMINADOS Y SOBRESCRITOS DESDE EL ARCHIVO EXTERNO
+// CONNECTION.PROPERTIES DEL DIRECTORIO DE TRABAJO, QUE ESCRIBE LA PANTALLA DE CONFIGURACIÓN.
 public final class Settings {
     private static final Marker IT = MarkerManager.getMarker(Settings.class.getSimpleName());
     private static final Path FILE = Path.of("connection.properties");
     private static Settings instance;
 
     // PING
-    public String pingHost = "8.8.8.8";
-    public int pingCount = 20;
+    public String pingHost = "usc-tx-p25-a10-s.kineticpanel.net";
+    public static final int PING_COUNT_MIN = 2, PING_COUNT_MAX = 10000;
+    public static final int PING_INTERVAL_MIN = 200, PING_INTERVAL_MAX = 3600000;
+    public static final int PING_TIMEOUT_MIN = 100, PING_TIMEOUT_MAX = 60000;
+    public static final int TRACE_HOPS_MIN = 1, TRACE_HOPS_MAX = 255;
+    public static final int BANDWIDTH_DURATION_MIN = 4, BANDWIDTH_DURATION_MAX = 300;
+    public static final int BANDWIDTH_RETRIES_MIN = 0, BANDWIDTH_RETRIES_MAX = 5;
+    public int pingCount = 80;
     public int pingIntervalMs = 1000;
     public int pingTimeoutMs = 2000;
     public String pingFamily = "IPv4";
@@ -48,6 +55,7 @@ public final class Settings {
 
     public String bwServer = BW_QRO;
     public int bwDurationSec = 16;
+    public int bwRetries = 2;
     public String bwFamily = "IPv4";
     // SOLO APLICAN CUANDO bwServer == BW_CUSTOM; EL PROTOCOLO SE PERSISTE COMO CLAVE "IPERF" | "HTTP"
     public String bwCustomHost = "";
@@ -69,13 +77,24 @@ public final class Settings {
     public String dnsHostname = "example.com";
     public final List<Resolver> resolvers = new ArrayList<>();
     public final List<String> dnsRecords = new ArrayList<>();
+    public static final int DNS_RESOLVERS_MAX = 32, DNS_RECORDS_MAX = 16;
+    public static final List<Resolver> DEFAULT_RESOLVERS = List.of(
+            new Resolver(DnsPreset.CLOUDFLARE.label(), DnsPreset.CLOUDFLARE.ipv4().getFirst()),
+            new Resolver(DnsPreset.GOOGLE.label(), DnsPreset.GOOGLE.ipv4().getFirst()),
+            new Resolver(DnsPreset.QUAD9.label(), DnsPreset.QUAD9.ipv4().getFirst()));
 
-    public record Resolver(String name, String ip) {
-    }
+    // LAS ANCLAS BASE SIEMPRE PARTICIPAN; EL ARCHIVO SOLO GUARDA LOS DESTINOS ADICIONALES.
+    public static final List<String> IPV6_DEFAULT_HOSTS = List.of("google.com", "cloudflare.com", "wikipedia.org");
+    public static final int IPV6_HOSTS_MAX = 16;
+    public final List<String> ipv6Hosts = new ArrayList<>();
+
+    public record Resolver(String name, String ip) {}
 
     private volatile Map<Timing, Integer> timings;
 
     Settings() {
+        resolvers.addAll(DEFAULT_RESOLVERS);
+        dnsRecords.addAll(List.of("A", "AAAA", "NS"));
         EnumMap<Timing, Integer> values = new EnumMap<>(Timing.class);
         for (Timing timing: Timing.values()) values.put(timing, timing.initial());
         timings = Map.copyOf(values);
@@ -91,34 +110,29 @@ public final class Settings {
 
     public synchronized void timing(Timing timing, int value) {
         EnumMap<Timing, Integer> values = new EnumMap<>(timings);
-        values.put(timing, timing.clamp(value));
+        values.put(timing, value);
         timings = Map.copyOf(values);
     }
 
-    /**
-     * Crea un borrador independiente para editarlo sin tocar la configuracion activa.
-     */
+    // CREA UN BORRADOR INDEPENDIENTE PARA EDITARLO SIN TOCAR LA CONFIGURACION ACTIVA.
     public synchronized Settings copy() {
         Settings draft = new Settings();
         draft.copyFrom(this);
         return draft;
     }
 
-    /**
-     * Instala un borrador completo de forma atomica y conserva una marca de ancho de banda mas nueva.
-     */
-    public static synchronized void install(Settings draft) {
-        if (draft == null) throw new IllegalArgumentException("settings draft is null");
+    // INSTALA UN BORRADOR COMPLETO DE FORMA ATOMICA Y CONSERVA UNA MARCA DE ANCHO DE BANDA MAS NUEVA.
+    public static synchronized boolean install(Settings draft) {
+        if (draft == null || !draft.validationError().isEmpty()) return false;
         Settings current = instance;
         if (current != null && current.bwLastRunAt > draft.bwLastRunAt) draft.bwLastRunAt = current.bwLastRunAt;
         instance = draft;
+        return true;
     }
 
-    /**
-     * Persiste e instala el borrador solo si la escritura termina correctamente.
-     */
+    // PERSISTE E INSTALA EL BORRADOR SOLO SI LA ESCRITURA TERMINA CORRECTAMENTE.
     public static synchronized boolean persistAndInstall(Settings draft) {
-        if (draft == null) throw new IllegalArgumentException("settings draft is null");
+        if (draft == null || !draft.validationError().isEmpty()) return false;
         Settings current = instance;
         if (current != null && current.bwLastRunAt > draft.bwLastRunAt) draft.bwLastRunAt = current.bwLastRunAt;
         if (!draft.save()) return false;
@@ -138,6 +152,7 @@ public final class Settings {
         traceFamily = source.traceFamily;
         bwServer = source.bwServer;
         bwDurationSec = source.bwDurationSec;
+        bwRetries = source.bwRetries;
         bwFamily = source.bwFamily;
         bwCustomHost = source.bwCustomHost;
         bwCustomProtocol = source.bwCustomProtocol;
@@ -145,8 +160,12 @@ public final class Settings {
         bwLastRunAt = source.bwLastRunAt;
         wifiRefreshSeconds = source.wifiRefreshSeconds;
         dnsHostname = source.dnsHostname;
+        resolvers.clear();
         resolvers.addAll(source.resolvers);
+        dnsRecords.clear();
         dnsRecords.addAll(source.dnsRecords);
+        ipv6Hosts.clear();
+        ipv6Hosts.addAll(source.ipv6Hosts);
         timings = source.timings;
     }
 
@@ -156,36 +175,31 @@ public final class Settings {
     }
 
     private static Settings load() {
-        Settings s = new Settings();
-        s.resolvers.add(new Resolver("Cloudflare", "1.1.1.1"));
-        s.resolvers.add(new Resolver("Google", "8.8.8.8"));
-        s.resolvers.add(new Resolver("Quad9", "9.9.9.9"));
-        s.resolvers.add(new Resolver("ISP Nexus", "80.58.61.250"));
-        s.dnsRecords.addAll(List.of("A", "AAAA", "NS"));
+        return load(FILE);
+    }
 
-        if (Files.isReadable(FILE)) {
+    static Settings load(Path file) {
+        Settings s = new Settings();
+
+        if (Files.isReadable(file)) {
             Properties p = new Properties();
-            try (Reader in = Files.newBufferedReader(FILE, StandardCharsets.UTF_8)) {
+            try (Reader in = Files.newBufferedReader(file, StandardCharsets.UTF_8)) {
                 p.load(in);
                 s.overlay(p);
-                LOGGER.info(IT, "Loaded user settings from {}", FILE.toAbsolutePath());
-            } catch (IOException e) {
-                LOGGER.warn(IT, "Could not read {}, using defaults", FILE, e);
+                LOGGER.info(IT, "Read user settings from {}", file.toAbsolutePath());
+            } catch (IOException | IllegalArgumentException e) {
+                LOGGER.warn(IT, "Could not read {}, using defaults", file, e);
             }
         }
         return s;
     }
 
-    /**
-     * Indica si procede medir el ancho de banda sin preguntar: hay consentimiento y paso el intervalo minimo.
-     */
+    // INDICA SI PROCEDE MEDIR EL ANCHO DE BANDA SIN PREGUNTAR: HAY CONSENTIMIENTO Y PASO EL INTERVALO MINIMO.
     public boolean bwAutoAllowed() {
         return bwConsent && System.currentTimeMillis() - bwLastRunAt >= millis(BW_AUTO_INTERVAL);
     }
 
-    /**
-     * Etiqueta en espanol de un servidor de ancho de banda a partir de su clave estable.
-     */
+    // ETIQUETA EN ESPANOL DE UN SERVIDOR DE ANCHO DE BANDA A PARTIR DE SU CLAVE ESTABLE.
     public static String bwLabel(String key) {
         return switch (key == null ? "" : key) {
             case BW_DAL -> "Dallas, TX — DataPacket iPerf";
@@ -195,27 +209,36 @@ public final class Settings {
         };
     }
 
-    /**
-     * Ajusta la ventana total de iPerf a dos fases enteras de igual duracion.
-     */
+    // AJUSTA LA VENTANA TOTAL DE IPERF A DOS FASES ENTERAS DE IGUAL DURACION.
     public static int normalizeBandwidthDuration(String server, String protocol, int seconds) {
-        int value = Math.clamp(seconds, 4, 300);
+        int value = Math.clamp(seconds, BANDWIDTH_DURATION_MIN, BANDWIDTH_DURATION_MAX);
         if (!BW_CUSTOM.equals(server) || !"HTTP".equalsIgnoreCase(protocol))
-            return (value & 1) == 0 ? value : Math.min(300, value + 1);
+            return (value & 1) == 0 ? value : Math.min(BANDWIDTH_DURATION_MAX, value + 1);
         return value;
     }
 
     // SOBRESCRIBE SOLO LAS CLAVES PRESENTES; LO AUSENTE CONSERVA EL DEFAULT
     void overlay(Properties p) {
-        for (Timing timing: Timing.values()) timing(timing, intProp(p, timing.key(), timing(timing)));
+        Settings draft = copy();
+        draft.applyProperties(p);
+        String error = draft.validationError();
+        if (!error.isEmpty()) {
+            LOGGER.warn(IT, "Rejected invalid settings: {}", error);
+            return;
+        }
+        copyFrom(draft);
+    }
+
+    private void applyProperties(Properties p) {
+        for (Timing timing: Timing.values()) timing(timing, timing.clamp(intProp(p, timing.key(), timing(timing))));
         if (timing(DHCP_RETRY) >= timing(DHCP_WINDOW)) timing(DHCP_RETRY, timing(DHCP_WINDOW) / 2);
         pingHost = p.getProperty("ping.host", pingHost).trim();
-        pingCount = Math.clamp(intProp(p, "ping.count", pingCount), 2, 10000);
-        pingIntervalMs = Math.clamp(intProp(p, "ping.interval.ms", pingIntervalMs), 200, 3600000);
-        pingTimeoutMs = Math.clamp(intProp(p, "ping.timeout.ms", pingTimeoutMs), 100, 60000);
+        pingCount = Math.clamp(intProp(p, "ping.count", pingCount), PING_COUNT_MIN, PING_COUNT_MAX);
+        pingIntervalMs = Math.clamp(intProp(p, "ping.interval.ms", pingIntervalMs), PING_INTERVAL_MIN, PING_INTERVAL_MAX);
+        pingTimeoutMs = Math.clamp(intProp(p, "ping.timeout.ms", pingTimeoutMs), PING_TIMEOUT_MIN, PING_TIMEOUT_MAX);
         pingFamily = familyProp(p, "ping.family", pingFamily);
         traceHost = p.getProperty("traceroute.host", traceHost).trim();
-        traceMaxHops = Math.clamp(intProp(p, "traceroute.maxhops", traceMaxHops), 1, 255);
+        traceMaxHops = Math.clamp(intProp(p, "traceroute.maxhops", traceMaxHops), TRACE_HOPS_MIN, TRACE_HOPS_MAX);
         traceResolve = Boolean.parseBoolean(p.getProperty("traceroute.resolve", Boolean.toString(traceResolve)));
         traceFamily = familyProp(p, "traceroute.family", traceFamily);
         bwServer = p.getProperty("bandwidth.server", bwServer).trim();
@@ -228,7 +251,8 @@ public final class Settings {
         bwCustomHost = p.getProperty("bandwidth.custom.host", bwCustomHost).trim();
         bwCustomProtocol = protocolProp(p, "bandwidth.custom.protocol", bwCustomProtocol);
         bwDurationSec = normalizeBandwidthDuration(bwServer, bwCustomProtocol,
-                Math.clamp(intProp(p, "bandwidth.duration.s", bwDurationSec), 4, 300));
+                intProp(p, "bandwidth.duration.s", bwDurationSec));
+        bwRetries = intProp(p, "bandwidth.retries", bwRetries);
         bwConsent = Boolean.parseBoolean(p.getProperty("bandwidth.consent", Boolean.toString(bwConsent)));
         bwLastRunAt = longProp(p, "bandwidth.lastrun.epoch.ms", bwLastRunAt);
         wifiRefreshSeconds = clampWifiRefreshSeconds(intProp(p, "wifi.refresh.interval.s", wifiRefreshSeconds));
@@ -247,6 +271,11 @@ public final class Settings {
             dnsRecords.clear();
             for (String r: rec.split(",")) if (!r.isBlank()) dnsRecords.add(r.trim());
         }
+        if (p.containsKey("ipv6.hosts")) {
+            ipv6Hosts.clear();
+            for (String host: p.getProperty("ipv6.hosts").split(","))
+                if (!host.isBlank()) ipv6Hosts.add(host.trim().toLowerCase(Locale.ROOT));
+        }
     }
 
     public boolean save() {
@@ -254,6 +283,11 @@ public final class Settings {
     }
 
     boolean save(Path target) {
+        String error = validationError();
+        if (!error.isEmpty()) {
+            LOGGER.warn(IT, "Settings were not saved: {}", error);
+            return false;
+        }
         Path temporary = null;
         try {
             Path parent = target.toAbsolutePath().getParent();
@@ -268,8 +302,7 @@ public final class Settings {
             LOGGER.error(IT, "Could not write {}", target, e);
             if (temporary != null) try {
                 Files.deleteIfExists(temporary);
-            } catch (IOException ignored) {
-            }
+            } catch (IOException ignored) {}
             return false;
         }
         try {
@@ -280,8 +313,7 @@ public final class Settings {
             LOGGER.error(IT, "Could not write {}", target, e);
             if (temporary != null) try {
                 Files.deleteIfExists(temporary);
-            } catch (IOException ignored) {
-            }
+            } catch (IOException ignored) {}
             return false;
         }
     }
@@ -300,12 +332,12 @@ public final class Settings {
         p.setProperty("traceroute.family", traceFamily);
         p.setProperty("bandwidth.server", bwServer);
         p.setProperty("bandwidth.duration.s", Integer.toString(bwDurationSec));
+        p.setProperty("bandwidth.retries", Integer.toString(bwRetries));
         p.setProperty("bandwidth.family", bwFamily);
         p.setProperty("bandwidth.custom.host", bwCustomHost);
         p.setProperty("bandwidth.custom.protocol", bwCustomProtocol);
         p.setProperty("bandwidth.consent", Boolean.toString(bwConsent));
         p.setProperty("bandwidth.lastrun.epoch.ms", Long.toString(bwLastRunAt));
-        wifiRefreshSeconds = clampWifiRefreshSeconds(wifiRefreshSeconds);
         p.setProperty("wifi.refresh.interval.s", Integer.toString(wifiRefreshSeconds));
         p.setProperty("dns.hostname", dnsHostname);
 
@@ -316,8 +348,113 @@ public final class Settings {
         }
         p.setProperty("dns.resolvers", res.toString());
         p.setProperty("dns.records", String.join(",", dnsRecords));
+        p.setProperty("ipv6.hosts", String.join(",", ipv6Hosts));
 
         return p;
+    }
+
+    public List<String> ipv6Targets() {
+        List<String> hosts = new ArrayList<>(IPV6_DEFAULT_HOSTS);
+        hosts.addAll(ipv6Hosts);
+        return List.copyOf(hosts);
+    }
+
+    // LA MISMA VALIDACION PROTEGE LA UI, LA CARGA EXTERNA Y LA ESCRITURA ANTES DE ABRIR EL ARCHIVO.
+    public String validationError() {
+        for (Timing timing: Timing.values()) {
+            int value = timing(timing);
+            if (value < timing.min() || value > timing.max())
+                return timing.label() + ": valor fuera de " + timing.min() + "–" + timing.max() + " " + timing.unit() + ".";
+        }
+        if (timing(DHCP_RETRY) >= timing(DHCP_WINDOW)) return "El reintento DHCP debe ser menor que la ventana de observación.";
+        if (pingCount < PING_COUNT_MIN || pingCount > PING_COUNT_MAX)
+            return "Cantidad de paquetes de Ping: ingresa un valor entre " + PING_COUNT_MIN + " y " + PING_COUNT_MAX + ".";
+        if (pingIntervalMs < PING_INTERVAL_MIN || pingIntervalMs > PING_INTERVAL_MAX)
+            return "Intervalo de Ping: ingresa un valor entre " + PING_INTERVAL_MIN + " y " + PING_INTERVAL_MAX + " ms.";
+        if (pingTimeoutMs < PING_TIMEOUT_MIN || pingTimeoutMs > PING_TIMEOUT_MAX)
+            return "Tiempo de espera de Ping: ingresa un valor entre " + PING_TIMEOUT_MIN + " y " + PING_TIMEOUT_MAX + " ms.";
+        if (traceMaxHops < TRACE_HOPS_MIN || traceMaxHops > TRACE_HOPS_MAX)
+            return "Traceroute admite entre " + TRACE_HOPS_MIN + " y " + TRACE_HOPS_MAX + " saltos.";
+        if (bwDurationSec < BANDWIDTH_DURATION_MIN || bwDurationSec > BANDWIDTH_DURATION_MAX)
+            return "El ancho de banda requiere entre " + BANDWIDTH_DURATION_MIN + " y " + BANDWIDTH_DURATION_MAX + " segundos.";
+        if (bwRetries < BANDWIDTH_RETRIES_MIN || bwRetries > BANDWIDTH_RETRIES_MAX)
+            return "Los reintentos máximos de ancho de banda deben estar entre " + BANDWIDTH_RETRIES_MIN + " y " + BANDWIDTH_RETRIES_MAX + ".";
+        if (wifiRefreshSeconds < WIFI_REFRESH_MIN_SECONDS || wifiRefreshSeconds > WIFI_REFRESH_MAX_SECONDS)
+            return "La actualización Wi-Fi debe estar entre 1 y 5 segundos.";
+        if (!validHost(pingHost)) return "El destino de Ping debe ser una IP válida o un nombre de host.";
+        if (!validHost(traceHost)) return "El destino de traceroute debe ser una IP válida o un nombre de host.";
+        if (!List.of("IPv4", "IPv6").contains(pingFamily == null ? "" : pingFamily)
+                || !List.of("IPv4", "IPv6").contains(traceFamily == null ? "" : traceFamily)
+                || !List.of("IPv4", "IPv6").contains(bwFamily == null ? "" : bwFamily)) return "Selecciona IPv4 o IPv6 para cada prueba.";
+        if (!List.of(BW_QRO, BW_DAL, BW_CUSTOM).contains(bwServer == null ? "" : bwServer)) return "Selecciona un servidor de ancho de banda válido.";
+        if (!"HTTP".equals(bwCustomProtocol) && !"IPERF".equals(bwCustomProtocol)) return "Selecciona HTTP o iPerf para el servidor personalizado.";
+        if (bwCustomHost == null || bwCustomHost.length() > 2048) return "El destino de ancho de banda supera 2048 caracteres.";
+        if (BW_CUSTOM.equals(bwServer)) {
+            if ("IPERF".equals(bwCustomProtocol) && !validHost(bwCustomHost)) return "El servidor iPerf debe ser una IP válida o un nombre de host.";
+            if ("HTTP".equals(bwCustomProtocol)) {
+                try {
+                    URI uri = URI.create(bwCustomHost.startsWith("http://") || bwCustomHost.startsWith("https://")
+                            ? bwCustomHost : "http://" + bwCustomHost);
+                    if (uri.getHost() == null || !validHost(uri.getHost()) || uri.getUserInfo() != null
+                            || uri.getPort() == 0 || uri.getPort() > 65535 || uri.getFragment() != null)
+                        return "El servidor HTTP debe ser una dirección HTTP/HTTPS válida, con puerto entre 1 y 65535.";
+                } catch (IllegalArgumentException e) {
+                    return "El servidor HTTP debe ser una dirección HTTP/HTTPS válida.";
+                }
+            }
+        }
+        if ((!BW_CUSTOM.equals(bwServer) || !"HTTP".equals(bwCustomProtocol)) && (bwDurationSec & 1) != 0)
+            return "La duración de iPerf debe ser par para medir descarga y subida por igual.";
+        if (bwLastRunAt < 0) return "La fecha de la última prueba de ancho de banda no es válida.";
+        if (!validHost(dnsHostname)) return "El nombre a comprobar por DNS no es válido.";
+        if (resolvers.isEmpty() || resolvers.size() > DNS_RESOLVERS_MAX)
+            return "Mantén entre 1 y " + DNS_RESOLVERS_MAX + " servidores DNS de comprobación.";
+        Set<InetAddress> resolverIps = new HashSet<>();
+        for (Resolver resolver: resolvers) {
+            if (resolver == null || resolver.name() == null || resolver.name().isBlank() || resolver.name().length() > 80
+                    || resolver.name().chars().anyMatch(c -> Character.isISOControl(c) || c == ';' || c == '='))
+                return "Cada servidor DNS requiere un nombre válido de hasta 80 caracteres, sin ; ni =.";
+            try {
+                InetAddress ip = InetAddress.ofLiteral(resolver.ip() == null ? "" : resolver.ip());
+                if (ip.isAnyLocalAddress() || ip.isMulticastAddress()) return "La IP de un servidor DNS debe ser un destino unicast.";
+                if (!resolverIps.add(ip)) return "Los servidores DNS de comprobación no pueden repetir la misma IP.";
+            } catch (IllegalArgumentException e) {
+                return "Cada servidor DNS requiere una dirección IPv4 o IPv6 válida.";
+            }
+        }
+        if (dnsRecords.isEmpty() || dnsRecords.size() > DNS_RECORDS_MAX) return "Selecciona entre 1 y " + DNS_RECORDS_MAX + " tipos de registro DNS.";
+        Set<String> records = new HashSet<>();
+        for (String record: dnsRecords) {
+            if (record == null || Type.value(record) <= 0 || !records.add(record.toUpperCase(Locale.ROOT)))
+                return "Los tipos de registro DNS deben ser válidos y no repetirse.";
+        }
+        if (ipv6Hosts.size() + IPV6_DEFAULT_HOSTS.size() > IPV6_HOSTS_MAX)
+            return "La comprobación de doble pila admite hasta " + IPV6_HOSTS_MAX + " destinos en total.";
+        Set<String> hosts = new HashSet<>(IPV6_DEFAULT_HOSTS);
+        for (String host: ipv6Hosts) {
+            if (!validHostname(host) || host.endsWith(".") || host.matches("[0-9.]+"))
+                return "Cada destino de doble pila debe ser un nombre DNS válido, sin IP, URL ni puerto.";
+            if (!hosts.add(host.toLowerCase(Locale.ROOT))) return "Los destinos de doble pila no pueden repetirse.";
+        }
+        return "";
+    }
+
+    private static boolean validHost(String host) {
+        if (host == null || host.isBlank() || !host.equals(host.trim())) return false;
+        try {
+            InetAddress.ofLiteral(host);
+            return true;
+        } catch (IllegalArgumentException e) {
+            return !host.matches("[0-9.]+") && validHostname(host);
+        }
+    }
+
+    private static boolean validHostname(String host) {
+        if (host == null || host.isBlank() || host.length() > 253) return false;
+        String name = host.endsWith(".") ? host.substring(0, host.length() - 1) : host;
+        for (String label: name.split("\\.", -1))
+            if (!label.matches("[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?")) return false;
+        return true;
     }
 
     private static int intProp(Properties p, String key, int def) {
@@ -346,9 +483,7 @@ public final class Settings {
         return "HTTP".equalsIgnoreCase(value) ? "HTTP" : "IPERF";
     }
 
-    /**
-     * Limita el intervalo Wi-Fi al rango que la interfaz permite programar.
-     */
+    // LIMITA EL INTERVALO WI-FI AL RANGO QUE LA INTERFAZ PERMITE PROGRAMAR.
     public static int clampWifiRefreshSeconds(int seconds) {
         return Math.max(WIFI_REFRESH_MIN_SECONDS, Math.min(WIFI_REFRESH_MAX_SECONDS, seconds));
     }

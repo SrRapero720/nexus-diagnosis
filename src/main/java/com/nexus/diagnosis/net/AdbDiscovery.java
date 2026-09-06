@@ -13,10 +13,8 @@ import java.util.*;
 
 import static com.nexus.diagnosis.NexusDiagnosis.LOGGER;
 
-/**
- * Descubre anuncios ADB por mDNS sin abrir una sesion ADB ni contactar los puertos anunciados. Las consultas usan
- * respuesta unicast (QU) y se atan a una direccion concreta del adaptador para no mezclar segmentos locales.
- */
+// DESCUBRE ANUNCIOS ADB POR MDNS SIN ABRIR UNA SESION ADB NI CONTACTAR LOS PUERTOS ANUNCIADOS. LAS CONSULTAS
+// USAN RESPUESTA UNICAST (QU) Y SE ATAN A UNA DIRECCION CONCRETA DEL ADAPTADOR PARA NO MEZCLAR SEGMENTOS LOCALES.
 public final class AdbDiscovery {
     private static final Marker IT = MarkerManager.getMarker(AdbDiscovery.class.getSimpleName());
     private static final int MDNS_PORT = 5353, MAX_RESPONSES = 64, MAX_DATAGRAM = 4096, POLL_MS = 40;
@@ -25,12 +23,9 @@ public final class AdbDiscovery {
     private static final String LEGACY = "_adb._tcp.local.";
     private static final List<String> SERVICES = List.of(TLS_CONNECT, TLS_PAIRING, LEGACY);
 
-    private AdbDiscovery() {
-    }
+    private AdbDiscovery() {}
 
-    /**
-     * Evidencia anunciada por un dispositivo ADB; sus metadatos proceden de la red y no son confiables.
-     */
+    // EVIDENCIA ANUNCIADA POR UN DISPOSITIVO ADB; SUS METADATOS PROCEDEN DE LA RED Y NO SON CONFIABLES.
     public record Evidence(List<String> addresses, String model, String name, boolean connect, boolean pairing,
                            boolean legacy) {
         public Evidence {
@@ -45,18 +40,14 @@ public final class AdbDiscovery {
             name = sanitize(name);
         }
 
-        /**
-         * Cualquier servicio ADB anunciado identifica un Android probable, nunca una sesion autenticada.
-         */
+        // CUALQUIER SERVICIO ADB ANUNCIADO IDENTIFICA UN ANDROID PROBABLE, NUNCA UNA SESION AUTENTICADA.
         public boolean android() {
             return connect || pairing || legacy;
         }
     }
 
-    /**
-     * Consulta los servicios ADB publicados en el enlace del adaptador. No ejecuta adb, no abre TCP, no empareja y
-     * no genera credenciales. El plazo cubre la ventana completa de recepcion en todos los sockets creados.
-     */
+    // CONSULTA LOS SERVICIOS ADB PUBLICADOS EN EL ENLACE DEL ADAPTADOR. NO EJECUTA ADB, NO ABRE TCP, NO
+    // EMPAREJA Y NO GENERA CREDENCIALES. EL PLAZO CUBRE LA VENTANA COMPLETA DE RECEPCION EN TODOS LOS SOCKETS CREADOS.
     public static List<Evidence> discover(IphlpAdapter adapter, int timeoutMs) {
         if (timeoutMs < 100 || timeoutMs > 2000) throw new IllegalArgumentException("timeout must be 100..2000 ms");
         if (adapter == null) throw new IllegalArgumentException("adapter is required");
@@ -244,8 +235,7 @@ public final class AdbDiscovery {
                 && value.charAt(at + 2) >= '0' && value.charAt(at + 2) <= '7';
     }
 
-    private record Probe(DatagramSocket socket, InetAddress group) {
-    }
+    private record Probe(DatagramSocket socket, InetAddress group) {}
 
     static final class Collector {
         private final Map<String, Seen> devices = new LinkedHashMap<>();

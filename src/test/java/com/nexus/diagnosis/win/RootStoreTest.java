@@ -11,11 +11,8 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
-/**
- * Pruebas de la auditoria del almacen de raices: los conteos de LocalMachine y CurrentUser se cruzan POR
- * SEPARADO contra su ruta homologa de PowerShell (nunca la vista fusionada), y las reglas de baseline-diff y
- * de raiz sospechosa se prueban puras con entradas sinteticas. Se saltan si crypt32 no esta disponible.
- */
+// CONTRASTA POR SEPARADO RAÍCES DE EQUIPO Y USUARIO CON POWERSHELL; OMITE SIN CRYPT32.
+// PRUEBA CON DATOS SINTÉTICOS LAS DIFERENCIAS FRENTE A LA REFERENCIA Y LAS SEÑALES DE RAÍZ SOSPECHOSA.
 class RootStoreTest {
 
     // GROUND TRUTH POR X509Store (.NET): LA MISMA TIENDA QUE crypt32, SIN DEPENDER DE LA PSDrive Cert: (AUSENTE EN powershell -NoProfile)

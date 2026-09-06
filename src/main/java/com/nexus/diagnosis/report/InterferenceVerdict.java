@@ -12,14 +12,10 @@ import com.nexus.diagnosis.win.Wfp;
 import java.util.ArrayList;
 import java.util.List;
 
-/**
- * Mapeo puro (sin JavaFX) de los veredictos de interferencia a estados de pildora y texto en español.
- * Reune la logica de la seccion "Interferencia" (TLS, raices, proxy, servicios, ETW, diagnostico profundo)
- * fuera de la GUI para poder probarla sin arrancar el toolkit; DashboardView solo pinta lo que devuelve.
- */
+// MAPEO PURO DE TLS, RAÍCES, PROXY, SERVICIOS, ETW Y DIAGNÓSTICO PROFUNDO A ESTADOS Y TEXTO EN ESPAÑOL.
+// COMPARTE LOS VEREDICTOS DE LA INTERFAZ Y EL REPORTE SIN DEPENDER DE JAVAFX.
 public final class InterferenceVerdict {
-    private InterferenceVerdict() {
-    }
+    private InterferenceVerdict() {}
 
     // ===================== TLS =====================
 

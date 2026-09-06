@@ -27,11 +27,8 @@ import java.util.function.Consumer;
 
 import static com.nexus.diagnosis.ui.Fluent.*;
 
-/**
- * Seccion "Interferencia" del dashboard: interceptacion TLS, almacen de raices, proxy/WPAD,
- * servicios de red y diagnostico profundo (WFP + ETW). Construye el arbol una vez,
- * guarda los nodos mutables y expone metodos de actualizacion para el controlador.
- */
+// VISTA DE INTERFERENCIA: TLS, RAÍCES, PROXY/WPAD, SERVICIOS Y DIAGNÓSTICO PROFUNDO WFP/ETW.
+// CONSTRUYE EL ÁRBOL UNA VEZ Y EXPONE NODOS MUTABLES QUE ACTUALIZA EL CONTROLADOR.
 final class InterferenceView {
 
     // TABLA DE CADENAS TLS
@@ -66,11 +63,8 @@ final class InterferenceView {
     // SERVICIOS: STRIP + VEREDICTO
     private VLine servicesV;
     private FlowPane serviceChips;
-    // DIAGNOSTICO PROFUNDO: BOTON + MOTOR WFP + FILTROS ALE + MUESTRA ETW + EVENTOS ETW + CAPACIDAD ETW
-    private VLine deepV, filtersV, etwSampleV, etwEventsV, etwV;
-    // ULTIMA CAPACIDAD DEL PROCESO Y ULTIMA MUESTRA DEL HELPER: LA PILDORA DE CAPACIDAD SE PINTA CON AMBAS FUENTES
-    private Etw.EtwCapability etwCap;
-    private Etw.Sample etwProven;
+    // DIAGNOSTICO PROFUNDO: MOTOR WFP, FILTROS ALE, MUESTRA ETW Y EVENTOS ETW.
+    private VLine deepV, filtersV, etwSampleV, etwEventsV;
 
     InterferenceView(DashboardView.NoticeSink notices) {
         this.notices = notices;
@@ -142,8 +136,7 @@ final class InterferenceView {
         rootsExpired = styled("Caducadas: —", "nx-sub");
         rootsUser = styled("Instaladas por usuario: —", "nx-sub");
         rootsSuspicious = styled("Sospechosas: —", "nx-sub");
-        rootsDetails = iconButton(I_EYE, "Ver certificados sospechosos", () -> {
-        });
+        rootsDetails = iconButton(I_EYE, "Ver certificados sospechosos", () -> {});
         rootsDetails.setId("root-certificates-button");
         VBox body = new VBox(6, rootsV.pill().node, rootsOutside, rootsExpired, rootsUser, rootsSuspicious);
         return card(12, head(I_CERT, "Almacén de raíces", styled("Auditoría ROOT de LocalMachine y CurrentUser", "nx-sub"), rootsDetails), body);
@@ -190,10 +183,9 @@ final class InterferenceView {
         VBox.setVgrow(scroll, Priority.ALWAYS);
         String count = audit == null ? "Sin datos de auditoría" : audit.suspicious().size()
                                                                   + (audit.suspicious().size() == 1 ? " certificado sospechoso" : " certificados sospechosos");
-        VBox panel = dialogPanel("Certificados sospechosos", count, scroll, close);
+        VBox panel = dialogPanel(I_CERT, "Certificados sospechosos", count, scroll, close);
         panel.setId("root-certificates-popup");
-        Runnable dismiss = popup(owner, panel, 760, 650, () -> {
-        });
+        Runnable dismiss = popup(owner, panel, 760, 650, () -> {});
         close.setOnAction(event -> dismiss.run());
         close.requestFocus();
     }
@@ -217,15 +209,13 @@ final class InterferenceView {
 
     private VBox deepCard() {
         deepV = vline();
-        setV(deepV, State.NEUTRAL, "Sin ejecutar", "Ejecuta Diagnóstico profundo para medir WFP y ETW");
+        setV(deepV, State.NEUTRAL, "Sin ejecutar", "El diagnóstico profundo automático requiere permisos de administrador");
         filtersV = vline();
         etwSampleV = vline();
         etwEventsV = vline();
-        etwV = vline();
         // LA LINEA DE PROGRESO SE ACTUALIZA DESDE EL CONTROLADOR.
         VBox body = new VBox(6, deepV.pill().node, metric("Filtros WFP", filtersV.pill().node),
-                metric("Muestra ETW", etwSampleV.pill().node), metric("Eventos ETW", etwEventsV.pill().node),
-                metric("Capacidad ETW", etwV.pill().node));
+                metric("Muestra ETW", etwSampleV.pill().node), metric("Eventos ETW", etwEventsV.pill().node));
         return card(12, head(I_UNLOCK, "Diagnóstico profundo", styled("Sonda elevada: motor WFP, filtros ALE y muestra ETW", "nx-sub"), null), body);
     }
 
@@ -245,7 +235,6 @@ final class InterferenceView {
         updateRoots(it.roots(), stamp);
         updateProxy(it.proxy(), stamp);
         updateServices(it.services(), wifiPresent, stamp);
-        updateEtw(it.etw());
     }
 
     private void updateTls(TlsInspect.Verdict v, long stamp) {
@@ -397,14 +386,6 @@ final class InterferenceView {
         return row;
     }
 
-    private void updateEtw(Etw.EtwCapability cap) {
-        etwCap = cap;
-        String t = InterferenceVerdict.etwText(etwCap, etwProven);
-        State state = InterferenceVerdict.etwState(etwCap, etwProven);
-        setV(etwV, state, t, t);
-        boxState(cardDeep, state);
-    }
-
     // DIAGNOSTICO PROFUNDO: RESULTADO DE LA SONDA ELEVADA (MOTOR + FILTROS + ETW) O ESTADO HONESTO
     void updateDeepDiagnosis(DeepDiagnosis.DeepResult r) {
         State deepState = InterferenceVerdict.deepState(r);
@@ -419,12 +400,7 @@ final class InterferenceView {
         Etw.Events ev = r != null ? r.etwEvents() : null;
         State eventsState = InterferenceVerdict.etwEventsState(ev);
         setV(etwEventsV, eventsState, InterferenceVerdict.etwEventsText(ev), InterferenceVerdict.etwEventsText(ev));
-        // LA MUESTRA INICIADA DEMUESTRA LA CAPACIDAD AUNQUE ESTE PROCESO SIGA SIN ELEVAR: REPINTA LA PILDORA
-        etwProven = s;
-        String ct = InterferenceVerdict.etwText(etwCap, etwProven);
-        State capabilityState = InterferenceVerdict.etwState(etwCap, etwProven);
-        setV(etwV, capabilityState, ct, ct);
-        State overall = worst(deepState, filtersState, sampleState, eventsState, capabilityState);
+        State overall = worst(deepState, filtersState, sampleState, eventsState);
         boxState(cardDeep, overall);
         notices.update("deep", "Diagnóstico profundo", overall, r != null, cardDeep, null);
     }

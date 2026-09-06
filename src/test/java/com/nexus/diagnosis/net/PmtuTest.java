@@ -8,10 +8,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 import com.nexus.diagnosis.win.IcmpEcho;
 
-/**
- * Prueba de humo del descubrimiento de Path MTU contra 1.1.1.1: el veredicto nunca es nulo y, cuando el
- * destino responde, la MTU cae en [1200,1500]. Se salta con mensaje si no hay ICMP nativo o si esta offline.
- */
+// PRUEBA DE HUMO DEL DESCUBRIMIENTO DE PATH MTU CONTRA 1.1.1.1: EL VEREDICTO NUNCA ES NULO Y, CUANDO EL DESTINO
+// RESPONDE, LA MTU CAE EN [1200,1500]. SE SALTA CON MENSAJE SI NO HAY ICMP NATIVO O SI ESTA OFFLINE.
 class PmtuTest {
 
     @Test

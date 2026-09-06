@@ -22,47 +22,32 @@ import static com.nexus.diagnosis.NexusDiagnosis.LOGGER;
 import static com.nexus.diagnosis.config.Timing.DNS_TIMEOUT;
 import static com.nexus.diagnosis.config.Timing.NIC_SAMPLE;
 
-/**
- * Hechos de red del equipo sin privilegios: IPs locales via NetworkInterface, y puerta de enlace, servidores
- * DNS y vecinos ARP/NDP directamente de iphlpapi ({@link Iphlp}), sin lanzar procesos. La identidad publica
- * (IP/ISP/ASN) vive aparte en {@link IdentityProbe} (DNS + Cymru + RDAP).
- */
+// HECHOS DE RED DEL EQUIPO SIN PRIVILEGIOS: IPS LOCALES VIA NETWORKINTERFACE, Y PUERTA DE
+// ENLACE, SERVIDORES DNS Y VECINOS ARP/NDP DIRECTAMENTE DE IPHLPAPI (IPHLP), SIN LANZAR PROCESOS.
 public final class SystemInfo {
     private static final Marker IT = MarkerManager.getMarker(SystemInfo.class.getSimpleName());
     private static final int DNS_FLAT_CAP = 6;
     // VENTANA DE MUESTREO DE LA TASA DE ERRORES/DESCARTES: DOS LECTURAS DE CONTADORES SEPARADAS POR ESTA PAUSA
 
-    private SystemInfo() {
-    }
+    private SystemInfo() {}
 
     public record Facts(String hostName, String localV4, String localV6, String localV6Link,
                         String gatewayV4, String gatewayV6,
                         List<String> dnsServers, List<DnsSource> dnsSources, String delegatedPrefixV6,
-                        IphlpUnicast localV6Config) {
-    }
+                        IphlpUnicast localV6Config) {}
 
-    /**
-     * Servidores DNS de un adaptador separados por familia, para el apilado vertical de la UI.
-     */
-    public record DnsSource(String adapter, List<String> v4, List<String> v6) {
-    }
+    // SERVIDORES DNS DE UN ADAPTADOR SEPARADOS POR FAMILIA, PARA EL APILADO VERTICAL DE LA UI.
+    public record DnsSource(String adapter, List<String> v4, List<String> v6) {}
 
-    public record Device(String ip, String mac) {
-    }
+    public record Device(String ip, String mac) {}
 
-    /**
-     * Salud de hardware de un NIC: sus hechos de adaptador, los contadores de GetIfTable2, los metadatos de
-     * hardware/driver y las tasas de error y descarte por segundo medidas entre dos lecturas de contadores.
-     */
+    // SALUD DE HARDWARE DE UN NIC: SUS HECHOS DE ADAPTADOR, LOS CONTADORES DE GETIFTABLE2, LOS METADATOS DE
+    // HARDWARE/DRIVER Y LAS TASAS DE ERROR Y DESCARTE POR SEGUNDO MEDIDAS ENTRE DOS LECTURAS DE CONTADORES.
     public record NicHealth(AdapterFacts.Nic nic, Iphlp.IfStats stats, NicHardware.NicDevice device,
-                            long inErrorsPerSec, long outErrorsPerSec, long inDiscardsPerSec, long outDiscardsPerSec) {
-    }
+                            long inErrorsPerSec, long outErrorsPerSec, long inDiscardsPerSec, long outDiscardsPerSec) {}
 
-    /**
-     * Foto de hardware: salud del NIC activo y estado del radio Wi-Fi.
-     */
-    public record Hardware(NicHealth primary, WifiState wifi) {
-    }
+    // FOTO DE HARDWARE: SALUD DEL NIC ACTIVO Y ESTADO DEL RADIO WI-FI.
+    public record Hardware(NicHealth primary, WifiState wifi) {}
 
     // IPs LOCALES (NetworkInterface) + GATEWAY/DNS (iphlpapi): RAPIDO Y OFFLINE-SAFE, SIN PROCESOS
     public static Facts facts() {
@@ -202,10 +187,8 @@ public final class SystemInfo {
         PTR_CACHE.clear();
     }
 
-    /**
-     * Nombre del host por DNS inverso (PTR), o null si no resuelve. Cacheado con TTL porque el barrido reconsulta
-     * las mismas IP cada minuto. Puede bloquear en un fallo de cache: llamar fuera del hilo de JavaFX.
-     */
+    // NOMBRE DEL HOST POR DNS INVERSO (PTR), O NULL SI NO RESUELVE. CACHEADO CON TTL PORQUE EL BARRIDO
+    // RECONSULTA LAS MISMAS IP CADA MINUTO. PUEDE BLOQUEAR EN UN FALLO DE CACHE: LLAMAR FUERA DEL HILO DE JAVAFX.
     public static String reverseName(String ip, Settings config) {
         String[] hit = PTR_CACHE.get(ip);
         long now = System.currentTimeMillis();

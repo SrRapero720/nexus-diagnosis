@@ -4,9 +4,7 @@ import java.util.concurrent.*;
 
 import static com.nexus.diagnosis.NexusDiagnosis.LOGGER;
 
-/**
- * Programa una sonda sin solapamientos y descarta publicaciones de configuraciones reemplazadas.
- */
+// PROGRAMA UNA SONDA SIN SOLAPAMIENTOS Y DESCARTA PUBLICACIONES DE CONFIGURACIONES REEMPLAZADAS.
 public final class ProbeLoop implements AutoCloseable {
     private final String name;
     private final ScheduledExecutorService scheduler;

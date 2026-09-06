@@ -21,9 +21,7 @@ import java.util.List;
 import static com.nexus.diagnosis.NexusDiagnosis.LOGGER;
 import static com.nexus.diagnosis.ui.Fluent.*;
 
-/**
- * Cliente Nexus automatico con estado de conexion y asignacion staged siempre visibles.
- */
+// CLIENTE NEXUS AUTOMÁTICO CON ESTADO DE CONEXIÓN Y ASIGNACIÓN PREPARADA SIEMPRE VISIBLES.
 public final class ClientView implements AutoCloseable {
     private static final Marker IT = MarkerManager.getMarker(ClientView.class.getSimpleName());
 
@@ -52,19 +50,14 @@ public final class ClientView implements AutoCloseable {
     private volatile Identity observedLocal;
     private volatile boolean closed;
 
-    /**
-     * Construye la vista e inicia inmediatamente la busqueda del orquestador.
-     */
+    // CONSTRUYE LA VISTA E INICIA INMEDIATAMENTE LA BUSQUEDA DEL ORQUESTADOR.
     public ClientView(Runnable onExit) {
-        this.onExit = onExit == null ? () -> {
-        } : onExit;
+        this.onExit = onExit == null ? () -> {} : onExit;
         build();
         start();
     }
 
-    /**
-     * Devuelve la raiz JavaFX de la vista.
-     */
+    // DEVUELVE LA RAIZ JAVAFX DE LA VISTA.
     public Node node() {
         return root;
     }
@@ -396,9 +389,7 @@ public final class ClientView implements AutoCloseable {
         return new Local(new Identity(facts.hostName(), ipv4, mac, helper));
     }
 
-    /**
-     * Detiene el cliente y libera el socket UDP; es seguro llamarlo mas de una vez.
-     */
+    // DETIENE EL CLIENTE Y LIBERA EL SOCKET UDP; ES SEGURO LLAMARLO MAS DE UNA VEZ.
     @Override
     public synchronized void close() {
         if (closed) return;
@@ -408,6 +399,5 @@ public final class ClientView implements AutoCloseable {
         if (current != null) current.close();
     }
 
-    private record Local(Identity identity) {
-    }
+    private record Local(Identity identity) {}
 }

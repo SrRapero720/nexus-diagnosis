@@ -13,11 +13,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 import com.nexus.diagnosis.win.Iphlp;
 
-/**
- * Valida empiricamente los layouts nativos añadidos: el prefijo unicast (OnLinkPrefixLength), la MTU por
- * familia (MIB_IPINTERFACE_ROW.NlMtu), la velocidad de enlace (GAA) y la tabla de rutas (MIB_IPFORWARD_ROW2)
- * contra PowerShell. Se saltan con mensaje cuando el binding o el dato de campo no estan disponibles.
- */
+// CONTRASTA PREFIJOS UNICAST, MTU POR FAMILIA, VELOCIDAD DE ENLACE Y RUTAS NATIVAS CON POWERSHELL.
+// OMITE LAS PRUEBAS CUANDO EL ENLACE NATIVO O EL DATO REAL NO ESTÁN DISPONIBLES.
 class AdapterFactsTest {
 
     @Test

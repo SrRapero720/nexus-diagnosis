@@ -6,9 +6,7 @@ import java.net.InetAddress;
 import java.net.UnknownHostException;
 import java.util.concurrent.*;
 
-/**
- * Acota conjuntamente DNS y eco ICMP para que un destino bloqueado no congele el monitor.
- */
+// ACOTA CONJUNTAMENTE DNS Y ECO ICMP PARA QUE UN DESTINO BLOQUEADO NO CONGELE EL MONITOR.
 public final class PingProbe {
     private static final ExecutorService RESOLVERS = Executors.newVirtualThreadPerTaskExecutor();
 
@@ -22,11 +20,9 @@ public final class PingProbe {
         double rtt(InetAddress address, int timeoutMs);
     }
 
-    private PingProbe() {
-    }
+    private PingProbe() {}
 
-    public record Result(String address, double rtt, boolean sent, boolean icmp) {
-    }
+    public record Result(String address, double rtt, boolean sent, boolean icmp) {}
 
     public static double rtt(String host, boolean ipv6, int timeoutMs) {
         return measure(host, ipv6, timeoutMs).rtt();

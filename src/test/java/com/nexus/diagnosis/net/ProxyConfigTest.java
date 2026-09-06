@@ -11,11 +11,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 import com.nexus.diagnosis.win.Registry;
 
-/**
- * Pruebas de la configuracion de proxy: el ProxyEnable de WinINET se cruza contra Get-ItemProperty, el parser
- * del blob WinHttpSettings se valida contra netsh y con bytes armados a mano, y el decode del bit de
- * auto-deteccion (WPAD) del blob DefaultConnectionSettings se prueba con un arreglo de bytes hecho a mano.
- */
+// CONTRASTA EL PROXY WININET CON EL REGISTRO Y WINHTTP CON NETSH.
+// VERIFICA EL ANÁLISIS DE DATOS WINHTTP Y EL BIT WPAD CON ARREGLOS SINTÉTICOS, INCLUIDOS LOS TRUNCADOS.
 class ProxyConfigTest {
 
     private static final String INET = "Software\\Microsoft\\Windows\\CurrentVersion\\Internet Settings";

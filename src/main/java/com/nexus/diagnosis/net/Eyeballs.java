@@ -15,54 +15,41 @@ import java.util.List;
 import java.util.concurrent.*;
 
 import static com.nexus.diagnosis.NexusDiagnosis.LOGGER;
+import static com.nexus.diagnosis.config.Settings.IPV6_HOSTS_MAX;
 import static com.nexus.diagnosis.config.Timing.*;
 
-/**
- * Happy Eyeballs real (RFC 8305) contra un conjunto de anclas de doble pila: por cada ancla resuelve A y AAAA
- * por separado, corre un connect TCP:443 por familia con temporizadores independientes y, cuando conecta,
- * intenta el handshake TLS para cazar el agujero negro de PMTU (TCP abre pero el handshake se atasca). El
- * veredicto distingue v6 sana, v6 lenta, v6 que conecta mal ("algunas paginas cuelgan") y v6 que atasca el TLS.
- */
+// HAPPY EYEBALLS REAL (RFC 8305): RESUELVE A/AAAA Y CORRE CONNECT TCP:443 POR FAMILIA CON TEMPORIZADORES INDEPENDIENTES.
+// AL CONECTAR, HACE HANDSHAKE TLS PARA DETECTAR AGUJEROS NEGROS DE PMTU Y CLASIFICAR LA SALIDA V6.
 public final class Eyeballs {
     private static final Marker IT = MarkerManager.getMarker(Eyeballs.class.getSimpleName());
     private static final SSLSocketFactory TLS = (SSLSocketFactory) SSLSocketFactory.getDefault();
-    // ANCLAS ESTABLES DE DOBLE PILA: LAS TRES PUBLICAN A Y AAAA Y RARA VEZ ESTAN CAIDAS A LA VEZ
-    static final String[] ANCHORS = {"google.com", "cloudflare.com", "wikipedia.org"};
     private static final int PORT = 443;
     // v6 SE MARCA LENTA SI SU CONNECT MEDIO DUPLICA AL DE v4 O LO SUPERA POR ESTE MARGEN FIJO
     private static final int SLOW_MS = 100;
 
-    private Eyeballs() {
-    }
+    private Eyeballs() {}
 
-    /**
-     * Veredicto de doble pila observado por conexiones reales; NO_V6 = no habia ruta AAAA que intentar.
-     */
+    // VEREDICTO DE DOBLE PILA OBSERVADO POR CONEXIONES REALES; NO_V6 = NO HABIA RUTA AAAA QUE INTENTAR.
     public enum Verdict {V6_OK, V6_SLOW, V6_CONNECT_FAIL, V6_TLS_STALL, V4_FAIL, NO_V6}
 
-    /**
-     * Medida de una familia hacia un ancla: si resolvio, el connect TCP:443 y si cerro el handshake TLS.
-     */
+    // MEDIDA DE UNA FAMILIA HACIA UN ANCLA: SI RESOLVIO, EL CONNECT TCP:443 Y SI CERRO EL HANDSHAKE TLS.
     public record Leg(boolean resolved, String addr, boolean connected, int connectMs, boolean tls, int tlsMs,
-                      boolean tlsStall) {
-    }
+                      boolean tlsStall) {}
 
-    /**
-     * Carrera de un ancla con su pierna IPv4 y su pierna IPv6.
-     */
-    public record Race(String host, Leg v4, Leg v6) {
-    }
+    // CARRERA DE UN ANCLA CON SU PIERNA IPV4 Y SU PIERNA IPV6.
+    public record Race(String host, Leg v4, Leg v6) {}
 
-    /**
-     * Agregado de todas las carreras: veredicto, medias de connect por familia y el egreso v6 (>=1 connect v6 OK).
-     */
+    // AGREGADO DE TODAS LAS CARRERAS: VEREDICTO, MEDIAS DE CONNECT POR FAMILIA Y EL EGRESO V6 (>=1 CONNECT V6 OK).
     public record Report(List<Race> races, Verdict verdict, int v4AvgMs, int v6AvgMs, int v4Ok, int v6Ok,
-                         int v6Resolved, boolean v6Egress) {
-    }
+                         int v6Resolved, boolean v6Egress) {}
 
     // CORRE LA CARRERA COMPLETA; hasGlobalV6 EVITA INTENTAR AAAA CUANDO NO HAY IPv6 GLOBAL. BLOQUEANTE, FUERA DEL HILO FX
     public static Report run(boolean hasGlobalV6) {
-        return run(hasGlobalV6, InetAddress::getAllByName);
+        return run(hasGlobalV6, Settings.get());
+    }
+
+    public static Report run(boolean hasGlobalV6, Settings settings) {
+        return run(hasGlobalV6, settings, InetAddress::getAllByName);
     }
 
     interface Resolver {
@@ -70,15 +57,20 @@ public final class Eyeballs {
     }
 
     static Report run(boolean hasGlobalV6, Resolver resolver) {
-        Settings settings = Settings.get();
+        return run(hasGlobalV6, Settings.get(), resolver);
+    }
+
+    static Report run(boolean hasGlobalV6, Settings settings, Resolver resolver) {
+        List<String> anchors = settings.ipv6Targets();
         long deadline = System.nanoTime() + settings.millis(EYE_BUDGET) * 1_000_000L;
         int connectTimeout = settings.timing(EYE_CONNECT_TIMEOUT);
         int tlsTimeout = settings.timing(EYE_TLS_TIMEOUT);
         // CADA RONDA TIENE SU PROPIO POOL: UN DNS DEL SISTEMA QUE IGNORA interrupt NO PUEDE ENCOLAR LA SIGUIENTE.
-        ExecutorService probes = Executors.newFixedThreadPool(6, ThreadTool.daemon("nexus-eyeballs"));
-        List<Future<Leg>> v4futs = new ArrayList<>(ANCHORS.length), v6futs = new ArrayList<>(ANCHORS.length);
-        List<CloseableProbe> v4probes = new ArrayList<>(ANCHORS.length), v6probes = new ArrayList<>(ANCHORS.length);
-        for (String host: ANCHORS) {
+        ExecutorService probes = Executors.newFixedThreadPool(Math.min(IPV6_HOSTS_MAX * 2, anchors.size() * 2),
+                ThreadTool.daemon("nexus-eyeballs"));
+        List<Future<Leg>> v4futs = new ArrayList<>(anchors.size()), v6futs = new ArrayList<>(anchors.size());
+        List<CloseableProbe> v4probes = new ArrayList<>(anchors.size()), v6probes = new ArrayList<>(anchors.size());
+        for (String host: anchors) {
             // DNS FORMA PARTE DEL PRESUPUESTO; UNA RESOLUCION BLOQUEADA NO RETIENE EL MONITOR.
             CloseableProbe v4 = new CloseableProbe(host, false, deadline, connectTimeout, tlsTimeout, resolver);
             v4probes.add(v4);
@@ -89,13 +81,13 @@ public final class Eyeballs {
                     : CompletableFuture.completedFuture(new Leg(false, null, false, -1, false, -1, false)));
         }
 
-        List<Race> races = new ArrayList<>(ANCHORS.length);
+        List<Race> races = new ArrayList<>(anchors.size());
         int v4Ok = 0, v6Ok = 0, v6Resolved = 0;
         long v4Sum = 0, v6Sum = 0;
         boolean anyStall = false;
-        for (int i = 0; i < ANCHORS.length; i++) {
+        for (int i = 0; i < anchors.size(); i++) {
             Leg v4 = await(v4futs.get(i), v4probes.get(i), deadline), v6 = await(v6futs.get(i), v6probes.get(i), deadline);
-            races.add(new Race(ANCHORS[i], v4, v6));
+            races.add(new Race(anchors.get(i), v4, v6));
             if (v4.connected()) {
                 v4Ok++;
                 v4Sum += v4.connectMs();
@@ -212,8 +204,7 @@ public final class Eyeballs {
     private static void closeQuiet(Socket s) {
         try {
             if (s != null) s.close();
-        } catch (IOException ignored) {
-        }
+        } catch (IOException ignored) {}
     }
 
     private static final class CloseableProbe implements java.util.concurrent.Callable<Leg> {

@@ -17,34 +17,24 @@ import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.function.BooleanSupplier;
+import java.util.function.Consumer;
+import java.util.function.Supplier;
 
 import static com.nexus.diagnosis.NexusDiagnosis.LOGGER;
 import static com.nexus.diagnosis.config.Timing.*;
 
-/**
- * Entrada unica del diagnostico profundo. Si el proceso ya esta elevado corre las operaciones en el propio
- * proceso; si no, enlaza el endpoint ANTES de elevar, lanza el helper elevado, corre el conjunto cerrado de
- * operaciones (WFP, filtros ALE, muestra ETW y auditoría DHCP raw acotada) y devuelve un
- * {@link DeepResult} con los datos o un estado honesto. NO se llama al arrancar ni en ningun temporizador:
- * solo por accion explicita del usuario.
- */
+// DIAGNOSTICO PROFUNDO CON UNA SESION ELEVADA AUTENTICADA PARA TODA LA MONITORIZACION.
 public final class DeepDiagnosis {
     private static final Marker IT = MarkerManager.getMarker(DeepDiagnosis.class.getSimpleName());
 
-    private DeepDiagnosis() {
-    }
+    private DeepDiagnosis() {}
 
-    /**
-     * Estado del diagnostico profundo: datos (OK), o un estado honesto que se pinta sin que parezca un error.
-     */
+    // ESTADO DEL DIAGNOSTICO PROFUNDO: DATOS (OK), O UN ESTADO HONESTO QUE SE PINTA SIN QUE PAREZCA UN ERROR.
     public enum State {OK, REQUIRES_ELEVATION, DECLINED, FAILED, UNAVAILABLE_IN_DEV}
 
-    /**
-     * Resultado del diagnostico profundo: estado, si el motor WFP se abrio y el codigo Win32 exacto, mas los
-     * hechos ricos del conjunto cerrado —el resumen de filtros ALE, la muestra ETW y el resumen de eventos ETW—
-     * anulables cuando no se midieron (estados honestos) o llegaron malformados. El constructor corto cubre los
-     * estados sin datos.
-     */
+    // RESULTADO DEL DIAGNOSTICO PROFUNDO: ESTADO, APERTURA WFP, CODIGO WIN32 Y HECHOS DEL CONJUNTO CERRADO.
+    // LOS RESUMENES ALE/ETW SON NULOS CUANDO NO SE MIDIERON O LLEGARON MALFORMADOS.
     public record DeepResult(State state, boolean wfpEngineOpened, int wfpCode, Wfp.FilterSummary filters,
                              Etw.Sample etw, Etw.Events etwEvents, DhcpScan dhcp) {
         public DeepResult(State state, boolean wfpEngineOpened, int wfpCode) {
@@ -52,10 +42,7 @@ public final class DeepDiagnosis {
         }
     }
 
-    /**
-     * Corre el diagnostico profundo una sola vez. Elevado: en proceso. Sin elevar: enlaza, eleva y delega en el
-     * helper. Nunca dispara un UAC automatico fuera de esta llamada iniciada por el usuario.
-     */
+    // CORRE UNA RONDA EN PROCESO SI YA HAY PRIVILEGIOS, O DELEGA EN EL HELPER ELEVADO.
     public static DeepResult run(Settings config) {
         if (Privilege.elevated()) {
             Wfp.EngineProbe p = Wfp.probeEngine();
@@ -83,8 +70,58 @@ public final class DeepDiagnosis {
         };
     }
 
+    // PIDE UAC UNA VEZ: EL RECHAZO O UN CANAL ROTO FINALIZAN EL MONITOR SIN NUEVOS PROMPTS.
+    public static void monitor(Supplier<Settings> settings, BooleanSupplier ready, Runnable progress,
+                               Consumer<DeepResult> result) {
+        if (Privilege.elevated()) {
+            repeat(null, settings, ready, progress, result);
+            return;
+        }
+        Elevated.Session<Void> session = Elevated.run(true, peer -> {
+            repeat(peer, settings, ready, progress, result);
+            return null;
+        });
+        switch (session.outcome()) {
+            case DECLINED -> result.accept(new DeepResult(State.DECLINED, false, 0));
+            case UNAVAILABLE_IN_DEV -> result.accept(new DeepResult(State.UNAVAILABLE_IN_DEV, false, 0));
+            case FAILED -> result.accept(new DeepResult(State.FAILED, false, session.code()));
+            case OK -> {}
+        }
+    }
+
+    // TODO EL CANAL VIVE EN SU HILO PROPIETARIO; LOS LATIDOS EVITAN CADUCAR ENTRE RONDAS.
+    static void repeat(HelperProtocol.Channel peer, Supplier<Settings> settings, BooleanSupplier ready,
+                       Runnable progress, Consumer<DeepResult> result) {
+        long completed = 0;
+        while (!Thread.currentThread().isInterrupted()) {
+            Settings config = settings.get();
+            try {
+                if (ready.getAsBoolean() && (completed == 0
+                        || System.nanoTime() - completed >= config.millis(DEEP_INTERVAL) * 1_000_000L)) {
+                    progress.run();
+                    DeepResult measured = peer == null ? run(config) : exchange(peer, config);
+                    if (config == settings.get()) result.accept(measured);
+                    if (measured.state() == State.FAILED) return;
+                    completed = config == settings.get() ? System.nanoTime() : 0;
+                } else if (peer != null) {
+                    HelperProtocol.writeRequest(peer, Op.PING, null);
+                    Response pong = HelperProtocol.readResponse(peer);
+                    if (pong == null || pong.status() != Status.OK) throw new IOException("helper heartbeat failed");
+                }
+                Thread.sleep(1000);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                return;
+            } catch (IOException e) {
+                LOGGER.warn(IT, "deep monitor lost its authenticated helper", e);
+                result.accept(new DeepResult(State.FAILED, false, 0));
+                return;
+            }
+        }
+    }
+
     // PING PARA CONFIRMAR EL CANAL YA AUTENTICADO, LUEGO EL CONJUNTO CERRADO; DECODIFICA CADA PAYLOAD CON VALIDACION ESTRICTA
-    private static DeepResult exchange(HelperPipe.Peer peer, Settings config) {
+    private static DeepResult exchange(HelperProtocol.Channel peer, Settings config) {
         try {
             HelperProtocol.writeRequest(peer, Op.PING, null);
             Response pong = HelperProtocol.readResponse(peer);
@@ -149,8 +186,7 @@ public final class DeepDiagnosis {
         return new DhcpTarget(primary.guid(), primary.unicastV4().getFirst().ip());
     }
 
-    private record DhcpTarget(String guid, String ipv4) {
-    }
+    private record DhcpTarget(String guid, String ipv4) {}
 
     // ===================== DECODE ESTRICTO DE PAYLOADS =====================
 

@@ -16,11 +16,8 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-/**
- * Prueba pura (sin GUI) del mapeo de veredictos de ruta y enlace: cortes de nota, veredictos PMTU/doble
- * pila/eyeballs, la firma PPPoE, el año y la antigüedad de driver, la salud por contadores, la congestión
- * WiFi, los criterios CGNAT y la correlación ruta-adaptador para el veredicto de túnel.
- */
+// PRUEBA MAPEO PURO DE NOTAS, PMTU, DOBLE PILA, HAPPY EYEBALLS, PPPOE, CONTROLADOR Y CONTADORES.
+// INCLUYE CONGESTIÓN WI-FI, CRITERIOS CGNAT Y CORRELACIÓN DE RUTA/ADAPTADOR PARA TÚNELES.
 class PathVerdictTest {
 
     // ===================== BUFFERBLOAT =====================

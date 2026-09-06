@@ -1,10 +1,7 @@
 package com.nexus.diagnosis.data;
 
-/**
- * Sistema autonomo que anuncia un prefijo: numero de AS, nombre del operador, el prefijo mas especifico
- * que lo cubre y el pais registrado. Lo produce Team Cymru; el nombre y el pais pueden faltar si la
- * respuesta no los trae.
- */
+// SISTEMA AUTÓNOMO: NÚMERO, OPERADOR, PREFIJO MÁS ESPECÍFICO Y PAÍS REGISTRADO.
+// TEAM CYMRU PUEDE DEVOLVER EL NOMBRE O EL PAÍS VACÍOS.
 public record Asn(int number, String name, String prefix, String country) {
     // ETIQUETA CORTA "AS<n>" PARA LA FRANJA DE IDENTIDAD; VACIA SI NO HAY NUMERO
     public String label() {

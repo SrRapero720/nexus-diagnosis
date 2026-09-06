@@ -7,10 +7,8 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
-/**
- * Verifica el parseo RDAP sin dependencia JSON contra un cuerpo LACNIC de referencia: nombre de red, pais y
- * organizacion titular (fn de la entidad registrant, no la de abuso). La llamada en vivo se salta offline.
- */
+// VERIFICA EL PARSEO RDAP SIN DEPENDENCIA JSON CONTRA UN CUERPO LACNIC DE REFERENCIA: NOMBRE DE RED, PAIS Y
+// ORGANIZACION TITULAR (FN DE LA ENTIDAD REGISTRANT, NO LA DE ABUSO). LA LLAMADA EN VIVO SE SALTA OFFLINE.
 class RdapTest {
     // CUERPO RDAP DE UNA RED MEXICANA (LACNIC): DOS ENTIDADES, registrant Y abuse
     private static final String LACNIC = """

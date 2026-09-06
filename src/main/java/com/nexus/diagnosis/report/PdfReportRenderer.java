@@ -9,13 +9,8 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.zip.Deflater;
 
-/**
- * Renderizador PDF 1.4 escrito a mano, sin librerias ni reflexion (native-image limpio). Usa las base-14
- * Helvetica/Helvetica-Bold (mas Courier para el log) con codificacion WinAnsi, maqueta A4 vertical de arriba
- * abajo con saltos de pagina automaticos y comprime cada flujo de contenido con Deflate. El texto sale de los
- * campos {@code *Text}/{@code *State} del modelo tal cual; nunca rederiva veredictos ni lee nodos de JavaFX.
- * Una seccion nula se omite entera y una medida-pero-vacia aparece con una nota explicita.
- */
+// PDF 1.4 A4 SIN BIBLIOTECAS NI REFLEXIÓN: FUENTES BASE-14, WINANSI, PAGINACIÓN Y COMPRESIÓN DEFLATE.
+// USA LOS VEREDICTOS DEL MODELO; OMITE SECCIONES NULAS Y SEÑALA LAS MEDIDAS SIN RESULTADOS.
 public final class PdfReportRenderer {
 
     // ===================== GEOMETRIA A4 Y ESCALA =====================
@@ -72,9 +67,7 @@ public final class PdfReportRenderer {
         this.compress = compress;
     }
 
-    /**
-     * Genera el PDF completo del reporte y devuelve sus bytes.
-     */
+    // GENERA EL PDF COMPLETO DEL REPORTE Y DEVUELVE SUS BYTES.
     public byte[] render(DiagnosisReport r) {
         Doc d = new Doc(compress);
         header(d, r.meta());
@@ -96,9 +89,7 @@ public final class PdfReportRenderer {
         return d.build();
     }
 
-    /**
-     * Nombre de fichero sugerido para un reporte generado en el instante dado (epoch-ms), en la zona local.
-     */
+    // NOMBRE DE ARCHIVO PARA EL INSTANTE DADO EN MILISEGUNDOS DESDE EPOCH, CON LA ZONA HORARIA LOCAL.
     public static String suggestedName(long atMillis) {
         return "nexus-diagnosis-report-" + Text.stamp(atMillis) + ".pdf";
     }

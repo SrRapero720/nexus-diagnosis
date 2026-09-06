@@ -22,18 +22,13 @@ import java.nio.file.StandardOpenOption;
 import java.time.Year;
 import java.util.*;
 
-/**
- * Arma un {@link DiagnosisReport} a partir del estado actual de la aplicacion (los handoffs ya copiados en un
- * {@link ReportInput}), fuera del hilo de JavaFX. Describe lo que YA se midio; nunca sondea ni bloquea. Cada
- * seccion ausente se marca como {@code null}. El texto humano sale de los mapeadores GUI-free (DnsVerdict,
- * PathVerdict, InterferenceVerdict), los mismos que usa la UI, para que el PDF y la pantalla digan lo mismo.
- */
+// ARMA EL REPORTE FUERA DEL HILO DE JAVAFX A PARTIR DE MEDICIONES RETENIDAS; NO EJECUTA SONDAS.
+// LAS SECCIONES AUSENTES SON NULAS Y LOS TEXTOS USAN LOS MISMOS MAPEADORES QUE LA INTERFAZ.
 public final class ReportCollector {
     // TOPE DEL EXTRACTO DE LOG: EL ULTIMO 64 KB DA CONTEXTO RECIENTE Y ACOTA EL TAMAÑO DEL REPORTE
     static final int MAX_LOG_BYTES = 64 * 1024;
 
-    private ReportCollector() {
-    }
+    private ReportCollector() {}
 
     public static DiagnosisReport collect(ReportInput in) {
         ReportMeta meta = new ReportMeta(in.now(), NexusDiagnosis.NAME, NexusDiagnosis.VERSION, blankToNull(in.host()),
@@ -510,6 +505,7 @@ public final class ReportCollector {
         groups.add(new SettingGroup("Ancho de banda", List.of(
                 setting("bandwidth.server", "Servidor", server, ""),
                 setting("bandwidth.duration.s", "Duración", settings.bwDurationSec, "s"),
+                setting("bandwidth.retries", "Reintentos máximos", settings.bwRetries, "adicionales"),
                 setting("bandwidth.family", "Familia IP", settings.bwFamily, ""),
                 setting("bandwidth.custom.host", "Host personalizado", settings.bwCustomHost, ""),
                 setting("bandwidth.custom.protocol", "Protocolo personalizado", settings.bwCustomProtocol, ""),
@@ -528,6 +524,9 @@ public final class ReportCollector {
             resolverIndex++;
         }
         groups.add(new SettingGroup("DNS", List.copyOf(dns)));
+        groups.add(new SettingGroup("Doble pila / IPv6", List.of(
+                setting("ipv6.targets", "Destinos efectivos", String.join(", ", settings.ipv6Targets()), ""),
+                setting("ipv6.hosts", "Destinos adicionales", String.join(", ", settings.ipv6Hosts), ""))));
 
         Map<String, List<SettingValue>> timingGroups = new LinkedHashMap<>();
         for (Timing timing: Timing.values()) {

@@ -1,8 +1,6 @@
 package com.nexus.diagnosis.data;
 
-/**
- * Un host descubierto: IPv4, MAC, sus IPv6 observadas o verificadas y la evidencia que explica su identidad.
- */
+// UN HOST DESCUBIERTO: IPV4, MAC, SUS IPV6 OBSERVADAS O VERIFICADAS Y LA EVIDENCIA QUE EXPLICA SU IDENTIDAD.
 public record TopologyHost(String ip, String mac, boolean router, String v6, String v6Local, HostEvidence evidence) {
     public TopologyHost {
         evidence = evidence == null ? HostEvidence.NONE : evidence;

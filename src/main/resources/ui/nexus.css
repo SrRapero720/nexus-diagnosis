@@ -147,6 +147,8 @@
 .nx-btn-accent:pressed { -fx-background-color: -nx-accent-lo; -fx-border-color: -nx-accent-lo; }
 .nx-btn-accent .label { -fx-text-fill: -nx-ink; }
 .nx-btn-sm { -fx-font-size: 14px; -fx-padding: 0 12; -fx-min-height: 38; -fx-pref-height: 38; }
+.nx-btn.nx-dns-preset { -fx-padding: 0 10; -fx-graphic-text-gap: 0; }
+.nx-dns-preset-name { -fx-text-fill: -nx-text; -fx-font-size: 14px; }
 .nx-btn.nx-btn-icon {
     -fx-padding: 0;
     -fx-graphic-text-gap: 0;
@@ -186,7 +188,22 @@
 .nx-badge.nx-badge-green { -fx-text-fill: -nx-success-fg; -fx-border-color: -nx-good-border; }
 .nx-badge.nx-badge-blue { -fx-text-fill: -nx-info-fg; -fx-border-color: rgba(58,142,186,0.50); }
 .nx-badge.nx-badge-red { -fx-text-fill: -nx-danger-fg; -fx-border-color: -nx-bad-border; }
-.nx-badge.nx-badge-wifi-24-5, .nx-badge.nx-badge-wifi-24-5-6, .nx-badge.nx-badge-wifi-24-6, .nx-badge.nx-badge-wifi-5-6 { -fx-text-fill: -nx-text; -fx-border-color: -nx-border-strong; }
+.nx-badge.nx-badge-wifi-24-5 {
+    -fx-text-fill: linear-gradient(to right, -nx-warning-fg 45%, -nx-success-fg 55%);
+    -fx-border-color: linear-gradient(to right, -nx-warn-border 45%, -nx-good-border 55%);
+}
+.nx-badge.nx-badge-wifi-24-5-6 {
+    -fx-text-fill: linear-gradient(to right, -nx-warning-fg 28.333%, -nx-success-fg 38.333%, -nx-success-fg 61.667%, -nx-info-fg 71.667%);
+    -fx-border-color: linear-gradient(to right, -nx-warn-border 28.333%, -nx-good-border 38.333%, -nx-good-border 61.667%, rgba(58,142,186,0.50) 71.667%);
+}
+.nx-badge.nx-badge-wifi-24-6 {
+    -fx-text-fill: linear-gradient(to right, -nx-warning-fg 45%, -nx-info-fg 55%);
+    -fx-border-color: linear-gradient(to right, -nx-warn-border 45%, rgba(58,142,186,0.50) 55%);
+}
+.nx-badge.nx-badge-wifi-5-6 {
+    -fx-text-fill: linear-gradient(to right, -nx-success-fg 45%, -nx-info-fg 55%);
+    -fx-border-color: linear-gradient(to right, -nx-good-border 45%, rgba(58,142,186,0.50) 55%);
+}
 .nx-subnet-tab, .nx-branch-tab {
     -fx-background-color: -nx-fill;
     -fx-background-radius: 6;
@@ -392,6 +409,14 @@
 .table-view .table-row-cell { -fx-background-color: -nx-bg-card; -fx-table-cell-border-color: -nx-border; }
 .table-view .table-row-cell:filled:hover, .table-view .table-row-cell:filled:selected { -fx-background-color: -nx-fill; }
 .table-view .table-cell { -fx-text-fill: -nx-text; -fx-border-color: transparent; }
+.adapter-driver-setting-row {
+    -fx-padding: 10 8;
+    -fx-background-color: -nx-fill;
+    -fx-background-radius: 7;
+}
+#adapter-driver-report-detail .scroll-pane,
+#adapter-driver-report-detail .scroll-pane > .viewport,
+#adapter-driver-report-detail .content { -fx-background-color: transparent; }
 .nx-nexus-warning { -fx-font-size: 11px; -fx-text-fill: -nx-warning-fg; }
 .nx-nexus-hero {
     -fx-background-color: -nx-bg-card;

@@ -1,8 +1,6 @@
 package com.nexus.diagnosis.data;
 
-/**
- * Estadísticas y muestras de ping independientes del productor y de los consumidores.
- */
+// ESTADÍSTICAS Y MUESTRAS DE PING INDEPENDIENTES DEL PRODUCTOR Y DE LOS CONSUMIDORES.
 public record PingStats(int last, int min, int avg, int max, int jitter, int loss, double[] series) {
     public PingStats {
         series = series.clone();

@@ -39,7 +39,7 @@ class PingProbeTest {
                 while (release.getCount() != 0) {
                     try {
                         release.await(1, TimeUnit.SECONDS);
-                    } catch (InterruptedException ignored) { }
+                    } catch (InterruptedException ignored) {}
                 }
                 return InetAddress.getLoopbackAddress();
             }, (address, timeout) -> { fail("expired DNS must not start an echo"); return 0; });

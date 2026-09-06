@@ -1,6 +1,4 @@
 package com.nexus.diagnosis.report;
 
-/**
- * Estado visual de una pildora de veredicto: bueno, malo, ambar (caucion) o neutral (sin medir).
- */
+// ESTADO VISUAL DE UNA PILDORA DE VEREDICTO: BUENO, MALO, AMBAR (CAUCION) O NEUTRAL (SIN MEDIR).
 public enum State {GOOD, BAD, AMBER, NEUTRAL}

@@ -22,11 +22,8 @@ import java.util.regex.Pattern;
 import static com.nexus.diagnosis.NexusDiagnosis.LOGGER;
 import static com.nexus.diagnosis.config.Timing.*;
 
-/**
- * Descubrimiento de topologia sin privilegios: barre un segmento IPv4 on-link y conserva una cadena solo cuando
- * cada nodo es localmente verificable. Detecta CGNAT (RFC 6598) y el egreso publico como evidencia diagnostica
- * sin presentarlos como dispositivos de la LAN.
- */
+// DESCUBRIMIENTO DE TOPOLOGIA SIN PRIVILEGIOS: BARRE UN SEGMENTO IPV4
+// ON-LINK Y CONSERVA UNA CADENA SOLO CUANDO CADA NODO ES LOCALMENTE VERIFICABLE.
 public final class Topology {
     private static final Marker IT = MarkerManager.getMarker(Topology.class.getSimpleName());
     private static final int MAX_SWEEP_HOSTS = 254;
@@ -37,26 +34,19 @@ public final class Topology {
     private static final Pattern HTML_TITLE = Pattern.compile("(?is)<title[^>]*>(.*?)</title>");
     private static final Map<String, String[]> ROUTER_LABEL_CACHE = new ConcurrentHashMap<>();
 
-    private Topology() {
-    }
+    private Topology() {}
 
     public static void invalidateNames() {
         ROUTER_LABEL_CACHE.clear();
     }
 
-    /**
-     * Rol de cada nodo local visible en el diagrama de la cadena.
-     */
+    // ROL DE CADA NODO LOCAL VISIBLE EN EL DIAGRAMA DE LA CADENA.
     public enum Kind {PRIMARY_DHCP, SECONDARY_ROUTER, UPSTREAM_ROUTER, ONT}
 
-    /**
-     * La ruta al ONT es horizontal; los DHCP secundarios son ramas verticales del router actual.
-     */
+    // LA RUTA AL ONT ES HORIZONTAL; LOS DHCP SECUNDARIOS SON RAMAS VERTICALES DEL ROUTER ACTUAL.
     public enum Layout {CHAIN, BRANCH}
 
-    /**
-     * Una red IPv4 realmente conectada a la interfaz activa, nunca un salto deducido de traceroute.
-     */
+    // UNA RED IPV4 REALMENTE CONECTADA A LA INTERFAZ ACTIVA, NUNCA UN SALTO DEDUCIDO DE TRACEROUTE.
     record OnLink(int ifIndex, String address, int prefix) {
         boolean trusted() {
             return IpTools.v4Int(address) >= 0 && IpTools.isPrivate(address) && !IpTools.isCgnat(address)
@@ -69,23 +59,17 @@ public final class Topology {
         }
     }
 
-    /**
-     * Una subred IPv4 privada de un NIC físico, priorizada por su ruta predeterminada efectiva.
-     */
+    // UNA SUBRED IPV4 PRIVADA DE UN NIC FÍSICO, PRIORIZADA POR SU RUTA PREDETERMINADA EFECTIVA.
     record LocalNetwork(OnLink active, List<OnLink> links, String adapter, String gateway, boolean primary,
-                               int order) {
-    }
+                               int order) {}
 
     // RESULTADO PURO DEL FILTRADO DE LA TRAZA: LOS SALTOS DEL ISP SE CONSERVAN PARA EL VEREDICTO, NO PARA EL MAPA LOCAL
     record UpstreamPlan(List<TopologySubnet> visible, String egress, boolean cgnat, int privateLevels,
-                               Set<TopologyUpstream.CgnatCriterion> reasons) {
-    }
+                               Set<TopologyUpstream.CgnatCriterion> reasons) {}
 
     // BARRE TODAS LAS SUBREDES PRIVADAS ON-LINK DE NICS FISICOS; LA PRIMARIA SIGUE LA RUTA DEFAULT Y LAS DEMAS SON RAMAS
 
-    /**
-     * Barre la LAN con los timeouts capturados cuando empezo la ronda.
-     */
+    // BARRE LA LAN CON LOS TIMEOUTS CAPTURADOS CUANDO EMPEZO LA RONDA.
     public static void discoverAll(Consumer<TopologySubnet> onSubnet, Settings settings) {
         if (settings == null) throw new IllegalArgumentException("settings is null");
         List<IphlpAdapter> adapters = Iphlp.adapters();
@@ -188,10 +172,8 @@ public final class Topology {
         return List.copyOf(ids);
     }
 
-    /**
-     * Detecta routers secundarios observados directamente en la LAN (doble NAT). Una misma MAC en dos /24
-     * on-link es la evidencia de sus patas LAN/WAN; no se prueban bloques deducidos desde rutas del operador.
-     */
+    // DETECTA ROUTERS SECUNDARIOS OBSERVADOS DIRECTAMENTE EN LA LAN (DOBLE NAT). UNA MISMA MAC EN DOS /24
+    // ON-LINK ES LA EVIDENCIA DE SUS PATAS LAN/WAN; NO SE PRUEBAN BLOQUES DEDUCIDOS DESDE RUTAS DEL OPERADOR.
     public static List<SecondaryPool> secondaryPools(String localV4, String gateway) {
         List<OnLink> links = localLinks(localV4);
         return secondaryPools(localV4, gateway, links, Iphlp.neighbors());
@@ -227,11 +209,7 @@ public final class Topology {
         return new ArrayList<>(pools.values());
     }
 
-    /**
-     * Construye y emite solo la cadena local por encima del gateway a partir de los saltos de un traceroute
-     * (IPs en orden de TTL). Los saltos CGNAT y el primer publico se conservan en {@link TopologyUpstream} para
-     * el diagnostico de identidad, pero no son dispositivos de la LAN ni forman parte de su diagrama.
-     */
+    // CONSTRUYE Y EMITE SOLO LA CADENA LOCAL POR ENCIMA DEL GATEWAY A PARTIR DE LOS SALTOS DE UN TRACEROUTE (IPS EN ORDEN DE TTL).
     public static TopologyUpstream emitUpstream(String localV4, String gateway, List<String> hopIps,
                                                 Consumer<TopologySubnet> onSubnet, Settings settings) {
         if (settings == null) throw new IllegalArgumentException("settings is null");
@@ -242,9 +220,7 @@ public final class Topology {
         return new TopologyUpstream(plan.egress(), plan.cgnat(), plan.privateLevels(), egressAsn, plan.reasons());
     }
 
-    /**
-     * Sondea ventanas acotadas de la cadena visible sin deducir pertenencia fisica de los equipos.
-     */
+    // SONDEA VENTANAS ACOTADAS DE LA CADENA VISIBLE SIN DEDUCIR PERTENENCIA FISICA DE LOS EQUIPOS.
     public static List<TopologySubnet> scanUpstream(String localV4, String gateway, List<TopologySubnet> nodes, Settings settings) {
         if (settings == null) throw new IllegalArgumentException("settings is null");
         List<OnLink> links = new ArrayList<>();
@@ -274,8 +250,7 @@ public final class Topology {
         Iphlp.NeighborResolution resolve(int ifIndex, String ip);
     }
 
-    private record V6Candidate(String mac, String ip) {
-    }
+    private record V6Candidate(String mac, String ip) {}
 
     static List<TopologySubnet> scanUpstream(String localV4, String gateway, List<TopologySubnet> nodes,
                                              List<OnLink> allLinks, EchoProbe probe, RouteProbe routeProbe,
@@ -416,11 +391,8 @@ public final class Topology {
         return new UpstreamPlan(List.copyOf(visible), egress, cgnat, p, Set.copyOf(reasons));
     }
 
-    /**
-     * Criterio (c) de CGNAT afinado con ASN: hay CGNAT si existe al menos una capa privada sobre el gateway y
-     * el primer salto publico pertenece al mismo AS que la IP publica (la red del ISP arranca solo tras las
-     * capas de NAT del operador). Puro, para verificarlo con datos sinteticos.
-     */
+    // CRITERIO (C) DE CGNAT AFINADO CON ASN: HAY CGNAT SI EXISTE AL MENOS UNA CAPA PRIVADA SOBRE EL GATEWAY Y EL PRIMER
+    // SALTO PUBLICO PERTENECE AL MISMO AS QUE LA IP PUBLICA (LA RED DEL ISP ARRANCA SOLO TRAS LAS CAPAS DE NAT DEL OPERADOR).
     public static boolean cgnatByAsn(int privateLevels, Asn firstPublic, Asn publicIp) {
         return privateLevels >= 1 && firstPublic != null && publicIp != null
                 && firstPublic.number() > 0 && firstPublic.number() == publicIp.number();

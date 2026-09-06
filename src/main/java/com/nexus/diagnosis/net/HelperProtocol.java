@@ -5,35 +5,26 @@ import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.SecureRandom;
 
-/**
- * Framing binario cerrado del canal parent-helper: peticiones y respuestas con prefijo de longitud, sin
- * ninguna serializacion de objetos ni mecanismo reflexivo. Una peticion es un solo opcode mas un payload
- * acotado; una respuesta es un codigo de estado mas un payload acotado. Los tamanos se limitan y se rechazan
- * en ambos lados para que un par hostil o defectuoso no fuerce una asignacion ilimitada. Un opcode desconocido
- * produce una respuesta de error, nunca una accion por defecto. Incluye el saludo de autenticacion mutua:
- * el padre fija el PID del helper y el helper reta al padre a probar el secreto compartido.
- */
+// FRAMING BINARIO CERRADO PARENT-HELPER: CADA TRAMA LIMITA OPCODE, LONGITUD Y PAYLOAD; NO USA SERIALIZACION REFLEXIVA.
+// OPCODES DESCONOCIDOS FALLAN; EL SALUDO AUTENTICA MUTUAMENTE AL PADRE Y AL HELPER ANTES DE SERVIR OPERACIONES.
 public final class HelperProtocol {
     // MAGIC + VERSION DAN UN GUARDA BARATO DE VERSION Y DE DESINCRONIZACION AL INICIO DE CADA TRAMA
     private static final int MAGIC = 0x4E, VERSION = 1, HEADER = 5;
     // COTAS DURAS DE PAYLOAD: LA PETICION LLEVA EL TOKEN AUTH O LA CONFIG SET_* (JSON CON LISTA DE DNS); LA
     // RESPUESTA DEJA MARGEN PARA LOS RESUMENES. AMBAS SIGUEN RECHAZADAS ANTES DE ASIGNAR NINGUN ARRAY
     public static final int MAX_REQUEST_PAYLOAD = 1024;
+    public static final int MAX_ADAPTER_PAYLOAD = 32 * 1024;
     public static final int MAX_RESPONSE_PAYLOAD = 32 * 1024;
 
-    private HelperProtocol() {
-    }
+    private HelperProtocol() {}
 
-    /**
-     * Operaciones del conjunto cerrado; el entero es el que viaja en la trama. AUTH es el reto del saludo inicial.
-     * Del 3 al 6 y el 17 son lecturas del diagnostico profundo; del 7 al 12 y del 18 al 19 son escrituras de configuracion.
-     * Del 13 al 16 delimitan una transaccion elevada cuyo helper conserva el rollback hasta COMMIT o expiracion.
-     */
+    // OPERACIONES DEL CONJUNTO CERRADO; EL ENTERO ES EL QUE VIAJA EN LA TRAMA. DEL 13 AL 16
+    // DELIMITAN UNA TRANSACCION ELEVADA CUYO HELPER CONSERVA EL ROLLBACK HASTA COMMIT O EXPIRACION.
     public enum Op {
         AUTH(1), PING(2), WFP_ENGINE_PROBE(3), WFP_FILTER_SUMMARY(4), ETW_SAMPLE(5), ETW_EVENTS(6),
         SET_IPV4(7), SET_IPV6(8), SET_DNS(9), SET_NAME(10), ADAPTER_BOUNCE(11), TO_DHCP(12),
         BEGIN_CONFIG(13), COMMIT_CONFIG(14), REVERT_CONFIG(15), RESTORE_CONFIG(16), DHCP_AUDIT(17),
-        SET_IPV6_PRIVACY(18), SET_IPV6_GATEWAY(19);
+        SET_IPV6_PRIVACY(18), SET_IPV6_GATEWAY(19), SET_ADAPTER_SETTINGS(20);
 
         private final int code;
 
@@ -52,9 +43,7 @@ public final class HelperProtocol {
         }
     }
 
-    /**
-     * Estados de respuesta del helper.
-     */
+    // ESTADOS DE RESPUESTA DEL HELPER.
     public enum Status {
         OK(0), UNKNOWN_OP(1), BAD_REQUEST(2), UNAUTHORIZED(3), REQUIRES_ELEVATION(4), ERROR(5);
 
@@ -74,9 +63,7 @@ public final class HelperProtocol {
         }
     }
 
-    /**
-     * Transporte de bytes abstracto: lo implementa la tuberia nativa y, en pruebas, un buffer en memoria.
-     */
+    // TRANSPORTE DE BYTES ABSTRACTO: LO IMPLEMENTA LA TUBERIA NATIVA Y, EN PRUEBAS, UN BUFFER EN MEMORIA.
     public interface Channel {
         // ESCRIBE EXACTAMENTE len BYTES O FALLA
         void writeAll(byte[] src, int off, int len) throws IOException;
@@ -85,32 +72,24 @@ public final class HelperProtocol {
         boolean readFully(byte[] dst, int off, int len) throws IOException;
     }
 
-    /**
-     * Trama de error de protocolo (magic/version/longitud invalidos o trama truncada); el helper se autotermina.
-     */
+    // TRAMA DE ERROR DE PROTOCOLO (MAGIC/VERSION/LONGITUD INVALIDOS O TRAMA TRUNCADA); EL HELPER SE AUTOTERMINA.
     public static final class ProtocolException extends IOException {
         public ProtocolException(String message) {
             super(message);
         }
     }
 
-    /**
-     * Peticion decodificada: opcode crudo, su enum (null si desconocido) y el payload acotado.
-     */
-    public record Request(int opCode, Op op, byte[] payload) {
-    }
+    // PETICION DECODIFICADA: OPCODE CRUDO, SU ENUM (NULL SI DESCONOCIDO) Y EL PAYLOAD ACOTADO.
+    public record Request(int opCode, Op op, byte[] payload) {}
 
-    /**
-     * Respuesta decodificada: estado crudo, su enum (null si desconocido) y el payload acotado.
-     */
-    public record Response(int statusCode, Status status, byte[] payload) {
-    }
+    // RESPUESTA DECODIFICADA: ESTADO CRUDO, SU ENUM (NULL SI DESCONOCIDO) Y EL PAYLOAD ACOTADO.
+    public record Response(int statusCode, Status status, byte[] payload) {}
 
     // ===================== ESCRITURA =====================
 
     public static void writeRequest(Channel ch, Op op, byte[] payload) throws IOException {
         byte[] p = payload == null ? EMPTY : payload;
-        if (p.length > MAX_REQUEST_PAYLOAD)
+        if (p.length > (op == Op.SET_ADAPTER_SETTINGS ? MAX_ADAPTER_PAYLOAD : MAX_REQUEST_PAYLOAD))
             throw new IllegalArgumentException("request payload too large: " + p.length);
         writeFrame(ch, op.code(), p);
     }
@@ -126,13 +105,13 @@ public final class HelperProtocol {
 
     // LEE UNA PETICION; DEVUELVE null EN EOF LIMPIO (FIN DE SESION). RECHAZA TAMANO ANTES DE ASIGNAR
     public static Request readRequest(Channel ch) throws IOException {
-        Frame f = readFrame(ch, MAX_REQUEST_PAYLOAD);
+        Frame f = readFrame(ch, true);
         return f == null ? null : new Request(f.kind, Op.from(f.kind), f.payload);
     }
 
     // LEE UNA RESPUESTA; DEVUELVE null EN EOF LIMPIO. RECHAZA TAMANO ANTES DE ASIGNAR
     public static Response readResponse(Channel ch) throws IOException {
-        Frame f = readFrame(ch, MAX_RESPONSE_PAYLOAD);
+        Frame f = readFrame(ch, false);
         return f == null ? null : new Response(f.kind, Status.from(f.kind), f.payload);
     }
 
@@ -141,12 +120,8 @@ public final class HelperProtocol {
     // RETO DE 128 BITS Y PRUEBA HMAC-SHA256 DE 256 BITS
     public static final int CHALLENGE_BYTES = 16, MAC_BYTES = 32;
 
-    /**
-     * Lado del helper: reta al servidor y verifica su prueba. El nombre de la tuberia es enumerable por cualquier
-     * proceso ({@code \\.\pipe\}), asi que no autentica a nadie; el secreto compartido viaja SOLO por la linea de
-     * comandos del helper elevado y nunca entra en el espacio de nombres de objetos. Devuelve false ante EOF,
-     * trama inesperada o MAC que no cuadra: el helper se autotermina sin servir una sola operacion.
-     */
+    // LADO DEL HELPER: RETA AL SERVIDOR Y VERIFICA SU PRUEBA. DEVUELVE FALSE ANTE EOF, TRAMA
+    // INESPERADA O MAC QUE NO CUADRA: EL HELPER SE AUTOTERMINA SIN SERVIR UNA SOLA OPERACION.
     public static boolean proveServer(Channel ch, String token) throws IOException {
         byte[] challenge = new byte[CHALLENGE_BYTES];
         new SecureRandom().nextBytes(challenge);
@@ -158,10 +133,8 @@ public final class HelperProtocol {
         return expected != null && MessageDigest.isEqual(expected, r.payload());
     }
 
-    /**
-     * Lado del padre: lee el reto del helper y responde con la prueba derivada del secreto. Devuelve false si la
-     * trama no es un AUTH con un reto del tamano exacto; el padre entonces abandona la sesion.
-     */
+    // LADO DEL PADRE: LEE EL RETO DEL HELPER Y RESPONDE CON LA PRUEBA DERIVADA DEL SECRETO. DEVUELVE
+    // FALSE SI LA TRAMA NO ES UN AUTH CON UN RETO DEL TAMANO EXACTO; EL PADRE ENTONCES ABANDONA LA SESION.
     public static boolean answerChallenge(Channel ch, String token) throws IOException {
         Request q = readRequest(ch);
         if (q == null || q.op() != Op.AUTH || q.payload().length != CHALLENGE_BYTES) {
@@ -187,8 +160,7 @@ public final class HelperProtocol {
     private static final byte[] EMPTY = new byte[0];
 
     // SEGUNDO BYTE (op O status) MAS PAYLOAD DE UNA TRAMA YA LEIDA
-    private record Frame(int kind, byte[] payload) {
-    }
+    private record Frame(int kind, byte[] payload) {}
 
     private static void writeFrame(Channel ch, int kind, byte[] payload) throws IOException {
         int len = payload.length;
@@ -203,13 +175,15 @@ public final class HelperProtocol {
     }
 
     // LEE UNA TRAMA COMPLETA; null SI EOF LIMPIO AL INICIO. VALIDA MAGIC/VERSION Y ACOTA EL PAYLOAD ANTES DE ASIGNAR
-    private static Frame readFrame(Channel ch, int maxPayload) throws IOException {
+    private static Frame readFrame(Channel ch, boolean request) throws IOException {
         byte[] header = new byte[HEADER];
         if (!ch.readFully(header, 0, HEADER)) return null;   // EOF LIMPIO EN LIMITE DE TRAMA
         if ((header[0] & 0xFF) != MAGIC) throw new ProtocolException("bad magic: " + (header[0] & 0xFF));
         if ((header[1] & 0xFF) != VERSION) throw new ProtocolException("bad version: " + (header[1] & 0xFF));
         int kind = header[2] & 0xFF;
         int len = ((header[3] & 0xFF) << 8) | (header[4] & 0xFF);
+        int maxPayload = !request ? MAX_RESPONSE_PAYLOAD
+                : kind == Op.SET_ADAPTER_SETTINGS.code() ? MAX_ADAPTER_PAYLOAD : MAX_REQUEST_PAYLOAD;
         // RECHAZO ANTES DE ASIGNAR: UN len HOSTIL NO PUEDE FORZAR UN ARRAY GIGANTE
         if (len > maxPayload) throw new ProtocolException("payload too large: " + len + " > " + maxPayload);
         byte[] payload = new byte[len];

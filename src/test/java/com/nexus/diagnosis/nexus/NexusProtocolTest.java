@@ -17,7 +17,7 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
-/** Pruebas puras y hostiles del codec UDP v2 de Nexus. */
+// PRUEBAS PURAS Y HOSTILES DEL CODEC UDP V2 DE NEXUS.
 class NexusProtocolTest {
     private static final int VERSION_OFFSET = 4;
     private static final int TYPE_OFFSET = 5;

@@ -1,6 +1,7 @@
 package com.nexus.diagnosis.net;
 
 import java.io.IOException;
+import java.math.BigInteger;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -27,13 +28,8 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-/**
- * Pruebas puras de la ruta de escritura SIN tocar un adaptador vivo ni elevar: validacion de campos, codec JSON
- * de la peticion, integridad HMAC de la instantanea (ida/vuelta y rechazo de fichero adulterado), TO_DHCP
- * conservando los DNS y el replay que revalida. Las llamadas nativas de escritura quedan sin ejercitar (solo
- * comprobadas en compilacion): las pruebas del punto de entrada del helper o rechazan antes de la barrera de
- * elevacion o se saltan si el runner corre elevado, de modo que jamas se aplica un SET real.
- */
+// PRUEBAS SIN CAMBIAR ADAPTADORES NI ELEVAR: VALIDACIÓN, JSON, INTEGRIDAD HMAC, DHCP CON DNS Y REAPLICACIÓN.
+// LAS ESCRITURAS NATIVAS NO SE EJERCITAN; LAS TRANSACCIONES Y SU REVERSIÓN USAN OPERACIONES SIMULADAS.
 class NetConfigTest {
     @Test
     void dadDeadlineUsesTransmitsAndRetransmitTimeWithSafeBounds() {
@@ -459,7 +455,8 @@ class NetConfigTest {
         for (String[] sample: List.of(
                 new String[]{"2001:db8:1:2:1234:5678:9abc:def0", "64"},
                 new String[]{"2806:2f0:71c0:f527:77ff:0:ffff:0", "72"},
-                new String[]{"2001:db8:1234:5678:9abc:def0:1234:5678", "73"})) {
+                new String[]{"2001:db8:1234:5678:9abc:def0:1234:5678", "73"},
+                new String[]{"2001:db8::b", "127"})) {
             int prefix = Integer.parseInt(sample[1]);
             String suffix = NetConfig.ipv6SuffixHex(sample[0], prefix);
             String rebuilt = NetConfig.combineIpv6Suffix(sample[0], prefix, suffix);
@@ -474,6 +471,95 @@ class NetConfigTest {
         assertEquals("", NetConfig.combineIpv6Suffix("2001:db8::1", 73, "00000000000000ff"));
         assertEquals("", NetConfig.combineIpv6Suffix("2001:db8::1", 73, "00000000000001"));
         assertEquals("", NetConfig.combineIpv6Suffix("2001:db8::1", 72, "0000"));
+    }
+
+    @Test
+    void compressedIpv6SuffixProducesACompleteZeroPaddedAddress() {
+        String observed = "2001:db8:1:2:1234:5678:9abc:def0";
+        assertEquals("2001:0db8:0001:0002:0000:0000:0000:ffff",
+                NetConfig.combineIpv6Suffix(observed, 64, " ::FFFF "));
+        assertEquals("2001:0db8:0001:0002:0001:0000:0000:0002",
+                NetConfig.combineIpv6Suffix(observed, 64, "1::2"));
+        assertEquals("2001:0db8:0001:0002:abcd:0000:0000:0000",
+                NetConfig.combineIpv6Suffix(observed, 64, "abcd::"));
+        assertEquals("2001:0db8:0001:0002:0000:0000:0000:0000",
+                NetConfig.combineIpv6Suffix(observed, 64, "::"));
+        Apply apply = NetConfig.manualIpv6(new Target(12, GUID), observed, 64, "::ffff");
+        assertNotNull(apply);
+        assertEquals("2001:0db8:0001:0002:0000:0000:0000:ffff", apply.address());
+        assertNull(NetConfig.validate(apply));
+    }
+
+    @Test
+    void compressedIpv6SuffixPreservesPrefixesAtPartialHextetsAndBits() {
+        String observed = "2001:db8:1:2:9abc:def0:1234:5678";
+        for (int prefix: new int[]{64, 72, 73, 112}) {
+            String combined = NetConfig.combineIpv6Suffix(observed, prefix, "::ffff");
+            assertFalse(combined.isBlank(), "compressed /" + prefix);
+            assertTrue(NetConfig.sameIpv6Prefix(observed, combined, prefix));
+            assertTrue(combined.endsWith(":ffff"));
+            assertNotNull(NetConfig.manualIpv6(new Target(12, GUID), observed, prefix, "::ffff"));
+        }
+        assertEquals("2001:0db8:0001:0002:9a00:0000:0000:ffff",
+                NetConfig.combineIpv6Suffix(observed, 72, "::ffff"));
+        assertEquals("2001:0db8:0001:0002:9a80:0000:0000:ffff",
+                NetConfig.combineIpv6Suffix(observed, 73, "::ffff"));
+        assertEquals("2001:0db8:0001:0002:9aff:0000:0000:ffff",
+                NetConfig.combineIpv6Suffix(observed, 73, "7f::ffff"));
+        assertEquals("2001:0db8:0000:0000:0000:0000:0000:000b",
+                NetConfig.combineIpv6Suffix("2001:db8::a", 127, "::1"));
+        assertEquals("2001:0db8:0000:0000:0000:0000:0000:000a",
+                NetConfig.combineIpv6Suffix("2001:db8::b", 127, "::"));
+    }
+
+    @Test
+    void compressedIpv6SuffixRejectsOverflowAndMalformedSeparators() {
+        String observed = "2001:db8:1:2:9abc:def0:1234:5678";
+        for (String suffix: List.of("1::2::3", ":::ffff", "::ffff:", ":ffff", "1:2:3:4:",
+                "::10000", "::gggg", "::ffff%2", "::192.0.2.1", "1:2::3:4", "0000::0:0:0:0")) {
+            assertEquals("", NetConfig.combineIpv6Suffix(observed, 64, suffix), suffix);
+            assertNull(NetConfig.manualIpv6(new Target(12, GUID), observed, 64, suffix), suffix);
+        }
+        assertEquals("", NetConfig.combineIpv6Suffix(observed, 72, "100::ffff"));
+        assertEquals("", NetConfig.combineIpv6Suffix(observed, 73, "80::ffff"));
+        assertEquals("", NetConfig.combineIpv6Suffix(observed, 113, "::8000"));
+        assertEquals("", NetConfig.combineIpv6Suffix(observed, 127, "::2"));
+        assertEquals("", NetConfig.combineIpv6Suffix(observed, 128, "::"));
+        assertEquals("", NetConfig.combineIpv6Suffix("192.168.1.1", 64, "::ffff"));
+    }
+
+    @Test
+    void ipv6SuffixPreservesEveryPrefixAgainstAnIntegerMask() {
+        String observed = "2aa5:5aa5:5aa5:5aa5:5aa5:5aa5:5aa5:5aa5";
+        BigInteger address = new BigInteger(1, IpTools.parseIp(observed).getAddress());
+        for (int prefix = 1; prefix < 128; prefix++) {
+            int hostBits = 128 - prefix;
+            BigInteger hostMask = BigInteger.ONE.shiftLeft(hostBits).subtract(BigInteger.ONE);
+            BigInteger fixed = address.and(hostMask.not());
+            String zeroed = NetConfig.combineIpv6Suffix(observed, prefix, "::");
+            assertTrue(zeroed.matches("[0-9a-f]{4}(?::[0-9a-f]{4}){7}"), "zero format /" + prefix);
+            assertEquals(fixed, new BigInteger(1, IpTools.parseIp(zeroed).getAddress()), "zero host /" + prefix);
+            String minimum = NetConfig.combineIpv6Suffix(observed, prefix, "::1");
+            assertEquals(fixed.add(BigInteger.ONE), new BigInteger(1, IpTools.parseIp(minimum).getAddress()),
+                    "last host bit /" + prefix);
+            String original = NetConfig.combineIpv6Suffix(observed, prefix, NetConfig.ipv6SuffixHex(observed, prefix));
+            assertEquals(address, new BigInteger(1, IpTools.parseIp(original).getAddress()), "round-trip /" + prefix);
+            if (hostBits > 16) {
+                int firstBits = ((hostBits - 1) & 15) + 1;
+                String suffix = Integer.toHexString(1 << (firstBits - 1)) + "::";
+                String highest = NetConfig.combineIpv6Suffix(observed, prefix, suffix);
+                assertEquals(fixed.add(BigInteger.ONE.shiftLeft(hostBits - 1)),
+                        new BigInteger(1, IpTools.parseIp(highest).getAddress()), "first host bit /" + prefix);
+                if (firstBits < 16)
+                    assertEquals("", NetConfig.combineIpv6Suffix(observed, prefix,
+                            Integer.toHexString(1 << firstBits) + "::"), "prefix overflow /" + prefix);
+            } else if (hostBits < 16) {
+                assertEquals("", NetConfig.combineIpv6Suffix(observed, prefix,
+                        "::" + Integer.toHexString(1 << hostBits)), "prefix overflow /" + prefix);
+            }
+        }
+        assertNull(NetConfig.manualIpv6(new Target(12, GUID), "2001:db8::a", 1, "::"),
+                "una dirección completa de ceros no es asignable");
     }
 
     // ===================== TRANSACCION DEL HELPER (BACKEND FALSO, SIN ESCRITURA REAL) =====================

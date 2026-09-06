@@ -20,9 +20,7 @@ import java.util.function.BooleanSupplier;
 
 import static com.nexus.diagnosis.config.Timing.STUN_TIMEOUT;
 
-/**
- * Busca indicios de reparto WAN entre flujos de una misma conexion IPv4.
- */
+// BUSCA INDICIOS DE REPARTO WAN ENTRE FLUJOS DE UNA MISMA CONEXION IPV4.
 public final class MultiWan {
     private static final List<Service> STUN_SERVICES = List.of(new Service("stun.cloudflare.com", 3478),
             new Service("stun.l.google.com", 19302), new Service("global.stun.twilio.com", 3478));
@@ -34,26 +32,18 @@ public final class MultiWan {
     private static final ThreadPoolExecutor DNS = new ThreadPoolExecutor(3, 3, 0, TimeUnit.MILLISECONDS,
             new SynchronousQueue<>(), ThreadTool.daemon("nexus-multiwan-dns"));
 
-    private MultiWan() {
-    }
+    private MultiWan() {}
 
-    /**
-     * IP publica observada y numero de flujos cuyo mapeo se mantuvo entre las dos fases.
-     */
-    public record Exit(String publicIp, int flows) {
-    }
+    // IP PUBLICA OBSERVADA Y NUMERO DE FLUJOS CUYO MAPEO SE MANTUVO ENTRE LAS DOS FASES.
+    public record Exit(String publicIp, int flows) {}
 
-    /**
-     * Evidencia de una conexion; no enumera enlaces fisicos ni identifica proveedores.
-     */
+    // EVIDENCIA DE UNA CONEXION; NO ENUMERA ENLACES FISICOS NI IDENTIFICA PROVEEDORES.
     public record Path(Candidate candidate, List<Exit> exits, int attempted, int answered, int destinations) {
         public Path {
             exits = List.copyOf(exits);
         }
 
-        /**
-         * Numero de IP publicas respaldadas por al menos dos flujos independientes.
-         */
+        // NUMERO DE IP PUBLICAS RESPALDADAS POR AL MENOS DOS FLUJOS INDEPENDIENTES.
         public int confirmedCount() {
             return (int) exits.stream().filter(exit -> exit.flows() >= 2).count();
         }
@@ -62,26 +52,20 @@ public final class MultiWan {
             return confirmedCount() > 1;
         }
 
-        /**
-         * Cobertura minima para informar ausencia de indicios; no limita la evidencia positiva.
-         */
+        // COBERTURA MINIMA PARA INFORMAR AUSENCIA DE INDICIOS; NO LIMITA LA EVIDENCIA POSITIVA.
         public boolean sufficient() {
             return answered >= 8 && destinations >= 2;
         }
     }
 
-    /**
-     * Foto de resultados independientes: nunca combina IP publicas de diferentes adaptadores.
-     */
+    // FOTO DE RESULTADOS INDEPENDIENTES: NUNCA COMBINA IP PUBLICAS DE DIFERENTES ADAPTADORES.
     public record Result(List<Path> paths) {
         public Result {
             paths = List.copyOf(paths);
         }
     }
 
-    /**
-     * Sondea flujos por conexion y descarta las conexiones que cambian durante la ronda.
-     */
+    // SONDEA FLUJOS POR CONEXION Y DESCARTA LAS CONEXIONES QUE CAMBIAN DURANTE LA RONDA.
     public static Result detect(Settings settings, BooleanSupplier current) {
         List<Candidate> before = candidates(Iphlp.adapters(), Iphlp.routes());
         if (before.isEmpty()) return new Result(List.of());
@@ -97,9 +81,7 @@ public final class MultiWan {
         return new Result(paths);
     }
 
-    /**
-     * Construye candidatos deterministas sin red para pruebas y para explicar qué interfaces se sondean.
-     */
+    // CONSTRUYE CANDIDATOS DETERMINISTAS SIN RED PARA PRUEBAS Y PARA EXPLICAR QUÉ INTERFACES SE SONDEAN.
     static List<Candidate> candidates(List<IphlpAdapter> adapters, List<IphlpRoute> routes) {
         if (adapters == null || routes == null) return List.of();
         Map<Integer, IphlpAdapter> byIndex = new LinkedHashMap<>();
@@ -169,8 +151,7 @@ public final class MultiWan {
             for (Service service: STUN_SERVICES) {
                 try {
                     lookups.put(service, DNS.submit(() -> resolver.resolve(service.host())));
-                } catch (RejectedExecutionException ignored) {
-                }
+                } catch (RejectedExecutionException ignored) {}
             }
             while (!lookups.isEmpty() && current.getAsBoolean() && !Thread.currentThread().isInterrupted()
                     && System.nanoTime() < deadline) {
@@ -279,8 +260,7 @@ public final class MultiWan {
             for (Flow flow: flows) {
                 try {
                     flow.channel.close();
-                } catch (IOException ignored) {
-                }
+                } catch (IOException ignored) {}
             }
         }
         List<Exit> exits = counts.entrySet().stream().map(entry -> new Exit(entry.getKey(), entry.getValue()))
@@ -341,14 +321,10 @@ public final class MultiWan {
         return first == 0 || first == 127 || first >= 224;
     }
 
-    /**
-     * Conexion local seleccionada; el gateway describe la tabla y no fuerza el enrutamiento de Windows.
-     */
-    public record Candidate(String interfaceName, String guid, int ifIndex, String localIp, String gateway) {
-    }
+    // CONEXION LOCAL SELECCIONADA; EL GATEWAY DESCRIBE LA TABLA Y NO FUERZA EL ENRUTAMIENTO DE WINDOWS.
+    public record Candidate(String interfaceName, String guid, int ifIndex, String localIp, String gateway) {}
 
-    private record Service(String host, int port) {
-    }
+    private record Service(String host, int port) {}
 
     private static final class Flow {
         final DatagramChannel channel;

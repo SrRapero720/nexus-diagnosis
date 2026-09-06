@@ -8,9 +8,7 @@ import java.net.Inet6Address;
 import java.net.InetAddress;
 import java.util.*;
 
-/**
- * Configuracion de red preparada por el orquestador para un cliente Nexus.
- */
+// CONFIGURACION DE RED PREPARADA POR EL ORQUESTADOR PARA UN CLIENTE NEXUS.
 public record Assignment(UUID id, long deviceSid, String hostName, String ipv4, int prefixLength, String gatewayV4,
                          String ipv6LinkLocal, String ipv6Global, int ipv6PrefixLength, boolean temporaryIpv6,
                          List<String> dnsV4, List<String> dnsV6) {
@@ -52,9 +50,7 @@ public record Assignment(UUID id, long deviceSid, String hostName, String ipv4, 
         validDns(dnsV6, true);
     }
 
-    /**
-     * Serializa la asignacion como objeto JSON plano para el datagrama Nexus.
-     */
+    // SERIALIZA LA ASIGNACION COMO OBJETO JSON PLANO PARA EL DATAGRAMA NEXUS.
     public String json() {
         Map<String, Object> m = new LinkedHashMap<>();
         m.put("id", id.toString());
@@ -72,9 +68,7 @@ public record Assignment(UUID id, long deviceSid, String hostName, String ipv4, 
         return Json.write(m);
     }
 
-    /**
-     * Decodifica una asignacion; devuelve null ante JSON o campos invalidos.
-     */
+    // DECODIFICA UNA ASIGNACION; DEVUELVE NULL ANTE JSON O CAMPOS INVALIDOS.
     public static Assignment fromJson(String text) {
         Map<String, Object> m = Json.object(text);
         if (m == null) return null;
@@ -90,9 +84,7 @@ public record Assignment(UUID id, long deviceSid, String hostName, String ipv4, 
         }
     }
 
-    /**
-     * Resumen compacto para el panel del cliente.
-     */
+    // RESUMEN COMPACTO PARA EL PANEL DEL CLIENTE.
     public String summary() {
         StringBuilder b = new StringBuilder(ipv4);
         if (!hostName.isBlank()) b.append(" · ").append(hostName);

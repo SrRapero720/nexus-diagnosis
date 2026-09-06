@@ -7,11 +7,8 @@ import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
-/**
- * Verifica la aritmetica de bufferbloat con muestras sinteticas y deterministas: mediana (par e impar),
- * percentil por rango mas cercano y la escala de calificacion de Waveform, incluidos los limites exactos
- * de cada nota. No toca la red; solo las funciones puras de calculo.
- */
+// PRUEBAS PURAS CON MUESTRAS SINTÉTICAS: MEDIANAS PARES/IMPARES, PERCENTIL POR RANGO MÁS CERCANO
+// Y LÍMITES EXACTOS DE LA ESCALA WAVEFORM, SIN UTILIZAR LA RED.
 class BufferbloatTest {
 
     // LISTA [from..to] INCLUSIVE COMO DOBLES, PARA PERCENTILES DETERMINISTAS

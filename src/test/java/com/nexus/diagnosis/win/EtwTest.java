@@ -15,12 +15,8 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
-/**
- * Pruebas de ETW: la sonda de capacidad debe ser coherente con la elevacion, y la muestra acotada
- * ({@link Etw#sample(int)}) debe dar un resultado honesto sin elevacion (StartTraceW deniega, started=false con un
- * codigo Win32 real) y no dejar la sesion colgada (dos muestras seguidas dan el mismo veredicto). El caso
- * elevado que si arranca la sesion no se automatiza (necesita un token de administrador o Performance Log Users).
- */
+// VERIFICA CAPACIDAD ETW SEGÚN PRIVILEGIOS, CÓDIGOS WIN32 REALES, CIERRE DE SESIONES Y CONTADORES.
+// LAS MUESTRAS REPETIDAS DEBEN FINALIZAR TANTO SI ARRANCAN COMO SI WINDOWS DENIEGA SU APERTURA.
 class EtwTest {
 
     @Test

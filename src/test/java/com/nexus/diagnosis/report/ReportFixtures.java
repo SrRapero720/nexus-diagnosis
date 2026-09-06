@@ -14,11 +14,8 @@ import com.nexus.diagnosis.win.NicHardware;
 import com.nexus.diagnosis.win.RootStore;
 import com.nexus.diagnosis.win.Wfp;
 
-/**
- * Entradas sinteticas compartidas por las pruebas del modelo y del renderizador PDF: un reporte lleno con
- * muchas secciones pobladas y otro con una traza medida-pero-vacia y el resto ausente. Se centraliza aqui
- * para no duplicar el armado de records en cada prueba y para que el modelo se ejercite sin construir la GUI.
- */
+// ENTRADAS SINTÉTICAS COMPARTIDAS POR PRUEBAS DEL MODELO Y PDF, SIN CONSTRUIR LA INTERFAZ.
+// INCLUYE UN REPORTE COMPLETO Y OTRO CON TRAZA MEDIDA SIN RESULTADOS Y LAS DEMÁS SECCIONES AUSENTES.
 final class ReportFixtures {
     static final long NOW = 1_700_000_000_000L;
 

@@ -15,12 +15,8 @@ import java.util.List;
 import static com.nexus.diagnosis.NexusDiagnosis.LOGGER;
 import static java.lang.foreign.ValueLayout.*;
 
-/**
- * Radio y congestion Wi-Fi via wlanapi, sin privilegios de administrador. Toma de la interfaz WLAN la
- * conexion actual (SSID, BSSID, PHY, calidad de senal, tasas, autenticacion y cifrado) y la lista de BSS
- * visibles (BSSID, RSSI, canal y banda) para el analisis de congestion. Sin interfaz WLAN devuelve un estado
- * "sin wifi" en vez de fallar. Deriva el canal y la banda de la frecuencia central. No lanza procesos.
- */
+// LEE CONEXIÓN WLAN Y BSS VISIBLES MEDIANTE WLANAPI PARA ANALIZAR RADIO Y CONGESTIÓN.
+// DERIVA CANAL Y BANDA; SIN INTERFAZ DEVUELVE AUSENCIA DE WI-FI. NO REQUIERE ELEVACIÓN NI LANZA PROCESOS.
 @SuppressWarnings("restricted")
 public final class Wifi {
     private static final Marker IT = MarkerManager.getMarker(Wifi.class.getSimpleName());
@@ -52,8 +48,7 @@ public final class Wifi {
         public static final FunctionDescriptor FREE = FunctionDescriptor.ofVoid(ADDRESS);
         public static final FunctionDescriptor CLOSE = FunctionDescriptor.of(JAVA_INT, ADDRESS, ADDRESS);
 
-        private Desc() {
-        }
+        private Desc() {}
     }
 
     private static final Linker LINKER = Linker.nativeLinker();
@@ -82,12 +77,9 @@ public final class Wifi {
         WLAN_CLOSE = close;
     }
 
-    private Wifi() {
-    }
+    private Wifi() {}
 
-    /**
-     * Indica si el binding contra wlanapi quedo enlazado y las consultas son invocables.
-     */
+    // INDICA SI EL ENLACE NATIVO CONTRA WLANAPI QUEDO ENLAZADO Y LAS CONSULTAS SON INVOCABLES.
     public static boolean available() {
         return WLAN_OPEN != null && WLAN_ENUM != null;
     }
@@ -246,9 +238,7 @@ public final class Wifi {
 
     // ===================== CONVERSIONES PURAS =====================
 
-    /**
-     * Canal Wi-Fi a partir de la frecuencia central en kHz (2.4GHz, 5GHz y 6GHz); 0 si no cae en ninguna banda.
-     */
+    // DERIVA EL CANAL DE LA FRECUENCIA CENTRAL EN KILOHERCIOS PARA LAS BANDAS DE 2.4, 5 Y 6 GHZ.
     public static int channelFromKhz(int khz) {
         if (khz == 2484000) return 14;
         if (khz >= 2412000 && khz < 2484000) return (khz - 2412000) / 5000 + 1;
@@ -257,9 +247,7 @@ public final class Wifi {
         return 0;
     }
 
-    /**
-     * Banda Wi-Fi a partir de la frecuencia central en kHz.
-     */
+    // BANDA WI-FI A PARTIR DE LA FRECUENCIA CENTRAL EN KHZ.
     public static String bandFromKhz(int khz) {
         if (khz > 0 && khz < 3000000) return "2.4 GHz";
         if (khz >= 3000000 && khz < 5925000) return "5 GHz";

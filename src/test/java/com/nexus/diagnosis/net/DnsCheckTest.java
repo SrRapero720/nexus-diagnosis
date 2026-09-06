@@ -17,11 +17,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeFalse;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
-/**
- * Verifica el motor DNS (dnsjava) contra 1.1.1.1 como verdad de campo: resolucion A comparada con
- * Resolve-DnsName, NXDOMAIN de una etiqueta inexistente, bandera AD de un dominio firmado y SERVFAIL de un
- * dominio con DNSSEC roto. Todas las pruebas dependientes de red se saltan con mensaje cuando no hay salida.
- */
+// CONTRASTA DNS CON 1.1.1.1 Y POWERSHELL: REGISTROS A, NXDOMAIN, AD Y SERVFAIL ANTE DNSSEC ROTO.
+// LAS PRUEBAS DEPENDIENTES DE LA RED SE OMITEN CUANDO NO HAY SALIDA.
 class DnsCheckTest {
     private static final String CF = "1.1.1.1";
 

@@ -16,23 +16,16 @@ import java.util.List;
 import static com.nexus.diagnosis.NexusDiagnosis.LOGGER;
 import static com.nexus.diagnosis.config.Timing.IDENTITY_DNS_TIMEOUT;
 
-/**
- * Mapeo IP→ASN por las zonas DNS de Team Cymru: {@code origin.asn.cymru.com} (v4, octetos invertidos) y
- * {@code origin6.asn.cymru.com} (v6, nibbles invertidos) dan el numero de AS, el prefijo y el pais; una
- * segunda consulta a {@code AS<n>.asn.cymru.com} da el nombre del operador. Consulta siempre a un resolver
- * publico explicito (1.1.1.1), porque la ruta :53 del ISP de esta maquina esta intervenida.
- */
+// MAPEO IP→ASN POR DNS DE TEAM CYMRU: OBTIENE AS, PREFIJO Y PAIS CON ORIGIN/ORIGIN6.
+// CONSULTA AS<N>.ASN.CYMRU.COM PARA EL OPERADOR Y USA SIEMPRE EL RESOLVER PUBLICO 1.1.1.1.
 public final class Cymru {
     private static final Marker IT = MarkerManager.getMarker(Cymru.class.getSimpleName());
     private static final String RESOLVER = "1.1.1.1";
 
-    private Cymru() {
-    }
+    private Cymru() {}
 
-    /** Busca el ASN de una IP publica (v4 o v6); null si es privada, invalida o Cymru no responde. */
-    /**
-     * Busca el ASN conservando el timeout de DNS de la ronda que la inicio.
-     */
+    // BUSCA EL ASN DE UNA IP PUBLICA (V4 O V6); NULL SI ES PRIVADA, INVALIDA O CYMRU NO RESPONDE.
+    // BUSCA EL ASN CONSERVANDO EL TIMEOUT DE DNS DE LA RONDA QUE LA INICIO.
     public static Asn lookup(String ip, Settings settings) {
         if (settings == null) throw new IllegalArgumentException("settings is null");
         if (ip == null || ip.isBlank() || IpTools.isPrivate(ip)) return null;
@@ -50,10 +43,8 @@ public final class Cymru {
                 country.isEmpty() ? null : country);
     }
 
-    /**
-     * Nombre de consulta de la zona origin para una IP: v4 con octetos invertidos, v6 con nibbles invertidos.
-     * Puro y sin DNS (el literal v6 se expande a 16 bytes localmente); devuelve null si no es un literal IP.
-     */
+    // NOMBRE DE CONSULTA DE LA ZONA ORIGIN PARA UNA IP: V4 CON OCTETOS INVERTIDOS, V6 CON NIBBLES INVERTIDOS.
+    // PURO Y SIN DNS (EL LITERAL V6 SE EXPANDE A 16 BYTES LOCALMENTE); DEVUELVE NULL SI NO ES UN LITERAL IP.
     public static String originName(String ip) {
         String s = strip(ip);
         if (IpTools.isV4Literal(s)) {

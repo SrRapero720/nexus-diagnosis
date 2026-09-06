@@ -12,11 +12,8 @@ import javafx.scene.text.TextAlignment;
 
 import java.util.function.DoubleConsumer;
 
-/**
- * Velocimetro de ancho de banda: arco de 245 grados con doble escala (0-1G en pasos de 100M y 1-10G en pasos de 1G),
- * aguja y color segun la fase (descarga en morado, subida en azul). Dibuja sobre el sistema logico 380x300 del mock
- * y lo escala uniformemente al tamano del canvas para conservar el circulo.
- */
+// VELOCÍMETRO DE 245°: ESCALA 0–1 GIGABITS/S EN PASOS DE 100 MEGABITS/S Y 1–10 EN PASOS DE 1 GIGABIT/S.
+// DESCARGA MORADA Y SUBIDA AZUL; ESCALA UNIFORMEMENTE EL LIENZO LÓGICO 380×300 PARA CONSERVAR EL CÍRCULO.
 final class Gauge extends Pane {
     private static final double CX = 190, CY = 190, R = 150, START = -212.5, SWEEP = 245;
     // DEGRADADOS CONSTANTES DEL ARCO (DESCARGA MORADA, SUBIDA AZUL): SE CONSTRUYEN UNA VEZ, NO POR FOTOGRAMA

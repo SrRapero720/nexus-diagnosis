@@ -10,12 +10,8 @@ import static com.nexus.diagnosis.NexusDiagnosis.LOGGER;
 import static java.lang.foreign.ValueLayout.ADDRESS;
 import static java.lang.foreign.ValueLayout.JAVA_INT;
 
-/**
- * Estado de privilegios del proceso (advapi32/kernel32) sin lanzar procesos: consulta el token propio para
- * saber si esta elevado y de que tipo (default/full/limited), y comprueba pertenencia a un grupo por SID.
- * El estado de elevacion se calcula una sola vez y se cachea. Toda funcion privilegiada del diagnostico
- * pregunta aqui primero y devuelve un estado {@code REQUIRES_ELEVATION} en vez de intentar y fallar.
- */
+// CONSULTA ELEVACIÓN, TIPO DE TOKEN Y PERTENENCIA A GRUPOS POR SID SIN LANZAR PROCESOS.
+// LA ELEVACIÓN Y SU TIPO SE CONSERVAN DURANTE LA VIDA DEL PROCESO.
 @SuppressWarnings("restricted")
 public final class Privilege {
     private static final Marker IT = MarkerManager.getMarker(Privilege.class.getSimpleName());
@@ -36,8 +32,7 @@ public final class Privilege {
         public static final FunctionDescriptor CHECK = FunctionDescriptor.of(JAVA_INT, ADDRESS, ADDRESS, ADDRESS);
         public static final FunctionDescriptor CONV_SID = FunctionDescriptor.of(JAVA_INT, ADDRESS, ADDRESS);
 
-        private Desc() {
-        }
+        private Desc() {}
     }
 
     private static final Linker LINKER = Linker.nativeLinker();
@@ -87,31 +82,22 @@ public final class Privilege {
         LOGGER.info(IT, "Process elevation: elevated={} type={}", ELEVATED, typeName(ELEV_TYPE));
     }
 
-    private Privilege() {
-    }
+    private Privilege() {}
 
-    /**
-     * Tipo de elevacion del token (TOKEN_ELEVATION_TYPE); UNKNOWN si el binding no esta disponible.
-     */
+    // TIPO DE ELEVACION DEL TOKEN (TOKEN_ELEVATION_TYPE); UNKNOWN SI EL ENLACE NATIVO NO ESTA DISPONIBLE.
     public enum Type {DEFAULT, FULL, LIMITED, UNKNOWN}
 
-    /**
-     * Indica si el binding contra advapi32/kernel32 quedo enlazado.
-     */
+    // INDICA SI EL ENLACE NATIVO CONTRA ADVAPI32/KERNEL32 QUEDO ENLAZADO.
     public static boolean available() {
         return OPEN_TOKEN != null && GET_TOKEN_INFO != null;
     }
 
-    /**
-     * Indica si el proceso corre elevado (TokenElevation.TokenIsElevated). Cacheado para la vida del proceso.
-     */
+    // INDICA SI EL PROCESO CORRE ELEVADO (TOKENELEVATION.TOKENISELEVATED). CACHEADO PARA LA VIDA DEL PROCESO.
     public static boolean elevated() {
         return ELEVATED;
     }
 
-    /**
-     * Tipo de elevacion cacheado: Full/Limited en cuentas con UAC de administrador, Default en el resto.
-     */
+    // TIPO DE ELEVACION CACHEADO: FULL/LIMITED EN CUENTAS CON UAC DE ADMINISTRADOR, DEFAULT EN EL RESTO.
     public static Type type() {
         return switch (ELEV_TYPE) {
             case 1 -> Type.DEFAULT;
@@ -121,11 +107,8 @@ public final class Privilege {
         };
     }
 
-    /**
-     * Comprueba si el usuario del proceso pertenece al grupo indicado por su SID (formato SDDL, p.ej.
-     * {@code S-1-5-32-559}). Duplica el token propio a uno de impersonacion, que es lo que exige
-     * CheckTokenMembership, y libera todo. Devuelve false si el binding falta o el SID es invalido.
-     */
+    // COMPRUEBA PERTENENCIA AL SID SDDL MEDIANTE UN TOKEN DE SUPLANTACIÓN Y LIBERA LOS RECURSOS.
+    // DEVUELVE FALSE SI FALTAN ENLACES NATIVOS O EL SID ES INVÁLIDO.
     public static boolean memberOf(String sidString) {
         if (CONVERT_SID == null || CHECK_MEMBER == null || DUP_TOKEN == null || CUR_PROC == null) return false;
         try (Arena ar = Arena.ofConfined()) {

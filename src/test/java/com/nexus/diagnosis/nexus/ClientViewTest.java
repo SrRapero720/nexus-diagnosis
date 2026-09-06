@@ -7,7 +7,7 @@ import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
-/** Verifica el resumen visible de la direccion IPv6 asignada al cliente Nexus. */
+// VERIFICA EL RESUMEN VISIBLE DE LA DIRECCION IPV6 ASIGNADA AL CLIENTE NEXUS.
 class ClientViewTest {
 
     @Test

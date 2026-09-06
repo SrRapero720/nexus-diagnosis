@@ -17,7 +17,6 @@ import java.lang.invoke.MethodHandle;
 import java.net.Inet4Address;
 import java.net.Inet6Address;
 import java.net.InetAddress;
-import java.net.UnknownHostException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -32,14 +31,8 @@ import static com.nexus.diagnosis.NexusDiagnosis.LOGGER;
 import static com.nexus.diagnosis.win.Registry.HKLM;
 import static java.lang.foreign.ValueLayout.*;
 
-/**
- * Ruta de ESCRITURA privilegiada: el conjunto cerrado de operaciones {@code SET_*} que el helper elevado
- * ejecuta sobre iphlpapi y netsh acotado para fijar direccion, gateway, DHCP, DNS y nombre de un adaptador.
- * Cada escritura queda precedida por una instantanea firmada del estado actual bajo {@code %ProgramData%\Nexus}
- * para poder revertir, y por una validacion campo a campo del propio helper (el padre NO es frontera de confianza).
- * La clase reune las tres piezas de esa ruta: los bindings FFM de escritura (solo invocables elevado), el codec y
- * la validacion puros que comparten padre y helper, y la orquestacion de elevacion del lado del padre.
- */
+// RUTA PRIVILEGIADA DE CONFIGURACION: EL HELPER ELEVADO EJECUTA OPERACIONES SET_* SOBRE DIRECCION, GATEWAY, DHCP, DNS Y NOMBRE.
+// CADA ESCRITURA VALIDA CAMPOS Y GUARDA INSTANTANEA HMAC PARA REVERSION; PADRE Y HELPER COMPARTEN CODEC Y VALIDACION.
 @SuppressWarnings("restricted")
 public final class NetConfig {
     private static final Marker IT = MarkerManager.getMarker(NetConfig.class.getSimpleName());
@@ -110,8 +103,7 @@ public final class NetConfig {
         // ConvertSidToStringSidW(PSID, LPWSTR*) -> BOOL
         public static final FunctionDescriptor SID_TO_STR = FunctionDescriptor.of(JAVA_INT, ADDRESS, ADDRESS);
 
-        private Desc() {
-        }
+        private Desc() {}
     }
 
     private static final Linker LINKER = Linker.nativeLinker();
@@ -156,19 +148,12 @@ public final class NetConfig {
         SID_TO_STR = sidToStr;
     }
 
-    private NetConfig() {
-    }
+    private NetConfig() {}
 
     // ===================== MODELO DE DATOS DE LA RUTA DE ESCRITURA =====================
 
-    /**
-     * Peticion de aplicacion de una sola operacion {@code SET_*}. El opcode elige que campos se leen: familia,
-     * direccion, prefijo y lifetimes para las de direccion; la lista de DNS para {@code SET_DNS}; el nombre para
-     * {@code SET_NAME}. {@code ifIndex} identifica el adaptador para las tablas de direccion; {@code ifGuid}
-     * (formato {@code {8-4-4-4-12}}) nombra la instantanea de reversion y la interfaz de {@code SetInterfaceDnsSettings}.
-     * {@code enabled} activa privacidad en {@code SET_IPV6_PRIVACY} y selecciona el almacen activo en una
-     * {@code SET_IPV6} temporal.
-     */
+    // PETICION DE UNA OPERACION SET_*; OP Y FAMILIA, DIRECCION, PREFIJO, LIFETIMES, DNS O NOMBRE DEFINEN LOS CAMPOS.
+    // IFINDEX/IFGUID IDENTIFICAN ADAPTADOR E INSTANTANEA; ENABLED CONTROLA PRIVACIDAD IPV6 Y DIRECCION TEMPORAL.
     public record Apply(Op op, int ifIndex, String ifGuid, int family, String address, String gatewayV4, int prefixLen,
                         long validLifetime, long preferredLifetime, List<String> dns, String name, boolean enabled) {
         public Apply {
@@ -177,17 +162,11 @@ public final class NetConfig {
 
     }
 
-    /**
-     * Adaptador local que delimita una transaccion de configuracion.
-     */
-    public record Target(int ifIndex, String ifGuid) {
-    }
+    // ADAPTADOR LOCAL QUE DELIMITA UNA TRANSACCION DE CONFIGURACION.
+    public record Target(int ifIndex, String ifGuid) {}
 
-    /**
-     * Instantanea del estado del adaptador previa a cualquier escritura: direcciones v4/v6 (cada una {@code ip/prefijo}),
-     * servidores DNS por familia y nombre de equipo. Es la memoria de reversion; se serializa firmada y se relee
-     * revalidando campo a campo, nunca se aplica a ciegas.
-     */
+    // INSTANTANEA PREVIA DEL ADAPTADOR: DIRECCIONES V4/V6, DNS, DHCP, GATEWAYS, PRIVACIDAD IPV6 Y NOMBRE.
+    // SE FIRMA PARA REVERSION Y SE REVALIDA CAMPO A CAMPO; NUNCA SE APLICA A CIEGAS.
     public record Snapshot(String ifGuid, int ifIndex, String name, boolean dhcpV4Enabled,
                            boolean dnsDhcpV4Enabled, boolean dnsDhcpV6Enabled,
                            boolean temporaryAddressesActiveEnabled, boolean temporaryAddressesActiveKnown,
@@ -211,31 +190,19 @@ public final class NetConfig {
         }
     }
 
-    /**
-     * Plan de retirada del direccionamiento estatico conservando la lista de DNS, salvo que se pida el reinicio de
-     * DNS a los provistos por DHCP. OJO: {@code staticRemoved} indica que la operacion vuelve a habilitar DHCP y
-     * retira el direccionamiento estatico.
-     */
+    // PLAN DE RETIRADA DEL DIRECCIONAMIENTO ESTATICO CONSERVANDO LA LISTA DE DNS, SALVO QUE SE PIDA EL REINICIO DE DNS A LOS
+    // PROVISTOS POR DHCP. OJO: STATICREMOVED INDICA QUE LA OPERACION VUELVE A HABILITAR DHCP Y RETIRA EL DIRECCIONAMIENTO ESTATICO.
     public record DhcpPlan(int ifIndex, String ifGuid, boolean staticRemoved, List<String> preservedDns,
-                           boolean dnsReset) {
-    }
+                           boolean dnsReset) {}
 
-    /**
-     * Resultado de una operacion de escritura: exito, codigo Win32 exacto y motivo de rechazo cuando falla.
-     */
-    public record ApplyResult(Op op, boolean ok, int win32, String reason) {
-    }
+    // RESULTADO DE UNA OPERACION DE ESCRITURA: EXITO, CODIGO WIN32 EXACTO Y MOTIVO DE RECHAZO CUANDO FALLA.
+    public record ApplyResult(Op op, boolean ok, int win32, String reason) {}
 
-    /**
-     * Estado de privacidad IPv6 en ambos stores; cualquier desconocido bloquea una escritura para preservar rollback exacto.
-     */
+    // ESTADO DE PRIVACIDAD IPV6 EN AMBOS STORES; CUALQUIER DESCONOCIDO BLOQUEA UNA ESCRITURA PARA PRESERVAR ROLLBACK EXACTO.
     public record TemporaryAddressState(boolean activeKnown, boolean activeEnabled,
-                                        boolean persistentKnown, boolean persistentEnabled) {
-    }
+                                        boolean persistentKnown, boolean persistentEnabled) {}
 
-    /**
-     * Resultado agregado de una transaccion elevada Nexus.
-     */
+    // RESULTADO AGREGADO DE UNA TRANSACCION ELEVADA NEXUS.
     public record BatchResult(List<ApplyResult> results, boolean committed, boolean reverted, String reason) {
         public BatchResult {
             results = results == null ? List.of() : List.copyOf(results);
@@ -243,15 +210,10 @@ public final class NetConfig {
         }
     }
 
-    /**
-     * Respuesta ya enmarcada para el {@link Helper}: estado del protocolo y payload acotado.
-     */
-    public record Served(Status status, byte[] payload) {
-    }
+    // RESPUESTA YA ENMARCADA PARA EL HELPER: ESTADO DEL PROTOCOLO Y PAYLOAD ACOTADO.
+    public record Served(Status status, byte[] payload) {}
 
-    /**
-     * Indica si los bindings de escritura quedaron enlazados y las llamadas nativas son invocables.
-     */
+    // INDICA SI LOS BINDINGS DE ESCRITURA QUEDARON ENLAZADOS Y LAS LLAMADAS NATIVAS SON INVOCABLES.
     public static boolean available() {
         return CREATE_UNI != null && SET_DNS_H != null && SET_NAME_H != null;
     }
@@ -288,9 +250,7 @@ public final class NetConfig {
                 split(Json.str(m, "dns")), Json.str(m, "name"), Json.bool(m, "enabled"));
     }
 
-    /**
-     * Serializa el adaptador objetivo para BEGIN/COMMIT/REVERT/RESTORE_CONFIG.
-     */
+    // SERIALIZA EL ADAPTADOR OBJETIVO PARA BEGIN/COMMIT/REVERT/RESTORE_CONFIG.
     public static byte[] encode(Target target) {
         Map<String, Object> m = new LinkedHashMap<>();
         m.put("ifIndex", target == null ? 0L : (long) target.ifIndex());
@@ -298,9 +258,7 @@ public final class NetConfig {
         return Json.write(m).getBytes(StandardCharsets.UTF_8);
     }
 
-    /**
-     * Decodifica y valida la identidad local de un adaptador.
-     */
+    // DECODIFICA Y VALIDA LA IDENTIDAD LOCAL DE UN ADAPTADOR.
     public static Target decodeTarget(byte[] payload) {
         if (payload == null) return null;
         Map<String, Object> m = Json.object(new String(payload, StandardCharsets.UTF_8));
@@ -311,12 +269,7 @@ public final class NetConfig {
 
     // ===================== VALIDACION (HELPER-SIDE, ANTES DE LA PRIMERA ESCRITURA) =====================
 
-    /**
-     * Valida una peticion antes de cualquier escritura y devuelve el motivo del rechazo, o null si es aceptable.
-     * El padre no es frontera de confianza: el helper elevado se valida a si mismo. Comprueba lo acotable sin tocar
-     * el sistema (formato del GUID contra traversal, familia/direccion/prefijo/lifetimes, nombre NetBIOS, lista DNS);
-     * la pertenencia del ifIndex a un adaptador real se comprueba aparte con {@link #realAdapter}.
-     */
+    // VALIDA UNA PETICION ANTES DE CUALQUIER ESCRITURA Y DEVUELVE EL MOTIVO DEL RECHAZO, O NULL SI ES ACEPTABLE.
     public static String validate(Apply a) {
         if (a == null) return "peticion nula";
         if (a.op() == null) return "operacion desconocida";
@@ -431,24 +384,18 @@ public final class NetConfig {
         return true;
     }
 
-    /**
-     * Valida la forma de un objetivo sin consultar el sistema.
-     */
+    // VALIDA LA FORMA DE UN OBJETIVO SIN CONSULTAR EL SISTEMA.
     public static boolean validTarget(Target target) {
         return target != null && target.ifIndex() > 0 && validGuid(target.ifGuid());
     }
 
-    /**
-     * Exige que todas las operaciones de un lote pertenezcan al mismo adaptador local.
-     */
+    // EXIGE QUE TODAS LAS OPERACIONES DE UN LOTE PERTENEZCAN AL MISMO ADAPTADOR LOCAL.
     public static boolean targetMatches(Target target, Apply apply) {
         return validTarget(target) && apply != null && apply.ifIndex() == target.ifIndex()
                 && target.ifGuid().equalsIgnoreCase(apply.ifGuid());
     }
 
-    /**
-     * Obtiene el objetivo unico de un lote ya formado, o null si mezcla adaptadores.
-     */
+    // OBTIENE EL OBJETIVO UNICO DE UN LOTE YA FORMADO, O NULL SI MEZCLA ADAPTADORES.
     public static Target targetOf(List<Apply> applies) {
         if (applies == null || applies.isEmpty() || applies.getFirst() == null) return null;
         Target target = new Target(applies.getFirst().ifIndex(), applies.getFirst().ifGuid());
@@ -457,9 +404,7 @@ public final class NetConfig {
         return target;
     }
 
-    /**
-     * Comprueba que el ifIndex pertenece a un adaptador real de la familia dada; lectura de solo lectura via {@link Iphlp}.
-     */
+    // COMPRUEBA QUE EL IFINDEX PERTENECE A UN ADAPTADOR REAL DE LA FAMILIA DADA; LECTURA DE SOLO LECTURA VIA IPHLP.
     public static boolean realAdapter(int ifIndex, int family) {
         if (ifIndex <= 0) return false;
         for (IphlpAdapter ad: Iphlp.adapters()) {
@@ -474,9 +419,7 @@ public final class NetConfig {
 
     // ===================== INSTANTANEA FIRMADA (%ProgramData%\Nexus) =====================
 
-    /**
-     * Directorio de instantaneas y clave HMAC bajo {@code %ProgramData%\Nexus} (ACL de administrador, NO %TEMP%).
-     */
+    // DIRECTORIO DE INSTANTANEAS Y CLAVE HMAC BAJO %PROGRAMDATA%\NEXUS (ACL DE ADMINISTRADOR, NO %TEMP%).
     public static Path snapshotDir() {
         String pd = System.getenv("ProgramData");
         return Path.of(pd == null || pd.isBlank() ? "C:\\ProgramData" : pd, "Nexus");
@@ -561,9 +504,7 @@ public final class NetConfig {
         return parseBody(body);
     }
 
-    /**
-     * Escribe la instantanea firmada en {@code dir/revert-<ifguid>.json}; valida el ifGuid contra traversal antes.
-     */
+    // ESCRIBE LA INSTANTANEA FIRMADA EN DIR/REVERT-<IFGUID>.JSON; VALIDA EL IFGUID CONTRA TRAVERSAL ANTES.
     public static Path writeSnapshot(Path dir, Snapshot s, byte[] key) throws IOException {
         if (!validGuid(s.ifGuid())) throw new IOException("GUID de interfaz inválido para la instantánea");
         Files.createDirectories(dir);
@@ -572,9 +513,7 @@ public final class NetConfig {
         return file;
     }
 
-    /**
-     * Relee y verifica la instantanea de un ifGuid; null si no existe, esta adulterada o el ifGuid es invalido.
-     */
+    // RELEE Y VERIFICA LA INSTANTANEA DE UN IFGUID; NULL SI NO EXISTE, ESTA ADULTERADA O EL IFGUID ES INVALIDO.
     public static Snapshot readSnapshot(Path dir, String ifGuid, byte[] key) {
         if (!validGuid(ifGuid)) return null;
         Path file = dir.resolve("revert-" + ifGuid + ".json");
@@ -587,11 +526,8 @@ public final class NetConfig {
         }
     }
 
-    /**
-     * Carga la clave HMAC de las instantaneas de {@code dir/revert.key}, o la crea con 32 bytes aleatorios si falta.
-     * Vive junto a las instantaneas bajo la ACL de administrador, de modo que un usuario local no la puede leer para
-     * forjar una MAC. Devuelve null si no se puede leer ni crear.
-     */
+    // CARGA LA CLAVE HMAC DE LAS INSTANTANEAS DE DIR/REVERT.KEY, O LA CREA CON
+    // 32 BYTES ALEATORIOS SI FALTA. DEVUELVE NULL SI NO SE PUEDE LEER NI CREAR.
     public static byte[] loadOrCreateKey(Path dir) {
         Path keyFile = dir.resolve("revert.key");
         try {
@@ -678,10 +614,8 @@ public final class NetConfig {
 
     // ===================== REVERSION: TO_DHCP Y REPLAY DE LA INSTANTANEA =====================
 
-    /**
-     * Plan de vuelta a DHCP conservando los DNS. {@code resetDns=true} los reinicia a los provistos por DHCP.
-     * Los DNS conservados se revalidan como literales; los malformados se descartan.
-     */
+    // PLAN DE VUELTA A DHCP CONSERVANDO LOS DNS. RESETDNS=TRUE LOS REINICIA A LOS PROVISTOS
+    // POR DHCP. LOS DNS CONSERVADOS SE REVALIDAN COMO LITERALES; LOS MALFORMADOS SE DESCARTAN.
     public static DhcpPlan toDhcp(Snapshot s, boolean resetDns) {
         List<String> dns = new ArrayList<>();
         if (!resetDns) {
@@ -691,11 +625,8 @@ public final class NetConfig {
         return new DhcpPlan(s.ifIndex(), s.ifGuid(), true, dns, resetDns);
     }
 
-    /**
-     * Plan de deshacer explicito: reconstruye las operaciones {@code SET_*} que restauran la instantanea (direcciones,
-     * DNS y nombre) y revalida cada campo. Devuelve null si algun campo de la instantanea no supera la validacion:
-     * nunca se aplica a ciegas un fichero que un usuario local pudo editar.
-     */
+    // PLAN DE DESHACER EXPLICITO: RECONSTRUYE LAS OPERACIONES SET_* QUE
+    // RESTAURAN LA INSTANTANEA (DIRECCIONES, DNS Y NOMBRE) Y REVALIDA CADA CAMPO.
     public static List<Apply> replayPlan(Snapshot s) {
         List<Apply> plan = new ArrayList<>();
         if (!addressReplay(s.ifIndex(), s.ifGuid(), 4, s.gatewayV4(), s.v4(), plan)) return null;
@@ -753,11 +684,9 @@ public final class NetConfig {
         ApplyResult restore(Snapshot snapshot, List<Apply> applied);
     }
 
-    record Write(ApplyResult result, boolean changed) {
-    }
+    record Write(ApplyResult result, boolean changed) {}
 
-    record Begin(ConfigTransaction transaction, String reason) {
-    }
+    record Begin(ConfigTransaction transaction, String reason) {}
 
     static final class ConfigTransaction {
         private final Target target;
@@ -1149,9 +1078,7 @@ public final class NetConfig {
                 "address=" + apply.address(), "mask=" + maskV4(apply.prefixLen()), "store=persistent");
     }
 
-    /**
-     * Direccion IPv6 manual; {@code enabled} selecciona el almacen activo para una GUA temporal.
-     */
+    // DIRECCION IPV6 MANUAL; ENABLED SELECCIONA EL ALMACEN ACTIVO PARA UNA GUA TEMPORAL.
     static List<String> staticIpv6Command(Apply apply) {
         return List.of(netsh(), "interface", "ipv6", "add", "address", "interface=" + apply.ifIndex(),
                 "address=" + apply.address() + '/' + apply.prefixLen(), "type=unicast",
@@ -1226,9 +1153,7 @@ public final class NetConfig {
 
     // 1=ACTIVO, 0=INACTIVO, -1=NO DETERMINABLE. SI EL IDIOMA NO ES RECONOCIBLE, PRIVACIDAD NO SE TOCA.
 
-    /**
-     * Consulta sin privilegios ambos stores de privacidad IPv6 para precargar el editor.
-     */
+    // CONSULTA SIN PRIVILEGIOS AMBOS STORES DE PRIVACIDAD IPV6 PARA PRECARGAR EL EDITOR.
     public static TemporaryAddressState temporaryAddressState() {
         int active = temporaryAddressStateRaw("active");
         int persistent = temporaryAddressStateRaw("persistent");
@@ -1288,9 +1213,7 @@ public final class NetConfig {
         return false;
     }
 
-    /**
-     * Indica si dos IPv6 comparten exactamente los {@code prefix} bits de red, incluso a mitad de hexteto.
-     */
+    // INDICA SI DOS IPV6 COMPARTEN EXACTAMENTE LOS PREFIX BITS DE RED, INCLUSO A MITAD DE HEXTETO.
     public static boolean sameIpv6Prefix(String first, String second, int prefix) {
         if (prefix < 1 || prefix > 128) return false;
         InetAddress a = IpTools.parseIp(first), b = IpTools.parseIp(second);
@@ -1301,9 +1224,7 @@ public final class NetConfig {
         return rem == 0 || (left[whole] & (0xFF << (8 - rem))) == (right[whole] & (0xFF << (8 - rem)));
     }
 
-    /**
-     * Renderiza los bits fijos de una IPv6 como hex, sin inventar un corte por hextetos.
-     */
+    // RENDERIZA LOS BITS FIJOS DE UNA IPV6 COMO HEX, SIN INVENTAR UN CORTE POR HEXTETOS.
     public static String ipv6FixedPrefixHex(String address, int prefix) {
         InetAddress parsed = IpTools.parseIp(address);
         if (!(parsed instanceof Inet6Address) || prefix < 1 || prefix > 128) return "";
@@ -1318,9 +1239,7 @@ public final class NetConfig {
         return out.toString();
     }
 
-    /**
-     * Extrae los bits host como hex lineal; el ultimo nibble se rellena con cero cuando el corte no es de cuatro bits.
-     */
+    // EXTRAE LOS BITS HOST COMO HEX LINEAL; EL ULTIMO NIBBLE SE RELLENA CON CERO CUANDO EL CORTE NO ES DE CUATRO BITS.
     public static String ipv6SuffixHex(String address, int prefix) {
         InetAddress parsed = IpTools.parseIp(address);
         if (!(parsed instanceof Inet6Address) || prefix < 1 || prefix >= 128) return "";
@@ -1340,9 +1259,7 @@ public final class NetConfig {
         return out.toString();
     }
 
-    /**
-     * Inserta dos puntos cada cuatro digitos sin alterar los bits; util para prefijos y sufijos de longitud parcial.
-     */
+    // INSERTA DOS PUNTOS CADA CUATRO DIGITOS SIN ALTERAR LOS BITS; UTIL PARA PREFIJOS Y SUFIJOS DE LONGITUD PARCIAL.
     public static String colonizeIpv6Hex(String hex) {
         if (hex == null || hex.isBlank() || !hex.chars().allMatch(c -> Character.digit(c, 16) >= 0)) return "";
         StringBuilder out = new StringBuilder(hex.length() + hex.length() / 4);
@@ -1353,36 +1270,55 @@ public final class NetConfig {
         return out.toString();
     }
 
-    /**
-     * Combina el sufijo hexadecimal con los bits de red observados, sin asumir que el prefijo es /64.
-     */
+    // COMBINA EL SUFIJO HEXADECIMAL CON LOS BITS DE RED OBSERVADOS, SIN ASUMIR QUE EL PREFIJO ES /64.
     public static String combineIpv6Suffix(String observed, int prefix, String suffix) {
         InetAddress parsed = IpTools.parseIp(observed);
         if (!(parsed instanceof Inet6Address) || prefix < 1 || prefix >= 128 || suffix == null) return "";
-        String hex = suffix.replace(":", "").trim();
+        String text = suffix.trim();
+        if (!text.matches("[0-9a-fA-F:]{1,39}")) return "";
         int hostBits = 128 - prefix, digits = (hostBits + 3) >>> 2;
-        if (hex.length() != digits || !hex.chars().allMatch(c -> Character.digit(c, 16) >= 0)) return "";
-        int unused = digits * 4 - hostBits;
-        if (unused > 0 && (Character.digit(hex.charAt(hex.length() - 1), 16) & ((1 << unused) - 1)) != 0) return "";
+        String hex;
+        int offset = 0;
+        if (text.contains("::")) {
+            String[] sides = text.split("::", -1);
+            if (sides.length != 2) return "";
+            StringBuilder[] parts = {new StringBuilder(), new StringBuilder()};
+            for (int side = 0; side < sides.length; side++) {
+                if (sides[side].isEmpty()) continue;
+                for (String group: sides[side].split(":", -1)) {
+                    if (group.isEmpty() || group.length() > 4) return "";
+                    parts[side].append("0".repeat(4 - group.length())).append(group);
+                }
+            }
+            // :: RELLENA EL ESPACIO HOST; ADMITE ::1 INCLUSO EN /127 SIN CEDER NINGUN BIT DEL PREFIJO.
+            int slots = Math.max(2, (hostBits + 15) >>> 4);
+            int missing = slots * 4 - parts[0].length() - parts[1].length();
+            if (missing < 4) return "";
+            hex = parts[0] + "0".repeat(missing) + parts[1];
+            offset = slots * 16 - hostBits;
+            for (int bit = 0; bit < offset; bit++)
+                if ((Character.digit(hex.charAt(bit >>> 2), 16) & (1 << (3 - (bit & 3)))) != 0) return "";
+        } else {
+            if (text.contains(":") && !text.matches("[0-9a-fA-F]{1,4}(?::[0-9a-fA-F]{1,4})+")) return "";
+            hex = text.replace(":", "");
+            if (hex.length() != digits) return "";
+            int unused = digits * 4 - hostBits;
+            if (unused > 0 && (Character.digit(hex.charAt(hex.length() - 1), 16) & ((1 << unused) - 1)) != 0) return "";
+        }
         byte[] result = parsed.getAddress();
         for (int bit = prefix; bit < 128; bit++) result[bit >>> 3] &= (byte) ~(1 << (7 - (bit & 7)));
         for (int bit = 0; bit < hostBits; bit++) {
-            int digit = Character.digit(hex.charAt(bit >>> 2), 16);
-            if ((digit & (1 << (3 - (bit & 3)))) != 0) {
+            int source = offset + bit;
+            int digit = Character.digit(hex.charAt(source >>> 2), 16);
+            if ((digit & (1 << (3 - (source & 3)))) != 0) {
                 int at = prefix + bit;
                 result[at >>> 3] |= (byte) (1 << (7 - (at & 7)));
             }
         }
-        try {
-            return InetAddress.getByAddress(result).getHostAddress();
-        } catch (UnknownHostException e) {
-            return "";
-        }
+        return colonizeIpv6Hex(HexFormat.of().formatHex(result));
     }
 
-    /**
-     * Construye una escritura IPv6 manual estable desde un sufijo que empieza justo al terminar el prefijo observado.
-     */
+    // CONSTRUYE UNA ESCRITURA IPV6 MANUAL ESTABLE DESDE UN SUFIJO QUE EMPIEZA JUSTO AL TERMINAR EL PREFIJO OBSERVADO.
     public static Apply manualIpv6(Target target, String observed, int prefix, String suffix) {
         if (!validTarget(target)) return null;
         String full = combineIpv6Suffix(observed, prefix, suffix);
@@ -1392,9 +1328,7 @@ public final class NetConfig {
         return validate(apply) == null ? apply : null;
     }
 
-    /**
-     * Construye la IPv4 estatica y su gateway on-link para el editor local.
-     */
+    // CONSTRUYE LA IPV4 ESTATICA Y SU GATEWAY ON-LINK PARA EL EDITOR LOCAL.
     public static Apply staticIpv4(Target target, String address, String gateway, int prefix) {
         if (!validTarget(target)) return null;
         Apply apply = new Apply(Op.SET_IPV4, target.ifIndex(), target.ifGuid(), 4, address, gateway, prefix,
@@ -1402,9 +1336,7 @@ public final class NetConfig {
         return validate(apply) == null ? apply : null;
     }
 
-    /**
-     * Construye DNS estatico por las familias presentes; una lista vacia restaura ambas familias a automatico.
-     */
+    // CONSTRUYE DNS ESTATICO POR LAS FAMILIAS PRESENTES; UNA LISTA VACIA RESTAURA AMBAS FAMILIAS A AUTOMATICO.
     public static Apply dnsServers(Target target, List<String> servers) {
         if (!validTarget(target)) return null;
         Apply apply = new Apply(Op.SET_DNS, target.ifIndex(), target.ifGuid(), 0, "", "", 0,
@@ -1412,18 +1344,14 @@ public final class NetConfig {
         return validate(apply) == null ? apply : null;
     }
 
-    /**
-     * Construye el retorno seguro de IPv4 a DHCP sin alterar DNS ni aceptar campos adicionales.
-     */
+    // CONSTRUYE EL RETORNO SEGURO DE IPV4 A DHCP SIN ALTERAR DNS NI ACEPTAR CAMPOS ADICIONALES.
     public static Apply dhcpIpv4(Target target) {
         if (!validTarget(target)) return null;
         return new Apply(Op.TO_DHCP, target.ifIndex(), target.ifGuid(), 0, "", "", 0,
                 0, 0, List.of(), "", false);
     }
 
-    /**
-     * Construye la ruta IPv6 predeterminada; {@code metric} viaja en {@code prefixLen} solo dentro del opcode cerrado.
-     */
+    // CONSTRUYE LA RUTA IPV6 PREDETERMINADA; METRIC VIAJA EN PREFIXLEN SOLO DENTRO DEL OPCODE CERRADO.
     public static Apply ipv6Gateway(Target target, String gateway, int metric) {
         if (!validTarget(target)) return null;
         Apply apply = new Apply(Op.SET_IPV6_GATEWAY, target.ifIndex(), target.ifGuid(), 6, gateway, "", metric,
@@ -1431,9 +1359,7 @@ public final class NetConfig {
         return validate(apply) == null ? apply : null;
     }
 
-    /**
-     * Construye la unica opcion global para las direcciones IPv6 temporales.
-     */
+    // CONSTRUYE LA UNICA OPCION GLOBAL PARA LAS DIRECCIONES IPV6 TEMPORALES.
     public static Apply temporaryAddresses(Target target, boolean enabled) {
         if (!validTarget(target)) return null;
         return new Apply(Op.SET_IPV6_PRIVACY, target.ifIndex(), target.ifGuid(), 0, "", "", 0,
@@ -1520,7 +1446,7 @@ public final class NetConfig {
         }
     }
 
-    // FLAGS DE {@code DNS_INTERFACE_SETTINGS}: v4=NAMESERVER, v6=NAMESERVER|IPV6
+    // FLAGS DE DNS_INTERFACE_SETTINGS: V4=NAMESERVER, V6=NAMESERVER|IPV6
     static long dnsFlags(boolean ipv6) {
         return ipv6 ? DNS_SETTING_NAMESERVER | DNS_SETTING_IPV6 : DNS_SETTING_NAMESERVER;
     }
@@ -1593,10 +1519,8 @@ public final class NetConfig {
 
     // ===================== ORQUESTACION DEL PADRE: UN UAC Y LA MISMA TUBERIA DURANTE EL WATCHDOG =====================
 
-    /**
-     * Aplica un lote con una sola elevacion. Tras las escrituras ejecuta {@code afterApplied} y conserva la tuberia
-     * elevada hasta que {@code rehomed} confirme el nuevo camino; sin confirmacion ordena rollback antes de 20 segundos.
-     */
+    // APLICA UN LOTE CON UNA SOLA ELEVACION. TRAS LAS ESCRITURAS EJECUTA AFTERAPPLIED Y CONSERVA LA TUBERIA
+    // ELEVADA HASTA QUE REHOMED CONFIRME EL NUEVO CAMINO; SIN CONFIRMACION ORDENA ROLLBACK ANTES DE 20 SEGUNDOS.
     public static BatchResult applyViaHelper(List<Apply> reqs, Runnable afterApplied, CountDownLatch rehomed) {
         if (reqs == null || reqs.isEmpty()) return new BatchResult(List.of(), false, false, "lote vacio");
         Target target = targetOf(reqs);
@@ -1625,9 +1549,7 @@ public final class NetConfig {
         };
     }
 
-    /**
-     * Restaura manualmente la ultima instantanea firmada del adaptador mediante una sola elevacion.
-     */
+    // RESTAURA MANUALMENTE LA ULTIMA INSTANTANEA FIRMADA DEL ADAPTADOR MEDIANTE UNA SOLA ELEVACION.
     public static BatchResult revertViaHelper(Target target) {
         if (!validTarget(target)) return new BatchResult(List.of(), false, false, "objetivo inválido");
         Elevated.Session<BatchResult> session = Elevated.run(peer -> {

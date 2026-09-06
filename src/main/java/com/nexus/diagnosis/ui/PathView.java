@@ -20,11 +20,8 @@ import java.util.function.Consumer;
 
 import static com.nexus.diagnosis.ui.Fluent.*;
 
-/**
- * Seccion "Ruta y enlace" del dashboard: doble pila IPv6, adaptadores/rutas/MTU, WiFi y anomalias LAN.
- * Construye el arbol una vez, guarda los nodos mutables y expone metodos de actualizacion
- * que el controlador alimenta con datos en vivo.
- */
+// VISTA DE RUTA Y ENLACE: DOBLE PILA, ADAPTADORES, RUTAS, MTU, WI-FI Y ANOMALÍAS LAN.
+// CONSTRUYE EL ÁRBOL UNA VEZ Y EXPONE NODOS MUTABLES QUE EL CONTROLADOR ACTUALIZA EN VIVO.
 final class PathView {
 
     // TABLA DE CONEXION POR FAMILIA DE HAPPY EYEBALLS: UN ANCLA POR FILA CON SUS PIERNAS v4/v6
@@ -71,17 +68,19 @@ final class PathView {
     private SystemInfo.NicHealth lastHealth;
     private LanAnomalies lastLan;
     private AdapterHeaderModel.Snapshot headerSnapshot;
+    private boolean showDisconnected;
     private long lastHeaderAt;
-    private String isp = "", asn = "", publicV4 = "", publicV6 = "", identitySource = "", egressAsn = "";
-    private String identityGuid = "", pmtuGuid = "";
+    private String publicV4 = "", publicV6 = "", identitySource = "", egressAsn = "";
+    private Map<String, Asn> publicProviders = Map.of();
+    private String identityGuid = "", identityV6Guid = "", pmtuGuid = "";
     private Pmtu.PathMtu lastPmtu;
     private final EnumSet<TopologyUpstream.CgnatCriterion> cgnatReasons = EnumSet.noneOf(TopologyUpstream.CgnatCriterion.class);
     private MultiWan.Result multiWan;
-    private Consumer<AdapterFacts.Nic> ipEditAction = nic -> {
-    };
+    private Consumer<AdapterFacts.Nic> ipEditAction = nic -> {};
+    private Consumer<AdapterFacts.Nic> adapterSettingsAction = nic -> {}, adapterReportAction = nic -> {};
     private State lanAccessState = State.NEUTRAL, lanGatewayState = State.NEUTRAL,
             lanDhcpState = State.NEUTRAL, lanTrafficState = State.NEUTRAL;
-    private String lanDhcpText = "Sin medir", lanDhcpTip = "Auditoría DHCP sin medir";
+    private String lanDhcpText = "Respondedores DHCP inmedibles", lanDhcpTip = "Auditoría DHCP sin medir";
     private State pmtuState = State.NEUTRAL, routesState = State.NEUTRAL, nicState = State.NEUTRAL;
 
     private enum WifiTab {APS, CHANNELS, SIGNAL}
@@ -120,8 +119,12 @@ final class PathView {
     }
 
     void setIpEditAction(Consumer<AdapterFacts.Nic> action) {
-        ipEditAction = action == null ? nic -> {
-        } : action;
+        ipEditAction = action == null ? nic -> {} : action;
+    }
+
+    void setAdapterActions(Consumer<AdapterFacts.Nic> settings, Consumer<AdapterFacts.Nic> report) {
+        adapterSettingsAction = settings == null ? nic -> {} : settings;
+        adapterReportAction = report == null ? nic -> {} : report;
     }
 
     // EL INVENTARIO FUSIONADO ABRE LA SECCION; CONFLICTOS YA VIVEN EN LA FRANJA DE INFORMACION GENERAL
@@ -193,8 +196,19 @@ final class PathView {
         adaptersTable = new VBox(10);
         adaptersTable.getChildren().setAll(hint("Sin inventario de adaptadores"));
 
-        HBox signature = new HBox(7, styled("Firma del enlace", "nx-sub"), pmtuV.pill().node);
+        Button visibility = iconButton(I_EYE_SLASH, "Mostrar adaptadores desconectados", () -> {});
+        visibility.setId("adapter-visibility");
+        visibility.setOnAction(event -> {
+            showDisconnected = !showDisconnected;
+            ((Label) visibility.getGraphic()).setText(showDisconnected ? I_EYE : I_EYE_SLASH);
+            String tooltip = showDisconnected ? "Ocultar adaptadores desconectados" : "Mostrar adaptadores desconectados";
+            visibility.getTooltip().setText(tooltip);
+            visibility.setAccessibleText(tooltip);
+            rebuildAdapterTable();
+        });
+        HBox signature = new HBox(7, styled("Firma del enlace", "nx-sub"), pmtuV.pill().node, visibility);
         signature.setAlignment(Pos.CENTER_RIGHT);
+        signature.setMinWidth(Region.USE_PREF_SIZE);
         VBox body = new VBox(10, routeConflict, deviceProblem, adaptersTable);
         return card(12, head(I_NETWORK, "Conexión y adaptadores",
                 styled("Todos los dispositivos de red · identidad, direccionamiento y diagnóstico por adaptador", "nx-sub"),
@@ -286,7 +300,7 @@ final class PathView {
             lanGatewayState = State.NEUTRAL;
             lanDhcpState = State.NEUTRAL;
             lanTrafficState = State.NEUTRAL;
-            lanDhcpText = "Sin medir";
+            lanDhcpText = "Respondedores DHCP inmedibles";
             lanDhcpTip = "Auditoría DHCP sin medir";
             notice("connection-ipv4", "Asignación IPv4", State.NEUTRAL, false, cardAdapters, null);
             notice("connection-gateway", "Puerta de enlace", State.NEUTRAL, false, cardAdapters, null);
@@ -315,29 +329,25 @@ final class PathView {
         LanAnomalies.DhcpScan dhcp = lan.dhcp();
         int responders = dhcp == null ? 0 : dhcp.servers().size();
         boolean configurationsDiffer = DhcpProbe.divergent(dhcp);
+        lanDhcpText = dhcp != null && dhcp.attempted() && dhcp.error().isBlank()
+                ? responders + " Respondedores DHCP" : "Respondedores DHCP inmedibles";
         if (dhcp == null || !dhcp.attempted()) {
             lanDhcpState = State.NEUTRAL;
-            lanDhcpText = "Sin medir";
-            lanDhcpTip = "Ejecuta Diagnóstico profundo para auditar respondedores DHCP";
+            lanDhcpTip = "La auditoría DHCP necesita el diagnóstico profundo automático y permisos de administrador";
         } else if (!dhcp.error().isBlank()) {
             lanDhcpState = State.NEUTRAL;
-            lanDhcpText = "Inconcluso";
             lanDhcpTip = dhcp.error();
         } else if (responders == 0) {
             lanDhcpState = State.NEUTRAL;
-            lanDhcpText = "Sin respuesta";
             lanDhcpTip = "La ausencia de respuesta no prueba que no exista otro servidor";
         } else if (dhcp.identityConflict()) {
             lanDhcpState = State.BAD;
-            lanDhcpText = "Identidad inconsistente";
             lanDhcpTip = "Un identificador de servidor respondió con configuraciones incompatibles";
         } else if (responders == 1) {
             lanDhcpState = State.GOOD;
-            lanDhcpText = "1 respondedor";
             lanDhcpTip = "Una configuración DHCP observada";
         } else {
             lanDhcpState = configurationsDiffer ? State.BAD : State.AMBER;
-            lanDhcpText = responders + " respondedores";
             lanDhcpTip = configurationsDiffer ? "Máscara, puerta de enlace, DNS, dominio, rutas o WPAD difieren entre respuestas"
                     : "Múltiples servidores anunciaron la misma configuración de red";
         }
@@ -478,14 +488,13 @@ final class PathView {
         rebuildAdapterTable();
     }
 
-    void updateIdentity(String isp, String asn, String publicV4, String publicV6, String guid) {
+    void updateIdentity(String publicV4, String publicV6, String guid, String v6Guid) {
         String nextGuid = guid == null ? "" : guid;
         if (!identityGuid.isBlank() && !identityGuid.equalsIgnoreCase(nextGuid)) cgnatReasons.clear();
-        this.isp = isp == null ? "" : isp;
-        this.asn = asn == null ? "" : asn;
         this.publicV4 = publicV4 == null ? "" : publicV4;
         this.publicV6 = publicV6 == null ? "" : publicV6;
         identityGuid = nextGuid;
+        identityV6Guid = v6Guid == null ? "" : v6Guid;
         rebuildAdapterTable();
     }
 
@@ -506,6 +515,16 @@ final class PathView {
 
     void updateMultiWan(MultiWan.Result result) {
         multiWan = result;
+        rebuildAdapterTable();
+    }
+
+    void updatePublicProviders(Map<String, Asn> providers) {
+        Map<String, Asn> normalized = new LinkedHashMap<>(providers == null ? Map.of() : publicProviders);
+        if (providers != null) providers.forEach((ip, provider) -> {
+            InetAddress address = IpTools.parseIp(ip);
+            if (address != null && provider != null) normalized.put(address.getHostAddress(), provider);
+        });
+        publicProviders = Map.copyOf(normalized);
         rebuildAdapterTable();
     }
 
@@ -885,9 +904,12 @@ final class PathView {
         List<Node> rows = new ArrayList<>();
         List<NicHardware.NicDevice> bound = new ArrayList<>();
         for (AdapterHeaderModel.Adapter row: headerSnapshot.adapters()) {
-            if (!row.nic().up() || row.stats() != null && row.stats().disconnected()) continue;
             NicHardware.NicDevice dev = row.hardware();
             if (dev != null && !bound.contains(dev)) bound.add(dev);
+            Iphlp.IfStats stats = row.stats();
+            boolean disconnected = stats != null && stats.disconnected()
+                    || !row.nic().up() && (stats == null || !stats.connected());
+            if (!showDisconnected && disconnected) continue;
             rows.add(adapterRow(row));
         }
         NicHardware.NicDevice problem = null;
@@ -905,7 +927,8 @@ final class PathView {
         deviceProblem.setManaged(hasProblem);
         updateAdaptersState();
         notice("nic", "Adaptador de red", nicState, true, cardAdapters, null);
-        if (rows.isEmpty()) rows.add(hint("Sin adaptadores"));
+        if (rows.isEmpty()) rows.add(hint(headerSnapshot.adapters().isEmpty() ? "Sin adaptadores"
+                : "Sin adaptadores conectados. Usa el ojo para mostrar los desconectados."));
         adaptersTable.getChildren().setAll(rows);
         refreshSignature();
     }
@@ -925,40 +948,66 @@ final class PathView {
         String mtuColor = mtuDiff ? AMBER : N300;
         boolean identityOwner = row.effectiveV4() && !identityGuid.isBlank()
                 && identityGuid.equalsIgnoreCase(row.guid());
-        String provider = identityOwner
-                ? Text.dash(isp) + (asn.isBlank() ? "" : " | " + asn)
-                : row.effectiveV4() ? "Detectando ISP y ASN…" : "No usado como salida pública";
-        HBox providerLine = valueLine(null, provider, N300);
-        if (identityOwner)
-            Tooltip.install(providerLine, new Tooltip((identitySource.isBlank() ? "Origen sin datos" : "vía " + identitySource)
-                    + (egressAsn.isBlank() ? "" : " · salida " + egressAsn)));
+        Map<String, IphlpUnicast> publicAddresses = publicAddresses(row, identityOwner);
+        Map<String, List<String>> providerAddresses = new LinkedHashMap<>();
+        for (String ip: publicAddresses.keySet())
+            providerAddresses.computeIfAbsent(providerText(ip), ignored -> new ArrayList<>()).add(ip);
+        VBox providers = new VBox(3);
+        for (Map.Entry<String, List<String>> entry: providerAddresses.entrySet()) {
+            String provider = entry.getKey();
+            List<String> ips = entry.getValue();
+            String addressesText = String.join("\n", ips);
+            HBox line = valueLine(null, provider, N300);
+            line.getStyleClass().add("nx-provider-row");
+            line.setUserData(ips);
+            line.setAccessibleText("ISP de " + String.join(", ", ips) + ": " + provider);
+            Label value = (Label) line.getChildren().getLast();
+            value.setWrapText(true);
+            value.setTooltip(new Tooltip(addressesText + "\nISP: " + provider
+                    + (identityOwner && ips.contains(publicV4) ? "\n"
+                    + (identitySource.isBlank() ? "Origen sin datos" : "vía " + identitySource)
+                    + (egressAsn.isBlank() ? "" : " · salida " + egressAsn) : "")));
+            providers.getChildren().add(line);
+        }
+        if (providers.getChildren().isEmpty()) providers.getChildren().add(valueLine(null,
+                row.effectiveV4() || row.effectiveV6() ? "Detectando ISP y ASN…" : "Sin IP pública observada", N500));
         SystemInfo.NicHealth health = lastHealth != null && lastHealth.nic() != null
                 && row.guid().equalsIgnoreCase(lastHealth.nic().guid()) ? lastHealth : null;
         VBox gateways = gatewayStack(n);
         VBox routes = routeStack(row);
         VBox adapter = new VBox(6,
                 valueLine(categoryGlyph(row.category()), Text.dash(n.friendly()) + " - Bus " + bus + " | " + link, TEXT),
-                detailGroup("ISP", providerLine),
+                detailGroup("ISP", providers),
                 detailGroup("MTU", valueLine(null, "IPv4 " + mtu(n.mtuV4()) + " / IPv6 " + mtu(n.mtuV6()), mtuColor)),
                 detailGroup("Errores", counterCell(st, health, true)),
                 detailGroup("Descartes", counterCell(st, health, false)),
                 detailGroup("Puerta de enlace", gateways),
-                detailGroup("Rutas por defecto", routes),
-                detailGroupLeft("Respondedores DHCP", stateBadge(lanDhcpState(row), dhcpText(row), dhcpTip(row))));
+                detailGroup("Rutas por defecto", routes));
 
         FlowPane status = new FlowPane(6, 6,
                 stateBadge(row.effectiveV4() || row.effectiveV6() ? mediaState : State.NEUTRAL,
                         connectionText(row, mediaText), roleTip(row)),
                 stateBadge(multiWanState(row), statusText("MultiWAN", multiWanText(row)), multiWanTip(row)),
                 stateBadge(tunnelState(row), statusText("VPN / túnel", tunnelText(row)), tunnelTip(row)),
-                stateBadge(lanState(row), statusText("LAN", lanText(row)), lanTip(row)));
+                stateBadge(lanState(row), statusText("LAN", lanText(row)), lanTip(row)),
+                stateBadge(lanDhcpState(row), dhcpText(row), dhcpTip(row)));
         status.setAlignment(Pos.CENTER_LEFT);
 
         Button edit = editButton(n);
-        VBox addresses = addresses(row, identityOwner);
+        Button settings = iconButton(I_SETTING, "Ajustes del adaptador " + Text.dash(n.friendly()),
+                () -> adapterSettingsAction.accept(n));
+        settings.setId("adapter-driver-settings");
+        settings.setUserData(n);
+        Button report = iconButton(I_STREAM, "Informe del adaptador " + Text.dash(n.friendly()),
+                () -> adapterReportAction.accept(n));
+        report.setId("adapter-driver-report");
+        report.setUserData(n);
+        HBox actions = new HBox(4, settings, report);
+        actions.setAlignment(Pos.CENTER_RIGHT);
+        VBox addresses = addresses(row, identityOwner, publicAddresses);
         Node conflicts = conflictViewport(conflictsBlock(row));
         return adapterPanel(
-                adapterMetric("Adaptador", null, adapter),
+                adapterMetric("Adaptador", actions, adapter),
                 adapterMetric("IP", edit, addresses),
                 adapterMetric("Conflictos IP / DAD / ARP", null, conflicts),
                 adapterMetric("Estado", null, status));
@@ -991,20 +1040,17 @@ final class PathView {
         applyGridColumns(panel, cols);
         panel.getRowConstraints().clear();
         if (cols == 3 && metrics.length == 4) {
-            RowConstraints flexible = new RowConstraints();
-            flexible.setVgrow(Priority.ALWAYS);
-            flexible.setFillHeight(true);
-            RowConstraints natural = new RowConstraints();
-            natural.setVgrow(Priority.NEVER);
-            natural.setFillHeight(false);
-            panel.getRowConstraints().addAll(flexible, natural);
-            panel.add(metrics[0], 0, 0, 1, 2);
-            panel.add(metrics[1], 1, 0, 1, 2);
-            panel.add(metrics[2], 2, 0);
-            panel.add(metrics[3], 2, 1);
-            GridPane.setVgrow(metrics[2], Priority.ALWAYS);
-            GridPane.setVgrow(metrics[3], Priority.NEVER);
+            VBox stateColumn = new VBox(8, metrics[2], metrics[3]);
+            stateColumn.setMinWidth(0);
+            stateColumn.setMaxSize(Double.MAX_VALUE, Double.MAX_VALUE);
+            GridPane.setHgrow(stateColumn, Priority.ALWAYS);
+            GridPane.setVgrow(stateColumn, Priority.ALWAYS);
+            VBox.setVgrow(metrics[2], Priority.ALWAYS);
+            VBox.setVgrow(metrics[3], Priority.NEVER);
             if (metrics[3] instanceof Region state) state.setMaxHeight(Region.USE_PREF_SIZE);
+            panel.add(metrics[0], 0, 0);
+            panel.add(metrics[1], 1, 0);
+            panel.add(stateColumn, 2, 0);
             return;
         }
         for (int i = 0; i < metrics.length; i++) panel.add(metrics[i], i % cols, i / cols);
@@ -1042,47 +1088,81 @@ final class PathView {
         return line;
     }
 
-    private HBox detailGroupLeft(String title, Node value) {
-        Label label = colored(title, SCALE_TAG, TEXT);
-        label.setMinWidth(128);
-        if (value instanceof Region region) {
-            region.setMinWidth(0);
-            region.setMaxWidth(Region.USE_PREF_SIZE);
+    // CADA SALIDA CONSERVA SU NIC; LAS GUA ASIGNADAS NO IMPLICAN EGRESO VERIFICADO.
+    private Map<String, IphlpUnicast> publicAddresses(AdapterHeaderModel.Adapter row, boolean identityOwner) {
+        Map<String, IphlpUnicast> addresses = new LinkedHashMap<>();
+        if (identityOwner && !publicV4.isBlank()) addresses.put(publicV4, null);
+        MultiWan.Path path = multiWanPath(multiWan, row);
+        if (path != null) for (MultiWan.Exit exit: path.exits()) addresses.putIfAbsent(exit.publicIp(), null);
+        InetAddress measuredV6 = row.effectiveV6() && row.guid().equalsIgnoreCase(identityV6Guid)
+                ? IpTools.parseIp(publicV6) : null;
+        if (measuredV6 instanceof Inet6Address) addresses.put(publicV6, null);
+        for (IphlpUnicast address: v6Addresses(row.nic().unicastV6(), true)) {
+            if (measuredV6 != null && measuredV6.equals(IpTools.parseIp(address.ip()))) addresses.put(publicV6, address);
+            else addresses.putIfAbsent(address.ip(), address);
         }
-        HBox.setHgrow(value, Priority.NEVER);
-        HBox line = new HBox(8, label, value, hgrow());
-        line.setAlignment(Pos.CENTER_LEFT);
-        return line;
+        return addresses;
     }
 
-    private VBox addresses(AdapterHeaderModel.Adapter row, boolean identityOwner) {
-        AdapterFacts.Nic nic = row.nic();
-        IphlpUnicast localV4 = nic.unicastV4().isEmpty() ? null : nic.unicastV4().getFirst();
-        IphlpUnicast linkLocalV6 = bestV6(nic.unicastV6(), false);
-        IphlpUnicast gua = bestV6(nic.unicastV6(), true);
-
-        HBox publicAddress;
-        if (!identityOwner) {
-            publicAddress = ipGroup("Pública", colored("No consultada para este adaptador", SCALE_TAG, N500));
-        } else {
-            String verifiedPublicV6 = gua == null ? "" : publicV6;
-            publicAddress = ipGroup("Pública",
-                    addressLine(publicV4, cgnatReasons.isEmpty() ? null : "CGNAT",
-                            Fluent.BadgeVariant.AMBER, cgnatEvidence()),
-                    addressLine(verifiedPublicV6, verifiedPublicV6.isBlank() ? "NO HAY" : assignmentText(gua),
-                            verifiedPublicV6.isBlank() ? Fluent.BadgeVariant.RED : assignmentVariant(gua), assignmentTip(gua)));
+    private String providerText(String ip) {
+        InetAddress address = IpTools.parseIp(ip);
+        Asn provider = address == null ? null : publicProviders.get(address.getHostAddress());
+        if (provider != null) {
+            String name = provider.name() == null || provider.name().isBlank() ? "ISP no identificado" : provider.name();
+            return name + (provider.label().isBlank() ? "" : " | " + provider.label());
         }
+        return "ISP no identificado";
+    }
 
-        HBox local = ipGroup("Local",
-                addressLine(localV4 == null ? "" : localV4.ip(), localV4 == null ? "NO HAY"
-                                : nic.dhcpV4Enabled() ? "DHCP" : "FIJA",
-                        localV4 == null ? Fluent.BadgeVariant.RED
-                                : nic.dhcpV4Enabled() ? Fluent.BadgeVariant.AMBER : Fluent.BadgeVariant.GREEN,
-                        nic.dhcpV4Enabled() ? "Configuración IPv4 automática" : "Configuración IPv4 fija"),
-                addressLine(linkLocalV6 == null ? "" : linkLocalV6.ip(),
-                        linkLocalV6 == null ? "NO HAY" : assignmentText(linkLocalV6),
-                        linkLocalV6 == null ? Fluent.BadgeVariant.RED : assignmentVariant(linkLocalV6),
-                        assignmentTip(linkLocalV6)));
+    private VBox addresses(AdapterHeaderModel.Adapter row, boolean identityOwner, Map<String, IphlpUnicast> publicAddresses) {
+        AdapterFacts.Nic nic = row.nic();
+        List<Node> publicLines = new ArrayList<>(), localLines = new ArrayList<>();
+        for (boolean v6: new boolean[]{false, true}) {
+            int before = publicLines.size();
+            for (Map.Entry<String, IphlpUnicast> entry: publicAddresses.entrySet()) {
+                String ip = entry.getKey();
+                if ((ip.indexOf(':') >= 0) != v6) continue;
+                IphlpUnicast assignment = entry.getValue();
+                boolean cgnat = !v6 && identityOwner && ip.equals(publicV4) && !cgnatReasons.isEmpty();
+                HBox line = addressLine(ip, v6 ? assignmentText(assignment) : cgnat ? "CGNAT" : null,
+                        v6 ? assignmentVariant(assignment) : Fluent.BadgeVariant.AMBER,
+                        v6 ? assignmentTip(assignment) : cgnatEvidence());
+                line.getStyleClass().add(v6 ? "nx-ipv6-public" : "nx-ipv4-public");
+                Label field = (Label) line.getChildren().getFirst();
+                InetAddress measured = IpTools.parseIp(publicV6);
+                boolean verified = v6 && row.effectiveV6() && row.guid().equalsIgnoreCase(identityV6Guid)
+                        && measured != null && measured.equals(IpTools.parseIp(ip));
+                field.setTooltip(new Tooltip(ip + "\nISP: " + providerText(ip)
+                        + (v6 ? "\n" + (verified ? "Salida IPv6 observada" : "GUA asignada; egreso individual sin verificar") : "")
+                        + "\nClic o Intro para copiar"));
+                publicLines.add(line);
+            }
+            if (publicLines.size() == before) {
+                HBox missing = addressLine("", "NO HAY", Fluent.BadgeVariant.RED,
+                        v6 ? "Sin direcciones IPv6 globales asignadas" : "Sin salida pública IPv4 observada en este adaptador");
+                missing.getStyleClass().add(v6 ? "nx-ipv6-public" : "nx-ipv4-public");
+                publicLines.add(missing);
+            }
+        }
+        for (IphlpUnicast address: nic.unicastV4()) {
+            HBox line = addressLine(address.ip(), nic.dhcpV4Enabled() ? "DHCP" : "FIJA",
+                    nic.dhcpV4Enabled() ? Fluent.BadgeVariant.AMBER : Fluent.BadgeVariant.GREEN,
+                    nic.dhcpV4Enabled() ? "Configuración IPv4 automática" : "Configuración IPv4 fija");
+            line.getStyleClass().add("nx-ipv4-local");
+            localLines.add(line);
+        }
+        if (nic.unicastV4().isEmpty()) localLines.add(addressLine("", "NO HAY", Fluent.BadgeVariant.RED,
+                "No existe una dirección IPv4 asignada"));
+        List<IphlpUnicast> localV6 = v6Addresses(nic.unicastV6(), false);
+        for (IphlpUnicast address: localV6) {
+            HBox line = addressLine(address.ip(), assignmentText(address), assignmentVariant(address), assignmentTip(address));
+            line.getStyleClass().add("nx-ipv6-local");
+            localLines.add(line);
+        }
+        if (localV6.isEmpty()) localLines.add(addressLine("", "NO HAY", Fluent.BadgeVariant.RED,
+                "No existe una dirección IPv6 de enlace local o ULA"));
+        HBox publicAddress = ipGroup("Pública", publicLines.toArray(Node[]::new));
+        HBox local = ipGroup("Local", localLines.toArray(Node[]::new));
         HBox prefix = ipGroup("Prefijo GUA",
                 addressLine(nic.guaPrefix(), null, null, "Prefijo de enlace local de la dirección GUA"));
         HBox dns = ipGroup("DNS", dnsLine(nic.dnsV4(), false), dnsLine(nic.dnsV6(), true));
@@ -1382,8 +1462,7 @@ final class PathView {
     }
 
     private String dhcpText(AdapterHeaderModel.Adapter row) {
-        if (!lanApplicable(row)) return "No aplica";
-        if (!row.effectiveV4()) return "No medido en esta interfaz";
+        if (!lanApplicable(row) || !row.effectiveV4()) return "Respondedores DHCP inmedibles";
         return lanDhcpText;
     }
 
@@ -1398,14 +1477,18 @@ final class PathView {
         return null;
     }
 
-    static IphlpUnicast bestV6(List<IphlpUnicast> addresses, boolean globalOnly) {
-        if (addresses == null) return null;
+    static List<IphlpUnicast> v6Addresses(List<IphlpUnicast> addresses, boolean globalOnly) {
+        if (addresses == null) return List.of();
+        Map<InetAddress, IphlpUnicast> found = new LinkedHashMap<>();
         for (IphlpUnicast address: addresses) {
+            if (address == null) continue;
             InetAddress parsed = IpTools.parseIp(address.ip());
+            boolean ula = parsed instanceof Inet6Address && (parsed.getAddress()[0] & 0xFE) == 0xFC;
             if (globalOnly && IpTools.isGlobalV6(address.ip())
-                    || !globalOnly && parsed instanceof Inet6Address v6 && v6.isLinkLocalAddress()) return address;
+                    || !globalOnly && parsed instanceof Inet6Address v6 && (v6.isLinkLocalAddress() || ula))
+                found.putIfAbsent(parsed, address);
         }
-        return null;
+        return List.copyOf(found.values());
     }
 
     private static String assignmentText(IphlpUnicast address) {

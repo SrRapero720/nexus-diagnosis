@@ -21,6 +21,8 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Base64;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.concurrent.FutureTask;
 import java.util.concurrent.TimeUnit;
 
@@ -30,7 +32,7 @@ class EventLogViewTest {
     @BeforeAll
     static void startFx() {
         try { Platform.startup(() -> {}); }
-        catch (IllegalStateException ignored) { }
+        catch (IllegalStateException ignored) {}
     }
 
     @Test
@@ -45,7 +47,8 @@ class EventLogViewTest {
                 String palette = ".root {" + Fluent.tokens() + "}";
                 scene.getStylesheets().add("data:text/css;base64," + Base64.getEncoder().encodeToString(palette.getBytes(StandardCharsets.UTF_8)));
                 scene.getStylesheets().add(EventLogView.class.getResource("/ui/nexus.css").toExternalForm());
-                EventLogView view = new EventLogView(root);
+                List<Button> exports = new ArrayList<>();
+                EventLogView view = new EventLogView(root, exports::add);
                 EventLog log = sample();
                 view.refresh(log, false);
                 root.applyCss();
@@ -56,6 +59,14 @@ class EventLogViewTest {
                 var bounds = panel.localToScene(panel.getBoundsInLocal());
                 assertTrue(bounds.getMinX() >= 0 && bounds.getMaxX() <= width);
                 assertTrue(bounds.getMinY() >= 0 && bounds.getMaxY() <= scene.getHeight());
+                Button save = (Button) root.lookup("#report-button");
+                Button close = (Button) root.lookup("#event-log-close");
+                assertSame(close.getParent(), save.getParent());
+                assertTrue(save.localToScene(save.getBoundsInLocal()).getMaxX()
+                        < close.localToScene(close.getBoundsInLocal()).getMinX());
+                save.fire();
+                assertEquals(List.of(save), exports);
+                assertTrue(view.showing());
                 assertFalse(root.lookupAll(".nx-value-title").isEmpty());
                 assertTrue(root.lookupAll(".nx-state-badge").stream().filter(Label.class::isInstance)
                         .map(Label.class::cast).anyMatch(label -> label.getText().equals("1 resuelto")));

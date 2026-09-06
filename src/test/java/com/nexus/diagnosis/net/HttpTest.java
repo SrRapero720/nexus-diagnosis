@@ -24,9 +24,11 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 
-/** Comprueba que un servidor que retiene cabeceras vence el timeout de la peticion y no inutiliza la siguiente. */
+// COMPRUEBA QUE UN SERVIDOR QUE RETIENE CABECERAS VENCE EL TIMEOUT DE LA PETICION Y NO INUTILIZA LA SIGUIENTE.
 class HttpTest {
     private static final Bandwidth.Listener SILENT = new Bandwidth.Listener() {
+        @Override public void starting(int attempt, int attempts) {}
+        @Override public void retrying(int retry, int retries, String reason) {}
         @Override public void phase(boolean upload) {}
         @Override public void progress(boolean upload, double mbps) {}
         @Override public void settle(boolean upload, boolean nextPhase) {}
@@ -147,6 +149,7 @@ class HttpTest {
     @Test
     void bandwidthFailureDoesNotPoisonTheNextLoopbackRun() throws Exception {
         Settings config = Settings.get().copy();
+        config.bwRetries = 0;
         config.timing(BLOAT_TIMEOUT, 100);
         try (ServerSocket stalled = new ServerSocket(0); ServerSocket healthy = new ServerSocket(0)) {
             ThreadTool.daemon("bandwidth-stalled").newThread(() -> {
@@ -178,6 +181,8 @@ class HttpTest {
 
     private static Bandwidth.Listener listener(CountDownLatch finished, CountDownLatch failed) {
         return new Bandwidth.Listener() {
+            @Override public void starting(int attempt, int attempts) {}
+            @Override public void retrying(int retry, int retries, String reason) {}
             @Override public void phase(boolean upload) {}
             @Override public void progress(boolean upload, double mbps) {}
             @Override public void settle(boolean upload, boolean nextPhase) {}
@@ -190,7 +195,7 @@ class HttpTest {
         peer.setSoTimeout(1500);
         BufferedReader input = new BufferedReader(new InputStreamReader(peer.getInputStream(), StandardCharsets.US_ASCII));
         String line;
-        while ((line = input.readLine()) != null && !line.isEmpty()) { }
+        while ((line = input.readLine()) != null && !line.isEmpty()) {}
     }
 
     @Test
@@ -202,14 +207,14 @@ class HttpTest {
                     out.write("HTTP/1.1 200 OK\r\nContent-Length: 500\r\nConnection: close\r\n\r\n".getBytes(StandardCharsets.US_ASCII));
                     out.flush();
                     Thread.sleep(400);
-                } catch (Exception ignored) { }
+                } catch (Exception ignored) {}
                 try (Socket second = server.accept(); OutputStream out = second.getOutputStream()) {
                     headers(second);
                     byte[] body = "<title>Recovered router</title>".getBytes(StandardCharsets.US_ASCII);
                     out.write(("HTTP/1.1 200 OK\r\nContent-Length: " + body.length + "\r\nConnection: close\r\n\r\n").getBytes(StandardCharsets.US_ASCII));
                     out.write(body);
                     out.flush();
-                } catch (Exception ignored) { }
+                } catch (Exception ignored) {}
             });
             worker.start();
             String endpoint = "127.0.0.1:" + server.getLocalPort();

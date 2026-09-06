@@ -4,20 +4,16 @@ import com.nexus.diagnosis.report.State;
 
 import java.util.*;
 
-/**
- * Historial de incidentes que agrupa síntomas relacionados y espera recuperaciones medidas.
- */
+// HISTORIAL DE INCIDENTES QUE AGRUPA SÍNTOMAS RELACIONADOS Y ESPERA RECUPERACIONES MEDIDAS.
 public final class EventLog {
     public static final int LIMIT = 300;
 
     public enum Kind {NETWORK, GATEWAY, INTERNET, DNS, PING, OTHER}
 
     public record Entry(long id, long at, long updatedAt, State state, String title, String detail,
-                        boolean active, long incidentId, long durationMs, int symptoms) {
-    }
+                        boolean active, long incidentId, long durationMs, int symptoms) {}
 
-    private record Sample(Kind kind, State state, String title, String recovery, String detail, long at) {
-    }
+    private record Sample(Kind kind, State state, String title, String recovery, String detail, long at) {}
 
     private static final class Signal {
         Sample sample;
@@ -53,9 +49,7 @@ public final class EventLog {
         trim();
     }
 
-    /**
-     * Incorpora una medición; los resultados desconocidos nunca cierran un incidente.
-     */
+    // INCORPORA UNA MEDICIÓN; LOS RESULTADOS DESCONOCIDOS NUNCA CIERRAN UN INCIDENTE.
     public synchronized void observe(String key, Kind kind, State state, String title, String recovery,
                                      String detail, long at) {
         if (state == State.NEUTRAL) return;
@@ -127,9 +121,7 @@ public final class EventLog {
         };
     }
 
-    /**
-     * Publica un evento resuelto después de un intervalo sin nuevos fallos del mismo incidente.
-     */
+    // PUBLICA UN EVENTO RESUELTO DESPUÉS DE UN INTERVALO SIN NUEVOS FALLOS DEL MISMO INCIDENTE.
     public synchronized void settle(long now) {
         for (Incident incident: List.copyOf(incidents)) {
             if (incident.recoveredAt == 0 || now - incident.recoveredAt < correlationMs) continue;
@@ -175,9 +167,7 @@ public final class EventLog {
                 Math.max(0, at - incident.since), evidence.size()));
     }
 
-    /**
-     * Finaliza la observación sin inventar una recuperación al cambiar los ajustes o detener sondas.
-     */
+    // FINALIZA LA OBSERVACIÓN SIN INVENTAR UNA RECUPERACIÓN AL CAMBIAR LOS AJUSTES O DETENER SONDAS.
     public synchronized void reset(long at, String reason) {
         for (Incident incident: incidents) {
             Entry entry = history.get(incident.id);
@@ -189,9 +179,7 @@ public final class EventLog {
         incidents.clear();
     }
 
-    /**
-     * Interrumpe una sonda conservando su evidencia y los otros síntomas que siguen bajo observación.
-     */
+    // INTERRUMPE UNA SONDA CONSERVANDO SU EVIDENCIA Y LOS OTROS SÍNTOMAS QUE SIGUEN BAJO OBSERVACIÓN.
     public synchronized void stop(String key, long at, String reason) {
         Signal signal = signals.remove(key);
         if (signal == null || signal.incident == null) return;

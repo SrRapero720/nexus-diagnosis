@@ -18,21 +18,14 @@ import java.util.zip.ZipInputStream;
 
 import static com.nexus.diagnosis.NexusDiagnosis.LOGGER;
 
-/**
- * Autoextraccion de las DLL nativas embebidas en el .exe. El binario nativo viaja como un solo archivo:
- * JavaFX carga Prism/glass/CRT con {@link System#loadLibrary} desde {@code java.library.path}, no desde
- * dentro del .exe, asi que en el primer arranque se vuelca {@code /natives.zip} a una cache por-usuario y
- * se antepone esa ruta a {@code java.library.path} antes de que arranque el toolkit. Sin esto la ventana
- * nunca abre (QuantumRenderer no encuentra pipeline). En la JVM ({@code gradle run}) no hace nada: el
- * plugin de JavaFX ya provee sus nativas.
- */
+// EXTRAE LAS DLL EMBEBIDAS A LA CACHÉ POR USUARIO Y ANTEPONE SU RUTA DE CARGA ANTES DE INICIAR JAVAFX.
+// SOLO ACTÚA EN LA IMAGEN NATIVA; EN LA JVM EL COMPLEMENTO DE JAVAFX PROVEE LAS BIBLIOTECAS.
 public final class NativeLibs {
     private static final Marker IT = MarkerManager.getMarker(NativeLibs.class.getSimpleName());
     private static final String ZIP = "/natives.zip";
     private static final String STAMP = "/natives.stamp";
 
-    private NativeLibs() {
-    }
+    private NativeLibs() {}
 
     public static void prepare() {
         // SOLO EN IMAGEN NATIVA: EN LA JVM EL PLUGIN DE JAVAFX YA EXTRAE SUS DLL Y FIJA java.library.path

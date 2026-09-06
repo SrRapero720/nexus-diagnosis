@@ -8,11 +8,8 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
-/**
- * Pruebas del binding wlanapi: la conversion canal/banda por frecuencia es determinista y se valida sola,
- * y el SSID de la conexion actual se cruza contra netsh cuando hay una interfaz WLAN asociada. Sin wifi o
- * sin asociacion, la prueba de campo se salta con mensaje en vez de fallar.
- */
+// PRUEBA CANAL/BANDA POR FRECUENCIA Y CONTRASTA EL SSID ACTUAL CON NETSH.
+// LA COMPROBACIÓN DE CAMPO SE OMITE SIN WI-FI O SIN ASOCIACIÓN.
 class WifiTest {
 
     @Test
