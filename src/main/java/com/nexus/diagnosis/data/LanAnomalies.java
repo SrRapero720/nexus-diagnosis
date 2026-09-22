@@ -53,8 +53,12 @@ public record LanAnomalies(long at, List<Access> access, DhcpScan dhcp, List<Tra
         }
     }
 
-    // TASAS OBSERVADAS EN UNA INTERFAZ DURANTE UNA VENTANA CORTA, SEPARANDO DIRECCIÓN, BROADCAST Y MULTICAST.
+    // TASAS OBSERVADAS EN UNA INTERFAZ DURANTE UNA VENTANA CORTA: CARGA TOTAL, ERRORES, DESCARTES Y TRAFICO L2.
     public record Traffic(int ifIndex, String adapter, long sampleMs,
+                          long inBps, long outBps, long inPps, long outPps,
+                          long inErrorPps, long outErrorPps, long inDiscardPps, long outDiscardPps,
+                          long inUnknownPps, double inUtilizationPct, double outUtilizationPct,
+                          boolean paused, boolean notAuthenticated, boolean lowPower,
                           long inBroadcastBps, long outBroadcastBps,
                           long inMulticastBps, long outMulticastBps,
                           long inNonUnicastPps, long outNonUnicastPps,

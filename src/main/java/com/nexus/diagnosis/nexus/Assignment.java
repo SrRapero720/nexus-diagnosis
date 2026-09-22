@@ -2,6 +2,7 @@ package com.nexus.diagnosis.nexus;
 
 import com.nexus.diagnosis.net.IpTools;
 import com.nexus.diagnosis.net.Json;
+import com.nexus.diagnosis.net.NetConfig;
 
 import java.net.Inet4Address;
 import java.net.Inet6Address;
@@ -22,7 +23,8 @@ public record Assignment(UUID id, long deviceSid, String hostName, String ipv4, 
         ipv6Global = clean(ipv6Global);
         dnsV4 = dnsV4 == null ? List.of() : List.copyOf(dnsV4);
         dnsV6 = dnsV6 == null ? List.of() : List.copyOf(dnsV6);
-        if (dnsV4.size() > 2 || dnsV6.size() > 2) throw new IllegalArgumentException("máximo dos DNS por familia");
+        if (dnsV4.size() + dnsV6.size() > NetConfig.MAX_DNS)
+            throw new IllegalArgumentException("máximo " + NetConfig.MAX_DNS + " DNS en total");
         String nameError = IpTools.validHostName(hostName);
         if (nameError != null) throw new IllegalArgumentException(nameError);
         InetAddress v4 = IpTools.parseIp(ipv4), gateway = IpTools.parseIp(gatewayV4);
@@ -99,7 +101,7 @@ public record Assignment(UUID id, long deviceSid, String hostName, String ipv4, 
 
     private static List<String> split(String s) {
         if (s == null || s.isBlank()) return List.of();
-        List<String> out = new ArrayList<>(2);
+        List<String> out = new ArrayList<>(NetConfig.MAX_DNS);
         for (String part: s.split(",", -1)) if (!part.isBlank()) out.add(part.trim());
         return out;
     }

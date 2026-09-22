@@ -1,0 +1,44 @@
+<?xml version="1.0" encoding="utf-8"?>
+<?import javafx.geometry.Insets?>
+<?import javafx.scene.control.*?>
+<?import javafx.scene.layout.*?>
+<VBox xmlns:fx="http://javafx.com/fxml/1" spacing="8" styleClass="nx-card" minWidth="0">
+    <!-- CUERPO: LA AGUJA Y LA LECTURA OCUPAN BLOQUES DIFERENTES. -->
+    <StackPane fx:id="gauge" minHeight="210" VBox.vgrow="ALWAYS" />
+    <VBox spacing="1" alignment="CENTER" minHeight="66">
+        <HBox spacing="5" alignment="BASELINE_CENTER">
+            <Label fx:id="value" text="0" styleClass="nx-bw-value" />
+            <Label fx:id="unit" text="Mbps" styleClass="nx-sub" />
+        </HBox>
+        <Label fx:id="phase" text="LISTO" styleClass="nx-sub" />
+        <Label fx:id="ping" styleClass="nx-sub" />
+    </VBox>
+    <!-- BLOQUE DE CONTENIDO: VELOCIDAD, LATENCIA Y BUFFERBLOAT. -->
+    <VBox spacing="4" alignment="CENTER">
+        <HBox spacing="18" alignment="CENTER">
+            <HBox fx:id="downloadStat" spacing="4" alignment="CENTER_LEFT">
+                <Label text="Descarga" styleClass="nx-sub" />
+                <Label fx:id="download" text="—" styleClass="nx-bold-value" />
+            </HBox>
+            <HBox fx:id="uploadStat" spacing="4" alignment="CENTER_LEFT">
+                <Label text="Subida" styleClass="nx-sub" />
+                <Label fx:id="upload" text="—" styleClass="nx-bold-value" />
+            </HBox>
+            <HBox spacing="4" alignment="CENTER_LEFT">
+                <Label text="Jitter" styleClass="nx-sub" />
+                <Label fx:id="jitter" text="—" styleClass="nx-bold-value" />
+            </HBox>
+        </HBox>
+        <HBox spacing="18" alignment="CENTER">
+            <HBox spacing="4" alignment="CENTER_LEFT">
+                <Label text="Reposo" styleClass="nx-sub" />
+                <Label fx:id="baseline" text="—" styleClass="nx-bold-value" />
+            </HBox>
+            <HBox spacing="4" alignment="CENTER_LEFT">
+                <Label text="p95" styleClass="nx-sub" />
+                <Label fx:id="p95" text="—" styleClass="nx-bold-value" />
+            </HBox>
+            <Label fx:id="grade" text="—" styleClass="nx-bold-value" />
+        </HBox>
+    </VBox>
+</VBox>

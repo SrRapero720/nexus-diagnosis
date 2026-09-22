@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<?import javafx.scene.control.*?>
+<?import javafx.scene.layout.*?>
+<VBox xmlns:fx="http://javafx.com/fxml/1" spacing="12" styleClass="nx-card" minWidth="0">
+    <!-- CUERPO: VEREDICTO DE RADIO, VISTAS Y SELECTOR DE PUNTO DE ACCESO. -->
+    <fx:define>
+        <ComboBox fx:id="picker" maxWidth="Infinity" promptText="Selecciona un AP visible" />
+    </fx:define>
+    <VBox fx:id="body" spacing="11">
+        <HBox fx:id="tabs" styleClass="nx-seg,nx-wifi-tabs">
+            <ToggleButton fx:id="aps" text="Lista de APs" maxWidth="Infinity" focusTraversable="false" HBox.hgrow="ALWAYS" />
+            <ToggleButton fx:id="channels" text="Ocupación por canal" maxWidth="Infinity" focusTraversable="false" HBox.hgrow="ALWAYS" />
+            <ToggleButton fx:id="signal" text="Señal" maxWidth="Infinity" focusTraversable="false" HBox.hgrow="ALWAYS" />
+        </HBox>
+        <VBox fx:id="page" minHeight="218" maxWidth="Infinity" />
+    </VBox>
+</VBox>

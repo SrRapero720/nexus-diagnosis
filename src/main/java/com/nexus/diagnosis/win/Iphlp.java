@@ -17,7 +17,7 @@ import java.util.List;
 import static com.nexus.diagnosis.NexusDiagnosis.LOGGER;
 import static java.lang.foreign.ValueLayout.*;
 
-// CONSULTA ADAPTADORES, RUTAS, INTERFACES, VECINOS ARP/NDP Y CONTADORES MEDIANTE IPHLPAPI Y FFM.
+// CONSULTA ADAPTADORES, RUTAS, PMTU POR DESTINO, INTERFACES, VECINOS ARP/NDP Y CONTADORES MEDIANTE IPHLPAPI Y FFM.
 // LOS DESPLAZAMIENTOS CORRESPONDEN A LA ABI X64 DE WINDOWS Y SE VALIDAN DONDE ES POSIBLE.
 @SuppressWarnings("restricted")
 public final class Iphlp {
@@ -61,12 +61,18 @@ public final class Iphlp {
     private static final long OFF_R_IFINDEX = 8, OFF_R_DEST = 12, OFF_R_DEST_PREFIXLEN = 40,
             OFF_R_NEXTHOP = 44, OFF_R_METRIC = 84, OFF_R_LOOPBACK = 92;
 
+    // MIB_IPPATH_ROW x64 (136 BYTES): Source@0, Destination@28, Luid@56, ifIndex@64, NextHop@68,
+    // PathMtu@96, RTT@100/104, reachability timestamp@108, IsReachable@112, velocidades@120/128.
+    private static final long PATH_ROW_SIZE = 136;
+    private static final long OFF_P_SOURCE = 0, OFF_P_DEST = 28, OFF_P_IFINDEX = 64, OFF_P_NEXTHOP = 68,
+            OFF_P_MTU = 96, OFF_P_REACHABLE = 112;
+
     // MIB_IPINTERFACE_ROW x64 (168 BYTES): Family@0, ifIndex@16, DadTransmits@56, ZoneIndices[16]@80,
     // SitePrefixLen@144, Metric@148, NlMtu@152. ES LA MTU AUTORITATIVA POR FAMILIA
     private static final long IF_ROW_SIZE = 168;
     private static final long OFF_IF_FAMILY = 0, OFF_IF_INDEX_ROW = 16, OFF_IF_DAD_TRANSMITS = 56,
             OFF_IF_RETRANSMIT = 64,
-            OFF_IF_METRIC = 148, OFF_IF_MTU = 152;
+            OFF_IF_METRIC = 148, OFF_IF_MTU = 152, OFF_IF_DISABLE_DEFAULT = 166;
 
     // MIB_IF_ROW2 x64 (1352 BYTES, MIB_IF_TABLE2 CON NumEntries@0 Y FILAS@8): CONTADORES, ESTADO DE MEDIO Y
     // ENLACE POR INTERFAZ. InterfaceIndex@8, Alias[257]@28, Description[257]@542, Mtu@1124, MediaType@1136,
@@ -75,9 +81,9 @@ public final class Iphlp {
     private static final long IFROW2_SIZE = 1352;
     private static final long OFF_I2_INDEX = 8, OFF_I2_ALIAS = 28, OFF_I2_DESC = 542, OFF_I2_MTU = 1124,
             OFF_I2_MEDIATYPE = 1136, OFF_I2_PHYSMEDIUM = 1140, OFF_I2_OPER = 1156, OFF_I2_ADMIN = 1160,
-            OFF_I2_CONNECT = 1164, OFF_I2_TXSPEED = 1192, OFF_I2_RXSPEED = 1200,
+            OFF_I2_FLAGS = 1152, OFF_I2_CONNECT = 1164, OFF_I2_TXSPEED = 1192, OFF_I2_RXSPEED = 1200,
             OFF_I2_INOCTETS = 1208, OFF_I2_INUCAST = 1216, OFF_I2_INNUCAST = 1224, OFF_I2_INDISCARDS = 1232,
-            OFF_I2_INERRORS = 1240, OFF_I2_INMCASTOCTETS = 1264, OFF_I2_INBCASTOCTETS = 1272,
+            OFF_I2_INERRORS = 1240, OFF_I2_INUNKNOWN = 1248, OFF_I2_INMCASTOCTETS = 1264, OFF_I2_INBCASTOCTETS = 1272,
             OFF_I2_OUTOCTETS = 1280, OFF_I2_OUTUCAST = 1288, OFF_I2_OUTNUCAST = 1296,
             OFF_I2_OUTDISCARDS = 1304, OFF_I2_OUTERRORS = 1312, OFF_I2_OUTMCASTOCTETS = 1328,
             OFF_I2_OUTBCASTOCTETS = 1336;
@@ -95,27 +101,30 @@ public final class Iphlp {
     }
 
     private static final Linker LINKER = Linker.nativeLinker();
-    private static final MethodHandle GAA, GET_NEIGH, GET_ROUTES, GET_IFTABLE, GET_IF2, RESOLVE_NEIGHBOR, FREE_MIB;
+    private static final MethodHandle GAA, GET_NEIGH, GET_ROUTES, GET_PATHS, GET_IFTABLE, GET_IF2,
+            RESOLVE_NEIGHBOR, FREE_MIB;
 
     static {
-        MethodHandle gaa = null, getNeigh = null, getRoutes = null, getIfTable = null, getIf2 = null,
+        MethodHandle gaa = null, getNeigh = null, getRoutes = null, getPaths = null, getIfTable = null, getIf2 = null,
                 resolveNeighbor = null, freeMib = null;
         try {
             SymbolLookup ip = SymbolLookup.libraryLookup("iphlpapi.dll", Arena.global());
             gaa = LINKER.downcallHandle(ip.findOrThrow("GetAdaptersAddresses"), Desc.GAA);
             getNeigh = LINKER.downcallHandle(ip.findOrThrow("GetIpNetTable2"), Desc.MIB_TABLE);
             getRoutes = LINKER.downcallHandle(ip.findOrThrow("GetIpForwardTable2"), Desc.MIB_TABLE);
+            getPaths = LINKER.downcallHandle(ip.findOrThrow("GetIpPathTable"), Desc.MIB_TABLE);
             getIfTable = LINKER.downcallHandle(ip.findOrThrow("GetIpInterfaceTable"), Desc.MIB_TABLE);
             getIf2 = LINKER.downcallHandle(ip.findOrThrow("GetIfTable2"), Desc.IF2);
             resolveNeighbor = LINKER.downcallHandle(ip.findOrThrow("ResolveIpNetEntry2"), Desc.RESOLVE_NEIGHBOR);
             freeMib = LINKER.downcallHandle(ip.findOrThrow("FreeMibTable"), Desc.FREE_MIB);
-            LOGGER.info(IT, "Native iphlpapi bound (adapters, routes, interfaces, neighbors, counters, ARP resolve)");
+            LOGGER.info(IT, "Native iphlpapi bound (adapters, routes, paths, interfaces, neighbors, counters, ARP resolve)");
         } catch (Throwable t) {
             LOGGER.warn(IT, "Native iphlpapi unavailable: {}", t.toString());
         }
         GAA = gaa;
         GET_NEIGH = getNeigh;
         GET_ROUTES = getRoutes;
+        GET_PATHS = getPaths;
         GET_IFTABLE = getIfTable;
         GET_IF2 = getIf2;
         RESOLVE_NEIGHBOR = resolveNeighbor;
@@ -126,14 +135,26 @@ public final class Iphlp {
 
     // MTU, METRICA Y CANTIDAD DE SONDAS DAD DE UNA INTERFAZ/FAMILIA, DE GETIPINTERFACETABLE.
     public record IfRow(int family, int ifIndex, long mtu, long metric, int dadTransmits,
-                        int retransmitTimeMs) {}
+                        int retransmitTimeMs, boolean defaultRoutesDisabled) {}
+
+    // ENTRADA PMTU APRENDIDA POR WINDOWS PARA UN ORIGEN, DESTINO E INTERFAZ CONCRETOS.
+    public record IpPath(int ifIndex, String source, String destination, String nextHop, int pathMtu,
+                         boolean reachable) {}
+
+    // FOTO QUE DIFERENCIA UNA CACHÉ VACÍA DE UN FALLO DE GetIpPathTable.
+    public record PathSnapshot(boolean ok, List<IpPath> paths) {
+        public PathSnapshot {
+            paths = paths == null ? List.of() : List.copyOf(paths);
+        }
+    }
 
     // ESTADO DEL MEDIO, VELOCIDADES Y CONTADORES ACUMULADOS DE OCTETOS, PAQUETES, ERRORES Y DESCARTES.
     // LAS TASAS POR SEGUNDO SE OBTIENEN DIVIDIENDO LA DIFERENCIA ENTRE LECTURAS POR EL TIEMPO TRANSCURRIDO.
     public record IfStats(int ifIndex, String alias, String description, int mediaType, int physicalMediumType,
-                          int mediaConnectState, int operStatus, int adminStatus, long txSpeed, long rxSpeed,
+                          int mediaConnectState, int operStatus, int adminStatus, int statusFlags,
+                          long txSpeed, long rxSpeed,
                           long inOctets, long inUcastPkts, long inNUcastPkts, long inMulticastOctets,
-                          long inBroadcastOctets, long inErrors, long inDiscards,
+                          long inBroadcastOctets, long inErrors, long inDiscards, long inUnknownProtos,
                           long outOctets, long outUcastPkts, long outNUcastPkts, long outMulticastOctets,
                           long outBroadcastOctets, long outErrors, long outDiscards) {
         public boolean connected() {
@@ -142,6 +163,18 @@ public final class Iphlp {
 
         public boolean disconnected() {
             return mediaConnectState == 2;
+        }
+
+        public boolean paused() {
+            return (statusFlags & 0x20) != 0;
+        }
+
+        public boolean lowPower() {
+            return (statusFlags & 0x40) != 0;
+        }
+
+        public boolean notAuthenticated() {
+            return (statusFlags & 0x08) != 0;
         }
     }
 
@@ -283,6 +316,39 @@ public final class Iphlp {
         return out;
     }
 
+    // PMTU POR DESTINO APRENDIDA POR LA PILA DE WINDOWS; NO CONFUNDE LA MTU LOCAL CON LA RUTA EXTREMO A EXTREMO.
+    public static PathSnapshot pathSnapshot() {
+        List<IpPath> out = new ArrayList<>();
+        if (GET_PATHS == null) return new PathSnapshot(false, out);
+        long tableAddr = 0;
+        try (Arena ar = Arena.ofConfined()) {
+            tableAddr = mibTableAddr(GET_PATHS, ar, "GetIpPathTable");
+            if (tableAddr == 0) return new PathSnapshot(false, out);
+            int num = MemorySegment.ofAddress(tableAddr).reinterpret(TABLE_ROWS_OFF).get(JAVA_INT_UNALIGNED, 0);
+            if (num > 0) {
+                MemorySegment table = MemorySegment.ofAddress(tableAddr)
+                        .reinterpret(TABLE_ROWS_OFF + (long) num * PATH_ROW_SIZE);
+                for (int i = 0; i < num; i++) {
+                    MemorySegment row = table.asSlice(TABLE_ROWS_OFF + (long) i * PATH_ROW_SIZE, PATH_ROW_SIZE);
+                    String source = sockaddrAt(row, OFF_P_SOURCE), destination = sockaddrAt(row, OFF_P_DEST);
+                    if (source == null || destination == null) continue;
+                    String nextHop = sockaddrAt(row, OFF_P_NEXTHOP);
+                    long mtu = Integer.toUnsignedLong(row.get(JAVA_INT_UNALIGNED, OFF_P_MTU));
+                    if (mtu <= 0 || mtu > 65_535) continue;
+                    out.add(new IpPath(row.get(JAVA_INT_UNALIGNED, OFF_P_IFINDEX), source, destination,
+                            nextHop == null ? "" : nextHop, (int) mtu, row.get(JAVA_BYTE, OFF_P_REACHABLE) != 0));
+                }
+            }
+            freeMib(tableAddr);
+            tableAddr = 0;
+            return new PathSnapshot(true, out);
+        } catch (RuntimeException e) {
+            LOGGER.warn(IT, "pathSnapshot() failed", e);
+            if (tableAddr != 0) freeMib(tableAddr);
+            return new PathSnapshot(false, out);
+        }
+    }
+
     // MTU Y METRICA POR FAMILIA E INTERFAZ: LA MTU v6 PUEDE SER MENOR QUE LA v4 (TUNEL / PPPoE)
     public static List<IfRow> interfaces() {
         List<IfRow> out = new ArrayList<>();
@@ -300,7 +366,7 @@ public final class Iphlp {
                     long mtu = Integer.toUnsignedLong(row.get(JAVA_INT_UNALIGNED, OFF_IF_MTU));
                     out.add(new IfRow(family, row.get(JAVA_INT_UNALIGNED, OFF_IF_INDEX_ROW), mtu, metric,
                             row.get(JAVA_INT_UNALIGNED, OFF_IF_DAD_TRANSMITS),
-                            row.get(JAVA_INT_UNALIGNED, OFF_IF_RETRANSMIT)));
+                            row.get(JAVA_INT_UNALIGNED, OFF_IF_RETRANSMIT), row.get(JAVA_BYTE, OFF_IF_DISABLE_DEFAULT) != 0));
                 }
             }
             freeMib(tableAddr);
@@ -337,12 +403,14 @@ public final class Iphlp {
                             wstrAt(row, OFF_I2_ALIAS, IF_STR_CHARS), wstrAt(row, OFF_I2_DESC, IF_STR_CHARS),
                             row.get(JAVA_INT_UNALIGNED, OFF_I2_MEDIATYPE), row.get(JAVA_INT_UNALIGNED, OFF_I2_PHYSMEDIUM),
                             row.get(JAVA_INT_UNALIGNED, OFF_I2_CONNECT), row.get(JAVA_INT_UNALIGNED, OFF_I2_OPER),
-                            row.get(JAVA_INT_UNALIGNED, OFF_I2_ADMIN), row.get(JAVA_LONG_UNALIGNED, OFF_I2_TXSPEED),
+                            row.get(JAVA_INT_UNALIGNED, OFF_I2_ADMIN), Byte.toUnsignedInt(row.get(JAVA_BYTE, OFF_I2_FLAGS)),
+                            row.get(JAVA_LONG_UNALIGNED, OFF_I2_TXSPEED),
                             row.get(JAVA_LONG_UNALIGNED, OFF_I2_RXSPEED), row.get(JAVA_LONG_UNALIGNED, OFF_I2_INOCTETS),
                             row.get(JAVA_LONG_UNALIGNED, OFF_I2_INUCAST), row.get(JAVA_LONG_UNALIGNED, OFF_I2_INNUCAST),
                             row.get(JAVA_LONG_UNALIGNED, OFF_I2_INMCASTOCTETS),
                             row.get(JAVA_LONG_UNALIGNED, OFF_I2_INBCASTOCTETS),
                             row.get(JAVA_LONG_UNALIGNED, OFF_I2_INERRORS), row.get(JAVA_LONG_UNALIGNED, OFF_I2_INDISCARDS),
+                            row.get(JAVA_LONG_UNALIGNED, OFF_I2_INUNKNOWN),
                             row.get(JAVA_LONG_UNALIGNED, OFF_I2_OUTOCTETS), row.get(JAVA_LONG_UNALIGNED, OFF_I2_OUTUCAST),
                             row.get(JAVA_LONG_UNALIGNED, OFF_I2_OUTNUCAST),
                             row.get(JAVA_LONG_UNALIGNED, OFF_I2_OUTMCASTOCTETS),

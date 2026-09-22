@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<?import javafx.scene.layout.HBox?>
+<?import javafx.scene.layout.Region?>
+<HBox xmlns:fx="http://javafx.com/fxml/1" spacing="16" styleClass="nx-toolbar">
+    <!-- EL ESTADO PRINCIPAL SE INSERTA ANTES DEL ESPACIADOR -->
+    <Region HBox.hgrow="ALWAYS" />
+    <HBox fx:id="actions" spacing="10" alignment="CENTER_RIGHT" minWidth="-Infinity" />
+</HBox>

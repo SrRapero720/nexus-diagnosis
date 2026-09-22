@@ -1,5 +1,9 @@
 package com.nexus.diagnosis.ui;
 
+import com.nexus.diagnosis.ui.screens.DashboardScreen;
+
+import com.nexus.diagnosis.ui.components.Components;
+
 import com.nexus.diagnosis.report.State;
 import javafx.application.Platform;
 import javafx.css.PseudoClass;
@@ -25,14 +29,14 @@ class HighlightLayoutTest {
     void warningAppearanceSeverityAndDismissalKeepTheDashboardInPlace() throws Exception {
         runFx(() -> {
             for (int width: new int[]{1320, 800, 560}) {
-                DashboardView dashboard = new DashboardView();
+                DashboardScreen dashboard = new DashboardScreen();
                 dashboard.setOverviewCompact(width < 800);
-                HBox toolbar = Fluent.toolbar(dashboard.overviewNode(),
-                        Fluent.iconButton(Fluent.I_SAVE, "Report", () -> {}),
-                        Fluent.iconButton(Fluent.I_NETWORK, "Nexus", () -> {}),
-                        Fluent.iconButton(Fluent.I_SHIELD, "Diagnosis", () -> {}),
-                        Fluent.iconButton(Fluent.I_STREAM, "Events", () -> {}),
-                        Fluent.iconButton(Fluent.I_SETTING, "Settings", () -> {}));
+                HBox toolbar = Components.toolbar(dashboard.overviewNode(),
+                        Components.iconButton(Components.I_SAVE, "Report", () -> {}),
+                        Components.iconButton(Components.I_NETWORK, "Nexus", () -> {}),
+                        Components.iconButton(Components.I_SHIELD, "Diagnosis", () -> {}),
+                        Components.iconButton(Components.I_STREAM, "Events", () -> {}),
+                        Components.iconButton(Components.I_SETTING, "Settings", () -> {}));
                 VBox frame = new VBox(toolbar, dashboard.node());
                 VBox.setVgrow(dashboard.node(), Priority.ALWAYS);
                 StackPane root = new StackPane(frame);
@@ -59,14 +63,14 @@ class HighlightLayoutTest {
     @Test
     void cardHighlightsAndCopyFocusDoNotChangeContentInsets() throws Exception {
         runFx(() -> {
-            Label value = Fluent.copyCell("192.0.2.10", 15, Fluent.TEXT);
-            VBox card = Fluent.card(12, new VBox(value));
+            Label value = Components.copyCell("192.0.2.10", 15, Components.TEXT);
+            VBox card = Components.card(12, new VBox(value));
             StackPane root = new StackPane(card);
             scene(root, 560);
             var insets = card.getInsets();
             Bounds original = value.localToScene(value.getLayoutBounds());
             for (State state: State.values()) {
-                Fluent.boxState(card, state);
+                Components.boxState(card, state);
                 card.getStyleClass().add("nx-jump-target");
                 root.applyCss();
                 root.layout();
@@ -87,9 +91,9 @@ class HighlightLayoutTest {
 
     private static void scene(StackPane root, int width) {
         Scene scene = new Scene(root, width, 860);
-        String palette = ".root {" + Fluent.tokens() + "}";
+        String palette = ".root {" + Components.tokens() + "}";
         scene.getStylesheets().add("data:text/css;base64," + Base64.getEncoder().encodeToString(palette.getBytes(StandardCharsets.UTF_8)));
-        scene.getStylesheets().add(Fluent.class.getResource("/ui/nexus.css").toExternalForm());
+        scene.getStylesheets().add(Components.class.getResource("/ui/nexus.css").toExternalForm());
         root.applyCss();
         root.layout();
     }

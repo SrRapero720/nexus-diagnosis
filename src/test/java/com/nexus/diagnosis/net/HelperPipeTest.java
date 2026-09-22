@@ -1,5 +1,7 @@
 package com.nexus.diagnosis.net;
 
+import com.nexus.diagnosis.NexusBootstrap;
+
 import java.io.File;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
@@ -23,6 +25,7 @@ import static org.junit.jupiter.api.Assumptions.assumeTrue;
 import static com.nexus.diagnosis.config.Timing.ETW_EVENTS;
 import static com.nexus.diagnosis.config.Timing.ETW_SAMPLE;
 import com.nexus.diagnosis.win.Etw;
+import com.nexus.diagnosis.win.BridgeAudit;
 import com.nexus.diagnosis.win.Wfp;
 
 // PRUEBA DOS PROCESOS SIN ELEVAR: AUTENTICA EL PID LEGÍTIMO Y RECHAZA IMPOSTORES HASTA VENCER EL PLAZO.
@@ -37,7 +40,7 @@ class HelperPipeTest {
         cmd.add("--enable-native-access=ALL-UNNAMED");
         cmd.add("-cp");
         cmd.add(System.getProperty("java.class.path"));
-        cmd.add("com.nexus.diagnosis.NexusDiagnosis");
+        cmd.add(NexusBootstrap.class.getName());
         cmd.add("--helper=" + server.id());
         cmd.add("--token=" + server.token());
         cmd.add("--parent=" + ProcessHandle.current().pid());
@@ -108,6 +111,15 @@ class HelperPipeTest {
                 assertNotNull(events, "the ETW events payload must decode");
                 // SIN ELEVAR EL CONSUMIDOR NO ARRANCA: mapped SE PONE EXACTAMENTE CUANDO CORRIO (AQUI, false)
                 assertEquals(events.started(), events.mapped(), "mapped is set exactly when the consumer ran");
+
+                // AUDITORIA DE PUENTE: AUN SIN ELEVACION RESPONDE CON UNKNOWN ESTRUCTURADO, NO CON UN VERDE FALSO
+                HelperProtocol.writeRequest(peer, Op.BRIDGE_AUDIT, null);
+                Response bridgeResponse = HelperProtocol.readResponse(peer);
+                assertNotNull(bridgeResponse, "helper must answer the bridge audit");
+                assertEquals(Status.OK, bridgeResponse.status());
+                BridgeAudit.Audit bridge = BridgeAudit.decode(bridgeResponse.payload());
+                assertNotNull(bridge, "the bridge audit payload must decode");
+                assertEquals(BridgeAudit.Verdict.UNKNOWN, bridge.verdict());
             } finally {
                 peer.close();
             }

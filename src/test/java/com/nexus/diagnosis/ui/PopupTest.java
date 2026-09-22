@@ -1,5 +1,7 @@
 package com.nexus.diagnosis.ui;
 
+import com.nexus.diagnosis.ui.components.Components;
+
 import com.nexus.diagnosis.report.State;
 import javafx.application.Platform;
 import javafx.geometry.Bounds;
@@ -17,10 +19,10 @@ import org.junit.jupiter.api.Test;
 import java.util.concurrent.FutureTask;
 import java.util.concurrent.TimeUnit;
 
-import static com.nexus.diagnosis.ui.Fluent.ACCENT_300;
-import static com.nexus.diagnosis.ui.Fluent.ACCENT_900;
-import static com.nexus.diagnosis.ui.Fluent.I_SETTING;
-import static com.nexus.diagnosis.ui.Fluent.I_SHIELD;
+import static com.nexus.diagnosis.ui.components.Components.ACCENT_300;
+import static com.nexus.diagnosis.ui.components.Components.ACCENT_900;
+import static com.nexus.diagnosis.ui.components.Components.I_SETTING;
+import static com.nexus.diagnosis.ui.components.Components.I_SHIELD;
 import static org.junit.jupiter.api.Assertions.*;
 
 class PopupTest {
@@ -33,7 +35,7 @@ class PopupTest {
                 for (boolean error: new boolean[]{false, true}) {
                     StackPane root = new StackPane(new Button("Abrir ajustes"));
                     if (error) {
-                        Fluent.message(root, I_SHIELD, State.BAD, title,
+                        Components.message(root, I_SHIELD, State.BAD, title,
                                 "El controlador no confirmó la configuración. Consulta el informe del adaptador para revisar su estado. ".repeat(8));
                     } else {
                         VBox fields = new VBox(10, new Label("Servidor DNS IPv4"), new TextField("1.1.1.1"),
@@ -41,10 +43,10 @@ class PopupTest {
                         ScrollPane body = new ScrollPane(fields);
                         body.setFitToWidth(true);
                         body.getStyleClass().add("nx-edge-scroll");
-                        Button close = Fluent.button("Cerrar", null, false);
-                        VBox panel = Fluent.dialogPanel(I_SETTING, title,
+                        Button close = Components.button("Cerrar", null, false);
+                        VBox panel = Components.dialogPanel(I_SETTING, title,
                                 "Consulta los valores disponibles antes de aplicar la configuración al adaptador.", body, close);
-                        Runnable dismiss = Fluent.popup(root, panel, 980, 600, () -> {});
+                        Runnable dismiss = Components.popup(root, panel, 980, 600, () -> {});
                         close.setOnAction(event -> dismiss.run());
                     }
                     Scene scene = ThemeTest.scene(root, width, 760);
@@ -105,11 +107,11 @@ class PopupTest {
                 opener.requestFocus();
                 int[] closed = {0};
                 VBox first = new VBox(new Button("First"));
-                Runnable closeFirst = Fluent.popup(root, first, 400, 300, () -> closed[0]++);
+                Runnable closeFirst = Components.popup(root, first, 400, 300, () -> closed[0]++);
                 Button focused = (Button) first.getChildren().getFirst();
                 focused.requestFocus();
                 VBox second = new VBox(new Button("Second"));
-                Runnable closeSecond = Fluent.popup(root, second, 400, 300, () -> closed[0]++);
+                Runnable closeSecond = Components.popup(root, second, 400, 300, () -> closed[0]++);
                 assertTrue(frame.isDisabled());
                 assertTrue(first.isDisabled());
                 assertFalse(second.isDisabled());

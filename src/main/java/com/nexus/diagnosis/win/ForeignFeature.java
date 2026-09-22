@@ -2,6 +2,7 @@ package com.nexus.diagnosis.win;
 
 import com.nexus.diagnosis.NexusDiagnosis;
 import com.nexus.diagnosis.boot.CrashReporter;
+import com.nexus.diagnosis.boot.InstanceGuard;
 import com.nexus.diagnosis.net.HelperPipe;
 import com.nexus.diagnosis.net.NetConfig;
 import org.graalvm.nativeimage.hosted.Feature;
@@ -13,6 +14,24 @@ public final class ForeignFeature implements Feature {
 
     @Override
     public void duringSetup(DuringSetupAccess access) {
+        // --- InstanceGuard (kernel32/user32, instancia unica por ruta y activacion de su ventana) ---
+        RuntimeForeignAccess.registerForDowncall(InstanceGuard.Desc.GET_MODULE_FILE);
+        RuntimeForeignAccess.registerForDowncall(InstanceGuard.Desc.CREATE_MUTEX, InstanceGuard.Desc.CAPTURE);
+        RuntimeForeignAccess.registerForDowncall(InstanceGuard.Desc.WAIT);
+        RuntimeForeignAccess.registerForDowncall(InstanceGuard.Desc.SNAPSHOT);
+        RuntimeForeignAccess.registerForDowncall(InstanceGuard.Desc.PROCESS_ITER);
+        RuntimeForeignAccess.registerForDowncall(InstanceGuard.Desc.CURRENT_PID);
+        RuntimeForeignAccess.registerForDowncall(InstanceGuard.Desc.NO_ARG_WINDOW);
+        RuntimeForeignAccess.registerForDowncall(InstanceGuard.Desc.OPEN_PROCESS);
+        RuntimeForeignAccess.registerForDowncall(InstanceGuard.Desc.QUERY_IMAGE);
+        RuntimeForeignAccess.registerForDowncall(InstanceGuard.Desc.HANDLE_BOOL);
+        RuntimeForeignAccess.registerForDowncall(InstanceGuard.Desc.FIND_WINDOW);
+        RuntimeForeignAccess.registerForDowncall(InstanceGuard.Desc.WINDOW_PID);
+        RuntimeForeignAccess.registerForDowncall(InstanceGuard.Desc.WINDOW_SHOW);
+        RuntimeForeignAccess.registerForDowncall(InstanceGuard.Desc.WINDOW_POPUP);
+        RuntimeForeignAccess.registerForDowncall(InstanceGuard.Desc.ATTACH_THREAD);
+        RuntimeForeignAccess.registerForDowncall(InstanceGuard.Desc.WINDOW_POS);
+
         // --- NexusDiagnosis (kernel32 GetCommandLineW, para detectar el modo helper en la imagen nativa) ---
         RuntimeForeignAccess.registerForDowncall(NexusDiagnosis.Desc.GET_CMDLINE);
 
@@ -56,6 +75,10 @@ public final class ForeignFeature implements Feature {
         RuntimeForeignAccess.registerForDowncall(DhcpRaw.Desc.SEND_TO);
         RuntimeForeignAccess.registerForDowncall(DhcpRaw.Desc.RECV);
         RuntimeForeignAccess.registerForDowncall(DhcpRaw.Desc.LAST_ERROR);
+        RuntimeForeignAccess.registerForDowncall(InterfaceDatagram.Desc.IOCTL);
+        RuntimeForeignAccess.registerForDowncall(Ras.Desc.ENUM);
+        RuntimeForeignAccess.registerForDowncall(Ras.Desc.STATUS);
+        RuntimeForeignAccess.registerForDowncall(Ras.Desc.PROJECTION);
 
         // --- NetConfig (iphlpapi escritura + kernel32 nombre/dir + advapi32 SD/dueño): ruta privilegiada de escritura ---
         RuntimeForeignAccess.registerForDowncall(NetConfig.Desc.INIT_UNI);

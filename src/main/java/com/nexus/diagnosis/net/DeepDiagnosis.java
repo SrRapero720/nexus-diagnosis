@@ -6,6 +6,7 @@ import com.nexus.diagnosis.net.HelperProtocol.Op;
 import com.nexus.diagnosis.net.HelperProtocol.Response;
 import com.nexus.diagnosis.net.HelperProtocol.Status;
 import com.nexus.diagnosis.win.DhcpRaw;
+import com.nexus.diagnosis.win.BridgeAudit;
 import com.nexus.diagnosis.win.Etw;
 import com.nexus.diagnosis.win.Privilege;
 import com.nexus.diagnosis.win.Wfp;
@@ -34,11 +35,11 @@ public final class DeepDiagnosis {
     public enum State {OK, REQUIRES_ELEVATION, DECLINED, FAILED, UNAVAILABLE_IN_DEV}
 
     // RESULTADO DEL DIAGNOSTICO PROFUNDO: ESTADO, APERTURA WFP, CODIGO WIN32 Y HECHOS DEL CONJUNTO CERRADO.
-    // LOS RESUMENES ALE/ETW SON NULOS CUANDO NO SE MIDIERON O LLEGARON MALFORMADOS.
+    // LOS RESUMENES ALE/ETW/PUENTE SON NULOS CUANDO NO SE MIDIERON O LLEGARON MALFORMADOS.
     public record DeepResult(State state, boolean wfpEngineOpened, int wfpCode, Wfp.FilterSummary filters,
-                             Etw.Sample etw, Etw.Events etwEvents, DhcpScan dhcp) {
+                             Etw.Sample etw, Etw.Events etwEvents, DhcpScan dhcp, BridgeAudit.Audit bridgeAudit) {
         public DeepResult(State state, boolean wfpEngineOpened, int wfpCode) {
-            this(state, wfpEngineOpened, wfpCode, null, null, null, null);
+            this(state, wfpEngineOpened, wfpCode, null, null, null, null, null);
         }
     }
 
@@ -53,11 +54,12 @@ public final class DeepDiagnosis {
             DhcpScan dhcp = target == null ? new DhcpScan(System.currentTimeMillis(), false,
                     "Sin adaptador IPv4 apto", false, List.of())
                     : DhcpRaw.audit(target.guid(), target.ipv4(), config.timing(DHCP_WINDOW), config.timing(DHCP_RETRY));
+            BridgeAudit.Audit bridge = BridgeAudit.capture();
             DeepResult r = new DeepResult(p.opened() ? State.OK : State.REQUIRES_ELEVATION, p.opened(), p.code(),
-                    fs, es, ev, dhcp);
-            LOGGER.info(IT, "Deep diagnosis in-process: wfpOpened={} code={} filters={}/{} etwStarted={} etwEvents={}/{} dhcp={} -> {}",
+                    fs, es, ev, dhcp, bridge);
+            LOGGER.info(IT, "Deep diagnosis in-process: wfpOpened={} code={} filters={}/{} etwStarted={} etwEvents={}/{} dhcp={} bridge={} -> {}",
                     p.opened(), p.code(), fs.blocking(), fs.total(), es.started(), ev.started(), ev.eventsSeen(),
-                    dhcp.servers().size(), r.state());
+                    dhcp.servers().size(), bridge.verdict(), r.state());
             return r;
         }
         // ELEVACION COMPARTIDA: ENLAZA, ELEVA, ACEPTA Y AUTENTICA; EL CUERPO CORRE EL CONJUNTO CERRADO SOBRE EL PEER
@@ -162,13 +164,18 @@ public final class DeepDiagnosis {
                         "Respuesta DHCP del helper malformada", false, List.of());
             }
 
+            HelperProtocol.writeRequest(peer, Op.BRIDGE_AUDIT, null);
+            Response bridgeResponse = HelperProtocol.readResponse(peer);
+            BridgeAudit.Audit bridge = bridgeResponse != null && bridgeResponse.status() == Status.OK
+                    ? BridgeAudit.decode(bridgeResponse.payload()) : null;
+
             DeepResult r = new DeepResult(opened ? State.OK : State.REQUIRES_ELEVATION, opened, code,
-                    filters, etw, etwEvents, dhcp);
-            LOGGER.info(IT, "Deep diagnosis via helper: wfpOpened={} code={} filters={} etwStarted={} etwEvents={} dhcp={} -> {}",
+                    filters, etw, etwEvents, dhcp, bridge);
+            LOGGER.info(IT, "Deep diagnosis via helper: wfpOpened={} code={} filters={} etwStarted={} etwEvents={} dhcp={} bridge={} -> {}",
                     opened, code, filters != null ? filters.blocking() + "/" + filters.total() : "none",
                     etw != null && etw.started(),
                     etwEvents != null ? etwEvents.started() + "/" + etwEvents.eventsSeen() : "none",
-                    dhcp.servers().size(), r.state());
+                    dhcp.servers().size(), bridge != null ? bridge.verdict() : "none", r.state());
             return r;
         } catch (IOException e) {
             LOGGER.warn(IT, "helper exchange failed", e);

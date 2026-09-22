@@ -20,6 +20,20 @@ import static com.nexus.diagnosis.config.Timing.*;
 // VERIFICA LOS LÍMITES PERSISTIBLES DE LOS AJUSTES SIN TOCAR EL ARCHIVO DEL USUARIO.
 class SettingsTest {
     @Test
+    void declaredVpnNetworksSurviveSaveAndRejectNonPrivateTargets(@TempDir Path directory) {
+        Settings settings = new Settings();
+        settings.vpnNetworks = "192.168.0.0/24, 10.5.0.0/24;192.168.0.0/24";
+        Path file = directory.resolve("connection.properties");
+        assertTrue(settings.save(file));
+        assertEquals(List.of("192.168.0.0/24", "10.5.0.0/24"), Settings.load(file).vpnCidrs());
+        assertEquals(settings.vpnNetworks, settings.copy().vpnNetworks);
+        for (String invalid: List.of("8.8.8.8/32", "100.64.0.0/24", "192.168.0.0/0", "192.168.0.0/33", "192.168.0.x")) {
+            settings.vpnNetworks = invalid;
+            assertFalse(settings.validationError().isEmpty(), invalid);
+        }
+    }
+
+    @Test
     void pingDefaultsToOneSecondAndConnectionChecksToFiveSeconds() {
         Settings settings = new Settings();
         assertEquals("usc-tx-p25-a10-s.kineticpanel.net", settings.pingHost);

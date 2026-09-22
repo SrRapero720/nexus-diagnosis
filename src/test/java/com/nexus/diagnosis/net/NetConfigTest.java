@@ -33,9 +33,9 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class NetConfigTest {
     @Test
     void dadDeadlineUsesTransmitsAndRetransmitTimeWithSafeBounds() {
-        assertEquals(8_000, NetConfig.dadTimeout(List.of(new Iphlp.IfRow(2, 12, 1500, 10, 3, 1_000)), 12));
-        assertEquals(14_000, NetConfig.dadTimeout(List.of(new Iphlp.IfRow(2, 12, 1500, 10, 4, 3_000)), 12));
-        assertEquals(15_000, NetConfig.dadTimeout(List.of(new Iphlp.IfRow(2, 12, 1500, 10, 20, 3_000)), 12));
+        assertEquals(8_000, NetConfig.dadTimeout(List.of(new Iphlp.IfRow(2, 12, 1500, 10, 3, 1_000, false)), 12));
+        assertEquals(14_000, NetConfig.dadTimeout(List.of(new Iphlp.IfRow(2, 12, 1500, 10, 4, 3_000, false)), 12));
+        assertEquals(15_000, NetConfig.dadTimeout(List.of(new Iphlp.IfRow(2, 12, 1500, 10, 20, 3_000, false)), 12));
         assertEquals(10_000, NetConfig.dadTimeout(List.of(), 12));
     }
 

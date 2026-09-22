@@ -8,13 +8,14 @@ import com.nexus.diagnosis.win.Iphlp;
 import java.net.InetAddress;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 
 // MODELO DE DIAGNOSTICO POR ADAPTADOR SOBRE IPHLP: CRUZA NIC, RUTAS E INTERFACES.
 // EXPONE ENLACE, MEDIO, MTU, METRICAS, DHCP, PREFIJOS, DNS Y PUERTAS DE ENLACE SIN LANZAR PROCESOS.
 public final class AdapterFacts {
     private static final int AF_INET = 2, AF_INET6 = 23;
-    // IANA ifType: 6 ETHERNET, 71 802.11 (WIFI), 24 LOOPBACK, 131 TUNNEL, 144 IEEE1394; EL RESTO OTHER
-    private static final int IF_ETHERNET = 6, IF_WIFI = 71, IF_LOOPBACK = 24, IF_TUNNEL = 131;
+    // IANA ifType: 6 ETHERNET, 71 WIFI, 23 PPP, 24 LOOPBACK Y 131 TUNNEL.
+    private static final int IF_ETHERNET = 6, IF_WIFI = 71, IF_LOOPBACK = 24, IF_PPP = 23, IF_TUNNEL = 131;
 
     private AdapterFacts() {}
 
@@ -29,7 +30,8 @@ public final class AdapterFacts {
                       int ipv6Metric,
                       boolean dhcpV4Enabled, String dhcpV4, String dnsSuffix,
                       List<IphlpUnicast> unicastV4, List<IphlpUnicast> unicastV6,
-                      List<String> dnsV4, List<String> dnsV6, String gatewayV4, String gatewayV6) {
+                      List<String> dnsV4, List<String> dnsV6, String gatewayV4, String gatewayV6,
+                      boolean defaultV4Disabled, boolean defaultV6Disabled) {
         public boolean hasGlobalV6() {
             for (IphlpUnicast u: unicastV6) if (IpTools.isGlobalV6(u.ip())) return true;
             return false;
@@ -69,7 +71,7 @@ public final class AdapterFacts {
             for (IphlpRoute r: routes) {
                 boolean active = false;
                 for (Nic nic: nics)
-                    if (nic.ifIndex() == r.ifIndex() && nic.up()) {
+                    if (nic.ifIndex() == r.ifIndex() && nic.up() && nic.category() != Category.TUNNEL) {
                         active = true;
                         break;
                     }
@@ -92,10 +94,15 @@ public final class AdapterFacts {
         for (IphlpAdapter a: adapters) {
             int mtuV4 = mtuFor(ifRows, AF_INET, a.ifIndex(), a.mtu());
             int mtuV6 = mtuFor(ifRows, AF_INET6, a.ipv6IfIndex(), a.mtu());
-            Nic nic = new Nic(a.friendly(), a.description(), a.mac(), a.guid(), category(a.ifType()), a.up(), a.ifType(),
+            boolean disabledV4 = false, disabledV6 = false;
+            for (Iphlp.IfRow row: ifRows) {
+                if (row.family() == AF_INET && row.ifIndex() == a.ifIndex()) disabledV4 = row.defaultRoutesDisabled();
+                if (row.family() == AF_INET6 && row.ifIndex() == a.ipv6IfIndex()) disabledV6 = row.defaultRoutesDisabled();
+            }
+            Nic nic = new Nic(a.friendly(), a.description(), a.mac(), a.guid(), category(a), a.up(), a.ifType(),
                     a.ifIndex(), a.ipv6IfIndex(), a.txSpeed(), a.rxSpeed(), mtuV4, mtuV6, a.ipv4Metric(), a.ipv6Metric(),
                     a.dhcpV4Enabled(), a.dhcpV4(), a.dnsSuffix(),
-                    a.unicastV4(), a.unicastV6(), a.dnsV4(), a.dnsV6(), a.gatewayV4(), a.gatewayV6());
+                    a.unicastV4(), a.unicastV6(), a.dnsV4(), a.dnsV6(), a.gatewayV4(), a.gatewayV6(), disabledV4, disabledV6);
             nics.add(nic);
         }
         int primaryIndex = primaryIfIndex(adapters, routes);
@@ -113,8 +120,9 @@ public final class AdapterFacts {
         if (snapshot == null || snapshot.nics() == null || snapshot.routes() == null) return -1;
         long bestMetric = Long.MAX_VALUE;
         int bestIndex = -1;
-        for (IphlpRoute route: snapshot.routes()) {
-            if (route == null || !route.isDefault() || route.loopback()
+        int bestPrefix = -1;
+        for (IphlpRoute route: internetRoutes(snapshot.routes())) {
+            if (route == null || route.loopback()
                     || (route.destPrefix().indexOf(':') >= 0) != ipv6) continue;
             Nic owner = null;
             for (Nic nic: snapshot.nics()) {
@@ -125,6 +133,7 @@ public final class AdapterFacts {
                 }
             }
             if (owner == null || !owner.up() || owner.category() == Category.LOOPBACK) continue;
+            if (route.isDefault() && (ipv6 ? owner.defaultV6Disabled() : owner.defaultV4Disabled())) continue;
             if (stats != null) for (Iphlp.IfStats row : stats) {
                 if (row != null && row.ifIndex() == owner.ifIndex() && row.disconnected()) {
                     owner = null;
@@ -136,7 +145,9 @@ public final class AdapterFacts {
             long routeMetric = Math.max(0, route.metric());
             long effective = Long.MAX_VALUE - routeMetric < interfaceMetric
                     ? Long.MAX_VALUE : routeMetric + interfaceMetric;
-            if (effective < bestMetric || effective == bestMetric && route.ifIndex() < bestIndex) {
+            if (route.prefixLen() > bestPrefix || route.prefixLen() == bestPrefix
+                    && (effective < bestMetric || effective == bestMetric && route.ifIndex() < bestIndex)) {
+                bestPrefix = route.prefixLen();
                 bestMetric = effective;
                 bestIndex = route.ifIndex();
             }
@@ -153,7 +164,7 @@ public final class AdapterFacts {
             if (!route.isDefault() || route.destPrefix().indexOf(':') >= 0 || route.loopback()) continue;
             for (IphlpAdapter adapter: adapters) {
                 if (adapter.ifIndex() != route.ifIndex() || !adapter.up()
-                        || adapter.ifType() != IF_ETHERNET && adapter.ifType() != IF_WIFI
+                        || category(adapter) != Category.ETHERNET && category(adapter) != Category.WIFI
                         || adapter.unicastV4().isEmpty()) continue;
                 long metric = route.metric() + Math.max(0, adapter.ipv4Metric());
                 if (metric < bestMetric || metric == bestMetric && (best == null || adapter.ifIndex() < best.ifIndex())) {
@@ -165,11 +176,11 @@ public final class AdapterFacts {
         if (best != null) return best.ifIndex();
         // SIN /0 UTIL, CONSERVA UN NIC FISICO CON GATEWAY; LUEGO UNO CON IP PARA REDES AISLADAS SIN INTERNET
         for (IphlpAdapter adapter: adapters)
-            if (adapter.up() && (adapter.ifType() == IF_ETHERNET || adapter.ifType() == IF_WIFI)
+            if (adapter.up() && (category(adapter) == Category.ETHERNET || category(adapter) == Category.WIFI)
                     && !adapter.unicastV4().isEmpty() && adapter.gatewayV4() != null && !adapter.gatewayV4().isBlank())
                 return adapter.ifIndex();
         for (IphlpAdapter adapter: adapters)
-            if (adapter.up() && (adapter.ifType() == IF_ETHERNET || adapter.ifType() == IF_WIFI)
+            if (adapter.up() && (category(adapter) == Category.ETHERNET || category(adapter) == Category.WIFI)
                     && !adapter.unicastV4().isEmpty()) return adapter.ifIndex();
         // EQUIPOS VIRTUALES PUEDEN NO EXPONER UN IF FISICO: SOLO EN ESE CASO ADMITE OTRO MEDIO NO LOOPBACK
         for (IphlpAdapter adapter: adapters)
@@ -191,14 +202,71 @@ public final class AdapterFacts {
         return gaaMtu;
     }
 
-    private static Category category(int ifType) {
-        return switch (ifType) {
+    public static Category category(IphlpAdapter adapter) {
+        String driver = adapter.description() == null ? "" : adapter.description().toLowerCase(Locale.ROOT);
+        if (driver.contains("wireguard") || driver.contains("wintun") || driver.contains("tap-windows")
+                || driver.contains("openvpn") || driver.contains("anyconnect") || driver.contains("fortinet")
+                || driver.contains("globalprotect") || driver.contains("vpn adapter")) return Category.TUNNEL;
+        return switch (adapter.ifType()) {
             case IF_ETHERNET -> Category.ETHERNET;
             case IF_WIFI -> Category.WIFI;
-            case IF_TUNNEL -> Category.TUNNEL;
+            case IF_PPP, IF_TUNNEL -> Category.TUNNEL;
             case IF_LOOPBACK -> Category.LOOPBACK;
             default -> Category.OTHER;
         };
+    }
+
+    // DOS MITADES /1 DEL MISMO ADAPTADOR CUBREN INTERNET Y PREVALECEN SOBRE /0 POR PREFIJO.
+    public static List<IphlpRoute> internetRoutes(List<IphlpRoute> routes) {
+        if (routes == null) return List.of();
+        List<IphlpRoute> found = new ArrayList<>();
+        for (IphlpRoute route: routes) {
+            if (route == null || route.loopback()) continue;
+            if (route.isDefault()) {
+                found.add(route);
+                continue;
+            }
+            if (route.prefixLen() != 1) continue;
+            InetAddress address = IpTools.parseIp(route.destPrefix());
+            if (address == null) continue;
+            for (IphlpRoute other: routes) {
+                if (other == null || other.loopback() || other.ifIndex() != route.ifIndex() || other.prefixLen() != 1) continue;
+                InetAddress opposite = IpTools.parseIp(other.destPrefix());
+                if (opposite != null && opposite.getAddress().length == address.getAddress().length
+                        && ((address.getAddress()[0] ^ opposite.getAddress()[0]) & 0x80) != 0) {
+                    found.add(route);
+                    break;
+                }
+            }
+        }
+        return List.copyOf(found);
+    }
+
+    public static int routeIfIndex(Snapshot snapshot, String target, int excludedIndex) {
+        InetAddress destination = IpTools.parseIp(target);
+        if (snapshot == null || destination == null) return -1;
+        byte[] address = destination.getAddress();
+        boolean ipv6 = address.length == 16;
+        int bestIndex = -1, bestPrefix = -1;
+        long bestMetric = Long.MAX_VALUE;
+        for (IphlpRoute route: snapshot.routes()) {
+            if (route.ifIndex() == excludedIndex || route.loopback() || route.prefixLen() < 0 || route.prefixLen() > address.length * 8) continue;
+            Nic owner = snapshot.nics().stream().filter(nic -> (ipv6 && nic.ipv6IfIndex() > 0 ? nic.ipv6IfIndex() : nic.ifIndex()) == route.ifIndex())
+                    .findFirst().orElse(null);
+            if (owner == null || !owner.up() || owner.category() == Category.LOOPBACK
+                    || route.isDefault() && (ipv6 ? owner.defaultV6Disabled() : owner.defaultV4Disabled())) continue;
+            InetAddress prefix = IpTools.parseIp(route.destPrefix());
+            if (prefix == null || prefix.getAddress().length != address.length) continue;
+            byte[] network = prefix.getAddress();
+            boolean matches = true;
+            for (int bit = 0; bit < route.prefixLen(); bit++)
+                if (((address[bit / 8] ^ network[bit / 8]) & (1 << (7 - bit % 8))) != 0) { matches = false; break; }
+            long metric = Math.max(0, route.metric()) + Math.max(0, ipv6 ? owner.ipv6Metric() : owner.ipv4Metric());
+            if (matches && (route.prefixLen() > bestPrefix || route.prefixLen() == bestPrefix && metric < bestMetric)) {
+                bestIndex = route.ifIndex(); bestPrefix = route.prefixLen(); bestMetric = metric;
+            }
+        }
+        return bestIndex;
     }
 
     // PREFIJO DELEGADO (PD): LA PRIMERA GUA ENMASCARADA A SU OnLinkPrefixLength, COMPRIMIDA A RFC 5952 "<red>::/<len>".

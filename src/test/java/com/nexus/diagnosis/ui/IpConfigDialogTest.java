@@ -1,5 +1,9 @@
 package com.nexus.diagnosis.ui;
 
+import com.nexus.diagnosis.ui.dialogs.IpConfigDialog;
+
+import com.nexus.diagnosis.ui.components.Components;
+
 import com.nexus.diagnosis.config.DnsPreset;
 import com.nexus.diagnosis.data.IphlpUnicast;
 import com.nexus.diagnosis.net.AdapterFacts;
@@ -372,7 +376,7 @@ class IpConfigDialogTest {
                 popup.root().applyCss();
                 popup.root().layout();
                 String[] labels = {"12 ms", "100 ms", "500 ms", "Sin respuesta", "No disponible", "No disponible"};
-                String[] colors = {Fluent.GREEN, Fluent.AMBER, Fluent.RED, Fluent.N400, Fluent.N400, Fluent.N400};
+                String[] colors = {Components.GREEN, Components.AMBER, Components.RED, Components.N400, Components.N400, Components.N400};
                 for (DnsPreset preset: DnsPreset.values()) {
                     Label latency = popup.label("ip-config-dns-" + preset.name().toLowerCase(Locale.ROOT) + "-ping");
                     assertEquals(labels[preset.ordinal()], latency.getText(), preset.label());
@@ -443,7 +447,7 @@ class IpConfigDialogTest {
                 1500, 1500, 10, 10, true, "192.168.1.1", "",
                 List.of(new IphlpUnicast("192.168.1.20", 24, 4, 3, 3)),
                 List.of(new IphlpUnicast("2001:db8:1234:5678::1234", 64, 4, 3, 3)),
-                List.of("192.168.1.1"), List.of("fe80::1"), "192.168.1.1", "fe80::1");
+                List.of("192.168.1.1"), List.of("fe80::1"), "192.168.1.1", "fe80::1", false, false);
         IpConfigDialog.show(root, nic, new NetConfig.TemporaryAddressState(true, true, true, true),
                 applied::add, () -> closed.add(true), probe);
         root.applyCss();

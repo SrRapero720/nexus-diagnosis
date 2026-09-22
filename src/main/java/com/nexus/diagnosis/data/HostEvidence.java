@@ -2,20 +2,21 @@ package com.nexus.diagnosis.data;
 
 // EVIDENCIA ESTRUCTURADA QUE EXPLICA EL ORIGEN DE LA IPV6 GLOBAL Y LA IDENTIDAD ANDROID DE UN HOST.
 public record HostEvidence(Ipv6Source ipv6Source, boolean adbConnect, boolean adbPairing, boolean adbLegacy,
-                           String model, String announcedName, int adbMisses) {
+                           String model, String announcedName, int adbMisses, ServiceInfo services) {
     private static final int MAX_ADB_MISSES = 3;
-    public static final HostEvidence NONE = new HostEvidence(Ipv6Source.NONE, false, false, false, "", "", 0);
+    public static final HostEvidence NONE = new HostEvidence(Ipv6Source.NONE, false, false, false, "", "", 0, ServiceInfo.NONE);
 
     public HostEvidence {
         ipv6Source = ipv6Source == null ? Ipv6Source.NONE : ipv6Source;
         model = clean(model);
         announcedName = clean(announcedName);
         adbMisses = Math.max(0, Math.min(MAX_ADB_MISSES, adbMisses));
+        services = services == null ? ServiceInfo.NONE : services;
     }
 
     public HostEvidence(Ipv6Source ipv6Source, boolean adbConnect, boolean adbPairing, boolean adbLegacy,
                         String model, String announcedName) {
-        this(ipv6Source, adbConnect, adbPairing, adbLegacy, model, announcedName, 0);
+        this(ipv6Source, adbConnect, adbPairing, adbLegacy, model, announcedName, 0, ServiceInfo.NONE);
     }
 
     public enum Ipv6Source {
@@ -27,12 +28,16 @@ public record HostEvidence(Ipv6Source ipv6Source, boolean adbConnect, boolean ad
     }
 
     public HostEvidence withIpv6(Ipv6Source source) {
-        return new HostEvidence(source, adbConnect, adbPairing, adbLegacy, model, announcedName, adbMisses);
+        return new HostEvidence(source, adbConnect, adbPairing, adbLegacy, model, announcedName, adbMisses, services);
     }
 
     public HostEvidence withAdb(boolean connect, boolean pairing, boolean legacy, String detectedModel,
                                 String detectedName) {
-        return new HostEvidence(ipv6Source, connect, pairing, legacy, detectedModel, detectedName, 0);
+        return new HostEvidence(ipv6Source, connect, pairing, legacy, detectedModel, detectedName, 0, services);
+    }
+
+    public HostEvidence withServices(ServiceInfo detected) {
+        return new HostEvidence(ipv6Source, adbConnect, adbPairing, adbLegacy, model, announcedName, adbMisses, services.merge(detected));
     }
 
     public HostEvidence merge(HostEvidence other) {
@@ -41,12 +46,12 @@ public record HostEvidence(Ipv6Source ipv6Source, boolean adbConnect, boolean ad
         Ipv6Source source = ipv6Source == Ipv6Source.NONE ? other.ipv6Source : ipv6Source;
         if (other.android()) return new HostEvidence(source, other.adbConnect, other.adbPairing, other.adbLegacy,
                 other.model.isEmpty() ? model : other.model,
-                other.announcedName.isEmpty() ? announcedName : other.announcedName, 0);
-        if (!android()) return new HostEvidence(source, false, false, false, "", "", 0);
+                other.announcedName.isEmpty() ? announcedName : other.announcedName, 0, services.merge(other.services));
+        if (!android()) return new HostEvidence(source, false, false, false, "", "", 0, services.merge(other.services));
         int misses = adbMisses + 1;
         return misses < MAX_ADB_MISSES
-                ? new HostEvidence(source, adbConnect, adbPairing, adbLegacy, model, announcedName, misses)
-                : new HostEvidence(source, false, false, false, "", "", MAX_ADB_MISSES);
+                ? new HostEvidence(source, adbConnect, adbPairing, adbLegacy, model, announcedName, misses, services.merge(other.services))
+                : new HostEvidence(source, false, false, false, "", "", MAX_ADB_MISSES, services.merge(other.services));
     }
 
     public String label() {

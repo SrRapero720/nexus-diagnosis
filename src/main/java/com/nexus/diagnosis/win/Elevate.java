@@ -1,12 +1,15 @@
 package com.nexus.diagnosis.win;
 
-import com.nexus.diagnosis.NexusDiagnosis;
+import com.nexus.diagnosis.NexusBootstrap;
 import org.apache.logging.log4j.Marker;
 import org.apache.logging.log4j.MarkerManager;
 
 import java.lang.foreign.*;
 import java.lang.invoke.MethodHandle;
 import java.lang.invoke.VarHandle;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.stream.Collectors;
 
 import static com.nexus.diagnosis.NexusDiagnosis.LOGGER;
 import static java.lang.foreign.ValueLayout.*;
@@ -131,9 +134,11 @@ public final class Elevate {
             }
             params = switches;
         } else {
-            // DEV: RELANZA java.exe EN MODO CLASSPATH; EL UAC MUESTRA MARCA JAVA Y LA IDENTIDAD POR IMAGEN NO APLICA
+            // DEV: CONSERVA JAVAFX EN EL MODULE PATH CUANDO OPENJFX LO SEPARA DEL CLASSPATH.
             file = ProcessHandle.current().info().command().orElse(System.getProperty("java.home") + "\\bin\\java.exe");
-            params = "--enable-native-access=ALL-UNNAMED -cp \"" + System.getProperty("java.class.path") + "\" " + NexusDiagnosis.class.getName() + " " + switches;
+            params = developmentArguments(System.getProperty("java.class.path"), System.getProperty("jdk.module.path"))
+                    .stream().map(argument -> "\"" + argument.replaceAll("(\\\\+)$", "$1$1") + "\"")
+                    .collect(Collectors.joining(" ")) + " " + switches;
         }
 
         boolean coInit = coInitialize();
@@ -175,6 +180,21 @@ public final class Elevate {
         } finally {
             if (coInit) coUninitialize();
         }
+    }
+
+    // ARGUMENTOS COMUNES DEL HELPER JVM; LOS MODULOS DEL PADRE SIGUEN RESUELTOS EN EL PROCESO HIJO.
+    static List<String> developmentArguments(String classpath, String modulePath) {
+        List<String> arguments = new ArrayList<>();
+        arguments.add("--enable-native-access=ALL-UNNAMED");
+        arguments.add("-cp");
+        arguments.add(classpath);
+        if (modulePath != null && !modulePath.isBlank()) {
+            arguments.add("--module-path");
+            arguments.add(modulePath);
+            arguments.add("--add-modules=ALL-MODULE-PATH");
+        }
+        arguments.add(NexusBootstrap.class.getName());
+        return List.copyOf(arguments);
     }
 
     // ESPERA AL AYUDANTE HASTA EL PLAZO EN MILISEGUNDOS, LEE EL CÓDIGO DE SALIDA Y CIERRA EL HANDLE.

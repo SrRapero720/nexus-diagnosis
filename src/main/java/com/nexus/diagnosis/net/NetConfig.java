@@ -66,11 +66,6 @@ public final class NetConfig {
     // A 1024 PARA NO LEER FUERA; SetIfEntry/GetIfEntry SOLO TOCAN SUS CAMPOS FIJOS
     private static final long IFROW_ALLOC = 1024, OFF_IFROW_INDEX = 512, OFF_IFROW_ADMIN = 540;
 
-    // GUID x64 (16 BYTES): Data1(int LE) Data2(short) Data3(short) Data4[8]; SetInterfaceDnsSettings LO PASA POR VALOR
-    private static final StructLayout GUID_LAYOUT = MemoryLayout.structLayout(
-            JAVA_INT.withName("Data1"), JAVA_SHORT.withName("Data2"), JAVA_SHORT.withName("Data3"),
-            MemoryLayout.sequenceLayout(8, JAVA_BYTE).withName("Data4"));
-
     // DNS_INTERFACE_SETTINGS x64 (64 BYTES): Version@0 Flags@8 Domain@16 NameServer@24 SearchList@32 ...
     private static final long DNS_SET_SIZE = 64, OFF_DNS_VERSION = 0, OFF_DNS_FLAGS = 8, OFF_DNS_NAMESERVER = 24;
 
@@ -85,6 +80,11 @@ public final class NetConfig {
 
     // DESCRIPTORES FFM PUROS — SEPARADOS PARA QUE ForeignFeature LOS LEA SIN DISPARAR CARGA DE DLL
     public static final class Desc {
+        // GUID x64 POR VALOR: EL LAYOUT PERTENECE AL DESCRIPTOR Y NO INICIALIZA LOS BINDINGS EXTERIORES.
+        private static final StructLayout GUID_LAYOUT = MemoryLayout.structLayout(
+                JAVA_INT.withName("Data1"), JAVA_SHORT.withName("Data2"), JAVA_SHORT.withName("Data3"),
+                MemoryLayout.sequenceLayout(8, JAVA_BYTE).withName("Data4"));
+
         // InitializeUnicastIpAddressEntry(PROW)
         public static final FunctionDescriptor INIT_UNI = FunctionDescriptor.ofVoid(ADDRESS);
         // CreateUnicastIpAddressEntry / DeleteUnicastIpAddressEntry(const ROW*) -> DWORD; GetIfEntry / SetIfEntry(PMIB_IFROW)
@@ -1433,7 +1433,7 @@ public final class NetConfig {
     // UNA LLAMADA A SetInterfaceDnsSettings PARA UNA FAMILIA: GUID POR VALOR, version 1, LOS FLAGS DE dnsFlags Y LA LISTA
     private static int setDnsFamily(String guid, List<String> servers, boolean ipv6) {
         try (Arena ar = Arena.ofConfined()) {
-            MemorySegment g = ar.allocate(GUID_LAYOUT);
+            MemorySegment g = ar.allocate(Desc.GUID_LAYOUT);
             fillGuid(g, guid);
             MemorySegment set = ar.allocate(DNS_SET_SIZE);
             set.set(JAVA_INT, OFF_DNS_VERSION, DNS_INTERFACE_SETTINGS_VERSION1);

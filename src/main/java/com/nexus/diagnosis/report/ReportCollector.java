@@ -70,7 +70,7 @@ public final class ReportCollector {
         for (MultiWan.Path path: in.multiWan().paths()) {
             MultiWan.Candidate candidate = path.candidate();
             List<WanExit> exits = new ArrayList<>(path.exits().size());
-            for (MultiWan.Exit exit: path.exits()) exits.add(new WanExit(exit.publicIp(), exit.flows()));
+            for (MultiWan.Exit exit: path.exits()) exits.add(new WanExit(exit.publicIp(), exit.flows(), exit.seenAt(), exit.revalidated()));
             paths.add(new WanPath(candidate.interfaceName(), candidate.guid(), candidate.ifIndex(),
                     candidate.localIp(), candidate.gateway(), path.attempted(), path.answered(), path.destinations(),
                     path.confirmedCount(), path.sufficient(), path.multipleEgress(), List.copyOf(exits)));
@@ -151,7 +151,7 @@ public final class ReportCollector {
         return new Adapter(n.friendly(), n.description(), n.mac(), n.category().name(), n.up(), n.txSpeed(),
                 n.rxSpeed(), n.mtuV4(), n.mtuV6(), n.ipv4Metric(), n.ipv6Metric(), blankToNull(n.dhcpV4()),
                 blankToNull(n.dnsSuffix()), ipv4, ipv6, n.dnsV4(), n.dnsV6(), blankToNull(n.gatewayV4()),
-                blankToNull(n.gatewayV6()));
+                blankToNull(n.gatewayV6()), n.defaultV4Disabled(), n.defaultV6Disabled());
     }
 
     // ===================== RUTA Y ENLACE =====================
@@ -183,19 +183,21 @@ public final class ReportCollector {
         BandwidthResult r = in.bandwidth();
         Settings st = in.settings();
         String server = Settings.BW_CUSTOM.equals(st.bwServer) ? st.bwCustomHost : Settings.bwLabel(st.bwServer);
-        Double dl = r.ok() ? r.dlMbps() : null, ul = r.ok() ? r.ulMbps() : null, jit = r.ok() ? r.jitterMs() : null;
-        String dlRate = r.ok() ? Text.rateLine(r.dlMbps()) : null;
-        String ulRate = r.ok() ? Text.rateLine(r.ulMbps()) : null;
+        Double dl = Double.isFinite(r.dlMbps()) ? r.dlMbps() : null;
+        Double ul = Double.isFinite(r.ulMbps()) ? r.ulMbps() : null;
+        Double jit = Double.isFinite(r.jitterMs()) ? r.jitterMs() : null;
+        String dlRate = dl != null ? Text.rateLine(dl) : null;
+        String ulRate = ul != null ? Text.rateLine(ul) : null;
         return new Bandwidth(in.bandwidthAt(), server, st.bwFamily, r.ok(), blankToNull(r.reason()),
                 dl, ul, jit, dlRate, ulRate);
     }
 
     private static DiagnosisReport.Pmtu pmtu(ReportInput in) {
         Pmtu.PathMtu pm = in.pmtu();
-        AdapterFacts.Nic primary = in.adapters() != null ? in.adapters().primary() : null;
+        AdapterFacts.Nic primary = PathVerdict.defaultPathNic(in.adapters());
         int mtuV4 = primary != null ? primary.mtuV4() : 0, mtuV6 = primary != null ? primary.mtuV6() : 0;
         return new DiagnosisReport.Pmtu(in.pmtuAt(), pm.target(), pm.mtu(), pm.verdict(),
-                PathVerdict.pmtuText(pm.verdict()), PathVerdict.pmtuState(pm.verdict()).name(),
+                PathVerdict.pmtuText(pm, mtuV4), pm.reason(), PathVerdict.pmtuState(pm, mtuV4).name(),
                 PathVerdict.pppoeHint(mtuV4, mtuV6, pm), mtuV4, mtuV6);
     }
 
@@ -317,6 +319,10 @@ public final class ReportCollector {
             LanAnomalies.Level level = measured.level() == null ? LanAnomalies.Level.UNKNOWN : measured.level();
             overall = worse(overall, level);
             traffic.add(new LanTraffic(measured.ifIndex(), measured.adapter(), measured.sampleMs(),
+                    measured.inBps(), measured.outBps(), measured.inPps(), measured.outPps(),
+                    measured.inErrorPps(), measured.outErrorPps(), measured.inDiscardPps(), measured.outDiscardPps(),
+                    measured.inUnknownPps(), measured.inUtilizationPct(), measured.outUtilizationPct(),
+                    measured.paused(), measured.notAuthenticated(), measured.lowPower(),
                     measured.inBroadcastBps(), measured.outBroadcastBps(), measured.inMulticastBps(),
                     measured.outMulticastBps(), measured.inNonUnicastPps(), measured.outNonUnicastPps(),
                     measured.nonUnicastPct(), measured.broadcastPct(), measured.broadcastPartPct(),
@@ -449,6 +455,7 @@ public final class ReportCollector {
         Wfp.FilterSummary fs = d.filters();
         Etw.Sample es = d.etw();
         Etw.Events ev = d.etwEvents();
+        BridgeAudit.Audit ba = d.bridgeAudit();
         List<DeepProvider> providers = new ArrayList<>();
         if (fs != null)
             for (Wfp.ProviderBlock p: fs.providers()) providers.add(new DeepProvider(p.name(), p.blocking()));
@@ -464,7 +471,16 @@ public final class ReportCollector {
                 ev != null && ev.started(), ev != null && ev.mapped(),
                 ev != null ? ev.eventsSeen() : 0, ev != null ? ev.retrans() : 0,
                 ev != null ? ev.rstIn() : 0, ev != null ? ev.rstOut() : 0, ev != null ? ev.connFail() : 0,
-                ev != null ? ev.code() : 0);
+                ev != null ? ev.code() : 0, bridge(ba));
+    }
+
+    private static BridgeRisk bridge(BridgeAudit.Audit audit) {
+        if (audit == null) return null;
+        return new BridgeRisk(InterferenceVerdict.bridgeState(audit).name(), InterferenceVerdict.bridgeText(audit),
+                audit.verdict().name(), audit.reason(), audit.ethernetActive(), audit.wifiActive(), audit.sameSubnet(),
+                audit.bridgeMeasured(), audit.bridgePresent(), audit.sharingMeasured(), audit.sharingEnabled(),
+                audit.forwardingMeasured(), audit.forwardingEnabled(), audit.ethernet(), audit.wifi(), audit.bridges(),
+                audit.sharedConnections(), audit.forwardingInterfaces());
     }
 
     private static Roots roots(RootStore.Audit a) {
@@ -500,6 +516,8 @@ public final class ReportCollector {
                 setting("traceroute.maxhops", "Máximo de saltos", settings.traceMaxHops, "saltos"),
                 setting("traceroute.resolve", "Resolver nombres", yesNo(settings.traceResolve), ""),
                 setting("traceroute.family", "Familia IP", settings.traceFamily, ""))));
+        groups.add(new SettingGroup("Descubrimiento VPN", List.of(
+                setting("topology.vpn.networks", "Redes remotas adicionales", settings.vpnNetworks, ""))));
 
         String server = Settings.bwLabel(settings.bwServer) + " [" + settings.bwServer + "]";
         groups.add(new SettingGroup("Ancho de banda", List.of(

@@ -206,13 +206,35 @@ class DispatchTest {
     }
 
     @Test
-    void rejectsMoreThanTwoDnsOrTheWrongFamily() {
+    void acceptsEightDnsInOneFamilyAndRejectsMoreThanEightCombined() {
+        FakeSender acceptedSender = new FakeSender();
+        Dispatch accepted = new Dispatch(acceptedSender, null);
+        Group group = new Group("Office", "192.168.1", 10, 10);
+        Device device = device(20, "client", group.slots().getFirst());
+        List<String> eightV4 = List.of("1.1.1.1", "8.8.8.8", "9.9.9.9", "208.67.222.222",
+                "64.6.64.6", "94.140.14.14", "4.2.2.1", "76.76.2.0");
+
+        assertTrue(accepted.assign(List.of(device), eightV4, List.of(), "192.168.1.1", "", false));
+        assertEquals(eightV4, acceptedSender.assigned.getFirst().dnsV4());
+
+        FakeSender sixSender = new FakeSender();
+        Dispatch six = new Dispatch(sixSender, null);
+        assertTrue(six.assign(List.of(device), eightV4.subList(0, 4),
+                List.of("2606:4700:4700::1111", "2001:4860:4860::8888"), "192.168.1.1", "", false));
+        assertEquals(4, sixSender.assigned.getFirst().dnsV4().size());
+        assertEquals(2, sixSender.assigned.getFirst().dnsV6().size());
+
+        Dispatch rejected = new Dispatch(new FakeSender(), null);
+        assertThrows(IllegalArgumentException.class, () -> rejected.assign(List.of(device), eightV4,
+                List.of("2606:4700:4700::1111"), "192.168.1.1", "", false));
+    }
+
+    @Test
+    void rejectsWrongFamilyDns() {
         Dispatch dispatch = new Dispatch(new FakeSender(), null);
         Group group = new Group("Office", "192.168.1", 10, 10);
         Device device = device(20, "client", group.slots().getFirst());
 
-        assertThrows(IllegalArgumentException.class, () -> dispatch.assign(List.of(device),
-                List.of("1.1.1.1", "8.8.8.8", "9.9.9.9"), List.of(), "192.168.1.1", "", false));
         assertThrows(IllegalArgumentException.class, () -> dispatch.assign(List.of(device),
                 List.of("2001:4860:4860::8888"), List.of(), "192.168.1.1", "", false));
     }

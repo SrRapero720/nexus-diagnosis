@@ -3,6 +3,7 @@ package com.nexus.diagnosis.config;
 import org.apache.logging.log4j.Marker;
 import org.apache.logging.log4j.MarkerManager;
 import org.xbill.DNS.Type;
+import com.nexus.diagnosis.net.IpTools;
 
 import java.io.IOException;
 import java.io.Reader;
@@ -43,6 +44,7 @@ public final class Settings {
     public String traceHost = "1.1.1.1";
     public int traceMaxHops = 30;
     public boolean traceResolve = false;
+    public String vpnNetworks = "";
     public String traceFamily = "IPv4";
 
     // ANCHO DE BANDA: CLAVES ESTABLES ASCII PARA connection.properties; LA ETIQUETA HUMANA SALE DE bwLabel
@@ -149,6 +151,7 @@ public final class Settings {
         traceHost = source.traceHost;
         traceMaxHops = source.traceMaxHops;
         traceResolve = source.traceResolve;
+        vpnNetworks = source.vpnNetworks;
         traceFamily = source.traceFamily;
         bwServer = source.bwServer;
         bwDurationSec = source.bwDurationSec;
@@ -240,6 +243,7 @@ public final class Settings {
         traceHost = p.getProperty("traceroute.host", traceHost).trim();
         traceMaxHops = Math.clamp(intProp(p, "traceroute.maxhops", traceMaxHops), TRACE_HOPS_MIN, TRACE_HOPS_MAX);
         traceResolve = Boolean.parseBoolean(p.getProperty("traceroute.resolve", Boolean.toString(traceResolve)));
+        vpnNetworks = p.getProperty("topology.vpn.networks", vpnNetworks).trim();
         traceFamily = familyProp(p, "traceroute.family", traceFamily);
         bwServer = p.getProperty("bandwidth.server", bwServer).trim();
         // SOLO LAS TRES CLAVES REGISTRADAS SON VALIDAS; CUALQUIER OTRO VALOR CAE AL DEFAULT (QUERETARO) Y SE AVISA
@@ -329,6 +333,7 @@ public final class Settings {
         p.setProperty("traceroute.host", traceHost);
         p.setProperty("traceroute.maxhops", Integer.toString(traceMaxHops));
         p.setProperty("traceroute.resolve", Boolean.toString(traceResolve));
+        p.setProperty("topology.vpn.networks", vpnNetworks);
         p.setProperty("traceroute.family", traceFamily);
         p.setProperty("bandwidth.server", bwServer);
         p.setProperty("bandwidth.duration.s", Integer.toString(bwDurationSec));
@@ -383,6 +388,7 @@ public final class Settings {
             return "La actualización Wi-Fi debe estar entre 1 y 5 segundos.";
         if (!validHost(pingHost)) return "El destino de Ping debe ser una IP válida o un nombre de host.";
         if (!validHost(traceHost)) return "El destino de traceroute debe ser una IP válida o un nombre de host.";
+        try { vpnCidrs(); } catch (IllegalArgumentException invalid) { return invalid.getMessage(); }
         if (!List.of("IPv4", "IPv6").contains(pingFamily == null ? "" : pingFamily)
                 || !List.of("IPv4", "IPv6").contains(traceFamily == null ? "" : traceFamily)
                 || !List.of("IPv4", "IPv6").contains(bwFamily == null ? "" : bwFamily)) return "Selecciona IPv4 o IPv6 para cada prueba.";
@@ -437,6 +443,23 @@ public final class Settings {
             if (!hosts.add(host.toLowerCase(Locale.ROOT))) return "Los destinos de doble pila no pueden repetirse.";
         }
         return "";
+    }
+
+    public List<String> vpnCidrs() {
+        if (vpnNetworks.isBlank()) return List.of();
+        Set<String> result = new LinkedHashSet<>();
+        for (String network: vpnNetworks.split("[,;\\s]+")) {
+            String[] parts = network.split("/");
+            int prefix;
+            try { prefix = parts.length == 2 ? Integer.parseInt(parts[1]) : -1; }
+            catch (NumberFormatException invalid) { prefix = -1; }
+            if (parts.length != 2 || !IpTools.isV4Literal(parts[0]) || !IpTools.isPrivate(parts[0])
+                    || IpTools.isCgnat(parts[0]) || prefix < 8 || prefix > 32)
+                throw new IllegalArgumentException("Las redes VPN deben ser prefijos IPv4 privados, por ejemplo 192.168.0.0/24.");
+            result.add(network);
+        }
+        if (result.size() > 8) throw new IllegalArgumentException("Se admiten hasta ocho redes VPN adicionales.");
+        return List.copyOf(result);
     }
 
     private static boolean validHost(String host) {

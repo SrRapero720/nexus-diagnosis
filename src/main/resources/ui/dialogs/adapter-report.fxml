@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<?import javafx.scene.control.*?>
+<?import javafx.scene.layout.*?>
+<VBox xmlns:fx="http://javafx.com/fxml/1" spacing="10" minWidth="0" minHeight="0">
+    <!-- CABECERA: BÚSQUEDA Y RECUENTO -->
+    <HBox spacing="10" alignment="CENTER_LEFT">
+        <TextField fx:id="filter" id="adapter-driver-report-filter" promptText="Filtrar por origen, propiedad, tipo o valor" minWidth="0" HBox.hgrow="ALWAYS" />
+        <Label fx:id="count" styleClass="nx-sub" minWidth="-Infinity" />
+    </HBox>
+    <!-- CUERPO: TABLA VIRTUALIZADA Y DETALLE COPIABLE -->
+    <TableView fx:id="table" id="adapter-driver-report-table" fixedCellSize="32" minWidth="0" minHeight="120" VBox.vgrow="ALWAYS">
+        <placeholder>
+            <Label text="Sin valores que mostrar." styleClass="nx-sub" />
+        </placeholder>
+    </TableView>
+    <TextArea fx:id="detail" id="adapter-driver-report-detail" editable="false" wrapText="true" promptText="Selecciona una propiedad para consultar y copiar el valor completo." prefRowCount="3" minHeight="70" maxHeight="110" />
+</VBox>

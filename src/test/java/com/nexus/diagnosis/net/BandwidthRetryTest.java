@@ -19,15 +19,46 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class BandwidthRetryTest {
     @Test
+    void uploadRetriesPreserveCompletedDownloadAndHaveTheirOwnBudget() {
+        Recorder listener = new Recorder();
+        List<Boolean> phases = new ArrayList<>();
+        int[] calls = new int[2];
+        Bandwidth.run(listener, 1, true, upload -> {
+            phases.add(upload);
+            int index = upload ? 1 : 0;
+            if (++calls[index] == 1) throw new SocketException("reset");
+            return upload ? 800 : 900;
+        }, () -> 2);
+        assertEquals(List.of(false, false, true, true), phases);
+        assertEquals(List.of(1, 2, 1, 2), listener.starts);
+        assertEquals(List.of(new BandwidthResult(900, 800, 2, true, "")), listener.results);
+        assertTrue(listener.failures.isEmpty());
+    }
+
+    @Test
+    void exhaustedUploadDoesNotRunDownloadAgain() {
+        Recorder listener = new Recorder();
+        List<Boolean> phases = new ArrayList<>();
+        Bandwidth.run(listener, 1, true, upload -> {
+            phases.add(upload);
+            if (upload) throw new SocketException("upload reset");
+            return 900;
+        }, () -> 2);
+        assertEquals(List.of(false, true, true), phases);
+        assertEquals(List.of("upload reset"), listener.failures);
+        assertTrue(listener.results.isEmpty());
+    }
+
+    @Test
     void twoResetsThenSuccessPublishesOnlyTheCompletedAttempt() {
         Recorder listener = new Recorder();
-        Bandwidth.run(listener, 2, () -> {
+        Bandwidth.run(listener, 2, false, upload -> {
             listener.measurements++;
             listener.phase(false);
             listener.progress(false, listener.measurements * 10);
             if (listener.measurements < 3) throw new SocketException("Connection reset");
-            return new BandwidthResult(900, 800, 2, true, "");
-        });
+            return 900;
+        }, () -> 2);
 
         assertEquals(3, listener.measurements);
         assertEquals(List.of(1, 2, 3), listener.starts);
@@ -35,17 +66,17 @@ class BandwidthRetryTest {
         assertEquals(List.of(1, 2), listener.retries);
         assertEquals(List.of(2, 2), listener.retryLimits);
         assertEquals(List.of("Connection reset", "Connection reset"), listener.retryReasons);
-        assertEquals(List.of(new BandwidthResult(900, 800, 2, true, "")), listener.results);
+        assertEquals(List.of(new BandwidthResult(900, 0, 2, true, "")), listener.results);
         assertTrue(listener.failures.isEmpty());
     }
 
     @Test
     void exhaustedRetriesPublishOneFailureAfterExactlyThreeMeasurements() {
         Recorder listener = new Recorder();
-        Bandwidth.run(listener, 2, () -> {
+        Bandwidth.run(listener, 2, false, upload -> {
             listener.measurements++;
             throw new SocketException("Connection reset " + listener.measurements);
-        });
+        }, () -> 2);
 
         assertEquals(3, listener.measurements);
         assertEquals(List.of(1, 2, 3), listener.starts);
@@ -57,10 +88,10 @@ class BandwidthRetryTest {
     @Test
     void zeroRetriesMakesOnlyTheInitialAttempt() {
         Recorder listener = new Recorder();
-        Bandwidth.run(listener, 0, () -> {
+        Bandwidth.run(listener, 0, false, upload -> {
             listener.measurements++;
             throw new SocketException("Connection reset");
-        });
+        }, () -> 2);
 
         assertEquals(1, listener.measurements);
         assertEquals(List.of(1), listener.attemptLimits);
@@ -72,32 +103,32 @@ class BandwidthRetryTest {
     @Test
     void wrappedSocketFailureIsRetried() {
         Recorder listener = new Recorder();
-        Bandwidth.run(listener, 1, () -> {
+        Bandwidth.run(listener, 1, false, upload -> {
             listener.measurements++;
             if (listener.measurements == 1)
                 throw new IOException("HTTP download failed", new SocketException("Connection reset"));
-            return new BandwidthResult(120, 0, 1, true, "");
-        });
+            return 120;
+        }, () -> 2);
 
         assertEquals(2, listener.measurements);
         assertEquals(List.of(1), listener.retries);
-        assertEquals(List.of(new BandwidthResult(120, 0, 1, true, "")), listener.results);
+        assertEquals(List.of(new BandwidthResult(120, 0, 2, true, "")), listener.results);
         assertTrue(listener.failures.isEmpty());
     }
 
     @Test
     void invalidTargetsDnsFailuresAndProtocolErrorsAreNotRetried() {
         List<Bandwidth.Attempt> failures = List.of(
-                () -> { throw new IllegalArgumentException("Invalid target"); },
-                () -> { throw new UnknownHostException("Missing host"); },
-                () -> { throw new ProtocolException("Invalid response"); },
-                () -> { throw new IOException("Server refused the test"); });
+                upload -> { throw new IllegalArgumentException("Invalid target"); },
+                upload -> { throw new UnknownHostException("Missing host"); },
+                upload -> { throw new ProtocolException("Invalid response"); },
+                upload -> { throw new IOException("Server refused the test"); });
         for (Bandwidth.Attempt failure: failures) {
             Recorder listener = new Recorder();
-            Bandwidth.run(listener, 2, () -> {
+            Bandwidth.run(listener, 2, false, upload -> {
                 listener.measurements++;
-                return failure.measure();
-            });
+                return failure.measure(upload);
+            }, () -> 2);
             assertEquals(1, listener.measurements);
             assertEquals(List.of(1), listener.starts);
             assertTrue(listener.retries.isEmpty());
@@ -111,10 +142,10 @@ class BandwidthRetryTest {
         Recorder listener = new Recorder();
         Thread worker = Thread.ofPlatform().daemon().unstarted(() -> {
             Thread.currentThread().interrupt();
-            Bandwidth.run(listener, 2, () -> {
+            Bandwidth.run(listener, 2, false, upload -> {
                 listener.measurements++;
-                return new BandwidthResult(1, 1, 1, true, "");
-            });
+                return 1;
+            }, () -> 2);
             listener.interrupted = Thread.currentThread().isInterrupted();
         });
         worker.start();
@@ -133,10 +164,10 @@ class BandwidthRetryTest {
     void cancellingDuringRetryWaitPreventsTheNextMeasurement() throws Exception {
         Recorder listener = new Recorder();
         Thread worker = Thread.ofPlatform().daemon().unstarted(() -> {
-            Bandwidth.run(listener, 2, () -> {
+            Bandwidth.run(listener, 2, false, upload -> {
                 listener.measurements++;
                 throw new SocketException("Connection reset");
-            });
+            }, () -> 2);
             listener.interrupted = Thread.currentThread().isInterrupted();
         });
         worker.start();
@@ -162,11 +193,11 @@ class BandwidthRetryTest {
     void interruptionBeforePublishingDropsTheResult() throws Exception {
         Recorder listener = new Recorder();
         Thread worker = Thread.ofPlatform().daemon().unstarted(() -> {
-            Bandwidth.run(listener, 2, () -> {
+            Bandwidth.run(listener, 2, false, upload -> {
                 listener.measurements++;
                 Thread.currentThread().interrupt();
-                return new BandwidthResult(900, 800, 2, true, "");
-            });
+                return 900;
+            }, () -> 2);
             listener.interrupted = Thread.currentThread().isInterrupted();
         });
         worker.start();
@@ -184,10 +215,10 @@ class BandwidthRetryTest {
     void invalidRetryLimitsFailBeforeStartingAnyMeasurement() {
         for (int value: new int[]{Integer.MIN_VALUE, -1, Settings.BANDWIDTH_RETRIES_MAX + 1, Integer.MAX_VALUE}) {
             Recorder listener = new Recorder();
-            Bandwidth.run(listener, value, () -> {
+            Bandwidth.run(listener, value, false, upload -> {
                 listener.measurements++;
-                return new BandwidthResult(1, 1, 1, true, "");
-            });
+                return 1;
+            }, () -> 2);
             assertEquals(0, listener.measurements);
             assertTrue(listener.starts.isEmpty());
             assertTrue(listener.retries.isEmpty());
@@ -206,19 +237,20 @@ class BandwidthRetryTest {
         private boolean interrupted;
 
         @Override
-        public void starting(int attempt, int attempts) {
+        public void starting(boolean upload, int attempt, int attempts) {
             starts.add(attempt);
             attemptLimits.add(attempts);
         }
 
         @Override
-        public void retrying(int retry, int limit, String reason) {
+        public void retrying(boolean upload, int retry, int limit, String reason) {
             retries.add(retry);
             retryLimits.add(limit);
             retryReasons.add(reason);
             retryReached.countDown();
         }
 
+        @Override public void completed(boolean upload, double mbps) {}
         @Override public void phase(boolean upload) {}
         @Override public void progress(boolean upload, double mbps) {}
         @Override public void settle(boolean upload, boolean nextPhase) {}

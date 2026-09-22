@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<?import javafx.scene.control.Label?>
+<?import javafx.scene.layout.HBox?>
+<?import javafx.scene.layout.VBox?>
+<VBox xmlns:fx="http://javafx.com/fxml/1" spacing="9" styleClass="nx-event-row" maxWidth="-Infinity">
+    <!-- CABECERA Y CONTENIDO DEL EVENTO -->
+    <HBox spacing="10" alignment="CENTER_LEFT">
+        <Label fx:id="badge" styleClass="nx-state-badge" />
+        <Label fx:id="date" styleClass="nx-event-date" />
+    </HBox>
+    <Label fx:id="title" styleClass="nx-value-title" wrapText="true" />
+    <Label fx:id="detail" styleClass="nx-sub" wrapText="true" />
+    <Label fx:id="state" styleClass="nx-event-date" wrapText="true" />
+</VBox>

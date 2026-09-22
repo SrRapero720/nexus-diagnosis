@@ -24,11 +24,10 @@ public final class DualStack {
     }
 
     private static Assessment assess(AdapterFacts.Nic primary, boolean v4Egress, boolean v6Egress, Eyeballs.Verdict eye) {
-        if (primary == null) return new Assessment(Verdict.V4_ONLY, false, false, false, v6Egress, eye);
-        boolean hasGlobalV6 = primary.hasGlobalV6();
-        boolean hasV6Gateway = primary.hasV6Gateway();
-        boolean hasV6Dns = primary.hasV6Dns();
-        boolean hasV4Config = !primary.unicastV4().isEmpty();
+        boolean hasGlobalV6 = primary != null && primary.hasGlobalV6();
+        boolean hasV6Gateway = primary != null && primary.hasV6Gateway();
+        boolean hasV6Dns = primary != null && primary.hasV6Dns();
+        boolean hasV4Config = primary != null && !primary.unicastV4().isEmpty();
 
         // ORDEN: AMBAS SALIDAS = OK; v6 CONFIGURADA SIN SALIDA (CON v4) = ROTA; SIN v6 GLOBAL = SOLO v4;
         // SIN SALIDA v4 PERO CON v4 CONFIGURADA Y v6 VIVA = v4 ROTA; SIN v4 Y CON v6 = SOLO v6
@@ -48,7 +47,7 @@ public final class DualStack {
         }
 
         Assessment a = new Assessment(verdict, hasGlobalV6, hasV6Gateway, hasV6Dns, v6Egress, eye);
-        LOGGER.info(IT, "Dual-stack {}: globalV6={} v6Gw={} v6Dns={} v6Egress={} eyeballs={}",
+        LOGGER.debug(IT, "Dual-stack {}: globalV6={} v6Gw={} v6Dns={} v6Egress={} eyeballs={}",
                 verdict, hasGlobalV6, hasV6Gateway, hasV6Dns, v6Egress, eye);
         return a;
     }

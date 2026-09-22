@@ -12,6 +12,7 @@ import java.util.stream.Collectors;
 
 import com.nexus.diagnosis.NexusDiagnosis;
 import com.nexus.diagnosis.config.Timing;
+import com.nexus.diagnosis.net.Topology;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -22,6 +23,45 @@ import static org.junit.jupiter.api.Assumptions.assumeTrue;
 // PRUEBA EL PDF SIN JAVAFX: ESTRUCTURA, TEXTO DEL MODELO, PAGINACIÓN, AUSENCIAS Y SECCIONES VACÍAS.
 // VERIFICA QUE DEFLATE COMPRIMA EL CONTENIDO Y REUTILIZA LAS ENTRADAS SINTÉTICAS DEL REPORTE.
 class PdfReportTest {
+
+    @Test
+    void wanBranchesPrintVisibleParentPathsWithoutLeakingTechnicalIds() throws Exception {
+        ReportInput input = ReportFixtures.emptyTraceInput();
+        LiveTopology topology = input.topology();
+        topology.upsert("technical/router/a", "", "192.168.1.0/24", "Router A", "technical-glyph",
+                Topology.Kind.PRIMARY_DHCP, Topology.Layout.CHAIN, 0, List.of(), "", true);
+        topology.upsert("technical/router/b", "", "192.168.1.0/24", "Router B", "technical-glyph",
+                Topology.Kind.PRIMARY_DHCP, Topology.Layout.CHAIN, 1, List.of(), "", true);
+        topology.upsert("technical/wan/b", "technical/router/b", "", "WAN0", "technical-glyph",
+                Topology.Kind.WAN, Topology.Layout.BRANCH, 0,
+                List.of(new LiveTopology.TopoSeed("10.0.0.1", "", true, "Router", "", "")),
+                "Segundo salto observado desde el adaptador B. Prefijo desconocido.", true);
+        topology.upsert("technical/wan/a", "technical/router/a", "", "WAN0", "technical-glyph",
+                Topology.Kind.WAN, Topology.Layout.BRANCH, 0,
+                List.of(new LiveTopology.TopoSeed("10.0.0.1", "", true, "Router", "", "")),
+                "Segundo salto observado desde el adaptador A. Prefijo desconocido.", true);
+        DiagnosisReport report = ReportCollector.collect(input);
+        String pdf = latin1(new PdfReportRenderer(false).render(report));
+        assertTrue(pdf.contains("Router A -> WAN0"));
+        assertTrue(pdf.contains("Router B -> WAN0"));
+        assertTrue(pdf.contains("Rutas observadas"));
+        assertTrue(pdf.contains("Actualización del inventario"));
+        assertTrue(pdf.contains("Prefijo desconocido."));
+        assertTrue(pdf.contains("Nombre: 10.0.0.1"));
+        assertFalse(pdf.contains("PTR: 10.0.0.1"));
+        assertFalse(pdf.contains("technical/"));
+        assertFalse(pdf.contains("technical-glyph"));
+        assertTrue(pdf.indexOf("Router A -> WAN0") < pdf.indexOf("Router B -> WAN0"));
+        assertEquals(List.of("technical/router/a", "technical/wan/a", "technical/router/b", "technical/wan/b"),
+                report.topology().subnets().stream().map(DiagnosisReport.SubnetNode::id).toList());
+
+        String requested = System.getenv("NEXUS_TOPOLOGY_PDF_TEST_OUTPUT");
+        if (requested != null && !requested.isBlank()) {
+            Path target = Path.of(requested).toAbsolutePath();
+            Files.createDirectories(target.getParent());
+            Files.write(target, new PdfReportRenderer().render(report));
+        }
+    }
 
     // ===================== (a) REPORTE LLENO: PDF VALIDO CON EL TEXTO VERBATIM DEL MODELO =====================
 
@@ -45,9 +85,9 @@ class PdfReportTest {
         assertFalse(pdf.contains("Titular"), "el reporte no debe duplicar TLS bajo un titular heredado");
         assertTrue(pdf.contains("Interceptado"), "falta la evidencia DNS/53 por resolver");
         assertTrue(pdf.contains("Almacén limpio"), "falta el texto de estado de raices");
-        assertTrue(pdf.contains("MTU reducida por el operador"), "falta el texto PMTU");
+        assertTrue(pdf.contains("PMTU 1492"), "falta el texto PMTU");
         assertTrue(pdf.contains("Doble pila correcta"), "falta el texto de doble pila");
-        assertTrue(pdf.contains("Firma de enlace PPPoE"), "falta la firma PPPoE de PathVerdict");
+        assertTrue(pdf.contains("compatible con PPPoE"), "falta la indicación PPPoE de PathVerdict");
         assertTrue(pdf.contains("rango compartido 100.64/10"), "falta el criterio CGNAT de PathVerdict");
         // NOTA WAVEFORM DE BUFFERBLOAT (LA NOTA + SU GRADO) Y DATOS DE TABLAS
         assertTrue(pdf.contains("Nota Waveform"), "falta la nota Waveform de bufferbloat");
@@ -115,6 +155,9 @@ class PdfReportTest {
         assertTrue(pdf.contains("Código: 54"), "falta el código del motor WFP");
         assertTrue(pdf.contains("Búferes escritos: 16"), "faltan los contadores de la muestra ETW");
         assertTrue(pdf.contains("RST entrada/salida: 12/13"), "faltan los contadores de eventos ETW");
+        assertTrue(pdf.contains("Puente Ethernet / Wi-Fi"), "falta la auditoría de puente en el reporte");
+        assertTrue(pdf.contains("Doble enlace sin puente"), "falta el veredicto de doble enlace en el reporte");
+        assertTrue(pdf.contains("Ethernet activo: sí"), "falta la evidencia Ethernet de la auditoría de puente");
     }
 
     @Test

@@ -1,10 +1,12 @@
 package com.nexus.diagnosis.net;
 
 import com.nexus.diagnosis.config.Settings;
+import com.nexus.diagnosis.win.BridgeAudit;
 import org.junit.jupiter.api.Test;
 
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
+import java.util.List;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -174,8 +176,16 @@ class DeepMonitorTest {
             if (kind == HelperProtocol.Op.WFP_ENGINE_PROBE.code()) wfpProbes.incrementAndGet();
             HelperProtocol.Status status = kind == HelperProtocol.Op.DHCP_AUDIT.code()
                     ? HelperProtocol.Status.BAD_REQUEST : HelperProtocol.Status.OK;
-            byte[] payload = kind == HelperProtocol.Op.WFP_ENGINE_PROBE.code()
-                    ? new byte[]{1, 0, 0, 0, 0} : new byte[0];
+            byte[] payload;
+            if (kind == HelperProtocol.Op.WFP_ENGINE_PROBE.code()) {
+                payload = new byte[]{1, 0, 0, 0, 0};
+            } else if (kind == HelperProtocol.Op.BRIDGE_AUDIT.code()) {
+                payload = BridgeAudit.encode(new BridgeAudit.Audit(BridgeAudit.Verdict.CLEAN,
+                        true, false, false, true, false, true, false, true, false,
+                        List.of("Ethernet"), List.of(), List.of(), List.of(), List.of(), "Sin puente"));
+            } else {
+                payload = new byte[0];
+            }
             FrameWriter writer = new FrameWriter();
             HelperProtocol.writeResponse(writer, status, payload);
             pending = writer.bytes();

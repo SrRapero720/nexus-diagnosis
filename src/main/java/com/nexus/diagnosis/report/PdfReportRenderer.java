@@ -1,12 +1,17 @@
 package com.nexus.diagnosis.report;
 
 import com.nexus.diagnosis.net.Text;
+import com.nexus.diagnosis.net.Topology.Kind;
 import com.nexus.diagnosis.report.DiagnosisReport.*;
 
 import java.io.ByteArrayOutputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.LinkedHashMap;
+import java.util.HashSet;
+import java.util.Map;
+import java.util.Set;
 import java.util.zip.Deflater;
 
 // PDF 1.4 A4 SIN BIBLIOTECAS NI REFLEXIÓN: FUENTES BASE-14, WINANSI, PAGINACIÓN Y COMPRESIÓN DEFLATE.
@@ -149,7 +154,8 @@ public final class PdfReportRenderer {
                     + " · Egreso múltiple: " + yesNo(path.multipleEgress());
             List<String> exits = new ArrayList<>();
             for (WanExit exit: path.exits())
-                exits.add(Text.dash(exit.publicIp()) + " · " + exit.flows() + " flujos");
+                exits.add(Text.dash(exit.publicIp()) + " · " + exit.flows() + " flujos · "
+                        + (exit.revalidated() ? "revalidada" : "pendiente de revalidación"));
             rows.add(new String[]{connection, local, coverage, list(exits)});
         }
         d.table(new String[]{"Interfaz", "Ruta local", "Cobertura", "Salidas públicas"},
@@ -180,7 +186,9 @@ public final class PdfReportRenderer {
             String network = "DHCP IPv4: " + Text.dash(a.dhcpV4()) + " · Sufijo DNS: " + Text.dash(a.dnsSuffix())
                     + "\nPuertas IPv4/IPv6: " + join(a.gatewayV4(), a.gatewayV6(), " / ")
                     + "\nIPv4: " + list(a.ipv4()) + "\nIPv6: " + list(a.ipv6())
-                    + "\nDNS IPv4: " + list(a.dnsV4()) + "\nDNS IPv6: " + list(a.dnsV6());
+                    + "\nDNS IPv4: " + list(a.dnsV4()) + "\nDNS IPv6: " + list(a.dnsV6())
+                    + (a.defaultV4Disabled() || a.defaultV6Disabled() ? "\nSalida predeterminada restringida por Windows: "
+                    + (a.defaultV4Disabled() ? "IPv4 " : "") + (a.defaultV6Disabled() ? "IPv6" : "") : "");
             rows.add(new String[]{identity, link + "\n" + network});
         }
         d.table(new String[]{"Adaptador", "Detalle técnico"}, new double[]{0.28, 0.72}, rows, "Sin adaptadores");
@@ -260,7 +268,7 @@ public final class PdfReportRenderer {
                     count == 0 ? "Sin respuesta DHCP · resultado inconcluso" : "");
         }
 
-        d.heading2("Difusión / no unicast");
+        d.heading2("Tráfico y presión de capa 2");
         List<String[]> traffic = new ArrayList<>();
         LanTraffic worst = null;
         int worstRank = -1;
@@ -277,12 +285,20 @@ public final class PdfReportRenderer {
             }
             String adapter = Text.dash(value.adapter()) + " · índice " + value.ifIndex() + "\n"
                     + levelCode(value.level()) + " · ventana " + value.sampleMs() + " ms";
-            String rates = "Difusión entrada/salida: " + bitRate(value.inBroadcastBps()) + " / "
+            String rates = "Total entrada/salida: " + bitRate(value.inBps()) + " / " + bitRate(value.outBps())
+                    + " · " + value.inPps() + " / " + value.outPps() + " pps\n"
+                    + "Utilización entrada/salida: " + fmt(value.inUtilizationPct()) + "% / "
+                    + fmt(value.outUtilizationPct()) + "%\nDifusión entrada/salida: " + bitRate(value.inBroadcastBps()) + " / "
                     + bitRate(value.outBroadcastBps()) + "\nMulticast entrada/salida: "
                     + bitRate(value.inMulticastBps()) + " / " + bitRate(value.outMulticastBps())
                     + "\nNo unicast entrada/salida: " + value.inNonUnicastPps() + " / "
                     + value.outNonUnicastPps() + " pps";
-            String ratios = fmt(value.nonUnicastPct()) + "% no unicast · " + fmt(value.broadcastPct())
+            String ratios = "Errores entrada/salida: " + value.inErrorPps() + " / " + value.outErrorPps()
+                    + " pps · descartes: " + value.inDiscardPps() + " / " + value.outDiscardPps()
+                    + " pps · protocolos desconocidos: " + value.inUnknownPps() + " pps\n"
+                    + "NDIS: pausado=" + yesNo(value.paused()) + " · sin autenticar="
+                    + yesNo(value.notAuthenticated()) + " · bajo consumo=" + yesNo(value.lowPower()) + "\n"
+                    + fmt(value.nonUnicastPct()) + "% no unicast · " + fmt(value.broadcastPct())
                     + "% difusión · " + fmt(value.broadcastPartPct()) + "% porción de difusión\n"
                     + Text.dash(value.reason());
             traffic.add(new String[]{adapter, rates, ratios});
@@ -393,6 +409,7 @@ public final class PdfReportRenderer {
         d.field("Destino", Text.dash(s.target()), INK);
         String v = (s.mtu() > 0 ? s.mtu() + " · " : "") + Text.dash(s.verdictText());
         d.field("MTU de ruta", v, stateColor(s.state()));
+        d.field("Evidencia", Text.dash(s.reason()), stateColor(s.state()));
         d.field("Códigos", "Veredicto: " + Text.dash(s.verdict()) + " · Estado: " + Text.dash(s.state()), MUTED);
         d.field("MTU adaptador", "v4 " + s.mtuV4() + " · v6 " + s.mtuV6(), INK);
         if (s.pppoeHint() != null) d.field("PPPoE", s.pppoeHint(), AMBER);
@@ -610,6 +627,24 @@ public final class PdfReportRenderer {
             measured(d, dp.at());
             d.field("Motor WFP", Text.dash(dp.text()) + " [" + Text.dash(dp.state()) + "]\nAbierto: "
                     + yesNo(dp.wfpEngineOpened()) + " · Código: " + dp.wfpCode(), deepColor(dp.state()));
+            if (dp.bridge() != null) {
+                BridgeRisk bridge = dp.bridge();
+                d.field("Puente Ethernet / Wi-Fi", Text.dash(bridge.text()) + " [" + Text.dash(bridge.state())
+                        + "]\n" + Text.dash(bridge.reason()) + "\nEthernet activo: " + yesNo(bridge.ethernetActive())
+                        + " · Wi-Fi activo: " + yesNo(bridge.wifiActive()) + " · Misma subred: "
+                        + yesNo(bridge.sameSubnet()) + "\nPuente: " + measuredFlag(bridge.bridgeMeasured(), bridge.bridgePresent())
+                        + " · ICS: " + measuredFlag(bridge.sharingMeasured(), bridge.sharingEnabled())
+                        + " · Reenvío IP: " + measuredFlag(bridge.forwardingMeasured(), bridge.forwardingEnabled()),
+                        stateColor(bridge.state()));
+                List<String[]> relay = new ArrayList<>();
+                for (String value: bridge.ethernet()) relay.add(new String[]{"Ethernet", value});
+                for (String value: bridge.wifi()) relay.add(new String[]{"Wi-Fi", value});
+                for (String value: bridge.bridges()) relay.add(new String[]{"Puente", value});
+                for (String value: bridge.sharedConnections()) relay.add(new String[]{"ICS", value});
+                for (String value: bridge.forwardingInterfaces()) relay.add(new String[]{"Reenvío IP", value});
+                if (!relay.isEmpty()) d.table(new String[]{"Superficie", "Interfaz / evidencia"},
+                        new double[]{0.22, 0.78}, relay, "");
+            }
             d.field("Filtros WFP (ALE)", Text.dash(dp.filtersText()) + " [" + Text.dash(dp.filtersState())
                             + "]\nAbiertos: " + yesNo(dp.filtersOpened()) + " · Total: " + dp.filtersTotal()
                             + " · Bloqueos: " + dp.filtersBlocking() + " · Acotados: " + yesNo(dp.filtersCapped()),
@@ -633,22 +668,38 @@ public final class PdfReportRenderer {
         }
     }
 
+    private static String measuredFlag(boolean measured, boolean enabled) {
+        return measured ? yesNo(enabled) : "Sin verificar";
+    }
+
     // ===================== TOPOLOGIA =====================
 
     private static void topology(Doc d, Topology s) {
         d.heading1("Dispositivos en la red local");
-        measured(d, s.at());
+        d.field("Actualización del inventario", stamp(d, s.at()), MUTED);
         if (s.subnets().isEmpty()) {
             d.para(EMPTY, F1, BODY, MUTED, 0);
             return;
         }
+        Map<String, SubnetNode> byId = new LinkedHashMap<>();
+        for (SubnetNode subnet: s.subnets()) byId.put(subnet.id(), subnet);
         for (SubnetNode sub: s.subnets()) {
-            d.heading2(Text.dash(sub.label()) + "  ·  " + Text.dash(sub.cidr()));
-            d.field("Glifo técnico", Text.dash(sub.glyph()), MUTED);
+            if (sub.kind() == Kind.TRANSIT) continue;
+            List<String> ancestry = new ArrayList<>();
+            Set<String> visited = new HashSet<>();
+            SubnetNode ancestor = sub;
+            while (ancestor != null && visited.add(ancestor.id())) {
+                ancestry.addFirst(Text.dash(ancestor.label()));
+                ancestor = byId.get(ancestor.parentId());
+            }
+            String heading = String.join(" -> ", ancestry);
+            if (sub.cidr() != null && !sub.cidr().isBlank()) heading += "  ·  " + sub.cidr();
+            d.heading2(heading);
+            if (sub.kind() == Kind.WAN) d.field("Origen", "Rutas observadas", MUTED);
             if (sub.coverage() != null && !sub.coverage().isBlank()) d.para(sub.coverage(), F1, TBL, MUTED, 0);
             List<String[]> rows = new ArrayList<>();
             for (TopologyDevice dev: sub.devices()) {
-                String identity = "PTR: " + Text.dash(dev.name()) + "\nNombre anunciado: " + Text.dash(dev.hostname())
+                String identity = "Nombre: " + Text.dash(dev.name()) + "\nNombre anunciado: " + Text.dash(dev.hostname())
                         + "\nTipo: " + Text.dash(dev.kindLabel()) + " · Fabricante: " + Text.dash(dev.vendor())
                         + "\nRouter: " + yesNo(dev.router()) + " · Conectado: " + yesNo(dev.online());
                 String addresses = "IPv4: " + Text.dash(dev.ip()) + "\nMAC: " + Text.dash(dev.mac())
@@ -661,6 +712,10 @@ public final class PdfReportRenderer {
                             + yesNo(dev.evidence().adbLegacy()) + "\nModelo: " + Text.dash(dev.evidence().model())
                             + " · Nombre: " + Text.dash(dev.evidence().announcedName())
                             + " · Ausencias ADB: " + dev.evidence().adbMisses();
+                    var services = dev.evidence().services();
+                    if (!services.model().isBlank()) identity += "\nModelo: " + services.model();
+                    if (!services.source().isBlank()) evidence += "\nServicios: " + services.source();
+                    if (!services.portals().isEmpty()) evidence += "\nPortales: " + String.join(" · ", services.portals());
                 }
                 rows.add(new String[]{identity, addresses, evidence});
             }

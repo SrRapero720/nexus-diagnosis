@@ -4,6 +4,7 @@ import com.nexus.diagnosis.data.TlsChain;
 import com.nexus.diagnosis.net.DeepDiagnosis;
 import com.nexus.diagnosis.net.ProxyConfig;
 import com.nexus.diagnosis.net.TlsInspect;
+import com.nexus.diagnosis.win.BridgeAudit;
 import com.nexus.diagnosis.win.Etw;
 import com.nexus.diagnosis.win.NetServices;
 import com.nexus.diagnosis.win.RootStore;
@@ -218,6 +219,36 @@ public final class InterferenceVerdict {
             case UNAVAILABLE_IN_DEV -> "No disponible en modo desarrollo";
             case FAILED -> "Falló el diagnóstico profundo";
         };
+    }
+
+    // PUENTE REAL + DOS MEDIOS ACTIVOS ES RIESGO L2; ICS Y FORWARDING SON REENVIO L3 Y QUEDAN EN CAUCION.
+    public static State bridgeState(BridgeAudit.Audit audit) {
+        if (audit == null) return State.NEUTRAL;
+        return switch (audit.verdict()) {
+            case CLEAN, DUAL_NO_RELAY -> State.GOOD;
+            case BRIDGE_PRESENT, ROUTING_ACTIVE -> State.AMBER;
+            case BRIDGE_RISK -> State.BAD;
+            case UNKNOWN -> State.NEUTRAL;
+        };
+    }
+
+    public static String bridgeText(BridgeAudit.Audit audit) {
+        if (audit == null) return "Sin verificar";
+        return switch (audit.verdict()) {
+            case CLEAN -> "Sin puente ni doble enlace";
+            case DUAL_NO_RELAY -> "Doble enlace sin puente";
+            case BRIDGE_PRESENT -> "Puente de red activo";
+            case BRIDGE_RISK -> "Puente activo con Ethernet y Wi-Fi";
+            case ROUTING_ACTIVE -> "Reenvío o ICS activo";
+            case UNKNOWN -> "Verificación incompleta";
+        };
+    }
+
+    // EL DETALLE ESTRUCTURADO USA UNA LÍNEA POR HECHO PARA QUE EL TOOLTIP NO SEA UNA FRANJA HORIZONTAL.
+    public static String bridgeDetail(BridgeAudit.Audit audit) {
+        if (audit == null || audit.reason() == null || audit.reason().isBlank())
+            return "Auditoría de puente sin datos";
+        return audit.reason().replace(" · ", "\n");
     }
 
     // FILTROS WFP: RESUMEN INFORMACIONAL DE LA CAPA DE FILTRADO (¿QUIEN BLOQUEA?); VERDE = SE LEYERON TODAS LAS CAPAS

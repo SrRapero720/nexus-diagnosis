@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<?import javafx.scene.control.*?>
+<?import javafx.scene.layout.*?>
+<VBox xmlns:fx="http://javafx.com/fxml/1" spacing="4" styleClass="nx-panel,nx-nexus-device">
+    <!-- CABECERA: NOMBRE ASIGNADO E IPV6 TEMPORAL -->
+    <HBox spacing="10" alignment="CENTER_LEFT">
+        <TextField fx:id="name" promptText="Nombre asignado" styleClass="nx-nexus-name" maxWidth="Infinity" HBox.hgrow="ALWAYS" />
+        <CheckBox fx:id="temporaryIpv6" text="IPv6 temporal" styleClass="nx-nexus-device-temporary-ipv6" minWidth="-Infinity" />
+    </HBox>
+    <!-- CUERPO: IDENTIDAD Y ESTADO -->
+    <FlowPane hgap="8" vgap="4" alignment="CENTER_LEFT" styleClass="nx-nexus-device-facts">
+        <Label fx:id="host" styleClass="nx-sub" />
+        <Label fx:id="ipv4" styleClass="nx-mono,nx-sub" style="-fx-font-size: 12.5px;" />
+        <Label fx:id="online" styleClass="nx-micro" />
+        <Label fx:id="helper" styleClass="nx-micro" />
+    </FlowPane>
+    <HBox spacing="8" alignment="CENTER_LEFT">
+        <Label fx:id="applied" styleClass="nx-micro" />
+        <Region HBox.hgrow="ALWAYS" />
+        <HBox fx:id="actions" />
+    </HBox>
+</VBox>

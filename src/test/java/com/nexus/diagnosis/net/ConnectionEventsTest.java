@@ -4,6 +4,7 @@ import com.nexus.diagnosis.config.Settings;
 import com.nexus.diagnosis.data.DnsAggregate;
 import com.nexus.diagnosis.data.IphlpRoute;
 import com.nexus.diagnosis.data.IphlpUnicast;
+import com.nexus.diagnosis.data.LanAnomalies;
 import com.nexus.diagnosis.report.State;
 import com.nexus.diagnosis.win.Iphlp;
 import org.junit.jupiter.api.Test;
@@ -62,6 +63,18 @@ class ConnectionEventsTest {
     }
 
     @Test
+    void ipv6GatewayFailureIsMeasuredByNdpIndependently() {
+        ConnectionEvents events = new ConnectionEvents();
+        events.network(networkV6(), List.of(), 1000);
+        events.gateways(events.epoch(), List.of(new LanMonitor.GatewayCheck(12, "fe80::1", 2000,
+                new Iphlp.NeighborResolution(true, "", 67))));
+
+        var failure = events.log().entries().getFirst();
+        assertTrue(failure.title().contains("IPv6"));
+        assertTrue(failure.detail().contains("NDP"));
+    }
+
+    @Test
     void networkChangeRejectsInFlightResultsAndDisconnectedBaselineIsAnEvent() {
         ConnectionEvents events = new ConnectionEvents();
         events.network(network(), List.of(), 1000);
@@ -117,6 +130,25 @@ class ConnectionEventsTest {
         assertEquals(State.AMBER, events.log().entries().getFirst().state());
     }
 
+    @Test
+    void lanPressureBecomesATechnicalIncidentAndRecovers() {
+        ConnectionEvents events = new ConnectionEvents();
+        LanAnomalies warning = new LanAnomalies(1_000, List.of(), null, List.of(traffic(LanAnomalies.Level.WARNING)),
+                LanAnomalies.Level.GOOD, "", List.of());
+        events.lan(0, warning);
+
+        var incident = events.log().entries().getFirst();
+        assertEquals(State.AMBER, incident.state());
+        assertTrue(incident.title().contains("capa 2"));
+        assertTrue(incident.detail().contains("utilization=95.0/10.0%"));
+
+        LanAnomalies clean = new LanAnomalies(2_000, List.of(), null, List.of(traffic(LanAnomalies.Level.GOOD)),
+                LanAnomalies.Level.GOOD, "", List.of());
+        events.lan(0, clean);
+        events.log().settle(100_000);
+        assertTrue(events.log().entries().stream().anyMatch(entry -> entry.state() == State.GOOD));
+    }
+
     private static Eyeballs.Report eye(boolean v4, boolean v6, boolean resolvedV6) {
         Eyeballs.Leg first = new Eyeballs.Leg(true, "192.0.2.1", v4, v4 ? 12 : -1, v4, v4 ? 14 : -1, false);
         Eyeballs.Leg second = new Eyeballs.Leg(resolvedV6, resolvedV6 ? "2001:db8::1" : null, v6, v6 ? 10 : -1,
@@ -125,11 +157,30 @@ class ConnectionEventsTest {
                 v4 ? 12 : -1, v6 ? 10 : -1, v4 ? 1 : 0, v6 ? 1 : 0, resolvedV6 ? 1 : 0, v6);
     }
 
+    private static LanAnomalies.Traffic traffic(LanAnomalies.Level level) {
+        return new LanAnomalies.Traffic(12, "Ethernet", 1_000,
+                950_000_000, 100_000_000, 100_000, 10_000,
+                0, 0, 100, 0, 0, 95.0, 10.0, false, false, false,
+                0, 0, 0, 0, 0, 0, 0, 0, 0, level,
+                level == LanAnomalies.Level.GOOD ? "Carga normal" : "Saturación entrante");
+    }
+
     private static AdapterFacts.Snapshot network() {
         AdapterFacts.Nic nic = new AdapterFacts.Nic("Ethernet", "Test NIC", "00:11:22:33:44:55", "test-guid",
                 AdapterFacts.Category.ETHERNET, true, 6, 12, 12, 1_000_000_000L, 1_000_000_000L, 1500, 1500, 25, 25,
                 true, "192.168.1.1", "", List.of(new IphlpUnicast("192.168.1.10", 24, 4, 3, 3)), List.of(),
-                List.of("192.168.1.1"), List.of(), "192.168.1.1", "");
+                List.of("192.168.1.1"), List.of(), "192.168.1.1", "", false, false);
         return new AdapterFacts.Snapshot(List.of(nic), nic, List.of(new IphlpRoute("0.0.0.0", 0, "192.168.1.1", 12, 25, false)));
+    }
+
+    private static AdapterFacts.Snapshot networkV6() {
+        AdapterFacts.Nic nic = new AdapterFacts.Nic("Ethernet", "Test NIC", "00:11:22:33:44:55", "test-guid",
+                AdapterFacts.Category.ETHERNET, true, 6, 12, 12, 1_000_000_000L, 1_000_000_000L, 1500, 1500, 25, 25,
+                true, "192.168.1.1", "", List.of(new IphlpUnicast("192.168.1.10", 24, 4, 3, 3)),
+                List.of(new IphlpUnicast("2001:db8::10", 64, 4, 4, 5)), List.of("192.168.1.1"),
+                List.of("2001:4860:4860::8888"), "192.168.1.1", "fe80::1", false, false);
+        return new AdapterFacts.Snapshot(List.of(nic), nic, List.of(
+                new IphlpRoute("0.0.0.0", 0, "192.168.1.1", 12, 25, false),
+                new IphlpRoute("::", 0, "fe80::1", 12, 25, false)));
     }
 }

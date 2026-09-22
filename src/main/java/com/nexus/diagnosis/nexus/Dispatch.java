@@ -1,6 +1,7 @@
 package com.nexus.diagnosis.nexus;
 
 import com.nexus.diagnosis.net.IpTools;
+import com.nexus.diagnosis.net.NetConfig;
 import com.nexus.diagnosis.nexus.NexusProtocol.Type;
 import com.nexus.diagnosis.nexus.NexusTransport.Delivery;
 import com.nexus.diagnosis.nexus.NexusTransport.Orchestrator;
@@ -95,6 +96,8 @@ public final class Dispatch {
     public boolean assign(Collection<Device> devices, List<String> dnsV4, List<String> dnsV6, String gatewayV4,
                           String delegatedPrefix, boolean temporaryIpv6All) {
         List<String> v4 = dns(dnsV4, false), v6 = dns(dnsV6, true);
+        if (v4.size() + v6.size() > NetConfig.MAX_DNS)
+            throw new IllegalArgumentException("máximo " + NetConfig.MAX_DNS + " DNS en total");
         InetAddress gateway = IpTools.parseIp(gatewayV4);
         if (!(gateway instanceof Inet4Address)) throw new IllegalArgumentException("puerta de enlace IPv4 inválida");
         Ipv6Prefix ipv6Prefix = ipv6Prefix(delegatedPrefix);
@@ -361,7 +364,8 @@ public final class Dispatch {
     private static List<String> dns(List<String> values, boolean ipv6) {
         Set<String> clean = new LinkedHashSet<>();
         if (values != null) for (String value : values) if (value != null && !value.isBlank()) clean.add(value.trim());
-        if (clean.size() > 2) throw new IllegalArgumentException("máximo dos DNS por familia");
+        if (clean.size() > NetConfig.MAX_DNS)
+            throw new IllegalArgumentException("máximo " + NetConfig.MAX_DNS + " DNS por familia");
         for (String value: clean) {
             InetAddress address = IpTools.parseIp(value);
             if (ipv6 && !(address instanceof Inet6Address) || !ipv6 && !(address instanceof Inet4Address))

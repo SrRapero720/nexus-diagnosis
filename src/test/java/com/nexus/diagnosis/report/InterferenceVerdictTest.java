@@ -7,6 +7,7 @@ import org.junit.jupiter.api.Test;
 
 import com.nexus.diagnosis.net.DeepDiagnosis;
 import com.nexus.diagnosis.win.Etw;
+import com.nexus.diagnosis.win.BridgeAudit;
 import com.nexus.diagnosis.win.NetServices;
 import com.nexus.diagnosis.net.ProxyConfig;
 import com.nexus.diagnosis.win.RootStore;
@@ -315,6 +316,38 @@ class InterferenceVerdictTest {
     @Test
     void deepUnavailableInDevIsNeutral() {
         assertEquals(State.NEUTRAL, InterferenceVerdict.deepState(new DeepDiagnosis.DeepResult(DeepDiagnosis.State.UNAVAILABLE_IN_DEV, false, 0)));
+    }
+
+    @Test
+    void bridgeRiskIsAlarmButDualAttachmentAloneIsClean() {
+        BridgeAudit.Audit risk = bridge(BridgeAudit.Verdict.BRIDGE_RISK, true);
+        BridgeAudit.Audit dual = bridge(BridgeAudit.Verdict.DUAL_NO_RELAY, false);
+
+        assertEquals(State.BAD, InterferenceVerdict.bridgeState(risk));
+        assertEquals(State.GOOD, InterferenceVerdict.bridgeState(dual));
+        assertTrue(InterferenceVerdict.bridgeText(dual).contains("sin puente"));
+    }
+
+    @Test
+    void bridgeUnknownDoesNotBecomeClean() {
+        assertEquals(State.NEUTRAL, InterferenceVerdict.bridgeState(bridge(BridgeAudit.Verdict.UNKNOWN, false)));
+    }
+
+    @Test
+    void bridgeDetailSplitsEachEvidenceFactIntoItsOwnLine() {
+        BridgeAudit.Audit audit = new BridgeAudit.Audit(BridgeAudit.Verdict.BRIDGE_RISK,
+                true, true, true, true, true, true, false, true, false,
+                List.of("Ethernet"), List.of("Wi-Fi"), List.of("{bridge}"), List.of(), List.of(),
+                "Riesgo de puente · Ethernet=Ethernet [if=7] · Wi-Fi=Wi-Fi [if=8]");
+
+        assertEquals("Riesgo de puente\nEthernet=Ethernet [if=7]\nWi-Fi=Wi-Fi [if=8]",
+                InterferenceVerdict.bridgeDetail(audit));
+    }
+
+    private static BridgeAudit.Audit bridge(BridgeAudit.Verdict verdict, boolean present) {
+        return new BridgeAudit.Audit(verdict, true, true, true, true, present, true, false, true, false,
+                List.of("Ethernet"), List.of("Wi-Fi"), present ? List.of("{bridge}") : List.of(),
+                List.of(), List.of(), "evidencia");
     }
 
     @Test

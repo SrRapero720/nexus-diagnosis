@@ -107,7 +107,7 @@ public final class Eyeballs {
         int v4Avg = v4Ok > 0 ? (int) (v4Sum / v4Ok) : -1;
         int v6Avg = v6Ok > 0 ? (int) (v6Sum / v6Ok) : -1;
         Verdict verdict = verdict(hasGlobalV6, v4Ok, v6Resolved, v6Ok, anyStall, v4Avg, v6Avg);
-        LOGGER.info(IT, "Happy Eyeballs {}: v4Ok={} v6Ok={}/{} v4Avg={}ms v6Avg={}ms v6Egress={}",
+        LOGGER.debug(IT, "Happy Eyeballs {}: v4Ok={} v6Ok={}/{} v4Avg={}ms v6Avg={}ms v6Egress={}",
                 verdict, v4Ok, v6Ok, v6Resolved, v4Avg, v6Avg, v6Ok > 0);
         return new Report(races, verdict, v4Avg, v6Avg, v4Ok, v6Ok, v6Resolved, v6Ok > 0);
     }

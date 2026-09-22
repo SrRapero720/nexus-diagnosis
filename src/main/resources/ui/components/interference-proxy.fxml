@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<?import javafx.scene.control.*?>
+<?import javafx.scene.layout.*?>
+<VBox xmlns:fx="http://javafx.com/fxml/1" spacing="12" styleClass="nx-card" minWidth="0">
+    <!-- BLOQUE DE CONTENIDO: CONFIGURACIONES WININET/WINHTTP Y AUTODETECCION. -->
+    <VBox fx:id="body" spacing="6">
+        <VBox fx:id="configs" spacing="3" />
+        <HBox fx:id="wpad" spacing="8" alignment="CENTER_LEFT">
+            <Label text="WPAD" minWidth="92" styleClass="nx-sub" />
+        </HBox>
+        <Label fx:id="pac" styleClass="nx-sub" />
+    </VBox>
+</VBox>

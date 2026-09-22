@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<?import javafx.scene.control.Label?>
+<?import javafx.scene.layout.*?>
+<GridPane xmlns:fx="http://javafx.com/fxml/1" hgap="16" alignment="CENTER_LEFT" minWidth="0" styleClass="adapter-driver-setting-row">
+    <columnConstraints>
+        <ColumnConstraints percentWidth="50" />
+        <ColumnConstraints percentWidth="50" />
+    </columnConstraints>
+    <!-- DESCRIPCIÓN Y EDITOR DEL AJUSTE -->
+    <VBox fx:id="caption" spacing="4" minWidth="0">
+        <HBox fx:id="heading" spacing="8" alignment="CENTER_LEFT" minWidth="0">
+            <Label fx:id="title" styleClass="nx-body" wrapText="true" minWidth="0" maxWidth="Infinity" minHeight="-Infinity" />
+        </HBox>
+    </VBox>
+</GridPane>

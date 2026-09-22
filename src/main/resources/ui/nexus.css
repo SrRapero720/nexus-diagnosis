@@ -1,4 +1,4 @@
-/* NEXUS: PALETA COMPARTIDA CON FLUENT.TOKENS(), CONTROLES NATIVOS E ICONOS FONT AWESOME. */
+/* NEXUS: PALETA COMPARTIDA CON COMPONENTS.TOKENS(), CONTROLES NATIVOS E ICONOS FONT AWESOME. */
 
 .root { -fx-font-family: "Segoe UI", "Segoe UI Variable Text", system-ui, sans-serif; -fx-font-size: 14px; -fx-background-color: -nx-bg; }
 .label { -fx-text-fill: -nx-text; }
@@ -79,9 +79,10 @@
     -fx-padding: 10 12;
     -fx-min-height: 76;
 }
-.nx-ip-group { -fx-padding: 3 0; }
+.nx-ip-group { -fx-padding: 6 0; }
+.nx-ip-group-separated { -fx-border-color: -nx-border transparent transparent transparent; -fx-border-width: 1 0 0 0; }
 .nx-ip-values { -fx-padding: 0 0 0 10; }
-.nx-ip-value-row { -fx-padding: 2 0; }
+.nx-ip-value-row { -fx-padding: 1 0; }
 .nx-state-badge {
     -fx-font-size: 12px;
     -fx-padding: 3 10 3 5;
@@ -171,6 +172,7 @@
 .nx-btn-accent.nx-btn-icon:pressed { -fx-background-color: -nx-accent-lo; }
 .nx-btn-accent.nx-btn-icon:disabled { -fx-background-color: -nx-fill; }
 .nx-btn:disabled .nx-glyph { -fx-text-fill: -nx-text-subtle; }
+.nx-btn:disabled .nx-button-text { -fx-text-fill: -nx-text-subtle; }
 .nx-btn:focused, .button:focused, .nx-seg .toggle-button:focused { -fx-border-color: -nx-accent-fg; }
 .nx-tag, .nx-badge {
     -fx-font-family: "Segoe UI Semibold";
@@ -214,7 +216,6 @@
 }
 .nx-subnet-tab:hover, .nx-branch-tab:hover { -fx-background-color: -nx-fill-strong; }
 .nx-subnet-tab:active { -fx-background-color: -nx-accent-surface; -fx-border-color: -nx-accent; }
-.nx-branch-list { -fx-padding: 0 0 2 26; -fx-border-color: transparent transparent transparent -nx-border; -fx-border-width: 0 0 0 1; }
 .nx-bw-value { -fx-font-family: "Segoe UI Semibold"; -fx-font-size: 34px; -fx-text-fill: -nx-accent-fg; }
 .nx-bw-value:upload { -fx-text-fill: -nx-info-fg; }
 .nx-row-rule { -fx-border-color: transparent transparent -nx-border transparent; -fx-border-width: 0 0 1 0; }
@@ -318,6 +319,8 @@
 .scroll-bar .track { -fx-background-color: transparent; }
 .scroll-bar .increment-button, .scroll-bar .decrement-button { -fx-opacity: 0; -fx-padding: 0; }
 .tooltip {
+    -fx-wrap-text: true;
+    -fx-max-width: 520px;
     -fx-background-color: -nx-bg-modal;
     -fx-background-radius: 6;
     -fx-border-color: -nx-border-strong;

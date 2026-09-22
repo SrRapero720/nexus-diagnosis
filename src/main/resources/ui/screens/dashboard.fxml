@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<?import javafx.geometry.Insets?>
+<?import javafx.scene.control.*?>
+<?import javafx.scene.layout.*?>
+<!-- CUERPO: EL ORDEN DEL DIAGNOSTICO ES ADAPTADORES, PRUEBAS, RUTA, INTERFERENCIA Y DISPOSITIVOS. -->
+<ScrollPane xmlns:fx="http://javafx.com/fxml/1" fitToWidth="true" styleClass="nx-edge-scroll">
+    <content>
+        <VBox fx:id="content" spacing="18">
+            <padding>
+                <Insets top="20" right="20" bottom="20" left="20" />
+            </padding>
+            <GridPane fx:id="tests" hgap="14" vgap="14" />
+        </VBox>
+    </content>
+</ScrollPane>

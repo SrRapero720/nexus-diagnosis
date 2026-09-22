@@ -1,5 +1,7 @@
 package com.nexus.diagnosis.ui;
 
+import com.nexus.diagnosis.ui.screens.DashboardScreen;
+
 import java.util.List;
 import java.util.concurrent.Callable;
 import java.util.concurrent.FutureTask;
@@ -31,13 +33,13 @@ class DashboardDnsNeutralTest {
     @Test
     void redirectedPort53StaysNeutralAndOutOfTheGeneralWarningBar() throws Exception {
         runFx(() -> {
-            DashboardView view = new DashboardView();
+            DashboardScreen view = new DashboardScreen();
             StackPane root = new StackPane(view.node());
             new Scene(root, 1200, 800);
             root.applyCss();
             String ip = "1.1.1.1";
             view.setResolvers(List.of(new Settings.Resolver("Cloudflare", ip)));
-            view.updateResolver(ip, "10 ms", "12 ms", DashboardView.DnsStatus.OK);
+            view.updateResolver(ip, "10 ms", "12 ms", DashboardScreen.DnsStatus.OK);
             DnsHealth redirected = new DnsHealth("Cloudflare", ip, false, false, true, true,
                     true, true, true, DnsHealth.Probe.SUPPORTED, DnsHealth.Probe.SUPPORTED, false, 1);
 

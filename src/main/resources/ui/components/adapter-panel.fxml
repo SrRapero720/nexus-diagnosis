@@ -1,0 +1,51 @@
+<?xml version="1.0" encoding="utf-8"?>
+<?import javafx.scene.control.*?>
+<?import javafx.scene.layout.*?>
+<GridPane xmlns:fx="http://javafx.com/fxml/1" hgap="8" vgap="8" styleClass="nx-adapter-panel">
+    <!-- CABECERA Y CUERPO: CADA METRICA CONSERVA SUS ACCIONES Y SU CONTENIDO AL REFLUIR. -->
+    <VBox fx:id="identityMetric" spacing="7" styleClass="nx-adapter-metric" minWidth="0" maxWidth="Infinity" maxHeight="Infinity" GridPane.hgrow="ALWAYS" GridPane.vgrow="ALWAYS">
+        <HBox spacing="6" alignment="CENTER_LEFT">
+            <Label text="Adaptador" styleClass="nx-table-head" />
+            <Region HBox.hgrow="ALWAYS" />
+            <HBox fx:id="actions" spacing="4" alignment="CENTER_RIGHT" />
+        </HBox>
+        <VBox fx:id="identity" spacing="6">
+            <HBox fx:id="isp" spacing="8" alignment="CENTER_RIGHT">
+                <Label text="ISP" styleClass="nx-field-label" minWidth="128" />
+            </HBox>
+            <HBox fx:id="mtu" spacing="8" alignment="CENTER_RIGHT">
+                <Label text="MTU" styleClass="nx-field-label" minWidth="128" />
+            </HBox>
+            <HBox fx:id="errors" spacing="8" alignment="CENTER_RIGHT">
+                <Label text="Errores" styleClass="nx-field-label" minWidth="128" />
+            </HBox>
+            <HBox fx:id="discards" spacing="8" alignment="CENTER_RIGHT">
+                <Label text="Descartes" styleClass="nx-field-label" minWidth="128" />
+            </HBox>
+            <HBox fx:id="gateways" spacing="8" alignment="CENTER_RIGHT">
+                <Label text="Puerta de enlace" styleClass="nx-field-label" minWidth="128" />
+            </HBox>
+            <HBox fx:id="routes" spacing="8" alignment="CENTER_RIGHT">
+                <Label text="Rutas por defecto" styleClass="nx-field-label" minWidth="128" />
+            </HBox>
+        </VBox>
+    </VBox>
+    <VBox fx:id="addressMetric" spacing="7" styleClass="nx-adapter-metric" minWidth="0" maxWidth="Infinity" maxHeight="Infinity" GridPane.hgrow="ALWAYS" GridPane.vgrow="ALWAYS">
+        <HBox fx:id="addressHeader" spacing="6" alignment="CENTER_LEFT">
+            <Label text="IP" styleClass="nx-table-head" />
+            <Region HBox.hgrow="ALWAYS" />
+        </HBox>
+    </VBox>
+    <VBox fx:id="conflictMetric" spacing="7" styleClass="nx-adapter-metric" minWidth="0" maxWidth="Infinity" maxHeight="Infinity" GridPane.hgrow="ALWAYS" GridPane.vgrow="ALWAYS">
+        <HBox spacing="6" alignment="CENTER_LEFT">
+            <Label text="Conflictos IP / DAD / ARP" styleClass="nx-table-head" />
+        </HBox>
+        <ScrollPane fx:id="conflicts" fitToWidth="true" minHeight="0" prefHeight="96" maxHeight="Infinity" VBox.vgrow="ALWAYS" hbarPolicy="NEVER" vbarPolicy="AS_NEEDED" styleClass="nx-inline-scroll" />
+    </VBox>
+    <VBox fx:id="stateMetric" spacing="7" styleClass="nx-adapter-metric" minWidth="0" maxWidth="Infinity" maxHeight="Infinity" GridPane.hgrow="ALWAYS" GridPane.vgrow="ALWAYS">
+        <HBox spacing="6" alignment="CENTER_LEFT">
+            <Label text="Estado" styleClass="nx-table-head" />
+        </HBox>
+        <FlowPane fx:id="status" hgap="6" vgap="6" alignment="CENTER_LEFT" />
+    </VBox>
+</GridPane>

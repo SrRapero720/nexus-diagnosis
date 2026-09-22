@@ -1,5 +1,7 @@
 package com.nexus.diagnosis.ui;
 
+import com.nexus.diagnosis.ui.components.AdapterHeaderModel;
+
 import com.nexus.diagnosis.data.IphlpRoute;
 import com.nexus.diagnosis.data.IphlpUnicast;
 import com.nexus.diagnosis.data.LanAnomalies;
@@ -17,6 +19,20 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class AdapterHeaderModelTest {
+    @Test
+    void vpnHalfRoutesBeatPhysicalDefaultsIndependentlyForEachFamily() {
+        AdapterFacts.Nic physical = nic("Ethernet", "ethernet", 7, AdapterFacts.Category.ETHERNET, true, 10);
+        AdapterFacts.Nic vpn = nic("VPN", "vpn", 59, AdapterFacts.Category.TUNNEL, true, 200);
+        var source = new AdapterFacts.Snapshot(List.of(physical, vpn), physical, List.of(
+                new IphlpRoute("0.0.0.0", 0, "192.168.1.1", 7, 1, false),
+                new IphlpRoute("0.0.0.0", 1, "0.0.0.0", 59, 1000, false),
+                new IphlpRoute("128.0.0.0", 1, "0.0.0.0", 59, 1000, false),
+                new IphlpRoute("::", 0, "fe80::1", 7, 1, false)));
+        assertEquals("vpn", AdapterHeaderModel.effectiveV4Guid(source, List.of()));
+        assertEquals("ethernet", AdapterHeaderModel.effectiveV6Guid(source, List.of()));
+        assertFalse(source.defaultRouteConflictV4());
+    }
+
     @Test
     void bluetoothWinsAndOtherIsNotInferredAsTunnel() {
         AdapterFacts.Nic bluetooth = nic("Bluetooth", "bt", 7, AdapterFacts.Category.OTHER, true, 10);
@@ -38,6 +54,7 @@ class AdapterHeaderModelTest {
                 "192.168.2.4", "192.168.2.1", "192.168.2.1", 1,
                 LanAnomalies.Level.GOOD, "ok", LanAnomalies.Level.GOOD, "ok");
         LanAnomalies.Traffic traffic = new LanAnomalies.Traffic(8, "TP-Link Wi-Fi", 1,
+                1, 1, 1, 1, 0, 0, 0, 0, 0, 0, 0, false, false, false,
                 1, 1, 1, 1, 1, 1, 1, 1, 1, LanAnomalies.Level.GOOD, "ok");
         LanAnomalies.IpConflict conflict = new LanAnomalies.IpConflict(8, "TP-Link Wi-Fi", "192.168.2.4",
                 List.of("aa:bb:cc:dd:ee:ff"), LanAnomalies.Level.WARNING, "DAD");
@@ -85,7 +102,7 @@ class AdapterHeaderModelTest {
         AdapterFacts.Nic stalePrimary = nic("Stale", "primary", 4, AdapterFacts.Category.ETHERNET, true, 0);
         AdapterFacts.Nic preferred = new AdapterFacts.Nic("Preferred", "Preferred", "AA", "preferred",
                 AdapterFacts.Category.OTHER, true, 131, 5, 5, 1_000, 1_000, 1500, 1500, 2, 10,
-                true, "", "", List.of(), List.of(), List.of(), List.of(), "", "");
+                true, "", "", List.of(), List.of(), List.of(), List.of(), "", "", false, false);
         List<IphlpRoute> routes = List.of(
                 new IphlpRoute("0.0.0.0", 0, "192.168.1.1", 4, 50, false),
                 new IphlpRoute("0.0.0.0", 0, "10.0.0.1", 5, 5, false));
@@ -104,7 +121,7 @@ class AdapterHeaderModelTest {
         AdapterFacts.Nic split = new AdapterFacts.Nic("Split index", "Split index", "AA", "split",
                 AdapterFacts.Category.ETHERNET, true, 6, 7, 70, 1_000, 1_000, 1500, 1500, 10, 4,
                 true, "", "", List.of(), List.of(new IphlpUnicast("2001:db8::7", 64, 4, 4, 5)),
-                List.of(), List.of(), "", "fe80::1");
+                List.of(), List.of(), "", "fe80::1", false, false);
         IphlpRoute v6 = new IphlpRoute("::", 0, "fe80::1", 70, 3, false);
 
         AdapterHeaderModel.Adapter row = AdapterHeaderModel.map(
@@ -114,6 +131,18 @@ class AdapterHeaderModelTest {
         assertTrue(row.effectiveV6());
         assertEquals(v6, row.effectiveV6Route());
         assertEquals(List.of(v6), row.routes());
+    }
+
+    @Test
+    void capturedPrimaryKeepsTheV4SignatureWhenTheRouteSnapshotIsTemporarilyEmpty() {
+        AdapterFacts.Nic primary = nic("Primary", "primary", 7, AdapterFacts.Category.ETHERNET, true, 10);
+        AdapterFacts.Snapshot source = new AdapterFacts.Snapshot(List.of(primary), primary, List.of());
+
+        AdapterHeaderModel.Adapter row = AdapterHeaderModel.map(source, List.of(stats(7, 0)),
+                List.of(), null, 10).adapters().getFirst();
+
+        assertTrue(row.effectiveV4());
+        assertEquals("primary", AdapterHeaderModel.effectiveV4Guid(source, List.of(stats(7, 0))));
     }
 
     @Test
@@ -138,13 +167,13 @@ class AdapterHeaderModelTest {
                                         boolean up, int ipv6Metric) {
         return new AdapterFacts.Nic(name, name, "AA:BB:CC:DD:EE:FF", guid, category, up, 6, ifIndex, ifIndex,
                 1_000, 1_000, 1500, 1500, 10, ipv6Metric, true, "192.168.1.1", "",
-                List.of(new IphlpUnicast("192.168.1.5", 24, 4, 3, 3)), List.of(), List.of(), List.of(), "192.168.1.1", "");
+                List.of(new IphlpUnicast("192.168.1.5", 24, 4, 3, 3)), List.of(), List.of(), List.of(), "192.168.1.1", "", false, false);
     }
 
     private static Iphlp.IfStats stats(int ifIndex, int physicalMedium) {
         return new Iphlp.IfStats(ifIndex, "alias-" + ifIndex, "description-" + ifIndex, 0, physicalMedium,
-                1, 1, 1, 1_000, 1_000,
-                0, 0, 0, 0, 0, 0, 0,
+                1, 1, 1, 0, 1_000, 1_000,
+                0, 0, 0, 0, 0, 0, 0, 0,
                 0, 0, 0, 0, 0, 0, 0);
     }
 }

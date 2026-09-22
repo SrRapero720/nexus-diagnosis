@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<?import javafx.scene.control.*?>
+<?import javafx.scene.layout.*?>
+<VBox xmlns:fx="http://javafx.com/fxml/1" spacing="10" minWidth="0" minHeight="0">
+    <!-- CABECERA: FILTRO DE AJUSTES -->
+    <TextField fx:id="filter" id="adapter-driver-settings-filter" promptText="Buscar ajuste del controlador" />
+    <!-- CUERPO: AJUSTES PUBLICADOS POR EL CONTROLADOR -->
+    <ScrollPane id="adapter-driver-settings-scroll" fitToWidth="true" minWidth="0" minHeight="0" styleClass="nx-edge-scroll" VBox.vgrow="ALWAYS">
+        <content>
+            <VBox fx:id="rows" spacing="8" />
+        </content>
+    </ScrollPane>
+    <CheckBox fx:id="restart" id="adapter-driver-restart" text="Reiniciar el adaptador al aplicar" selected="true" />
+    <Label text="Reiniciar el adaptador interrumpe temporalmente la conexión." styleClass="nx-sub" wrapText="true" minHeight="-Infinity" />
+    <Label fx:id="error" id="adapter-driver-settings-error" styleClass="nx-sub,nx-bad" wrapText="true" minHeight="-Infinity" />
+</VBox>

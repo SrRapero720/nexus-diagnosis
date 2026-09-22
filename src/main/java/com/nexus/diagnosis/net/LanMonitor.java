@@ -24,6 +24,10 @@ public final class LanMonitor {
     private static final double ELEVATED_BROADCAST_BPS = 1_000_000.0, ELEVATED_BROADCAST_RATIO = 0.05;
     private static final double SEVERE_PPS = 5_000.0, SEVERE_PACKET_RATIO = 0.50;
     private static final double SEVERE_BROADCAST_PART = 0.60;
+    private static final double ELEVATED_UTILIZATION = 0.85, SEVERE_UTILIZATION = 0.98;
+    private static final double ELEVATED_DISCARD_RATIO = 0.01, SEVERE_DISCARD_RATIO = 0.05;
+    private static final long ELEVATED_DISCARD_PPS = 10, SEVERE_DISCARD_PPS = 100;
+    private static final long ELEVATED_UNKNOWN_PPS = 100, SEVERE_UNKNOWN_PPS = 1_000;
 
     private final Map<Integer, LinkState> links = new HashMap<>();
     private final Map<NeighborKey, ArpState> arp = new HashMap<>();
@@ -165,7 +169,8 @@ public final class LanMonitor {
                     && nic.category() != AdapterFacts.Category.WIFI) continue;
             GatewayCheck check = null;
             if (checks != null) for (GatewayCheck candidate : checks) {
-                if (candidate != null && candidate.ifIndex() == nic.ifIndex()) {
+                if (candidate != null && candidate.ifIndex() == nic.ifIndex()
+                        && nic.gatewayV4().equals(candidate.gateway())) {
                     check = candidate;
                     break;
                 }
@@ -460,12 +465,19 @@ public final class LanMonitor {
             Interval shown = level == Level.GOOD ? window.peekLast() : worst(window);
             if (shown == null) shown = lastAccepted;
             if (shown == null) {
-                return new Traffic(ifIndex, adapter, 0, 0, 0, 0, 0, 0, 0,
-                        0, 0, 0, level, unavailableReason);
+                return new Traffic(ifIndex, adapter, 0,
+                        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+                        false, false, false,
+                        0, 0, 0, 0, 0, 0, 0, 0, 0, level, unavailableReason);
             }
             Direction risk = shown.risk();
             String reason = reason(level, window, shown, unavailableReason);
-            return new Traffic(ifIndex, adapter, shown.sampleMs(), shown.in().broadcastBps(), shown.out().broadcastBps(),
+            return new Traffic(ifIndex, adapter, shown.sampleMs(),
+                    shown.in().bps(), shown.out().bps(), shown.in().pps(), shown.out().pps(),
+                    shown.in().errorPps(), shown.out().errorPps(), shown.in().discardPps(), shown.out().discardPps(),
+                    shown.in().unknownPps(), shown.in().utilization() * 100.0, shown.out().utilization() * 100.0,
+                    shown.paused(), shown.notAuthenticated(), shown.lowPower(),
+                    shown.in().broadcastBps(), shown.out().broadcastBps(),
                     shown.in().multicastBps(), shown.out().multicastBps(), shown.in().nonUnicastPps(),
                     shown.out().nonUnicastPps(), risk.nonUnicastRatio() * 100.0, risk.broadcastRatio() * 100.0,
                     risk.broadcastPart() * 100.0, level, reason);
@@ -495,15 +507,25 @@ public final class LanMonitor {
         }
         Direction risk = shown.risk();
         String direction = shown.direction();
-        String kind = risk.kind() == Kind.MULTICAST ? "multicast"
-                : risk.kind() == Kind.MIXED ? "non-unicast mixto" : "broadcast";
+        String kind = switch (risk.kind()) {
+            case MULTICAST -> "multicast";
+            case MIXED -> "non-unicast mixto";
+            case LOAD -> "de saturación";
+            case ERROR -> "con errores de interfaz";
+            case DISCARD -> "con descartes";
+            case UNKNOWN_PROTOCOL -> "de protocolos desconocidos";
+            case LINK_STATE -> "del estado NDIS";
+            default -> "broadcast";
+        };
+        boolean storm = risk.kind() == Kind.BROADCAST || risk.kind() == Kind.MULTICAST || risk.kind() == Kind.MIXED;
         if (level == Level.DANGER)
-            return "Tormenta " + kind + " " + direction + " sostenida (" + severe + "/5 intervalos severos)";
+            return (storm ? "Tormenta " : "Condición L2 ") + kind + " " + direction
+                    + " sostenida (" + severe + "/5 intervalos severos)";
         if (level == Level.WARNING && severe > 0 && elevated < 3)
             return "Pico " + kind + " " + direction + "; aún no sostenido";
         if (level == Level.WARNING)
             return "Tráfico " + kind + " " + direction + " elevado (" + elevated + "/5 intervalos)";
-        return "Tráfico broadcast/non-unicast normal";
+        return "Carga, errores, descartes y tráfico no unicast normales";
     }
 
     private static boolean reset(Iphlp.IfStats before, Iphlp.IfStats after) {
@@ -511,24 +533,32 @@ public final class LanMonitor {
                 || after.inNUcastPkts() < before.inNUcastPkts()
                 || after.inMulticastOctets() < before.inMulticastOctets()
                 || after.inBroadcastOctets() < before.inBroadcastOctets()
+                || after.inErrors() < before.inErrors() || after.inDiscards() < before.inDiscards()
+                || after.inUnknownProtos() < before.inUnknownProtos()
                 || after.outOctets() < before.outOctets() || after.outUcastPkts() < before.outUcastPkts()
                 || after.outNUcastPkts() < before.outNUcastPkts()
                 || after.outMulticastOctets() < before.outMulticastOctets()
-                || after.outBroadcastOctets() < before.outBroadcastOctets();
+                || after.outBroadcastOctets() < before.outBroadcastOctets()
+                || after.outErrors() < before.outErrors() || after.outDiscards() < before.outDiscards();
     }
 
-    private record Interval(long sampleMs, Direction in, Direction out) {
+    private record Interval(long sampleMs, Direction in, Direction out,
+                            boolean paused, boolean notAuthenticated, boolean lowPower) {
         private static Interval between(Iphlp.IfStats before, Iphlp.IfStats after, long elapsedNanos) {
             double seconds = elapsedNanos / 1_000_000_000.0;
             Direction in = Direction.of(after.inOctets() - before.inOctets(),
                     after.inUcastPkts() - before.inUcastPkts(), after.inNUcastPkts() - before.inNUcastPkts(),
                     after.inMulticastOctets() - before.inMulticastOctets(),
-                    after.inBroadcastOctets() - before.inBroadcastOctets(), seconds);
+                    after.inBroadcastOctets() - before.inBroadcastOctets(), after.inErrors() - before.inErrors(),
+                    after.inDiscards() - before.inDiscards(), after.inUnknownProtos() - before.inUnknownProtos(),
+                    after.rxSpeed(), after.statusFlags(), seconds);
             Direction out = Direction.of(after.outOctets() - before.outOctets(),
                     after.outUcastPkts() - before.outUcastPkts(), after.outNUcastPkts() - before.outNUcastPkts(),
                     after.outMulticastOctets() - before.outMulticastOctets(),
-                    after.outBroadcastOctets() - before.outBroadcastOctets(), seconds);
-            return new Interval(Math.max(1L, Math.round(elapsedNanos / 1_000_000.0)), in, out);
+                    after.outBroadcastOctets() - before.outBroadcastOctets(), after.outErrors() - before.outErrors(),
+                    after.outDiscards() - before.outDiscards(), 0, after.txSpeed(), 0, seconds);
+            return new Interval(Math.max(1L, Math.round(elapsedNanos / 1_000_000.0)), in, out,
+                    after.paused(), after.notAuthenticated(), after.lowPower());
         }
 
         private boolean severe() {
@@ -561,25 +591,46 @@ public final class LanMonitor {
         }
     }
 
-    private record Direction(long broadcastBps, long multicastBps, long nonUnicastPps,
+    private record Direction(long bps, long pps, long broadcastBps, long multicastBps, long nonUnicastPps,
+                             long errorPps, long discardPps, long unknownPps, double utilization,
                              double nonUnicastRatio, double broadcastRatio, double broadcastPart,
                              boolean elevated, boolean severe, Kind kind) {
         private static Direction of(long octets, long unicastPkts, long nonUnicastPkts, long multicastOctets,
-                                    long broadcastOctets, double seconds) {
+                                    long broadcastOctets, long errors, long discards, long unknown,
+                                    long linkSpeed, int statusFlags, double seconds) {
+            long bps = rate(octets, seconds, 8.0);
+            long packets = unicastPkts + nonUnicastPkts;
+            long pps = rate(packets, seconds, 1.0);
             long nonUnicastPps = rate(nonUnicastPkts, seconds, 1.0);
             long broadcastBps = rate(broadcastOctets, seconds, 8.0);
             long multicastBps = rate(multicastOctets, seconds, 8.0);
+            long errorPps = rate(errors, seconds, 1.0);
+            long discardPps = rate(discards, seconds, 1.0);
+            long unknownPps = rate(unknown, seconds, 1.0);
+            double utilization = linkSpeed <= 0 ? 0 : Math.min(1.0, (double) bps / linkSpeed);
             double packetRatio = ratio(nonUnicastPkts, unicastPkts + nonUnicastPkts);
             double broadcastRatio = ratio(broadcastOctets, octets);
             double broadcastPart = ratio(broadcastOctets, broadcastOctets + multicastOctets);
-            boolean elevated = nonUnicastPps >= ELEVATED_PPS && packetRatio >= ELEVATED_PACKET_RATIO
+            double discardRatio = ratio(discards, packets + discards);
+            boolean linkState = (statusFlags & (0x08 | 0x20)) != 0;
+            boolean nonUnicast = nonUnicastPps >= ELEVATED_PPS && packetRatio >= ELEVATED_PACKET_RATIO
                     || broadcastBps >= ELEVATED_BROADCAST_BPS && broadcastRatio >= ELEVATED_BROADCAST_RATIO;
-            boolean severe = nonUnicastPps >= SEVERE_PPS && packetRatio >= SEVERE_PACKET_RATIO
+            boolean elevated = nonUnicast || utilization >= ELEVATED_UTILIZATION || errorPps > 0
+                    || discardPps >= ELEVATED_DISCARD_PPS && discardRatio >= ELEVATED_DISCARD_RATIO
+                    || unknownPps >= ELEVATED_UNKNOWN_PPS || linkState;
+            boolean severeNonUnicast = nonUnicastPps >= SEVERE_PPS && packetRatio >= SEVERE_PACKET_RATIO
                     && broadcastPart >= SEVERE_BROADCAST_PART;
-            Kind kind = broadcastPart >= SEVERE_BROADCAST_PART ? Kind.BROADCAST
+            boolean severe = severeNonUnicast || utilization >= SEVERE_UTILIZATION || errorPps > 0
+                    || discardPps >= SEVERE_DISCARD_PPS && discardRatio >= SEVERE_DISCARD_RATIO
+                    || unknownPps >= SEVERE_UNKNOWN_PPS || linkState;
+            Kind kind = linkState ? Kind.LINK_STATE : errorPps > 0 ? Kind.ERROR
+                    : discardPps >= ELEVATED_DISCARD_PPS && discardRatio >= ELEVATED_DISCARD_RATIO ? Kind.DISCARD
+                    : unknownPps >= ELEVATED_UNKNOWN_PPS ? Kind.UNKNOWN_PROTOCOL
+                    : utilization >= ELEVATED_UTILIZATION ? Kind.LOAD
+                    : broadcastPart >= SEVERE_BROADCAST_PART ? Kind.BROADCAST
                     : broadcastPart <= 0.40 ? Kind.MULTICAST : Kind.MIXED;
-            return new Direction(broadcastBps, multicastBps, nonUnicastPps, packetRatio, broadcastRatio,
-                    broadcastPart, elevated, severe, kind);
+            return new Direction(bps, pps, broadcastBps, multicastBps, nonUnicastPps, errorPps, discardPps,
+                    unknownPps, utilization, packetRatio, broadcastRatio, broadcastPart, elevated, severe, kind);
         }
 
         private int rank() {
@@ -587,8 +638,9 @@ public final class LanMonitor {
         }
 
         private double score() {
-            return Math.max(nonUnicastPps / SEVERE_PPS, broadcastBps / ELEVATED_BROADCAST_BPS)
-                    + nonUnicastRatio + broadcastRatio + broadcastPart;
+            return Math.max(Math.max(nonUnicastPps / SEVERE_PPS, broadcastBps / ELEVATED_BROADCAST_BPS), utilization)
+                    + nonUnicastRatio + broadcastRatio + broadcastPart + errorPps + discardPps / 100.0
+                    + unknownPps / 1_000.0;
         }
     }
 
@@ -603,7 +655,7 @@ public final class LanMonitor {
         return Math.min(1.0, (double) value / total);
     }
 
-    private enum Kind {BROADCAST, MULTICAST, MIXED}
+    private enum Kind {BROADCAST, MULTICAST, MIXED, LOAD, ERROR, DISCARD, UNKNOWN_PROTOCOL, LINK_STATE}
 
     private record NeighborKey(int ifIndex, String ip) {}
 

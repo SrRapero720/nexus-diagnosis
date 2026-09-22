@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<?import javafx.scene.control.TextField?>
+<?import javafx.scene.layout.HBox?>
+<?import javafx.scene.layout.StackPane?>
+<HBox xmlns:fx="http://javafx.com/fxml/1" spacing="8" alignment="CENTER_LEFT" styleClass="nx-dns-row" minWidth="0">
+    <TextField fx:id="ipv4" promptText="1.1.1.1" minWidth="0" maxWidth="Infinity" HBox.hgrow="ALWAYS" />
+    <TextField fx:id="ipv6" promptText="2606:4700:4700::1111" minWidth="0" maxWidth="Infinity" HBox.hgrow="ALWAYS" />
+    <StackPane fx:id="remove" minWidth="32" prefWidth="32" maxWidth="32" />
+</HBox>

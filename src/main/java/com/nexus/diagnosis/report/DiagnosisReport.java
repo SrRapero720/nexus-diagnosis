@@ -1,6 +1,8 @@
 package com.nexus.diagnosis.report;
 
 import com.nexus.diagnosis.data.HostEvidence;
+import com.nexus.diagnosis.net.Topology.Kind;
+import com.nexus.diagnosis.net.Topology.Layout;
 
 import java.util.List;
 
@@ -46,7 +48,7 @@ public record DiagnosisReport(ReportMeta meta, Identity identity, MultiWanAnalys
     }
 
     // UNA IP PÚBLICA OBSERVADA Y EL NÚMERO DE FLUJOS QUE CONSERVARON ESE MAPEO.
-    public record WanExit(String publicIp, int flows) {}
+    public record WanExit(String publicIp, int flows, long seenAt, boolean revalidated) {}
 
     // CONFIGURACION LOCAL: ADAPTADOR ACTIVO, PUERTAS DE ENLACE, MTU POR FAMILIA, DNS Y LA TABLA DE RUTAS.
     public record LocalConfig(long at, String primaryAdapter, String gatewayV4, String gatewayV6, int mtuV4,
@@ -63,7 +65,8 @@ public record DiagnosisReport(ReportMeta meta, Identity identity, MultiWanAnalys
     public record Adapter(String friendly, String description, String mac, String category, boolean up,
                           long txSpeed, long rxSpeed, int mtuV4, int mtuV6, int ipv4Metric, int ipv6Metric,
                           String dhcpV4, String dnsSuffix, List<String> ipv4, List<String> ipv6,
-                          List<String> dnsV4, List<String> dnsV6, String gatewayV4, String gatewayV6) {
+                          List<String> dnsV4, List<String> dnsV6, String gatewayV4, String gatewayV6,
+                          boolean defaultV4Disabled, boolean defaultV6Disabled) {
         public Adapter {
             ipv4 = List.copyOf(ipv4);
             ipv6 = List.copyOf(ipv6);
@@ -103,7 +106,7 @@ public record DiagnosisReport(ReportMeta meta, Identity identity, MultiWanAnalys
                             Double ulMbps, Double jitterMs, String dlRate, String ulRate) {}
 
     // PATH MTU: EL VALOR MEDIDO, EL VEREDICTO CON SU TEXTO/ESTADO, LA FIRMA PPPOE Y LAS MTU POR FAMILIA.
-    public record Pmtu(long at, String target, int mtu, String verdict, String verdictText, String state,
+    public record Pmtu(long at, String target, int mtu, String verdict, String verdictText, String reason, String state,
                        String pppoeHint, int mtuV4, int mtuV6) {}
 
     // DOBLE PILA Y HAPPY EYEBALLS: VEREDICTO GRUESO CON SEÑALES, VEREDICTO FINO Y LAS CARRERAS POR ANCLA.
@@ -192,8 +195,12 @@ public record DiagnosisReport(ReportMeta meta, Identity identity, MultiWanAnalys
         }
     }
 
-    // PRESION BROADCAST, MULTICAST Y NON-UNICAST OBSERVADA POR INTERFAZ DURANTE UNA VENTANA CORTA.
+    // PRESION L2, CARGA Y DESCARTES OBSERVADOS POR INTERFAZ DURANTE UNA VENTANA CORTA.
     public record LanTraffic(int ifIndex, String adapter, long sampleMs,
+                             long inBps, long outBps, long inPps, long outPps,
+                             long inErrorPps, long outErrorPps, long inDiscardPps, long outDiscardPps,
+                             long inUnknownPps, double inUtilizationPct, double outUtilizationPct,
+                             boolean paused, boolean notAuthenticated, boolean lowPower,
                              long inBroadcastBps, long outBroadcastBps,
                              long inMulticastBps, long outMulticastBps,
                              long inNonUnicastPps, long outNonUnicastPps,
@@ -274,7 +281,7 @@ public record DiagnosisReport(ReportMeta meta, Identity identity, MultiWanAnalys
     public record Service(String name, String display, String stateText, boolean running, boolean stopped,
                           boolean automatic, String state) {}
 
-    // DIAGNÓSTICO PROFUNDO: MOTOR WFP, FILTROS ALE Y PROVEEDORES, MUESTRA ETW Y CONTADORES DE EVENTOS.
+    // DIAGNÓSTICO PROFUNDO: PUENTE/REENVÍO, MOTOR WFP, FILTROS ALE Y PROVEEDORES, MUESTRA ETW Y EVENTOS.
     // RETRANSMISIONES, RST Y FALLOS DE CONEXIÓN CONSERVAN TEXTO Y ESTADO; SIN MEDIR QUEDAN NEUTROS.
     public record Deep(long at, String state, String text, boolean wfpEngineOpened, int wfpCode,
                        String filtersText, String filtersState, boolean filtersOpened, int filtersTotal,
@@ -283,7 +290,7 @@ public record DiagnosisReport(ReportMeta meta, Identity identity, MultiWanAnalys
                        int etwElapsedMs, long etwBuffersWritten, long etwEventsLost, int etwCode,
                        String etwEventsText, String etwEventsState, boolean etwEventsStarted, boolean etwEventsMapped,
                        long etwEventsSeen, long etwRetrans, long etwRstIn, long etwRstOut, long etwConnFail,
-                       int etwEventsCode) {
+                       int etwEventsCode, BridgeRisk bridge) {
         public Deep {
             filterProviders = List.copyOf(filterProviders);
         }
@@ -292,6 +299,21 @@ public record DiagnosisReport(ReportMeta meta, Identity identity, MultiWanAnalys
     // UN PROVEEDOR DE FILTROS WFP (FIREWALL/AV/VPN O WINDOWS) Y CUANTOS FILTROS BLOCK POSEE EN LAS CAPAS ALE.
     public record DeepProvider(String name, int blocking) {}
 
+    // AUDITORÍA DE DOBLE ENLACE: CONSERVA CADA SUPERFICIE MEDIDA PARA NO CONFUNDIR AUSENCIA CON FALLO DE LECTURA.
+    public record BridgeRisk(String state, String text, String verdict, String reason, boolean ethernetActive,
+                             boolean wifiActive, boolean sameSubnet, boolean bridgeMeasured, boolean bridgePresent,
+                             boolean sharingMeasured, boolean sharingEnabled, boolean forwardingMeasured,
+                             boolean forwardingEnabled, List<String> ethernet, List<String> wifi, List<String> bridges,
+                             List<String> sharedConnections, List<String> forwardingInterfaces) {
+        public BridgeRisk {
+            ethernet = List.copyOf(ethernet);
+            wifi = List.copyOf(wifi);
+            bridges = List.copyOf(bridges);
+            sharedConnections = List.copyOf(sharedConnections);
+            forwardingInterfaces = List.copyOf(forwardingInterfaces);
+        }
+    }
+
     // TOPOLOGIA: SUBREDES DESCUBIERTAS CON SUS DISPOSITIVOS YA ENRIQUECIDOS (OUI + DNS INVERSO + TIPO).
     public record Topology(long at, List<SubnetNode> subnets) {
         public Topology {
@@ -299,15 +321,16 @@ public record DiagnosisReport(ReportMeta meta, Identity identity, MultiWanAnalys
         }
     }
 
-    // UNA SUBRED DEL MAPA: CIDR O ETIQUETA, ICONO Y SUS DISPOSITIVOS.
-    public record SubnetNode(String cidr, String label, String glyph, List<TopologyDevice> devices, String coverage) {
+    // LA IDENTIDAD Y EL PADRE SON ESTABLES; EL CIDR Y LA ETIQUETA SON DATOS VISIBLES INDEPENDIENTES.
+    public record SubnetNode(String id, String parentId, String cidr, String label, String glyph,
+                             Kind kind, Layout layout, int order, List<TopologyDevice> devices, String coverage) {
         public SubnetNode {
             devices = List.copyOf(devices);
         }
     }
 
-    // UN DISPOSITIVO CON SU ENRIQUECIMIENTO, ESTADO, IPV6 OBSERVADA O VERIFICADA Y EVIDENCIA DE IDENTIDAD. NAME ES EL
-    // PTR Y HOSTNAME EL NOMBRE ANUNCIADO EN LA LAN; SON ANULABLES SI FALTAN.
+    // NAME ES EL NOMBRE VISIBLE (ETIQUETA, PTR O IP); HOSTNAME CONSERVA EL NOMBRE ANUNCIADO EN LA LAN.
+    // RETIENE EL ESTADO, LAS DIRECCIONES IPV6 Y LA EVIDENCIA DE IDENTIDAD SIN INVENTAR SU PROCEDENCIA.
     public record TopologyDevice(String ip, String mac, boolean router, boolean online, String name,
                                  String kindLabel, String vendor, String v6, String v6Local, String hostname,
                                  HostEvidence evidence) {}

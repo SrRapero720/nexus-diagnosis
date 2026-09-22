@@ -6,6 +6,7 @@ import com.nexus.diagnosis.net.HelperProtocol.Request;
 import com.nexus.diagnosis.net.HelperProtocol.Status;
 import com.nexus.diagnosis.win.DhcpRaw;
 import com.nexus.diagnosis.win.AdapterDriver;
+import com.nexus.diagnosis.win.BridgeAudit;
 import com.nexus.diagnosis.win.Etw;
 import com.nexus.diagnosis.win.Wfp;
 import org.apache.logging.log4j.Marker;
@@ -160,6 +161,8 @@ public final class Helper {
                     } else {
                         HelperProtocol.writeResponse(peer, Status.OK, DhcpProbe.encode(DhcpRaw.audit(guid, ipv4, window, retry)));
                     }
+                } else if (op == Op.BRIDGE_AUDIT) {
+                    HelperProtocol.writeResponse(peer, Status.OK, BridgeAudit.encode(BridgeAudit.capture()));
                 } else if (op == Op.BEGIN_CONFIG) {
                     NetConfig.Target target = NetConfig.decodeTarget(req.payload());
                     if (configs.current() != null) {

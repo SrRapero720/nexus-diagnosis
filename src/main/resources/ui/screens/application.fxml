@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<?import javafx.scene.layout.StackPane?>
+<?import javafx.scene.layout.VBox?>
+<!-- VENTANA: LA CABECERA COMPARTE LOS AVISOS DE LA PANTALLA ACTIVA. -->
+<StackPane xmlns:fx="http://javafx.com/fxml/1" styleClass="nx-app-bg">
+    <VBox fx:id="frame" styleClass="nx-window-frame">
+        <!-- CUERPO: DIAGNÓSTICO Y MODOS NEXUS COMPARTEN ESTE CONTENEDOR. -->
+        <StackPane fx:id="screenHost" VBox.vgrow="ALWAYS" minWidth="0" minHeight="0" />
+    </VBox>
+</StackPane>

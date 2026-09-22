@@ -1,5 +1,8 @@
 [
   {
+    "name": "javafx.fxml.FXMLLoader"
+  },
+  {
     "name": "com.sun.prism.shader.AlphaOne_Color_AlphaTest_Loader",
     "allDeclaredConstructors": true,
     "allDeclaredMethods": true
@@ -1058,5 +1061,271 @@
     "name": "com.sun.prism.shader.Texture_RadialGradient_REPEAT_Loader",
     "allDeclaredConstructors": true,
     "allDeclaredMethods": true
+  },
+  {
+    "name": "javafx.scene.Node",
+    "allPublicMethods": true,
+    "allPublicFields": true,
+    "queryAllDeclaredMethods": true,
+    "allPublicConstructors": true
+  },
+  {
+    "name": "javafx.scene.Parent",
+    "allPublicMethods": true,
+    "allPublicFields": true,
+    "queryAllDeclaredMethods": true,
+    "allPublicConstructors": true
+  },
+  {
+    "name": "javafx.scene.layout.Region",
+    "allPublicMethods": true,
+    "allPublicFields": true,
+    "queryAllDeclaredMethods": true,
+    "allPublicConstructors": true
+  },
+  {
+    "name": "javafx.scene.layout.Pane",
+    "allPublicMethods": true,
+    "allPublicFields": true,
+    "queryAllDeclaredMethods": true,
+    "allPublicConstructors": true
+  },
+  {
+    "name": "javafx.scene.layout.VBox",
+    "allPublicMethods": true,
+    "allPublicFields": true,
+    "queryAllDeclaredMethods": true,
+    "allPublicConstructors": true
+  },
+  {
+    "name": "javafx.scene.layout.HBox",
+    "allPublicMethods": true,
+    "allPublicFields": true,
+    "queryAllDeclaredMethods": true,
+    "allPublicConstructors": true
+  },
+  {
+    "name": "javafx.scene.layout.StackPane",
+    "allPublicMethods": true,
+    "allPublicFields": true,
+    "queryAllDeclaredMethods": true,
+    "allPublicConstructors": true
+  },
+  {
+    "name": "javafx.scene.layout.GridPane",
+    "allPublicMethods": true,
+    "allPublicFields": true,
+    "queryAllDeclaredMethods": true,
+    "allPublicConstructors": true
+  },
+  {
+    "name": "javafx.scene.layout.FlowPane",
+    "allPublicMethods": true,
+    "allPublicFields": true,
+    "queryAllDeclaredMethods": true,
+    "allPublicConstructors": true
+  },
+  {
+    "name": "javafx.scene.layout.BorderPane",
+    "allPublicMethods": true,
+    "allPublicFields": true,
+    "queryAllDeclaredMethods": true,
+    "allPublicConstructors": true
+  },
+  {
+    "name": "javafx.scene.layout.ColumnConstraints",
+    "allPublicMethods": true,
+    "allPublicFields": true,
+    "queryAllDeclaredMethods": true,
+    "allPublicConstructors": true
+  },
+  {
+    "name": "javafx.scene.layout.RowConstraints",
+    "allPublicMethods": true,
+    "allPublicFields": true,
+    "queryAllDeclaredMethods": true,
+    "allPublicConstructors": true
+  },
+  {
+    "name": "javafx.scene.layout.ConstraintsBase",
+    "allPublicMethods": true,
+    "allPublicFields": true,
+    "queryAllDeclaredMethods": true,
+    "allPublicConstructors": true
+  },
+  {
+    "name": "javafx.scene.control.Control",
+    "allPublicMethods": true,
+    "allPublicFields": true,
+    "queryAllDeclaredMethods": true,
+    "allPublicConstructors": true
+  },
+  {
+    "name": "javafx.scene.control.Labeled",
+    "allPublicMethods": true,
+    "allPublicFields": true,
+    "queryAllDeclaredMethods": true,
+    "allPublicConstructors": true
+  },
+  {
+    "name": "javafx.scene.control.ButtonBase",
+    "allPublicMethods": true,
+    "allPublicFields": true,
+    "queryAllDeclaredMethods": true,
+    "allPublicConstructors": true
+  },
+  {
+    "name": "javafx.scene.control.Button",
+    "allPublicMethods": true,
+    "allPublicFields": true,
+    "queryAllDeclaredMethods": true,
+    "allPublicConstructors": true
+  },
+  {
+    "name": "javafx.scene.control.CheckBox",
+    "allPublicMethods": true,
+    "allPublicFields": true,
+    "queryAllDeclaredMethods": true,
+    "allPublicConstructors": true
+  },
+  {
+    "name": "javafx.scene.control.ToggleButton",
+    "allPublicMethods": true,
+    "allPublicFields": true,
+    "queryAllDeclaredMethods": true,
+    "allPublicConstructors": true
+  },
+  {
+    "name": "javafx.scene.control.Label",
+    "allPublicMethods": true,
+    "allPublicFields": true,
+    "queryAllDeclaredMethods": true,
+    "allPublicConstructors": true
+  },
+  {
+    "name": "javafx.scene.control.TextInputControl",
+    "allPublicMethods": true,
+    "allPublicFields": true,
+    "queryAllDeclaredMethods": true,
+    "allPublicConstructors": true
+  },
+  {
+    "name": "javafx.scene.control.TextField",
+    "allPublicMethods": true,
+    "allPublicFields": true,
+    "queryAllDeclaredMethods": true,
+    "allPublicConstructors": true
+  },
+  {
+    "name": "javafx.scene.control.TextArea",
+    "allPublicMethods": true,
+    "allPublicFields": true,
+    "queryAllDeclaredMethods": true,
+    "allPublicConstructors": true
+  },
+  {
+    "name": "javafx.scene.control.ComboBoxBase",
+    "allPublicMethods": true,
+    "allPublicFields": true,
+    "queryAllDeclaredMethods": true,
+    "allPublicConstructors": true
+  },
+  {
+    "name": "javafx.scene.control.ComboBox",
+    "allPublicMethods": true,
+    "allPublicFields": true,
+    "queryAllDeclaredMethods": true,
+    "allPublicConstructors": true
+  },
+  {
+    "name": "javafx.scene.control.ScrollPane",
+    "allPublicMethods": true,
+    "allPublicFields": true,
+    "queryAllDeclaredMethods": true,
+    "allPublicConstructors": true
+  },
+  {
+    "name": "javafx.scene.control.TableView",
+    "allPublicMethods": true,
+    "allPublicFields": true,
+    "queryAllDeclaredMethods": true,
+    "allPublicConstructors": true
+  },
+  {
+    "name": "javafx.scene.control.ListView",
+    "allPublicMethods": true,
+    "allPublicFields": true,
+    "queryAllDeclaredMethods": true,
+    "allPublicConstructors": true
+  },
+  {
+    "name": "javafx.scene.control.ProgressIndicator",
+    "allPublicMethods": true,
+    "allPublicFields": true,
+    "queryAllDeclaredMethods": true,
+    "allPublicConstructors": true
+  },
+  {
+    "name": "javafx.scene.control.ProgressBar",
+    "allPublicMethods": true,
+    "allPublicFields": true,
+    "queryAllDeclaredMethods": true,
+    "allPublicConstructors": true
+  },
+  {
+    "name": "javafx.geometry.Insets",
+    "allPublicMethods": true,
+    "allPublicFields": true,
+    "queryAllDeclaredMethods": true,
+    "allPublicConstructors": true
+  },
+  {
+    "name": "javafx.geometry.Pos",
+    "allPublicMethods": true,
+    "allPublicFields": true,
+    "queryAllDeclaredMethods": true,
+    "allPublicConstructors": true
+  },
+  {
+    "name": "javafx.geometry.HPos",
+    "allPublicMethods": true,
+    "allPublicFields": true,
+    "queryAllDeclaredMethods": true,
+    "allPublicConstructors": true
+  },
+  {
+    "name": "javafx.geometry.VPos",
+    "allPublicMethods": true,
+    "allPublicFields": true,
+    "queryAllDeclaredMethods": true,
+    "allPublicConstructors": true
+  },
+  {
+    "name": "javafx.geometry.Orientation",
+    "allPublicMethods": true,
+    "allPublicFields": true,
+    "queryAllDeclaredMethods": true,
+    "allPublicConstructors": true
+  },
+  {
+    "name": "javafx.scene.layout.Priority",
+    "allPublicMethods": true,
+    "allPublicFields": true,
+    "queryAllDeclaredMethods": true,
+    "allPublicConstructors": true
+  },
+  {
+    "name": "javafx.scene.control.ScrollPane$ScrollBarPolicy",
+    "allPublicMethods": true,
+    "allPublicFields": true,
+    "queryAllDeclaredMethods": true,
+    "allPublicConstructors": true
+  },
+  {
+    "name": "javafx.scene.control.ContentDisplay",
+    "allPublicMethods": true,
+    "allPublicFields": true,
+    "queryAllDeclaredMethods": true,
+    "allPublicConstructors": true
   }
 ]

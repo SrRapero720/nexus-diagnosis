@@ -58,7 +58,7 @@ class DualStackTest {
                 10, 10, 0, 0, 1500, 1500, 0, 0, true, "", "",
                 List.of(new IphlpUnicast("192.168.1.2", 24, 4, 3, 3)),
                 List.of(new IphlpUnicast("2001:db8::1", 64, 4, 4, 5)),
-                List.of(), List.of(), "192.168.1.1", "fe80::1");
+                List.of(), List.of(), "192.168.1.1", "fe80::1", false, false);
     }
 
     @Test

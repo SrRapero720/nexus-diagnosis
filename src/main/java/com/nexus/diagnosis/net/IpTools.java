@@ -4,6 +4,8 @@ import java.net.Inet4Address;
 import java.net.Inet6Address;
 import java.net.InetAddress;
 import java.net.UnknownHostException;
+import java.util.Arrays;
+import java.util.Locale;
 
 // UTILIDADES IP: RECONOCE LITERALES, RANGOS PRIVADOS/CGNAT Y GLOBAL UNICAST V6, Y NORMALIZA ZONAS IPV6.
 // TAMBIEN RESUELVE DESTINOS POR FAMILIA Y OFRECE ARITMETICA DE SUBRED IPV4.
@@ -32,6 +34,14 @@ public final class IpTools {
     public static boolean sameIp(String first, String second) {
         InetAddress a = parseIp(first), b = parseIp(second);
         return a != null && a.equals(b);
+    }
+
+    // INDICIO DE FAMILIA MAC: SOLO COMPARA LOS PRIMEROS CUATRO OCTETOS, NUNCA PRUEBA IDENTIDAD.
+    public static boolean relatedMac(String first, String second) {
+        byte[] a = macBytes(first), b = macBytes(second);
+        if (a == null || b == null || Arrays.equals(a, b)) return false;
+        for (int i = 0; i < 4; i++) if (a[i] != b[i]) return false;
+        return true;
     }
 
     // LITERAL IPv4 PUNTEADO a.b.c.d (SIN VALIDAR RANGO DE OCTETO, SUFICIENTE PARA DISTINGUIR DE UN NOMBRE)
@@ -174,5 +184,24 @@ public final class IpTools {
 
     private static boolean hostNameChar(char c) {
         return c >= 'A' && c <= 'Z' || c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == '-';
+    }
+
+    private static byte[] macBytes(String value) {
+        if (value == null) return null;
+        String mac = value.trim();
+        String separator;
+        if (mac.matches("(?i)([0-9a-f]{2}:){5}[0-9a-f]{2}")) separator = ":";
+        else if (mac.matches("(?i)([0-9a-f]{2}-){5}[0-9a-f]{2}")) separator = "-";
+        else return null;
+        String[] octets = mac.toLowerCase(Locale.ROOT).split(separator.equals(":") ? ":" : "-");
+        byte[] bytes = new byte[6];
+        boolean any = false;
+        for (int i = 0; i < bytes.length; i++) {
+            int parsed = Integer.parseInt(octets[i], 16);
+            bytes[i] = (byte) parsed;
+            any |= parsed != 0;
+        }
+        if (!any || (bytes[0] & 1) != 0) return null;
+        return bytes;
     }
 }

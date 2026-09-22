@@ -37,6 +37,7 @@ public final class Bufferbloat {
     // ULTIMA MUESTRA RTT EN ms (CUALQUIER FASE): ALIMENTA LA LINEA DE PING EN VIVO DEL VELOCIMETRO
     private volatile int lastMs = -1;
     private Thread sampler;
+    private long generation;
 
     private Bufferbloat(InetAddress anchor, int timeoutMs, int intervalMs) {
         this.anchor = anchor;
@@ -71,8 +72,16 @@ public final class Bufferbloat {
     }
 
     // CAMBIA LA FASE VIGENTE; LAS MUESTRAS SIGUIENTES SE ATRIBUYEN A ELLA (LO LLAMA EL LISTENER DEL ANCHO DE BANDA)
-    public void phase(Phase p) {
+    public synchronized void phase(Phase p) {
+        if (phase != p) generation++;
         phase = p;
+    }
+
+    public synchronized void retry(boolean upload) {
+        generation++;
+        phase = Phase.TRANSITION;
+        (upload ? up : down).clear();
+        lastMs = -1;
     }
 
     // ULTIMA MUESTRA DE LATENCIA EN MS, O -1 SI AUN NO HAY MUESTRA (O NO HAY ICMP/ANCLA).
@@ -121,12 +130,18 @@ public final class Bufferbloat {
     private void loop() {
         while (running) {
             long t0 = System.nanoTime();
-            Phase p = phase;
+            Phase p;
+            long sampleGeneration;
+            synchronized (this) {
+                p = phase;
+                sampleGeneration = generation;
+            }
             IcmpEcho.Reply r = IcmpEcho.probe(anchor, TTL, timeoutMs);
             if (r.reached()) lastMs = (int) Math.round(r.ms());
             if (running && r.reached() && p != Phase.DONE) {
                 double ms = r.ms();
                 synchronized (this) {
+                    if (sampleGeneration != generation) continue;
                     switch (p) {
                         case IDLE -> idle.add(ms);
                         case DOWNLOAD -> down.add(ms);

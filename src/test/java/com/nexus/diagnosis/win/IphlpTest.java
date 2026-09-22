@@ -4,6 +4,7 @@ import com.nexus.diagnosis.TestShell;
 import java.io.BufferedReader;
 import java.io.InputStreamReader;
 import java.nio.charset.StandardCharsets;
+import java.net.InetAddress;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -58,6 +59,25 @@ class IphlpTest {
                 + " | Sort-Object RouteMetric | Select-Object -First 1).NextHop").trim();
         assumeTrue(!psGw.isBlank(), "PowerShell reported no default route");
         assertEquals(psGw, iphlpGw, "Iphlp default gateway must match Get-NetRoute NextHop");
+    }
+
+    @Test
+    void pathTableRetainsSourceDestinationInterfaceAndPmtu() throws Exception {
+        assumeTrue(Iphlp.available(), "iphlpapi binding unavailable");
+        IphlpAdapter active = activeAdapter();
+        assumeTrue(active != null, "no active adapter with an IPv4 gateway");
+        InetAddress target = InetAddress.getByName("1.1.1.1");
+        IcmpEcho.probe(target, 128, 2_000);
+        Iphlp.PathSnapshot snapshot = Iphlp.pathSnapshot();
+        assertTrue(snapshot.ok(), "GetIpPathTable must distinguish success from an empty cache");
+        Iphlp.IpPath path = snapshot.paths().stream()
+                .filter(value -> value.ifIndex() == active.ifIndex() && "1.1.1.1".equals(value.destination()))
+                .findFirst().orElse(null);
+        assumeTrue(path != null, "Windows did not retain the public ICMP destination in its path cache");
+        assertTrue(active.unicastV4().stream().anyMatch(address -> address.ip().equals(path.source())),
+                "MIB_IPPATH_ROW source must belong to the reported interface: " + path);
+        assertTrue(path.pathMtu() >= 576 && path.pathMtu() <= 65_535, "invalid PathMtu layout: " + path);
+        assertFalse(path.nextHop().isBlank(), "the public path must retain its current next hop");
     }
 
     @Test

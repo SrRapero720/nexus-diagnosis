@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<?import javafx.scene.control.*?>
+<?import javafx.scene.layout.*?>
+<VBox xmlns:fx="http://javafx.com/fxml/1" spacing="10" minWidth="0" styleClass="nx-card">
+    <!-- CABECERA Y SLOTS DEL GRUPO -->
+    <HBox spacing="10" alignment="CENTER_LEFT">
+        <StackPane fx:id="icon" styleClass="nx-icon-chip" />
+        <TextField fx:id="name" styleClass="nx-nexus-group-name" />
+        <Label fx:id="range" styleClass="nx-mono" style="-fx-font-size: 12.5px; -fx-text-fill: -nx-accent-fg;" />
+        <Region HBox.hgrow="ALWAYS" />
+        <HBox fx:id="actions" />
+    </HBox>
+    <VBox fx:id="rows" spacing="6" />
+</VBox>

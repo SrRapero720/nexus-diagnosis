@@ -21,13 +21,14 @@ import static com.nexus.diagnosis.config.Timing.TRACE_TIMEOUT;
 // IP_OPTION_INFORMATION. EL RTT SALE DE NANOTIME, CON PRECISION SUB-MS EN LA LAN.
 public final class Traceroute {
     private static final Marker IT = MarkerManager.getMarker(Traceroute.class.getSimpleName());
+    private static final int PROBES = 3;
 
     private Traceroute() {}
 
     public record Hop(int n, String ip, String host, boolean ok, String ms) {}
 
     // SONDA RESUELTA: LA RESPUESTA ICMP Y SU PTR (VACIO SI NO SE PIDIO O NO RESUELVE)
-    private record Probed(IcmpEcho.Reply reply, Future<String> host) {}
+    private record Probed(IcmpEcho.Reply reply, String times, Future<String> host) {}
 
     @FunctionalInterface
     interface Probe {
@@ -54,15 +55,23 @@ public final class Traceroute {
             } catch (TimeoutException | ExecutionException e) {
                 throw new IOException("traceroute target resolution failed", e);
             }
-            long deadline = System.nanoTime() + timeout * 1_000_000L;
+            long deadline = System.nanoTime() + (PROBES * timeout + 250L) * 1_000_000L;
             long nameDeadline = deadline + dnsTimeout * 1_000_000L;
             for (int ttl = 1; ttl <= maxHops; ttl++) {
                 int t = ttl;
                 probes.add(pool.submit(() -> {
-                    IcmpEcho.Reply reply = probe.probe(dest, t, timeout);
+                    IcmpEcho.Reply reply = null;
+                    List<String> times = new ArrayList<>(PROBES);
+                    for (int sample = 0; sample < PROBES; sample++) {
+                        if (Thread.currentThread().isInterrupted()) throw new InterruptedException();
+                        IcmpEcho.Reply current = probe.probe(dest, t, timeout);
+                        times.add(current.answered() ? Text.ms(current.ms()) : "*");
+                        if (reply == null || !reply.answered() || current.reached()) reply = current;
+                    }
+                    String address = reply.answered() ? reply.from().getHostAddress() : "";
                     Future<String> name = resolveNames && reply.answered()
-                            ? pool.submit(() -> reverse.apply(reply.from().getHostAddress())) : null;
-                    return new Probed(reply, name);
+                            ? pool.submit(() -> reverse.apply(address)) : null;
+                    return new Probed(reply, String.join(" · ", times), name);
                 }));
             }
             // UN PTR LENTO NO DESCARTA EL ECO YA RECIBIDO NI BLOQUEA LA TRAZA INDEFINIDAMENTE.
@@ -88,7 +97,7 @@ public final class Traceroute {
                     }
                 }
                 IcmpEcho.Reply reply = measured.reply();
-                onHop.accept(new Hop(n, reply.from().getHostAddress(), name, true, Text.ms(reply.ms())));
+                onHop.accept(new Hop(n, reply.from().getHostAddress(), name, true, measured.times()));
                 if (reply.reached()) break;
             }
         } finally {

@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<?import javafx.scene.control.Label?>
+<?import javafx.scene.layout.HBox?>
+<?import javafx.scene.layout.StackPane?>
+<?import javafx.scene.layout.VBox?>
+<HBox xmlns:fx="http://javafx.com/fxml/1" spacing="10" styleClass="nx-card-header">
+    <StackPane fx:id="icon" styleClass="nx-icon-chip" />
+    <VBox fx:id="text" minWidth="0" HBox.hgrow="ALWAYS">
+        <Label fx:id="title" styleClass="nx-card-title" />
+    </VBox>
+</HBox>

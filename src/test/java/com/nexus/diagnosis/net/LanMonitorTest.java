@@ -116,6 +116,46 @@ class LanMonitorTest {
     }
 
     @Test
+    void saturatedUnicastIsDetectedWithoutABroadcastStorm() {
+        LanMonitor monitor = new LanMonitor();
+        AdapterFacts.Snapshot adapters = snapshot(nic(IF1, false));
+        long octets = 0, packets = 0;
+        monitor.sample(adapters, List.of(detailedStats(IF1, 0, octets, packets, 0, 0, 0)),
+                dad(IF1, 1), List.of(), 0, 0);
+
+        LanAnomalies result = null;
+        for (int i = 1; i <= 3; i++) {
+            octets += 125_000_000;
+            packets += 100_000;
+            result = monitor.sample(adapters, List.of(detailedStats(IF1, 0, octets, packets, 0, 0, 0)),
+                    dad(IF1, 1), List.of(), i * SECOND, i * 1_000L);
+        }
+
+        LanAnomalies.Traffic traffic = result.traffic().getFirst();
+        assertEquals(Level.DANGER, traffic.level());
+        assertEquals(1_000_000_000L, traffic.inBps());
+        assertEquals(100.0, traffic.inUtilizationPct(), 0.0001);
+        assertTrue(traffic.reason().contains("saturación"));
+        assertEquals(0, traffic.inNonUnicastPps());
+    }
+
+    @Test
+    void pausedNdisInterfaceRaisesImmediateEvidence() {
+        LanMonitor monitor = new LanMonitor();
+        AdapterFacts.Snapshot adapters = snapshot(nic(IF1, false));
+        monitor.sample(adapters, List.of(detailedStats(IF1, 0, 0, 0, 0, 0, 0)),
+                dad(IF1, 1), List.of(), 0, 0);
+
+        LanAnomalies.Traffic traffic = monitor.sample(adapters,
+                List.of(detailedStats(IF1, 0x20, 100, 1, 0, 0, 0)), dad(IF1, 1), List.of(),
+                SECOND, 1_000).traffic().getFirst();
+
+        assertEquals(Level.WARNING, traffic.level());
+        assertTrue(traffic.paused());
+        assertTrue(traffic.reason().contains("NDIS"));
+    }
+
+    @Test
     void dangerNeedsFiveConsecutiveCleanIntervalsToRecover() {
         LanMonitor monitor = new LanMonitor();
         AdapterFacts.Snapshot adapters = snapshot(nic(IF1, false));
@@ -420,7 +460,7 @@ class LanMonitorTest {
                 "{00000000-0000-0000-0000-00000000000" + ifIndex + "}", AdapterFacts.Category.ETHERNET,
                 true, 6, ifIndex, ifIndex, 1_000_000_000L, 1_000_000_000L, 1500, 1500, 10, 10, true, "192.168.1.1",
                 "lan", List.of(new IphlpUnicast("192.168.1." + ifIndex, 24, duplicate ? 2 : 4, 3, 3)), List.of(),
-                List.of("1.1.1.1"), List.of(), "192.168.1.1", "");
+                List.of("1.1.1.1"), List.of(), "192.168.1.1", "", false, false);
     }
 
     private static AdapterFacts.Nic nic(int ifIndex, AdapterFacts.Category category, boolean dhcpEnabled,
@@ -431,7 +471,7 @@ class LanMonitorTest {
                 "{00000000-0000-0000-0000-00000000000" + ifIndex + "}", category, true,
                 category == AdapterFacts.Category.WIFI ? 71 : 6, ifIndex, ifIndex, 1_000_000_000L, 1_000_000_000L,
                 1500, 1500, 10, 10, dhcpEnabled, dhcpServer, "lan", addresses, List.of(),
-                List.of("1.1.1.1"), List.of(), gateway, "");
+                List.of("1.1.1.1"), List.of(), gateway, "", false, false);
     }
 
     private static AdapterFacts.Nic nicWithMetric(int ifIndex, int metric) {
@@ -440,7 +480,7 @@ class LanMonitorTest {
                 true, 6, ifIndex, ifIndex, 1_000_000_000L, 1_000_000_000L, 1500, 1500, metric, metric,
                 true, "192.168." + ifIndex + ".1", "lan",
                 List.of(new IphlpUnicast("192.168." + ifIndex + ".2", 24, 4, 3, 3)), List.of(),
-                List.of("1.1.1.1"), List.of(), "192.168." + ifIndex + ".1", "");
+                List.of("1.1.1.1"), List.of(), "192.168." + ifIndex + ".1", "", false, false);
     }
 
     private static List<Iphlp.IfRow> dad(int ifIndex, int transmits) {
@@ -448,7 +488,7 @@ class LanMonitorTest {
     }
 
     private static Iphlp.IfRow dadRow(int ifIndex, int transmits) {
-        return new Iphlp.IfRow(2, ifIndex, 1500, 10, transmits, 1_000);
+        return new Iphlp.IfRow(2, ifIndex, 1500, 10, transmits, 1_000, false);
     }
 
     private static Iphlp.Neighbor neighbor(int ifIndex, String ip, String mac) {
@@ -458,8 +498,15 @@ class LanMonitorTest {
     private static Iphlp.IfStats stats(int ifIndex, long inOctets, long inUcast, long inNonUnicast,
                                        long inMulticast, long inBroadcast) {
         return new Iphlp.IfStats(ifIndex, "Ethernet " + ifIndex, "NIC " + ifIndex, 0, 0, 1, 1, 1,
-                1_000_000_000L, 1_000_000_000L, inOctets, inUcast, inNonUnicast, inMulticast, inBroadcast,
-                0, 0, 0, 0, 0, 0, 0, 0, 0);
+                0, 1_000_000_000L, 1_000_000_000L, inOctets, inUcast, inNonUnicast, inMulticast, inBroadcast,
+                0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
+    }
+
+    private static Iphlp.IfStats detailedStats(int ifIndex, int flags, long inOctets, long inUcast,
+                                               long inErrors, long inDiscards, long inUnknown) {
+        return new Iphlp.IfStats(ifIndex, "Ethernet " + ifIndex, "NIC " + ifIndex, 0, 0, 1, 1, 1,
+                flags, 1_000_000_000L, 1_000_000_000L, inOctets, inUcast, 0, 0, 0,
+                inErrors, inDiscards, inUnknown, 0, 0, 0, 0, 0, 0, 0);
     }
 
     private static final class Counts {

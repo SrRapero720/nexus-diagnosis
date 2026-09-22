@@ -1,5 +1,7 @@
 package com.nexus.diagnosis.ui;
 
+import com.nexus.diagnosis.ui.dialogs.AdapterDriverDialog;
+
 import com.nexus.diagnosis.net.NetConfig;
 import com.nexus.diagnosis.win.AdapterDriver;
 import javafx.application.Platform;

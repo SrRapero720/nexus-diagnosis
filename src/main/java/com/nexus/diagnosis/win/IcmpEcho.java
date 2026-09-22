@@ -15,7 +15,7 @@ import static com.nexus.diagnosis.NexusDiagnosis.LOGGER;
 import static java.lang.foreign.ValueLayout.*;
 
 // SONDAS ICMP NATIVAS IPV4/IPV6 SIN ELEVACIÓN, CON TTL Y RTT PARA TRACEROUTE.
-// EL SONDEO PMTU USA CARGA VARIABLE Y EVITA FRAGMENTACIÓN.
+// EL SONDEO PMTU IPV4 USA CARGA VARIABLE CON DF; IPV6 ALIMENTA LA CACHE PathMtu QUE EXPONE IP HELPER.
 @SuppressWarnings("restricted")
 public final class IcmpEcho {
     private static final Marker IT = MarkerManager.getMarker(IcmpEcho.class.getSimpleName());
@@ -136,11 +136,19 @@ public final class IcmpEcho {
         return send4(source, dest, TTL_REACH, false, PAYLOAD & 0xFFFF, timeoutMs, true);
     }
 
-    // SONDA CON DON'T-FRAGMENT Y payload ELEGIDO POR EL LLAMADOR (SONDEO DE PMTU); TTL ALTO PARA LLEGAR AL DESTINO
+    // SONDA PMTU CON PAYLOAD ELEGIDO: IPV4 ACTIVA DF; IPV6 DEJA QUE LA PILA APRENDA ICMPV6 PACKET TOO BIG.
     public static Reply probeDf(InetAddress dest, int payload, int timeoutMs) {
-        // IPv6 NUNCA FRAGMENTA EN RUTA: EL PAYLOAD GRANDE PROVOCA "Packet Too Big" SIN NECESIDAD DEL BIT DF
+        // LOS ROUTERS IPV6 NO FRAGMENTAN; WINDOWS PUEDE FRAGMENTAR EN ORIGEN SEGUN SU CACHE PMTU.
         return dest instanceof Inet6Address v6 ? send6(null, v6, TTL_REACH, payload, timeoutMs)
                 : send4(null, dest, TTL_REACH, true, payload, timeoutMs, false).reply();
+    }
+
+    // VARIANTE FIJADA AL ORIGEN: PERMITE QUE LA CACHÉ PMTU DE WINDOWS QUEDE ASOCIADA A LA IP Y NIC CORRECTAS.
+    public static Reply probeDf(InetAddress source, InetAddress dest, int payload, int timeoutMs) {
+        validateSourceProbe(source, dest, TTL_REACH, timeoutMs);
+        return dest instanceof Inet6Address dst6
+                ? send6((Inet6Address) source, dst6, TTL_REACH, payload, timeoutMs)
+                : send4(source, dest, TTL_REACH, true, payload, timeoutMs, false).reply();
     }
 
     // RTT EN MILISEGUNDOS AL DESTINO RESUELTO, O -1 SI NO RESPONDE.

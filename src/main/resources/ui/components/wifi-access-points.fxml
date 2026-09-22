@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<?import javafx.scene.control.*?>
+<?import javafx.scene.layout.*?>
+<!-- CUERPO: EL SCROLL Y SU CABECERA PERMANECEN ENTRE SONDEOS DEL RADIO. -->
+<ScrollPane xmlns:fx="http://javafx.com/fxml/1" fitToWidth="true" hbarPolicy="AS_NEEDED" vbarPolicy="AS_NEEDED" maxHeight="218" styleClass="nx-inline-scroll,nx-wifi-ap-scroll">
+    <content>
+        <VBox fx:id="table" minWidth="555">
+            <VBox fx:id="rows" />
+        </VBox>
+    </content>
+</ScrollPane>

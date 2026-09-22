@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<?import javafx.scene.control.Label?>
+<?import javafx.scene.layout.HBox?>
+<?import javafx.scene.layout.StackPane?>
+<?import javafx.scene.layout.VBox?>
+<VBox xmlns:fx="http://javafx.com/fxml/1" spacing="12" minWidth="0" styleClass="nx-card,nx-dialog">
+    <!-- CABECERA -->
+    <VBox spacing="4" minHeight="-Infinity">
+        <HBox spacing="12" alignment="CENTER_LEFT" styleClass="nx-dialog-heading">
+            <StackPane fx:id="icon" styleClass="nx-icon-chip" />
+            <Label fx:id="title" styleClass="nx-card-title-lg" wrapText="true" minWidth="0" minHeight="-Infinity" HBox.hgrow="ALWAYS" />
+        </HBox>
+        <Label fx:id="subtitle" styleClass="nx-sub" wrapText="true" />
+    </VBox>
+    <!-- CUERPO Y ACCIONES -->
+    <StackPane fx:id="body" minWidth="0" minHeight="0" VBox.vgrow="ALWAYS" />
+    <HBox fx:id="actions" spacing="10" styleClass="nx-dialog-actions" />
+</VBox>

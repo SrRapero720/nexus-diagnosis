@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<?import javafx.scene.control.Label?>
+<?import javafx.scene.layout.*?>
+<!-- CABECERA: IDENTIDAD SELECCIONABLE DE UN SEGMENTO O UNA RUTA WAN. -->
+<HBox xmlns:fx="http://javafx.com/fxml/1" spacing="9" alignment="CENTER_LEFT" styleClass="nx-subnet-tab" id="topology-node" focusTraversable="true">
+    <StackPane fx:id="icon"/>
+    <VBox><Label fx:id="title" styleClass="nx-cell"/><Label fx:id="detail" styleClass="nx-micro"/></VBox>
+    <Label fx:id="count" styleClass="nx-tag,nx-tag-neutral"/>
+</HBox>

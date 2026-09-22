@@ -1,5 +1,7 @@
 package com.nexus.diagnosis.report;
 
+import com.nexus.diagnosis.data.ServiceInfo;
+
 import java.util.List;
 import java.util.Map;
 
@@ -8,6 +10,7 @@ import com.nexus.diagnosis.data.*;
 import com.nexus.diagnosis.net.*;
 import com.nexus.diagnosis.report.LiveTopology.TopoSeed;
 import com.nexus.diagnosis.win.Etw;
+import com.nexus.diagnosis.win.BridgeAudit;
 import com.nexus.diagnosis.win.Iphlp;
 import com.nexus.diagnosis.win.NetServices;
 import com.nexus.diagnosis.win.NicHardware;
@@ -21,7 +24,7 @@ final class ReportFixtures {
 
     private ReportFixtures() {}
 
-    // REPORTE SINTETICO CON MUCHAS SECCIONES POBLADAS (SIN CONSTRUIR MainController)
+    // REPORTE SINTETICO CON MUCHAS SECCIONES POBLADAS (SIN CONSTRUIR DiagnosisController)
     static ReportInput fullInput() {
         long now = NOW;
         Asn asn = new Asn(64500, "Example ISP", "203.0.113.0/24", "MX");
@@ -31,7 +34,7 @@ final class ReportFixtures {
         AdapterFacts.Nic nic = new AdapterFacts.Nic("Ethernet", "Marvell AQtion 10Gbit", "AA:BB:CC:DD:EE:FF",
                 "{846EE342-7039-11DE-9D20-806E6F6E6963}", AdapterFacts.Category.ETHERNET, true, 6, 12, 12, 10_000_000_000L, 10_000_000_000L, 1500, 1492, 25, 25,
                 true, "192.168.1.1", "lan", List.of(u4), List.of(u6), List.of("192.168.1.1"), List.of(),
-                "192.168.1.1", "");
+                "192.168.1.1", "", false, false);
         IphlpRoute route = new IphlpRoute("0.0.0.0", 0, "192.168.1.1", 12, 25, false);
         AdapterFacts.Snapshot snap = new AdapterFacts.Snapshot(List.of(nic), nic, List.of(route));
 
@@ -47,7 +50,7 @@ final class ReportFixtures {
         MultiWan.Candidate wanCandidate = new MultiWan.Candidate("Ethernet",
                 "{846EE342-7039-11DE-9D20-806E6F6E6963}", 12, "192.168.1.10", "192.168.1.1");
         MultiWan.Result multiWan = new MultiWan.Result(List.of(new MultiWan.Path(wanCandidate,
-                List.of(new MultiWan.Exit("203.0.113.20", 14), new MultiWan.Exit("198.51.100.40", 8)),
+                List.of(new MultiWan.Exit("203.0.113.20", 14, 1, true), new MultiWan.Exit("198.51.100.40", 8, 1, true)),
                 24, 22, 3)));
 
         PingStats ping = new PingStats(12, 10, 14, 20, 5, 0, new double[]{10, 12, 14, 20});
@@ -56,8 +59,8 @@ final class ReportFixtures {
         BandwidthResult bw = new BandwidthResult(95.5, 40.2, 3.1, true, "");
 
         Iphlp.IfStats stats = new Iphlp.IfStats(12, "Ethernet", "Marvell AQtion 10Gbit", 0, 0, 1, 1, 1,
-                10_000_000_000L, 10_000_000_000L,
-                100, 100, 0, 0, 0, 0, 0,
+                0, 10_000_000_000L, 10_000_000_000L,
+                100, 100, 0, 0, 0, 0, 0, 0,
                 100, 100, 0, 0, 0, 0, 0);
         NicHardware.NicDevice dev = new NicHardware.NicDevice("Marvell AQtion 10Gbit", "Marvell", "PCI",
                 "3.1.8.0", "4-17-2019", "Marvell", 0, "OK");
@@ -77,6 +80,8 @@ final class ReportFixtures {
                 "192.168.1.121", "255.255.255.0", "192.168.1.254", List.of("8.8.8.8", "8.8.4.4"),
                 "rogue", "", "http://wpad/", List.of("18c0a801fe"), 43_200);
         LanAnomalies.Traffic storm = new LanAnomalies.Traffic(12, "Ethernet", 1_000,
+                950_000_000, 100_000_000, 100_000, 10_000,
+                1, 0, 100, 0, 0, 95.0, 10.0, false, false, false,
                 8_500_000, 350_000, 120_000, 80_000, 6_200, 240,
                 62.5, 37.0, 91.0, LanAnomalies.Level.DANGER,
                 "Tormenta broadcast entrante sostenida (4/5 intervalos severos)");
@@ -119,7 +124,10 @@ final class ReportFixtures {
         Etw.Events etwEvents = new Etw.Events(true, 72, 3_000, 99,
                 List.of(new Etw.IdCount(1300, 20)), true, 11, 12, 13, 14);
         DeepDiagnosis.DeepResult deep = new DeepDiagnosis.DeepResult(DeepDiagnosis.State.OK, true, 54,
-                filters, etwSample, etwEvents, null);
+                filters, etwSample, etwEvents, null, new BridgeAudit.Audit(BridgeAudit.Verdict.DUAL_NO_RELAY,
+                true, true, true, true, false, true, false, true, false,
+                List.of("Ethernet [if=12]"), List.of("Wi-Fi [if=13]"), List.of(), List.of(), List.of(),
+                "Ethernet y Wi-Fi activos en la misma subred, sin puente ni reenvío detectados"));
 
         List<EventLog.Entry> events = List.of(
                 new EventLog.Entry(77, now - 5_000, now - 1_000, State.BAD, "Caída correlacionada",
@@ -128,18 +136,18 @@ final class ReportFixtures {
                         "Incidente #77 finalizado.", false, 77, 4_000, 3));
 
         LiveTopology topo = new LiveTopology();
-        topo.upsert("192.168.1.0/24", "Router", "glyph", Topology.Kind.PRIMARY_DHCP, Topology.Layout.CHAIN, 0, List.of(
+        topo.upsert("adapter/primary/lan", "", "192.168.1.0/24", "Router", "glyph", Topology.Kind.PRIMARY_DHCP, Topology.Layout.CHAIN, 0, List.of(
                 new TopoSeed("192.168.1.1", "AA:BB:CC:DD:EE:FF", true, "Router", "", "fe80::1"),
                 new TopoSeed("192.168.1.10", "CC:DD:EE:FF:00:11", false, "Dispositivo",
                         "2806:2f0:71c0::10", "fe80::10",
                         new HostEvidence(HostEvidence.Ipv6Source.EUI64_ICMP, true, false, false,
-                                "Pixel 8", "my-laptop"))), "");
-        topo.enrich("192.168.1.0/24", "192.168.1.10", "CC:DD:EE:FF:00:11",
-                "my-laptop", "Portátil", "Dell", "MY-LAPTOP");
-        topo.upsert("192.168.0.1", "ONT", "glyph", Topology.Kind.ONT, Topology.Layout.CHAIN, 1,
+                                "Pixel 8", "my-laptop"))), "", true);
+        topo.enrich("adapter/primary/lan", "192.168.1.10", "CC:DD:EE:FF:00:11",
+                "my-laptop", "Portátil", "Dell", "MY-LAPTOP", ServiceInfo.NONE);
+        topo.upsert("adapter/primary/upstream", "adapter/primary/lan", "192.168.0.1", "ONT", "glyph", Topology.Kind.ONT, Topology.Layout.CHAIN, 1,
                 List.of(new TopoSeed("192.168.0.1", "", true, "Router", "", ""),
                         new TopoSeed("192.168.0.42", "", false, "Dispositivo", "", "")),
-                "Ventana de sondeo inferida 192.168.0.0/24. Solo hosts alcanzables; la conexión directa no está verificada.");
+                "Ventana de sondeo inferida 192.168.0.0/24. Solo hosts alcanzables; la conexión directa no está verificada.", true);
 
         // IDENTIDAD PUBLICA SINTETICA: EL ISP DE RDAP DEBE GANARLE AL NOMBRE DE AS AL ARMAR LA SECCION
         IdentityProbe.Identity pubId = new IdentityProbe.Identity("187.191.7.29", "2806:2f0:71c0::1",

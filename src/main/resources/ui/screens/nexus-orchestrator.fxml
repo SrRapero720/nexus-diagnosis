@@ -1,0 +1,81 @@
+<?xml version="1.0" encoding="utf-8"?>
+<?import javafx.scene.control.ScrollPane?>
+<?import javafx.scene.control.Label?>
+<?import javafx.scene.control.TextField?>
+<?import javafx.scene.control.CheckBox?>
+<?import javafx.scene.layout.HBox?>
+<?import javafx.scene.layout.FlowPane?>
+<?import javafx.scene.layout.GridPane?>
+<?import javafx.scene.layout.StackPane?>
+<?import javafx.scene.layout.VBox?>
+<?import javafx.scene.layout.ColumnConstraints?>
+<VBox xmlns:fx="http://javafx.com/fxml/1" fx:id="screen" styleClass="nx-page" minWidth="0" minHeight="0">
+    <fx:define>
+        <VBox fx:id="dnsCard" spacing="10" minWidth="0" styleClass="nx-card" GridPane.hgrow="ALWAYS">
+            <HBox spacing="10" styleClass="nx-card-header">
+                <StackPane fx:id="dnsCardIcon" styleClass="nx-icon-chip" />
+                <VBox minWidth="0" HBox.hgrow="ALWAYS">
+                    <Label text="DNS e IPv6 global" styleClass="nx-card-title" />
+                    <Label text="Valores compartidos por los dispositivos" styleClass="nx-sub" wrapText="true" />
+                </VBox>
+            </HBox>
+            <Label fx:id="delegated" text="Prefijo IPv6: verificando…" styleClass="nx-sub" wrapText="true" />
+            <CheckBox fx:id="temporaryIpv6All" id="nexus-temporary-ipv6-all" text="IPv6 temporal para todos" disable="true" />
+            <VBox fx:id="dnsControls" spacing="10" />
+        </VBox>
+        <VBox fx:id="groupForm" spacing="10" minWidth="0" styleClass="nx-card" GridPane.hgrow="ALWAYS">
+            <HBox spacing="10" styleClass="nx-card-header">
+                <StackPane fx:id="groupFormIcon" styleClass="nx-icon-chip" />
+                <VBox minWidth="0" HBox.hgrow="ALWAYS">
+                    <Label text="Grupos IPv4" styleClass="nx-card-title" />
+                    <Label text="Indica el rango del último octeto; la subred /24 se detecta automáticamente." styleClass="nx-sub" wrapText="true" minHeight="-Infinity" />
+                </VBox>
+            </HBox>
+            <FlowPane hgap="8" vgap="8" alignment="CENTER_LEFT">
+                <TextField fx:id="groupName" promptText="Nombre del grupo" />
+                <HBox spacing="3" alignment="CENTER_LEFT">
+                    <Label fx:id="groupBase" minWidth="-Infinity" text="Detectando…" styleClass="nx-mono,nx-sub" style="-fx-font-size: 12.5px;" />
+                    <TextField fx:id="groupRange" id="nexus-group-range" promptText="20-30" styleClass="nx-mono" prefColumnCount="7" disable="true" HBox.hgrow="ALWAYS" />
+                </HBox>
+                <HBox fx:id="groupActions" />
+            </FlowPane>
+            <Label fx:id="groupError" styleClass="nx-sub,nx-bad" wrapText="true" />
+            <Label fx:id="dispatchStatus" text="Sin asignaciones" styleClass="nx-sub" wrapText="true" />
+        </VBox>
+        <VBox fx:id="unassignedCard" spacing="10" minWidth="0" styleClass="nx-card" GridPane.hgrow="ALWAYS">
+            <HBox spacing="10" styleClass="nx-card-header">
+                <StackPane fx:id="unassignedCardIcon" styleClass="nx-icon-chip" />
+                <VBox minWidth="0" HBox.hgrow="ALWAYS">
+                    <Label text="Sin asignar" styleClass="nx-card-title" />
+                    <Label text="Arrastra un cliente a cualquier slot IPv4" styleClass="nx-sub" wrapText="true" />
+                </VBox>
+            </HBox>
+            <VBox fx:id="unassignedBox" spacing="7" />
+        </VBox>
+        <VBox fx:id="groupsBox" spacing="12" minWidth="0" GridPane.hgrow="ALWAYS" />
+    </fx:define>
+    <!-- CABECERA -->
+    <GridPane fx:id="header" styleClass="nx-toolbar" hgap="10">
+        <columnConstraints>
+            <ColumnConstraints percentWidth="33.333" />
+            <ColumnConstraints percentWidth="33.333" />
+            <ColumnConstraints percentWidth="33.333" />
+        </columnConstraints>
+        <children>
+            <HBox fx:id="headerTitle" spacing="10" alignment="CENTER_LEFT" GridPane.columnIndex="0" GridPane.hgrow="ALWAYS">
+                <Label fx:id="titleText" text="Modo Nexus · Orquestador" styleClass="nx-toolbar-title" />
+            </HBox>
+            <HBox fx:id="headerService" id="nexus-service" spacing="7" alignment="CENTER" styleClass="nx-card,nx-overview,nx-nexus-service" GridPane.columnIndex="1">
+                <StackPane fx:id="serviceIcon" styleClass="nx-icon-chip" />
+                <Label fx:id="serviceName" text="SERVICIO NEXUS" styleClass="nx-kicker" />
+                <Label fx:id="serviceStatus" text="Iniciando…" styleClass="nx-overview-state" />
+            </HBox>
+            <HBox fx:id="headerActions" spacing="10" alignment="CENTER_RIGHT" GridPane.columnIndex="2" />
+        </children>
+    </GridPane>
+    <ScrollPane fx:id="bodyScroll" fitToWidth="true" styleClass="nx-edge-scroll" VBox.vgrow="ALWAYS">
+        <content>
+            <GridPane fx:id="bodyGrid" styleClass="nx-page-grid" />
+        </content>
+    </ScrollPane>
+</VBox>

@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<?import javafx.scene.control.*?>
+<?import javafx.scene.layout.*?>
+<!-- CUERPO: BANDAS VISIBLES Y CONCLUSION DE OCUPACION. -->
+<VBox xmlns:fx="http://javafx.com/fxml/1" spacing="8">
+    <ScrollPane fitToWidth="true" vbarPolicy="NEVER" hbarPolicy="AS_NEEDED" styleClass="nx-inline-scroll">
+        <content>
+            <HBox fx:id="bands" spacing="10" />
+        </content>
+    </ScrollPane>
+    <Label fx:id="congestion" styleClass="nx-sub" />
+</VBox>

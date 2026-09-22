@@ -38,12 +38,16 @@ class PathVerdictTest {
 
     @Test
     void pmtuStateAndText() {
-        assertEquals(State.GOOD, PathVerdict.pmtuState(Pmtu.CLEAN));
-        assertEquals(State.AMBER, PathVerdict.pmtuState(Pmtu.REDUCED));
-        assertEquals(State.BAD, PathVerdict.pmtuState(Pmtu.BLACK_HOLE));
-        assertEquals(State.NEUTRAL, PathVerdict.pmtuState(Pmtu.UNKNOWN));
-        assertEquals(State.NEUTRAL, PathVerdict.pmtuState(null));
-        assertTrue(PathVerdict.pmtuText(Pmtu.BLACK_HOLE).toLowerCase().contains("agujero"));
+        assertEquals(State.GOOD, PathVerdict.pmtuState(new Pmtu.PathMtu(1500, Pmtu.CLEAN, "1.1.1.1"), 1500));
+        assertEquals(State.GOOD, PathVerdict.pmtuState(new Pmtu.PathMtu(1492, Pmtu.REDUCED, "1.1.1.1"), 1500));
+        assertEquals(State.GOOD, PathVerdict.pmtuState(new Pmtu.PathMtu(1400, Pmtu.REDUCED, "1.1.1.1"), 1500));
+        assertEquals(State.GOOD, PathVerdict.pmtuState(new Pmtu.PathMtu(1400, Pmtu.REDUCED, "1.1.1.1"), 1400));
+        assertEquals(State.AMBER, PathVerdict.pmtuState(new Pmtu.PathMtu(1240, Pmtu.REDUCED, "1.1.1.1"), 1500));
+        assertEquals(State.AMBER, PathVerdict.pmtuState(new Pmtu.PathMtu(1500, Pmtu.CLEAN, "1.1.1.1"), 1400));
+        assertEquals(State.BAD, PathVerdict.pmtuState(new Pmtu.PathMtu(1400, Pmtu.BLACK_HOLE, "1.1.1.1"), 1500));
+        assertEquals(State.NEUTRAL, PathVerdict.pmtuState(new Pmtu.PathMtu(0, Pmtu.UNKNOWN, "1.1.1.1"), 1500));
+        assertEquals(State.NEUTRAL, PathVerdict.pmtuState(null, 1500));
+        assertTrue(PathVerdict.pmtuText(new Pmtu.PathMtu(1400, Pmtu.BLACK_HOLE, "1.1.1.1"), 1500).toLowerCase().contains("agujero"));
     }
 
     @Test
@@ -185,6 +189,6 @@ class PathVerdictTest {
         return new AdapterFacts.Nic("nic" + ifIndex, "nic" + ifIndex, "00:00:00:00:00:00",
                 "{00000000-0000-0000-0000-000000000000}", cat, true, 6,
                 ifIndex, ifIndex, 0, 0, 1500, 1500, 0, 0, false, "", "",
-                List.of(), List.of(), List.of(), List.of(), "", "");
+                List.of(), List.of(), List.of(), List.of(), "", "", false, false);
     }
 }

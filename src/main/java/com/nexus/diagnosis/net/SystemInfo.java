@@ -177,7 +177,7 @@ public final class SystemInfo {
 
     // CACHE DE PTR: EL BARRIDO REPITE LAS MISMAS IP CADA 60 s Y CADA FALLO CUESTA EL TIMEOUT COMPLETO DEL RESOLVER.
     // SE CACHEAN TAMBIEN LOS NEGATIVOS (LA MAYORIA EN UNA LAN) CON UN TTL MAS CORTO Y UN TOPE DURO DE ENTRADAS
-    private static final long PTR_TTL_MS = 30 * 60_000L, PTR_MISS_TTL_MS = 10 * 60_000L;
+    private static final long PTR_TTL_MS = 30 * 60_000L, PTR_MISS_TTL_MS = 30_000L;
     private static final int PTR_CACHE_MAX = 1024;
     private static final Map<String, String[]> PTR_CACHE = new ConcurrentHashMap<>();
     private static final ExecutorService NAMES = Executors.newVirtualThreadPerTaskExecutor();
@@ -215,6 +215,7 @@ public final class SystemInfo {
             query.cancel(true);
         }
         // TOPE DURO: EN UNA RED GRANDE ESTO CRECERIA SIN FRENO; SE VACIA ENTERO ANTES QUE ARRASTRAR UNA FUGA
+        if (Thread.currentThread().isInterrupted()) return null;
         if (PTR_CACHE.size() >= PTR_CACHE_MAX) PTR_CACHE.clear();
         PTR_CACHE.put(ip, new String[]{host, Long.toString(now + (host != null ? PTR_TTL_MS : PTR_MISS_TTL_MS))});
         return host;

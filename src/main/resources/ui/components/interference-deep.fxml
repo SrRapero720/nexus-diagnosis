@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<?import javafx.scene.control.*?>
+<?import javafx.scene.layout.*?>
+<VBox xmlns:fx="http://javafx.com/fxml/1" spacing="12" styleClass="nx-card" minWidth="0">
+    <!-- BLOQUE DE CONTENIDO: SONDA ELEVADA Y EVIDENCIAS DE PUENTE, WFP Y ETW. -->
+    <VBox fx:id="body" spacing="6">
+        <HBox fx:id="bridge" spacing="8" alignment="CENTER_LEFT">
+            <Label text="Puente / reenvío" minWidth="118" styleClass="nx-sub" />
+        </HBox>
+        <HBox fx:id="filters" spacing="8" alignment="CENTER_LEFT">
+            <Label text="Filtros WFP" minWidth="118" styleClass="nx-sub" />
+        </HBox>
+        <HBox fx:id="sample" spacing="8" alignment="CENTER_LEFT">
+            <Label text="Muestra ETW" minWidth="118" styleClass="nx-sub" />
+        </HBox>
+        <HBox fx:id="events" spacing="8" alignment="CENTER_LEFT">
+            <Label text="Eventos ETW" minWidth="118" styleClass="nx-sub" />
+        </HBox>
+    </VBox>
+</VBox>

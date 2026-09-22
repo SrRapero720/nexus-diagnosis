@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<?import javafx.geometry.Insets?>
+<?import javafx.scene.control.*?>
+<?import javafx.scene.layout.*?>
+<!-- CABECERA: RESUMEN DE AVISOS Y ACCESO A SUS BLOQUES. -->
+<HBox xmlns:fx="http://javafx.com/fxml/1" fx:id="overview" spacing="7" alignment="CENTER_LEFT" styleClass="nx-card,nx-overview" minWidth="0" prefWidth="650" maxWidth="650" visible="false" managed="false">
+    <StackPane fx:id="icon" styleClass="nx-overview-icon,nx-overview-warn" />
+    <Label fx:id="kicker" text="ESTADO GENERAL" styleClass="nx-kicker" />
+    <Label fx:id="state" styleClass="nx-overview-state" />
+    <Region HBox.hgrow="ALWAYS" />
+    <HBox fx:id="warnings" spacing="6" alignment="CENTER_LEFT" styleClass="nx-overview-notices" />
+</HBox>

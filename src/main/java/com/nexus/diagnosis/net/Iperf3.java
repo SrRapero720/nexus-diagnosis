@@ -1,8 +1,6 @@
 package com.nexus.diagnosis.net;
 
 import com.nexus.diagnosis.config.Settings;
-import com.nexus.diagnosis.data.BandwidthResult;
-import com.nexus.diagnosis.win.IcmpEcho;
 import org.apache.logging.log4j.Marker;
 import org.apache.logging.log4j.MarkerManager;
 
@@ -48,40 +46,16 @@ public final class Iperf3 {
 
     private Iperf3() {}
 
-    // CORRE DESCARGA Y LUEGO SUBIDA CONTRA HOST:PORT CON VENTANAS IGUALES Y MIDE EL RENDIMIENTO
-    // EN LOS SOCKETS DE DATOS DEL CLIENTE. LANZA IOEXCEPTION SI EL HANDSHAKE O LA CONEXION FALLAN.
-    public static BandwidthResult run(String host, int port, int durationSec, boolean ipv6, Listener l, Settings settings) throws IOException {
+    // CADA FASE ABRE SU SESION DE CONTROL Y MANTIENE LA MISMA VENTANA DE TRANSFERENCIA.
+    static double measure(String host, int port, int durationSec, boolean ipv6, boolean upload, Listener l, Settings settings) throws IOException {
         if (settings == null) throw new IllegalArgumentException("settings is null");
         Limits limits = new Limits(settings.timing(BW_CONNECT_TIMEOUT), settings.timing(BW_CONTROL_TIMEOUT),
-                settings.timing(BW_DATA_TIMEOUT), settings.timing(BLOAT_TIMEOUT));
+                settings.timing(BW_DATA_TIMEOUT));
         // LITERAL IPv4 SIEMPRE POR v4; NOMBRE O v6 RESUELVEN A LA FAMILIA PEDIDA
         InetAddress server = resolve(host, ipv6, limits.connectTimeoutMs);
-        int dlSec = Math.max(2, (int) Math.round(durationSec / 2.0));
-        int ulSec = dlSec;
-        LOGGER.debug(IT, "iperf3 {}:{} dl={}s ul={}s v6={}", host, port, dlSec, ulSec, ipv6);
-        double dl = phase(server, port, dlSec, true, true, l, limits);
-        double ul = phase(server, port, ulSec, false, false, l, limits);
-        return new BandwidthResult(dl, ul, jitter(server, limits.bloatTimeoutMs), true, null);
-    }
-
-    // JITTER = DISPERSION (max-min)/2 DE ~8 RTT AL DESTINO; COMPARTIDO CON LA RUTA HTTP DE Bandwidth
-    static double jitter(InetAddress target) {
-        return jitter(target, Settings.get().timing(BLOAT_TIMEOUT));
-    }
-
-    private static double jitter(InetAddress target, int timeoutMs) {
-        if (target == null) return 0;
-        double min = Double.MAX_VALUE, max = 0;
-        int ok = 0;
-        for (int i = 0; i < 8; i++) {
-            double r = IcmpEcho.rtt(target, timeoutMs);
-            if (r >= 0) {
-                ok++;
-                min = Math.min(min, r);
-                max = Math.max(max, r);
-            }
-        }
-        return ok >= 2 ? (max - min) / 2 : 0;
+        int phaseSec = Math.max(2, (int) Math.round(durationSec / 2.0));
+        LOGGER.debug(IT, "iperf3 {}:{} upload={} duration={}s v6={}", host, port, upload, phaseSec, ipv6);
+        return phase(server, port, phaseSec, !upload, !upload, l, limits);
     }
 
     private static InetAddress resolve(String host, boolean ipv6, int timeoutMs) throws IOException {
@@ -264,7 +238,7 @@ public final class Iperf3 {
         } catch (IOException ignored) {}
     }
 
-    private record Limits(int connectTimeoutMs, int controlTimeoutMs, int dataTimeoutMs, int bloatTimeoutMs) {}
+    private record Limits(int connectTimeoutMs, int controlTimeoutMs, int dataTimeoutMs) {}
 
     // TRANSFERENCIA PARALELA: N HILOS DE PLATAFORMA LEEN O ESCRIBEN BLOQUES Y EL HILO DE FASE MUESTREA
     static final class Transfer {

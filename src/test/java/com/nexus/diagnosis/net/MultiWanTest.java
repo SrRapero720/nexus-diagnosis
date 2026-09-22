@@ -3,6 +3,7 @@ package com.nexus.diagnosis.net;
 import com.nexus.diagnosis.data.IphlpAdapter;
 import com.nexus.diagnosis.data.IphlpRoute;
 import com.nexus.diagnosis.data.IphlpUnicast;
+import com.nexus.diagnosis.win.Iphlp;
 import org.junit.jupiter.api.Test;
 
 import java.io.IOException;
@@ -29,10 +30,38 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class MultiWanTest {
+    @Test
+    void partialAndSilentRoundsKeepAllRegisteredExitsForRevalidation() {
+        try (MultiWan.Session session = new MultiWan.Session()) {
+            session.merge(new MultiWan.Path(CANDIDATE, List.of(new MultiWan.Exit("8.8.8.8", 10, 100, true),
+                    new MultiWan.Exit("9.9.9.9", 10, 100, true), new MultiWan.Exit("1.1.1.1", 4, 100, true)), 24, 24, 3));
+            session.merge(new MultiWan.Path(CANDIDATE, List.of(new MultiWan.Exit("8.8.8.8", 24, 200, true)), 24, 24, 3));
+            MultiWan.Path retained = session.snapshot().paths().getFirst();
+            assertEquals(3, retained.exits().size());
+            assertEquals(1, retained.exits().stream().filter(MultiWan.Exit::revalidated).count());
+            assertTrue(retained.multipleEgress());
+            session.merge(new MultiWan.Path(CANDIDATE, List.of(), 24, 0, 0));
+            retained = session.snapshot().paths().getFirst();
+            assertEquals(3, retained.exits().size());
+            assertTrue(retained.exits().stream().noneMatch(MultiWan.Exit::revalidated));
+        }
+    }
+
+    @Test
+    void consecutiveRoundsReuseTwentyFlowsAndExploreFourNewPorts() throws Exception {
+        try (StunFarm farm = new StunFarm(List.of("8.8.8.8", "9.9.9.9"), Integer.MAX_VALUE);
+             MultiWan.Session session = new MultiWan.Session()) {
+            assertEquals(24, session.sample(CANDIDATE, farm.endpoints(), 500, () -> true).answered());
+            assertEquals(24, session.sample(CANDIDATE, farm.endpoints(), 500, () -> true).answered());
+            assertEquals(28, Set.copyOf(farm.sourcePorts().values().stream().flatMap(Set::stream).toList()).size());
+        }
+    }
+
     private static final int COOKIE = 0x2112A442;
     private static final String LOCAL = "127.0.0.1";
     private static final MultiWan.Candidate CANDIDATE =
-            new MultiWan.Candidate("Loopback test", "{test}", 7, LOCAL, LOCAL);
+            new MultiWan.Candidate("Loopback test", "{test}", Iphlp.adapters().stream()
+                    .filter(adapter -> adapter.ifType() == 24).findFirst().orElseThrow().ifIndex(), LOCAL, LOCAL);
 
     @Test
     void pathCountsDistinctStableEgressesOnOneInterface() throws Exception {
@@ -187,16 +216,16 @@ class MultiWanTest {
     @Test
     void pathCriteriaRequireTwoFlowsPerPublicIpAndEightAnswers() {
         MultiWan.Path path = new MultiWan.Path(CANDIDATE, List.of(
-                new MultiWan.Exit("8.8.8.8", 2),
-                new MultiWan.Exit("8.8.8.9", 1),
-                new MultiWan.Exit("9.9.9.9", 2)), 24, 8, 2);
+                new MultiWan.Exit("8.8.8.8", 2, 1, true),
+                new MultiWan.Exit("8.8.8.9", 1, 1, true),
+                new MultiWan.Exit("9.9.9.9", 2, 1, true)), 24, 8, 2);
 
         assertEquals(2, path.confirmedCount());
         assertTrue(path.multipleEgress());
         assertTrue(path.sufficient());
 
         MultiWan.Path unconfirmed = new MultiWan.Path(CANDIDATE,
-                List.of(new MultiWan.Exit("8.8.8.8", 1)), 24, 24, 2);
+                List.of(new MultiWan.Exit("8.8.8.8", 1, 1, true)), 24, 24, 2);
         assertEquals(0, unconfirmed.confirmedCount());
         assertFalse(unconfirmed.multipleEgress());
     }
@@ -205,14 +234,14 @@ class MultiWanTest {
     void separateInterfacesEachWithOneEgressAreNotMultipleEgressesOnOnePath() {
         MultiWan.Candidate second = new MultiWan.Candidate("Wi-Fi", "{wifi}", 8, LOCAL, LOCAL);
         MultiWan.Result result = new MultiWan.Result(List.of(
-                new MultiWan.Path(CANDIDATE, List.of(new MultiWan.Exit("8.8.8.8", 12)), 24, 24, 2),
-                new MultiWan.Path(second, List.of(new MultiWan.Exit("9.9.9.9", 12)), 24, 24, 2)));
+                new MultiWan.Path(CANDIDATE, List.of(new MultiWan.Exit("8.8.8.8", 12, 1, true)), 24, 24, 2),
+                new MultiWan.Path(second, List.of(new MultiWan.Exit("9.9.9.9", 12, 1, true)), 24, 24, 2)));
 
         assertTrue(result.paths().stream().noneMatch(MultiWan.Path::multipleEgress));
     }
 
     @Test
-    void candidatesUseOnlyPhysicalAdaptersWithIpv4DefaultRoutes() {
+    void candidatesIncludeTunnelsWithIpv4DefaultRoutes() {
         IphlpAdapter ethernet = adapter(7, 6, "192.168.1.20", "192.168.1.1");
         IphlpAdapter wifi = adapter(8, 71, "10.0.0.20", "10.0.0.1");
         IphlpAdapter tunnel = adapter(9, 131, "172.16.0.20", "172.16.0.1");
@@ -223,8 +252,8 @@ class MultiWanTest {
 
         List<MultiWan.Candidate> found = MultiWan.candidates(List.of(ethernet, wifi, tunnel), routes);
 
-        assertEquals(List.of("192.168.1.20", "10.0.0.20"), found.stream().map(MultiWan.Candidate::localIp).toList());
-        assertEquals(List.of("{7}", "{8}"), found.stream().map(MultiWan.Candidate::guid).toList());
+        assertEquals(List.of("192.168.1.20", "10.0.0.20", "172.16.0.20"), found.stream().map(MultiWan.Candidate::localIp).toList());
+        assertEquals(List.of("{7}", "{8}", "{9}"), found.stream().map(MultiWan.Candidate::guid).toList());
     }
 
     @Test

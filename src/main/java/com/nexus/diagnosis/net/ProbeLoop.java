@@ -66,8 +66,9 @@ public final class ProbeLoop implements AutoCloseable {
                     if (run.current()) measured.measure(run);
                 } catch (InterruptedException e) {
                     Thread.currentThread().interrupt();
+                } catch (CancellationException ignored) {
                 } catch (Exception | LinkageError e) {
-                    LOGGER.warn("Probe {} failed; the next round remains scheduled", name, e);
+                    if (run.current()) LOGGER.warn("Probe {} failed; the next round remains scheduled", name, e);
                 } finally {
                     synchronized (ProbeLoop.this) {
                         running = false;

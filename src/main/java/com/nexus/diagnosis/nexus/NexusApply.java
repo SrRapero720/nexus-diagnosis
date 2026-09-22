@@ -19,12 +19,12 @@ import java.util.concurrent.CountDownLatch;
 import java.util.function.Supplier;
 
 // TRADUCE UNA ASIGNACION NEXUS A UNA TRANSACCION PRIVILEGIADA SOBRE EL ADAPTADOR LOCAL.
-final class NexusApply implements Configurator {
+public final class NexusApply implements Configurator {
     private final Supplier<Identity> identity;
     private UUID appliedId;
     private Target appliedTarget;
 
-    NexusApply(Supplier<Identity> identity) {
+    public NexusApply(Supplier<Identity> identity) {
         this.identity = identity;
     }
 
@@ -36,25 +36,9 @@ final class NexusApply implements Configurator {
         Target target = new Target(nic.ifIndex(), nic.guid());
         String preflight = conflict(target, nic, assignment.ipv4(), assignment.gatewayV4());
         if (preflight != null) return new ConfigResult(false, false, preflight);
-        List<Apply> operations = new ArrayList<>(5);
-        operations.add(new Apply(Op.SET_IPV4, target.ifIndex(), target.ifGuid(), 4, assignment.ipv4(),
-                assignment.gatewayV4(), assignment.prefixLength(), NetConfig.LIFETIME_INFINITE,
-                NetConfig.LIFETIME_INFINITE, List.of(), "", false));
-        operations.add(new Apply(Op.SET_IPV6, target.ifIndex(), target.ifGuid(), 6, assignment.ipv6LinkLocal(), "", 64,
-                NetConfig.LIFETIME_INFINITE, NetConfig.LIFETIME_INFINITE, List.of(), "", false));
-        if (!assignment.ipv6Global().isBlank()) {
-            operations.add(new Apply(Op.SET_IPV6, target.ifIndex(), target.ifGuid(), 6, assignment.ipv6Global(), "",
-                    assignment.ipv6PrefixLength(), NetConfig.LIFETIME_INFINITE, NetConfig.LIFETIME_INFINITE, List.of(),
-                    "", assignment.temporaryIpv6()));
-        }
-        List<String> dns = new ArrayList<>(assignment.dnsV4());
-        dns.addAll(assignment.dnsV6());
-        if (!dns.isEmpty()) operations.add(new Apply(Op.SET_DNS, target.ifIndex(), target.ifGuid(), 0, "", "", 0,
-                0, 0, dns, "", false));
         String localName = System.getenv("COMPUTERNAME");
         boolean rename = !assignment.hostName().equalsIgnoreCase(localName);
-        if (rename) operations.add(new Apply(Op.SET_NAME, target.ifIndex(), target.ifGuid(), 0, "", "", 0,
-                0, 0, List.of(), assignment.hostName(), false));
+        List<Apply> operations = operations(target, assignment, localName);
 
         BatchResult result = NetConfig.applyViaHelper(operations, rehome, rehomed);
         if (result.committed()) {
@@ -65,6 +49,30 @@ final class NexusApply implements Configurator {
         return new ConfigResult(false, result.reverted(), detail(result));
     }
 
+    // CONSTRUYE EL LOTE COMPLETO ANTES DE ABRIR EL HELPER; DNS VACIO RESTAURA EL MODO AUTOMATICO.
+    static List<Apply> operations(Target target, Assignment assignment, String localName) {
+        List<Apply> operations = new ArrayList<>(5);
+        operations.add(new Apply(Op.SET_IPV4, target.ifIndex(), target.ifGuid(), 4, assignment.ipv4(),
+                assignment.gatewayV4(), assignment.prefixLength(), NetConfig.LIFETIME_INFINITE,
+                NetConfig.LIFETIME_INFINITE, List.of(), "", false));
+        operations.add(new Apply(Op.SET_IPV6, target.ifIndex(), target.ifGuid(), 6, assignment.ipv6LinkLocal(), "", 64,
+                NetConfig.LIFETIME_INFINITE, NetConfig.LIFETIME_INFINITE, List.of(), "", false));
+        if (!assignment.ipv6Global().isBlank()) {
+            operations.add(new Apply(Op.SET_IPV6, target.ifIndex(), target.ifGuid(), 6, assignment.ipv6Global(), "",
+                    assignment.ipv6PrefixLength(), NetConfig.LIFETIME_INFINITE, NetConfig.LIFETIME_INFINITE,
+                    List.of(), "", assignment.temporaryIpv6()));
+        }
+        List<String> dns = new ArrayList<>(assignment.dnsV4());
+        dns.addAll(assignment.dnsV6());
+        // LISTA VACIA ES UNA OPERACION EXPLICITA: RESTAURA DNS AUTOMATICO EN AMBAS FAMILIAS.
+        operations.add(new Apply(Op.SET_DNS, target.ifIndex(), target.ifGuid(), 0, "", "", 0,
+                0, 0, dns, "", false));
+        boolean rename = !assignment.hostName().equalsIgnoreCase(localName);
+        if (rename) operations.add(new Apply(Op.SET_NAME, target.ifIndex(), target.ifGuid(), 0, "", "", 0,
+                0, 0, List.of(), assignment.hostName(), false));
+        return List.copyOf(operations);
+    }
+
     @Override
     public synchronized ConfigResult revert(Assignment assignment) {
         Target target = assignment != null && assignment.id().equals(appliedId) ? appliedTarget : null;
@@ -72,7 +80,7 @@ final class NexusApply implements Configurator {
         return restore(target);
     }
 
-    synchronized ConfigResult restoreLatest() {
+    public synchronized ConfigResult restoreLatest() {
         return restore(currentTarget());
     }
 

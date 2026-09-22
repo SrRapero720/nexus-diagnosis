@@ -1,5 +1,8 @@
 package com.nexus.diagnosis.ui;
 
+import com.nexus.diagnosis.ui.components.Components;
+import com.nexus.diagnosis.ui.components.FxmlView;
+
 import java.nio.charset.StandardCharsets;
 import java.util.Base64;
 import java.util.concurrent.Callable;
@@ -34,14 +37,14 @@ class PortScanThemeTest {
     @Test
     void textAreaSkinUsesThePaletteInsteadOfAWhiteViewport() throws Exception {
         runFx(() -> {
-            TextArea results = new TextArea();
-            results.setId("port-scan-results");
-            StackPane root = new StackPane(results);
+            FxmlView view = new FxmlView("/ui/dialogs/port-scan.fxml");
+            TextArea results = view.node("openPorts");
+            StackPane root = new StackPane(view.root());
             Scene scene = new Scene(root, 640, 420);
-            String palette = ".root {" + Fluent.tokens() + "}";
+            String palette = ".root {" + Components.tokens() + "}";
             scene.getStylesheets().add("data:text/css;base64," + Base64.getEncoder()
                     .encodeToString(palette.getBytes(StandardCharsets.UTF_8)));
-            scene.getStylesheets().add(Fluent.class.getResource("/ui/nexus.css").toExternalForm());
+            scene.getStylesheets().add(Components.class.getResource("/ui/nexus.css").toExternalForm());
             root.applyCss();
             root.layout();
 

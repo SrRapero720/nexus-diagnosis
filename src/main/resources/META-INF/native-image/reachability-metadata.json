@@ -1,7 +1,7 @@
 {
   "reflection": [
     {
-      "type": "com.nexus.diagnosis.ui.DiagnosisApp",
+      "type": "com.nexus.diagnosis.NexusDiagnosis",
       "methods": [
         {
           "name": "<init>",

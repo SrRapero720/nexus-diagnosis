@@ -279,7 +279,7 @@ class TopologyCgnatTest {
                 new IphlpRoute("0.0.0.0", 0, "192.168.0.1", 13, 20, false)));
 
         assertEquals(2, networks.size());
-        assertEquals(List.of("192.168.0.0/24 · Ethernet (interfaz 12)", "192.168.0.0/24 · Wi-Fi (interfaz 13)"),
+        assertEquals(List.of("lan:12:192.168.0.0/24", "lan:13:192.168.0.0/24"),
                 Topology.networkIds(networks));
     }
 
@@ -320,12 +320,12 @@ class TopologyCgnatTest {
     void emptyUpstreamRoundDoesNotRequireConnectedSource() {
         assertEquals(List.of(), Topology.scanUpstream("", "", List.of(), List.of(), null, null, null, null,
                 ICMP_TIMEOUT, TCP_TIMEOUT));
-        TopologySubnet branch = new TopologySubnet("192.168.1.0/24", "Secondary", Topology.Kind.SECONDARY_ROUTER,
-                Topology.Layout.BRANCH, 1, List.of(), "");
+        TopologySubnet branch = new TopologySubnet("secondary", "", "192.168.1.0/24", "Secondary", Topology.Kind.SECONDARY_ROUTER,
+                Topology.Layout.BRANCH, 1, List.of(), "", "");
         assertEquals(List.of(), Topology.scanUpstream("", "", List.of(branch), List.of(), null, null, null, null,
                 ICMP_TIMEOUT, TCP_TIMEOUT));
-        TopologySubnet router = new TopologySubnet("192.168.0.1", "ONT", Topology.Kind.ONT,
-                Topology.Layout.CHAIN, 1, List.of(), "");
+        TopologySubnet router = new TopologySubnet("router", "", "192.168.0.1", "ONT", Topology.Kind.ONT,
+                Topology.Layout.CHAIN, 1, List.of(), "", "");
         assertThrows(IllegalArgumentException.class,
                 () -> Topology.scanUpstream("", "", List.of(router), List.of(), null, null, null, null,
                         ICMP_TIMEOUT, TCP_TIMEOUT));
@@ -360,7 +360,7 @@ class TopologyCgnatTest {
                     scanned.getFirst().hosts().stream().map(TopologyHost::ip).toList());
             assertEquals(List.of(true, true, false),
                     scanned.getFirst().hosts().stream().map(TopologyHost::router).toList());
-            assertEquals(Set.of(5357, 5985), ports);
+            assertEquals(Set.of(80, 443, 631, 5357, 5985, 8006, 5001), ports);
         }
     }
 

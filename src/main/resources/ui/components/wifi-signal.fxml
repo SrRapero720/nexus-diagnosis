@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="utf-8"?>
+<?import javafx.scene.control.*?>
+<?import javafx.scene.layout.*?>
+<VBox xmlns:fx="http://javafx.com/fxml/1" spacing="10">
+    <!-- CABECERA: LA SELECCION DEL AP PERSISTE MIENTRAS CAMBIA SU SEÑAL. -->
+    <VBox fx:id="selector" spacing="5">
+        <Label text="Punto de acceso" styleClass="nx-field-label" />
+    </VBox>
+    <!-- CUERPO: LECTURA Y ESCALA RSSI. -->
+    <Label fx:id="empty" text="Sin AP disponible para medir" styleClass="nx-sub" />
+    <VBox fx:id="reading" spacing="11">
+        <HBox spacing="10" alignment="BASELINE_LEFT">
+            <Label fx:id="percent" styleClass="nx-wifi-signal-value" />
+            <Label fx:id="dbm" styleClass="nx-wifi-signal-dbm" />
+            <Label fx:id="channels" styleClass="nx-sub" />
+            <Region HBox.hgrow="ALWAYS" />
+            <Label fx:id="quality" styleClass="nx-wifi-signal-quality" />
+        </HBox>
+        <ProgressBar fx:id="meter" maxWidth="Infinity" minHeight="18" styleClass="nx-wifi-signal-meter" />
+        <HBox>
+            <Label text="−120" styleClass="nx-micro" />
+            <Region HBox.hgrow="ALWAYS" />
+            <Label text="−90" styleClass="nx-micro" />
+            <Region HBox.hgrow="ALWAYS" />
+            <Label text="−60" styleClass="nx-micro" />
+            <Region HBox.hgrow="ALWAYS" />
+            <Label text="−30 dBm" styleClass="nx-micro" />
+        </HBox>
+    </VBox>
+</VBox>

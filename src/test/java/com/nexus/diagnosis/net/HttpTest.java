@@ -27,8 +27,9 @@ import org.junit.jupiter.params.provider.ValueSource;
 // COMPRUEBA QUE UN SERVIDOR QUE RETIENE CABECERAS VENCE EL TIMEOUT DE LA PETICION Y NO INUTILIZA LA SIGUIENTE.
 class HttpTest {
     private static final Bandwidth.Listener SILENT = new Bandwidth.Listener() {
-        @Override public void starting(int attempt, int attempts) {}
-        @Override public void retrying(int retry, int retries, String reason) {}
+        @Override public void starting(boolean upload, int attempt, int attempts) {}
+        @Override public void retrying(boolean upload, int retry, int retries, String reason) {}
+        @Override public void completed(boolean upload, double mbps) {}
         @Override public void phase(boolean upload) {}
         @Override public void progress(boolean upload, double mbps) {}
         @Override public void settle(boolean upload, boolean nextPhase) {}
@@ -181,9 +182,10 @@ class HttpTest {
 
     private static Bandwidth.Listener listener(CountDownLatch finished, CountDownLatch failed) {
         return new Bandwidth.Listener() {
-            @Override public void starting(int attempt, int attempts) {}
-            @Override public void retrying(int retry, int retries, String reason) {}
-            @Override public void phase(boolean upload) {}
+            @Override public void starting(boolean upload, int attempt, int attempts) {}
+            @Override public void retrying(boolean upload, int retry, int retries, String reason) {}
+            @Override public void completed(boolean upload, double mbps) {}
+        @Override public void phase(boolean upload) {}
             @Override public void progress(boolean upload, double mbps) {}
             @Override public void settle(boolean upload, boolean nextPhase) {}
             @Override public void finished(double dlMbps, double ulMbps, double jitterMs) { finished.countDown(); }
@@ -219,9 +221,9 @@ class HttpTest {
             worker.start();
             String endpoint = "127.0.0.1:" + server.getLocalPort();
             long start = System.nanoTime();
-            assertEquals("", Topology.routerLandingName(endpoint, 100));
+            assertEquals("", Topology.routerLandingName(endpoint, "127.0.0.1", 100));
             assertTrue((System.nanoTime() - start) / 1_000_000L < 700);
-            assertEquals("Recovered router", Topology.routerLandingName(endpoint, 1000));
+            assertEquals("Recovered router", Topology.routerLandingName(endpoint, "127.0.0.1", 1000));
             worker.join(1500);
         }
     }

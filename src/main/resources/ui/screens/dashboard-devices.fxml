@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<?import javafx.geometry.Insets?>
+<?import javafx.scene.control.*?>
+<?import javafx.scene.layout.*?>
+<VBox xmlns:fx="http://javafx.com/fxml/1" spacing="14" styleClass="nx-card" minWidth="0">
+    <!-- CABECERA: INVENTARIO Y COBERTURA DEL DESCUBRIMIENTO LOCAL. -->
+    <HBox fx:id="title" spacing="10" alignment="CENTER_LEFT">
+        <Label text="Conexiones, rutas y dispositivos" styleClass="nx-card-title-lg" />
+        <Label fx:id="count" text="0 conectados" styleClass="nx-tag,nx-tag-neutral" />
+    </HBox>
+    <Label fx:id="caption" text="Ruta en horizontal · conexiones WAN alternativas en vertical · selecciona un segmento para ver sus dispositivos" styleClass="nx-sub" wrapText="true" visible="false" managed="false"/>
+    <ScrollPane fx:id="topologyScroll" fitToHeight="false" fitToWidth="false" pannable="true" vbarPolicy="AS_NEEDED" hbarPolicy="AS_NEEDED" minHeight="76" maxHeight="380" styleClass="nx-edge-scroll">
+        <content><VBox fx:id="topology" spacing="12" minWidth="0"/></content>
+    </ScrollPane>
+    <Label fx:id="coverage" styleClass="nx-sub" wrapText="true" minWidth="0" maxWidth="Infinity" />
+    <!-- CUERPO: FILAS IDENTIFICADAS POR SUBRED Y DISPOSITIVO. -->
+    <ScrollPane fx:id="scroll" fitToWidth="true" fitToHeight="true" vbarPolicy="NEVER" hbarPolicy="AS_NEEDED" styleClass="nx-inline-scroll" minWidth="0" maxWidth="Infinity">
+        <content>
+            <VBox fx:id="table" maxWidth="Infinity">
+                <VBox fx:id="rows" />
+            </VBox>
+        </content>
+    </ScrollPane>
+</VBox>

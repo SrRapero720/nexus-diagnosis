@@ -1,6 +1,7 @@
 package com.nexus.diagnosis.net;
 
 import java.util.Locale;
+import com.nexus.diagnosis.data.ServiceInfo;
 
 // CLASIFICA UN DISPOSITIVO DE RED POR SU HOSTNAME Y SU FABRICANTE (OUI) PARA QUE LA UI ELIJA EL ICONO.
 public enum DeviceKind {
@@ -69,7 +70,12 @@ public enum DeviceKind {
     }
 
     public static DeviceKind classify(String vendor, String hostname, boolean router, boolean android) {
+        return classify(vendor, hostname, router, android, ServiceInfo.NONE);
+    }
+
+    public static DeviceKind classify(String vendor, String hostname, boolean router, boolean android, ServiceInfo services) {
         if (router) return ROUTER;
+        if (services != null && services.printer()) return PRINTER;
         String h = hostname == null ? "" : hostname.toLowerCase(Locale.ROOT);
         // PASADA 1: HOSTNAME (TIPO O MODELO), LO MAS ESPECIFICO
         if (!h.isEmpty()) {

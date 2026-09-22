@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="utf-8"?>
+<?import javafx.geometry.Insets?>
+<?import javafx.scene.control.*?>
+<?import javafx.scene.layout.*?>
+<VBox xmlns:fx="http://javafx.com/fxml/1" spacing="12" styleClass="nx-card" minWidth="0">
+    <!-- CUERPO: LATENCIA ACTUAL Y GRAFICA DEL HISTORIAL. -->
+    <HBox spacing="8" alignment="BOTTOM_LEFT">
+        <Label fx:id="last" text="—" styleClass="nx-big-num" />
+        <Label text="ms latencia" styleClass="nx-sub" />
+        <Region HBox.hgrow="ALWAYS" />
+        <Label fx:id="loss" text="— pérdida" styleClass="nx-loss" />
+    </HBox>
+    <StackPane fx:id="chart" minHeight="180" VBox.vgrow="ALWAYS" />
+    <!-- BLOQUE DE CONTENIDO: ESTADISTICAS ICMP, SIN MUESTRAS PREFIJADAS. -->
+    <HBox spacing="16" alignment="CENTER_LEFT">
+        <HBox fx:id="minimum" spacing="4" alignment="CENTER_LEFT">
+            <Label text="mín" styleClass="nx-sub" />
+            <Label fx:id="min" text="—" styleClass="nx-bold-value" />
+        </HBox>
+        <HBox spacing="4" alignment="CENTER_LEFT">
+            <Label text="prom" styleClass="nx-sub" />
+            <Label fx:id="avg" text="—" styleClass="nx-bold-value" />
+        </HBox>
+        <HBox fx:id="maximum" spacing="4" alignment="CENTER_LEFT">
+            <Label text="máx" styleClass="nx-sub" />
+            <Label fx:id="max" text="—" styleClass="nx-bold-value" />
+        </HBox>
+        <Region HBox.hgrow="ALWAYS" />
+        <HBox spacing="4" alignment="CENTER_LEFT">
+            <Label text="jitter" styleClass="nx-sub" />
+            <Label fx:id="jitter" text="—" styleClass="nx-bold-value" />
+        </HBox>
+    </HBox>
+</VBox>

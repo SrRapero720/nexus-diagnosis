@@ -1,6 +1,5 @@
 package com.nexus.diagnosis.report;
 
-import com.nexus.diagnosis.data.IphlpRoute;
 import com.nexus.diagnosis.data.TopologyUpstream;
 import com.nexus.diagnosis.net.AdapterFacts;
 import com.nexus.diagnosis.net.DualStack;
@@ -9,6 +8,7 @@ import com.nexus.diagnosis.net.Pmtu;
 
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import java.util.List;
 
 // MAPEO PURO DE BUFFERBLOAT, DOBLE PILA, PMTU, NIC, WI-FI, RUTAS Y TÚNELES A ESTADOS Y TEXTO EN ESPAÑOL.
 // COMPARTE LOS VEREDICTOS DE LA INTERFAZ Y EL REPORTE SIN DEPENDER DE JAVAFX.
@@ -35,31 +35,29 @@ public final class PathVerdict {
 
     // ===================== PMTU =====================
 
-    public static State pmtuState(String verdict) {
-        if (verdict == null) return State.NEUTRAL;
-        return switch (verdict) {
-            case Pmtu.CLEAN -> State.GOOD;
-            case Pmtu.REDUCED -> State.AMBER;
-            case Pmtu.BLACK_HOLE -> State.BAD;
-            default -> State.NEUTRAL;
-        };
+    public static State pmtuState(Pmtu.PathMtu path, int linkMtu) {
+        if (path == null || Pmtu.UNKNOWN.equals(path.verdict()) || path.mtu() <= 0) return State.NEUTRAL;
+        if (Pmtu.BLACK_HOLE.equals(path.verdict())) return State.BAD;
+        if (path.mtu() < 1280 || linkMtu > 0 && path.mtu() > linkMtu) return State.AMBER;
+        return State.GOOD;
     }
 
-    public static String pmtuText(String verdict) {
-        if (verdict == null) return "Sin medir";
-        return switch (verdict) {
-            case Pmtu.CLEAN -> "Ruta limpia a 1500";
-            case Pmtu.REDUCED -> "MTU reducida por el operador";
-            case Pmtu.BLACK_HOLE -> "Agujero negro de MTU";
-            default -> "Sin medir";
-        };
+    public static String pmtuText(Pmtu.PathMtu path, int linkMtu) {
+        if (path == null || Pmtu.UNKNOWN.equals(path.verdict()) || path.mtu() <= 0) return "Sin medir";
+        String value = "PMTU " + path.mtu();
+        if (Pmtu.BLACK_HOLE.equals(path.verdict())) return value + " · posible agujero negro";
+        if (linkMtu > 0 && path.mtu() > linkMtu) return value + " · medición incoherente con MTU local " + linkMtu;
+        if (path.mtu() < 1280) return value + " · inusualmente bajo";
+        if (path.mtu() == 1492) return value + " · compatible con PPPoE";
+        if (path.mtu() == linkMtu) return value + " · límite del adaptador";
+        return value + (linkMtu > path.mtu() ? " · límite de la ruta" : " · sin pérdida por tamaño");
     }
 
-    // FIRMA PPPoE: MTU v6 POR DEBAJO DE v4 Y UN PMTU REDUCIDO <=1492 ES EL PATRON CLASICO DEL ENLACE PPPoE
+    // 1492 ES COMPATIBLE CON PPPOE, PERO LA DIFERENCIA DE MTU ENTRE FAMILIAS NO PRUEBA EL ENCAPSULADO.
     public static String pppoeHint(int mtuV4, int mtuV6, Pmtu.PathMtu pm) {
         if (pm == null || !Pmtu.REDUCED.equals(pm.verdict())) return null;
-        if (mtuV6 <= 0 || mtuV6 >= mtuV4 || mtuV6 > 1492 || pm.mtu() > 1492) return null;
-        return "Firma de enlace PPPoE: MTU v6 " + mtuV6 + " bajo v4 " + mtuV4 + " y PMTU " + pm.mtu() + " reducida";
+        if (pm.mtu() != 1492) return null;
+        return "PMTU 1492 compatible con PPPoE; no confirma el protocolo ni indica una avería";
     }
 
     // ===================== DOBLE PILA / HAPPY EYEBALLS =====================
@@ -194,14 +192,8 @@ public final class PathVerdict {
     // ADAPTADOR DE LA RUTA POR DEFECTO ACTIVA v4: MENOR METRICA ENTRE LAS RUTAS /0 v4; SU ifIndex MAPEA AL NIC
     public static AdapterFacts.Nic defaultPathNic(AdapterFacts.Snapshot snap) {
         if (snap == null) return null;
-        IphlpRoute best = null;
-        for (IphlpRoute r: snap.routes()) {
-            if (r.isDefault() && r.destPrefix().indexOf(':') < 0 && !r.loopback()) {
-                if (best == null || r.metric() < best.metric()) best = r;
-            }
-        }
-        if (best == null) return snap.primary();
-        for (AdapterFacts.Nic n: snap.nics()) if (n.ifIndex() == best.ifIndex()) return n;
+        int index = AdapterFacts.effectiveDefaultIfIndex(snap, List.of(), false);
+        for (AdapterFacts.Nic n: snap.nics()) if (n.ifIndex() == index) return n;
         return snap.primary();
     }
 

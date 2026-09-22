@@ -56,6 +56,8 @@ class IcmpEchoTest {
         assertThrows(IllegalArgumentException.class, () -> IcmpEcho.probe(any, v4, 1, 1000));
         assertThrows(IllegalArgumentException.class, () -> IcmpEcho.probe(null, v4, 1, 1000));
         assertThrows(IllegalArgumentException.class, () -> IcmpEcho.probe(v4, null, 1, 1000));
+        assertThrows(IllegalArgumentException.class, () -> IcmpEcho.probeDf(v6, v4, 32, 1000));
+        assertThrows(IllegalArgumentException.class, () -> IcmpEcho.probeDf(v4, v6, 32, 1000));
     }
 
     @Test
@@ -74,6 +76,7 @@ class IcmpEchoTest {
         assertEquals(loopback, IcmpEcho.probe(loopback, 1, 1000).from());
         assertEquals(loopback, IcmpEcho.route(loopback, loopback, 1000).reply().from());
         assertTrue(IcmpEcho.probeDf(loopback, 32, 1000).reached());
+        assertTrue(IcmpEcho.probeDf(loopback, loopback, 32, 1000).reached());
         assertTrue(IcmpEcho.rtt(loopback, 1000) >= 0);
     }
 

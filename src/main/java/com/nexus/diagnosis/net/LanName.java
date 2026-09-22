@@ -25,7 +25,7 @@ public final class LanName {
     // SUFIJO 0x00 = SERVICIO WORKSTATION; EL NOMBRE UNICO CON ESE SUFIJO ES EL DEL EQUIPO (LOS DE GRUPO LLEVAN EL BIT G)
     private static final int NB_SUFFIX_WORKSTATION = 0x00, NB_GROUP_FLAG = 0x8000;
 
-    private static final long HIT_TTL_MS = 30 * 60_000L, MISS_TTL_MS = 10 * 60_000L;
+    private static final long HIT_TTL_MS = 30 * 60_000L, MISS_TTL_MS = 30_000L;
     private static final int CACHE_MAX = 1024;
     private static final Map<String, String[]> CACHE = new ConcurrentHashMap<>();
 
@@ -52,6 +52,7 @@ public final class LanName {
         if (ip.indexOf(':') < 0 && IpTools.isPrivate(ip)) name = nbns(ip, timeout);
         if (name.isEmpty() && !Thread.currentThread().isInterrupted()) name = mdns(ip, timeout);
 
+        if (Thread.currentThread().isInterrupted()) return "";
         if (CACHE.size() >= CACHE_MAX) CACHE.clear();
         CACHE.put(ip, new String[]{name, Long.toString(now + (name.isEmpty() ? MISS_TTL_MS : HIT_TTL_MS))});
         return name;

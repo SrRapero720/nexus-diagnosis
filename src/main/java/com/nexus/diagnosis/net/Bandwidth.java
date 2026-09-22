@@ -1,7 +1,6 @@
 package com.nexus.diagnosis.net;
 
 import com.nexus.diagnosis.config.Settings;
-import com.nexus.diagnosis.data.BandwidthResult;
 import org.apache.logging.log4j.Marker;
 import org.apache.logging.log4j.MarkerManager;
 
@@ -19,6 +18,7 @@ import java.time.Duration;
 import java.util.concurrent.*;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.DoubleSupplier;
 
 import static com.nexus.diagnosis.NexusDiagnosis.LOGGER;
 import static com.nexus.diagnosis.config.Timing.BLOAT_TIMEOUT;
@@ -33,9 +33,11 @@ public final class Bandwidth {
 
     // RECIBE EL PROGRESO INSTANTANEO Y EL RESULTADO; EL CONTROLADOR LO LLEVA AL HILO FX.
     public interface Listener {
-        void starting(int attempt, int attempts) throws InterruptedException;
+        void starting(boolean upload, int attempt, int attempts) throws InterruptedException;
 
-        void retrying(int retry, int retries, String reason);
+        void retrying(boolean upload, int retry, int retries, String reason);
+
+        void completed(boolean upload, double mbps);
 
         void phase(boolean upload);
 
@@ -58,74 +60,70 @@ public final class Bandwidth {
 
     public static void run(Listener l, Target target, int durationSec, boolean ipv6, Settings settings) {
         if (settings == null) throw new IllegalArgumentException("settings is null");
-        run(l, settings.bwRetries, () -> measure(l, target, durationSec, ipv6, settings));
+        run(l, settings.bwRetries, target.mode() == Mode.IPERF,
+                upload -> measure(l, target, durationSec, ipv6, upload, settings),
+                () -> jitter(target.mode() == Mode.IPERF ? target.host() : URI.create(url(target.host())).getHost(),
+                        ipv6, settings.timing(BLOAT_TIMEOUT)));
     }
 
     @FunctionalInterface
     interface Attempt {
-        BandwidthResult measure() throws IOException, InterruptedException;
+        double measure(boolean upload) throws IOException, InterruptedException;
     }
 
-    // CADA INTENTO ABARCA DESCARGA Y SUBIDA; SOLO PUBLICA LA PAREJA COMPLETA DE UN MISMO INTENTO.
-    static void run(Listener l, int retries, Attempt measurement) {
+    // CADA FASE CONSERVA SU RESULTADO Y SU PRESUPUESTO DE REINTENTOS INDEPENDIENTE.
+    static void run(Listener l, int retries, boolean withUpload, Attempt measurement, DoubleSupplier jitter) {
         if (retries < Settings.BANDWIDTH_RETRIES_MIN || retries > Settings.BANDWIDTH_RETRIES_MAX) {
             l.failed("Cantidad de reintentos fuera de rango");
             return;
         }
-        for (int attempt = 0; attempt <= retries; attempt++) {
-            BandwidthResult result;
-            try {
-                if (Thread.currentThread().isInterrupted()) throw new InterruptedException();
-                l.starting(attempt + 1, retries + 1);
-                if (Thread.currentThread().isInterrupted()) throw new InterruptedException();
-                result = measurement.measure();
-                if (Thread.currentThread().isInterrupted()) throw new InterruptedException();
-            } catch (IOException e) {
-                if (Thread.currentThread().isInterrupted()) {
-                    l.failed("interrumpido");
-                    return;
-                }
-                LOGGER.warn(IT, "bandwidth attempt {}/{} failed", attempt + 1, retries + 1, e);
-                boolean transientFailure = false;
-                for (Throwable cause = e; cause != null; cause = cause.getCause()) {
-                    if (cause instanceof SocketException || cause instanceof SocketTimeoutException
-                            || cause instanceof EOFException || cause instanceof HttpTimeoutException || cause instanceof TimeoutException) {
-                        transientFailure = true;
+        try {
+            double[] rates = new double[2];
+            for (int phase = 0; phase < (withUpload ? 2 : 1); phase++) {
+                boolean upload = phase == 1;
+                for (int attempt = 0; ; attempt++) {
+                    try {
+                        if (Thread.currentThread().isInterrupted()) throw new InterruptedException();
+                        l.starting(upload, attempt + 1, retries + 1);
+                        if (Thread.currentThread().isInterrupted()) throw new InterruptedException();
+                        rates[phase] = measurement.measure(upload);
+                        if (Thread.currentThread().isInterrupted()) throw new InterruptedException();
+                        l.completed(upload, rates[phase]);
                         break;
+                    } catch (IOException e) {
+                        if (Thread.currentThread().isInterrupted()) throw new InterruptedException();
+                        LOGGER.warn(IT, "bandwidth {} attempt {}/{} failed", upload ? "upload" : "download", attempt + 1, retries + 1, e);
+                        boolean transientFailure = false;
+                        for (Throwable cause = e; cause != null; cause = cause.getCause()) {
+                            if (cause instanceof SocketException || cause instanceof SocketTimeoutException
+                                    || cause instanceof EOFException || cause instanceof HttpTimeoutException || cause instanceof TimeoutException) {
+                                transientFailure = true;
+                                break;
+                            }
+                        }
+                        if (!transientFailure || attempt == retries) throw e;
+                        l.retrying(upload, attempt + 1, retries, e.getMessage());
+                        Thread.sleep(1000);
                     }
                 }
-                if (!transientFailure || attempt == retries) {
-                    l.failed(e.getMessage());
-                    return;
-                }
-                l.retrying(attempt + 1, retries, e.getMessage());
-                try {
-                    Thread.sleep(1000);
-                } catch (InterruptedException interrupted) {
-                    Thread.currentThread().interrupt();
-                    l.failed("interrumpido");
-                    return;
-                }
-                continue;
-            } catch (RuntimeException e) {
-                LOGGER.warn(IT, "bandwidth test failed (invalid target)", e);
-                l.failed(e.getMessage());
-                return;
-            } catch (InterruptedException e) {
-                Thread.currentThread().interrupt();
-                l.failed("interrumpido");
-                return;
             }
-            l.finished(result.dlMbps(), result.ulMbps(), result.jitterMs());
-            return;
+            double measuredJitter = jitter.getAsDouble();
+            if (Thread.currentThread().isInterrupted()) throw new InterruptedException();
+            l.finished(rates[0], rates[1], measuredJitter);
+        } catch (IOException | RuntimeException e) {
+            LOGGER.warn(IT, "bandwidth test failed", e);
+            l.failed(Thread.currentThread().isInterrupted() ? "interrumpido" : e.getMessage());
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            l.failed("interrumpido");
         }
     }
 
-    private static BandwidthResult measure(Listener l, Target target, int durationSec, boolean ipv6, Settings settings)
+    private static double measure(Listener l, Target target, int durationSec, boolean ipv6, boolean upload, Settings settings)
             throws IOException, InterruptedException {
         int connectTimeout = settings.timing(BW_CONNECT_TIMEOUT);
         if (target.mode() == Mode.IPERF) {
-            return Iperf3.run(target.host(), target.port(), durationSec, ipv6, new Iperf3.Listener() {
+            return Iperf3.measure(target.host(), target.port(), durationSec, ipv6, upload, new Iperf3.Listener() {
                 @Override
                 public void phase(boolean upload) {
                     l.phase(upload);
@@ -153,7 +151,7 @@ public final class Bandwidth {
             l.phase(false);
             double dl = download(c, l, url, dlMs);
             l.settle(false, false);
-            return new BandwidthResult(dl, 0, jitter(URI.create(url).getHost(), ipv6, settings.timing(BLOAT_TIMEOUT)), true, "");
+            return dl;
         }
     }
 
@@ -221,12 +219,13 @@ public final class Bandwidth {
         return host.startsWith("http://") || host.startsWith("https://") ? host : "http://" + host;
     }
 
-    // JITTER REAL: RESUELVE EL HOST A LA FAMILIA PEDIDA Y REUSA LA DISPERSION DE RTT DE Iperf3
+    // JITTER REAL: RESUELVE EL HOST A LA FAMILIA PEDIDA Y MIDE LA DISPERSION DE OCHO RTT ICMP.
     private static double jitter(String host, boolean ipv6, int timeoutMs) {
         if (host == null) return 0;
         double min = Double.MAX_VALUE, max = 0;
         int ok = 0;
         for (int i = 0; i < 8; i++) {
+            if (Thread.currentThread().isInterrupted()) break;
             double rtt = PingProbe.rtt(host, ipv6, timeoutMs);
             if (rtt >= 0) {
                 min = Math.min(min, rtt);
