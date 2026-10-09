@@ -1327,5 +1327,9 @@
     "allPublicFields": true,
     "queryAllDeclaredMethods": true,
     "allPublicConstructors": true
+  },
+  {
+    "name": "mx.nexus.diagnosis.ui.components.ScrollSkin",
+    "allPublicConstructors": true
   }
 ]

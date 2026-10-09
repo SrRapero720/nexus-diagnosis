@@ -6,7 +6,7 @@ Copyright (c) Jorge Raul Arroyo Perez, Nexus Telecomm (Mexico).
 This product bundles third-party data and queries third-party network services. Everything listed here is
 attributed below with what it is used for and how often it is contacted. Nexus Diagnosis identifies itself on
 every outbound HTTP request with the `User-Agent` defined in
-`src/main/java/com/nexus/diagnosis/net/Http.java` (`NexusDiagnosis (Nexus Telecomm network diagnostics)`).
+`src/main/java/mx/nexus/diagnosis/backend/Http.java` (`NexusDiagnosis (Nexus Telecomm network diagnostics)`).
 
 ## Bundled data
 

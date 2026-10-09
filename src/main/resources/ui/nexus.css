@@ -2,11 +2,16 @@
 
 .root { -fx-font-family: "Segoe UI", "Segoe UI Variable Text", system-ui, sans-serif; -fx-font-size: 14px; -fx-background-color: -nx-bg; }
 .label { -fx-text-fill: -nx-text; }
+.nx-load-level .track { -fx-background-color: -nx-border; -fx-background-radius: 4; -fx-pref-height: 6; }
+.nx-load-level .thumb { -fx-background-color: -nx-accent-fg; -fx-background-radius: 12; -fx-padding: 8; }
+.nx-load-level .axis { -fx-tick-label-fill: -nx-text-muted; }
 .nx-glyph { -fx-font-family: "Font Awesome 5 Free Solid"; -fx-font-smoothing-type: gray; -fx-text-fill: -nx-text-muted; }
 .nx-glyph.nx-brand-glyph { -fx-font-family: "Font Awesome 5 Brands Regular"; }
 .nx-app-bg, .nx-window-frame, .nx-page { -fx-background-color: -nx-bg-side; }
 .nx-edge-scroll, .nx-edge-scroll > .viewport, .nx-inline-scroll, .nx-inline-scroll > .viewport { -fx-background-color: transparent; -fx-background-insets: 0; }
 .nx-edge-scroll, .nx-inline-scroll { -fx-padding: 0; -fx-min-width: 0; }
+/* EL SKIN BASE CACHEA EL VIEWPORT COMO TEXTURA Y LA RE-RASTERIZA EN CADA CAMBIO DEL CONTENIDO. */
+.scroll-pane { -fx-skin: "mx.nexus.diagnosis.ui.components.ScrollSkin"; }
 .nx-toolbar {
     -fx-alignment: center-left;
     -fx-background-color: -nx-bg;
@@ -219,6 +224,11 @@
 .nx-bw-value { -fx-font-family: "Segoe UI Semibold"; -fx-font-size: 34px; -fx-text-fill: -nx-accent-fg; }
 .nx-bw-value:upload { -fx-text-fill: -nx-info-fg; }
 .nx-row-rule { -fx-border-color: transparent transparent -nx-border transparent; -fx-border-width: 0 0 1 0; }
+/* TRACEROUTE HOT VISOR: BARRAS DE IMPACTO Y GRAFICA DE PING EN PAUSA */
+.nx-hot-track { -fx-background-color: -nx-fill; -fx-background-radius: 4; -fx-pref-height: 8; -fx-max-height: 8; }
+.nx-hot-bar { -fx-background-color: -nx-accent; -fx-background-radius: 4; -fx-pref-height: 8; -fx-max-height: 8; }
+.nx-hot-row:peak { -fx-background-color: -nx-accent-surface; -fx-background-radius: 6; }
+.nx-latency-chart:paused { -fx-opacity: 0.3; }
 .nx-value-field, .text-field.nx-value-field, .text-field.nx-value-field:focused {
     -fx-background-color: transparent;
     -fx-background-insets: 0;
@@ -366,28 +376,6 @@
 .nx-event-row.nx-state-good { -fx-background-color: -nx-good-surface; -fx-border-color: -nx-good-border; }
 .nx-event-row.nx-state-neutral { -fx-background-color: -nx-fill; -fx-border-color: -nx-border; }
 .nx-event-date { -fx-font-size: 11.5px; -fx-text-fill: -nx-text-muted; }
-.nx-nexus-summary-item {
-    -fx-min-width: 170;
-    -fx-padding: 4 14 4 0;
-    -fx-border-color: transparent -nx-border transparent transparent;
-    -fx-border-width: 0 1 0 0;
-}
-.nx-nexus-summary-last { -fx-border-width: 0; }
-.nx-nexus-device:offline { -fx-opacity: 0.55; }
-.nx-nexus-name, .nx-nexus-group-name { -fx-font-family: "Segoe UI Semibold"; -fx-padding: 3 7; }
-.nx-nexus-name {
-    -fx-background-color: transparent;
-    -fx-border-color: transparent transparent -nx-border-strong transparent;
-    -fx-background-radius: 0;
-    -fx-border-radius: 0;
-}
-.nx-nexus-group-name { -fx-pref-width: 210; }
-.nx-nexus-device-facts, .nx-nexus-metric { -fx-padding: 4 0; -fx-min-width: 0; }
-.nx-nexus-slot.nx-drag-over { -fx-border-color: -nx-accent; }
-.nx-nexus-slot:external { -fx-border-color: -nx-warning; }
-.nx-nexus-occupied { -fx-font-size: 10.5px; -fx-font-weight: bold; }
-.nx-nexus-service { -fx-padding: 5 9; }
-.nx-nexus-slot-addresses { -fx-padding: 0 0 3 0; }
 .tab-pane > .tab-header-area > .tab-header-background { -fx-background-color: transparent; -fx-border-color: transparent transparent -nx-border-strong transparent; -fx-border-width: 0 0 1 0; }
 .tab-pane > .tab-header-area > .headers-region > .tab {
     -fx-background-color: transparent;
@@ -420,40 +408,21 @@
 #adapter-driver-report-detail .scroll-pane,
 #adapter-driver-report-detail .scroll-pane > .viewport,
 #adapter-driver-report-detail .content { -fx-background-color: transparent; }
-.nx-nexus-warning { -fx-font-size: 11px; -fx-text-fill: -nx-warning-fg; }
-.nx-nexus-hero {
-    -fx-background-color: -nx-bg-card;
-    -fx-border-color: -nx-accent-border;
-    -fx-background-radius: 10;
-    -fx-border-radius: 10;
-    -fx-border-width: 1;
-    -fx-padding: 16 18;
-}
-.nx-nexus-actions, .nx-nexus-group, .nx-nexus-device, .nx-nexus-slot {
-    -fx-background-color: -nx-bg-inset;
-    -fx-background-radius: 8;
-    -fx-border-color: -nx-border;
-    -fx-border-radius: 8;
-    -fx-border-width: 1;
-    -fx-padding: 10 12;
-}
-.nx-nexus-device-host { -fx-text-fill: -nx-text; }
-.nx-nexus-device-ip, .nx-nexus-device-helper { -fx-text-fill: -nx-text-muted; }
-.nx-nexus-device-state, .nx-nexus-device-helper {
-    -fx-font-size: 10.5px;
-    -fx-padding: 2 6;
-    -fx-background-color: -nx-fill;
-    -fx-background-radius: 5;
-}
-.nx-nexus-device-state { -fx-text-fill: -nx-success-fg; }
-.nx-nexus-phase {
-    -fx-font-family: "Segoe UI Semibold";
-    -fx-text-fill: -nx-accent-fg;
-    -fx-padding: 6 8;
-    -fx-background-color: -nx-accent-surface;
-    -fx-background-radius: 6;
-}
-.nx-nexus-phase.nx-state-neutral { -fx-text-fill: -nx-text-muted; -fx-background-color: -nx-fill; }
-.nx-nexus-phase.nx-state-good { -fx-text-fill: -nx-success-fg; -fx-background-color: -nx-good-surface; }
-.nx-nexus-phase.nx-state-warn { -fx-text-fill: -nx-warning-fg; -fx-background-color: -nx-warn-surface; }
-.nx-nexus-phase.nx-state-bad { -fx-text-fill: -nx-danger-fg; -fx-background-color: -nx-bad-surface; }
+
+/* LOS CONTROLES RETENIDOS COMPARTEN LOS TOKENS Y ESTADOS VISUALES DEL RESTO DE BOTONES. */
+.nx-btn:selected { -fx-background-color: -nx-accent-surface; -fx-border-color: -nx-accent; }
+.nx-btn:selected .nx-glyph { -fx-text-fill: -nx-accent-fg; }
+.nx-subnet-tab .nx-glyph { -fx-text-fill: -nx-text-subtle; }
+.nx-subnet-tab:active .nx-glyph { -fx-text-fill: -nx-accent-fg; }
+.nx-subnet-tab:active .nx-cell { -fx-text-fill: -nx-accent-text; }
+.nx-text-tag { -fx-font-size: 12.5px; -fx-text-fill: -nx-text; }
+.nx-text-tag-muted { -fx-font-size: 12.5px; -fx-text-fill: -nx-text-muted; }
+.nx-text-tag-subtle { -fx-font-size: 12.5px; -fx-text-fill: -nx-text-subtle; }
+.nx-text-tag-accent { -fx-font-size: 12.5px; -fx-text-fill: -nx-accent-fg; }
+.nx-text-tag-warning { -fx-font-size: 12.5px; -fx-text-fill: -nx-warning-fg; }
+.nx-text-tag-danger { -fx-font-size: 12.5px; -fx-text-fill: -nx-danger-fg; }
+.nx-text-value { -fx-font-size: 15px; -fx-text-fill: -nx-text; }
+
+.nx-topology-edge { -fx-stroke: -nx-connector; -fx-stroke-width: 1.6; }
+.nx-topology-spine { -fx-stroke-width: 1.2; }
+.nx-topology-junction { -fx-fill: -nx-fill; -fx-stroke: -nx-accent; -fx-stroke-width: 1.6; }

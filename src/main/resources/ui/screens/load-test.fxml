@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="utf-8"?>
+<?import javafx.scene.control.Button?>
+<?import javafx.scene.control.Label?>
+<?import javafx.scene.control.ScrollPane?>
+<?import javafx.scene.layout.HBox?>
+<?import javafx.scene.layout.VBox?>
+<?import javafx.scene.layout.StackPane?>
+<VBox xmlns:fx="http://javafx.com/fxml/1" styleClass="nx-page" minWidth="0" minHeight="0">
+    <HBox fx:id="toolbar" spacing="12" alignment="CENTER_LEFT" styleClass="nx-toolbar">
+        <Label text="Herramientas NeXus · Saturador de red" styleClass="nx-toolbar-title" HBox.hgrow="ALWAYS" maxWidth="Infinity" />
+    </HBox>
+    <ScrollPane fitToWidth="true" styleClass="nx-edge-scroll" VBox.vgrow="ALWAYS">
+        <VBox spacing="20" styleClass="nx-page-grid" minWidth="0">
+            <VBox spacing="14" alignment="CENTER" styleClass="nx-card" minWidth="0">
+                <Label text="Saturador de red" styleClass="nx-card-title" />
+                <StackPane fx:id="adapterHost" maxWidth="540" />
+                <StackPane fx:id="levelHost" maxWidth="540" />
+                <Label fx:id="intensity" styleClass="nx-sub" />
+                <Button fx:id="saturate" id="saturate-button" text="Saturar" styleClass="nx-btn,nx-btn-accent" minWidth="180" minHeight="64" />
+                <Label text="Broadcast del prefijo local · TTL 1 · continuo hasta Detener · Máximo seguro: 1 MiB/s total" wrapText="true" styleClass="nx-sub" />
+                <Label fx:id="status" text="Selecciona un adaptador Ethernet o Wi-Fi" wrapText="true" styleClass="nx-sub" />
+            </VBox>
+            <VBox spacing="10" styleClass="nx-card" minWidth="0">
+                <Label text="Dispositivos de la red local" styleClass="nx-card-title" />
+                <Label fx:id="coverage" text="Solo el enlace seleccionado; IPv6 global indica la dirección pública asignada al dispositivo." wrapText="true" styleClass="nx-sub" />
+                <ScrollPane fitToWidth="true" styleClass="nx-edge-scroll" minHeight="160" prefHeight="340">
+                    <VBox fx:id="devices" spacing="0" minWidth="850" />
+                </ScrollPane>
+            </VBox>
+            <VBox spacing="10" styleClass="nx-card" minWidth="0">
+                <Label text="Sucesos de la prueba · últimos 100" styleClass="nx-card-title" />
+                <VBox fx:id="events" spacing="5" minWidth="0" />
+            </VBox>
+        </VBox>
+    </ScrollPane>
+</VBox>

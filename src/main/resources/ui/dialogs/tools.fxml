@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<?import javafx.scene.control.Button?>
+<?import javafx.scene.layout.VBox?>
+<!-- CUERPO: HERRAMIENTAS DE LA RED LOCAL. -->
+<VBox xmlns:fx="http://javafx.com/fxml/1" spacing="12" alignment="CENTER">
+    <Button fx:id="loadTest" text="Saturador de red" styleClass="nx-btn,nx-btn-accent" />
+</VBox>

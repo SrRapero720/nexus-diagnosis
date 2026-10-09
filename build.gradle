@@ -1,3 +1,7 @@
+import java.nio.file.Files
+import java.security.MessageDigest
+import static java.nio.file.StandardCopyOption.REPLACE_EXISTING
+
 plugins {
     id 'java'
     id 'application'
@@ -55,14 +59,28 @@ test {
     useJUnitPlatform()
     // LAS PRUEBAS DE Iphlp/IcmpEcho USAN java.lang.foreign; SIN ESTO JAVA 25 AVISA DE ACCESO NATIVO RESTRINGIDO
     jvmArgs '--enable-native-access=ALL-UNNAMED'
+    // LOS LOGS DE LAS PRUEBAS NUNCA VAN A LA CARPETA REAL DE LA APLICACION EN %LOCALAPPDATA%
+    systemProperty 'nexus.logdir', layout.buildDirectory.dir('test-logs').get().asFile.absolutePath
 }
 
 application {
     mainClass = mainclass
     applicationDefaultJvmArgs = [
+            "-Xmx$runtime_heap_max", "-XX:MaxNewSize=$runtime_young_max",
             // JAVAFX CARGA SUS DLL CON System.load; SIN ESTO JAVA 25 AVISA DE ACCESO NATIVO RESTRINGIDO
             '--enable-native-access=ALL-UNNAMED,javafx.graphics'
     ]
+}
+
+tasks.register('mcpClasspath') {
+    dependsOn tasks.named('classes')
+    def target = layout.buildDirectory.file('mcp/classpath.txt')
+    outputs.file(target)
+    doLast {
+        def output = target.get().asFile
+        output.parentFile.mkdirs()
+        output.text = sourceSets.main.runtimeClasspath.asPath
+    }
 }
 
 def nativeIcon = layout.buildDirectory.file('generated/icon/nexus.res')
@@ -113,8 +131,12 @@ graalvmNative {
         named('main') {
             imageName = appname
             mainClass = mainclass
-            // -O2 + serial GC: ARRANQUE INSTANTANEO Y HUELLA DE MEMORIA MINIMA EN UN PROCESO DE ESCRITORIO
+            // EL NIVEL DE OPTIMIZACION, EL RECOLECTOR Y LA ARQUITECTURA SE DEFINEN EN gradle.properties.
             buildArgs.addAll("-O$native_opt_level", "--gc=$native_gc", "-march=$native_march")
+            // SON COTAS DEL HEAP: LAS DLL Y LOS BUFFERS NATIVOS SE CONTABILIZAN APARTE.
+            buildArgs.addAll("-R:MaxHeapSize=$runtime_heap_max", "-R:MaxNewSize=$runtime_young_max")
+            // EN GraalVM 25.2 LA POLITICA DEL GC ES OPCION DE RUNTIME: -R: LA FIJA COMO DEFAULT DEL EXE
+            buildArgs.add("-R:InitialCollectionPolicy=$native_gc_policy")
             buildArgs.add('--enable-native-access=ALL-UNNAMED')
             buildArgs.add('-H:+ReportExceptionStackTraces')
             buildArgs.add("--features=$native_feature")
@@ -148,7 +170,7 @@ tasks.register('stageNatives', Zip) {
     reproducibleFileOrder = true
     doLast {
         def zip = archiveFile.get().asFile
-        def md = java.security.MessageDigest.getInstance('SHA-256')
+        def md = MessageDigest.getInstance('SHA-256')
         zip.eachByte(1 << 16) { buf, len -> md.update(buf, 0, len) }
         new File(zip.parentFile, 'natives.stamp').text = md.digest().encodeHex().toString()
     }
@@ -160,68 +182,83 @@ tasks.named('processResources') { dependsOn 'stageNatives' }
 
 def graalvmHome = providers.environmentVariable('GRAALVM_HOME')
 
-// COMPRIME EL .exe CON UPX SI ESTA DISPONIBLE: EL BINARIO NATIVO NO SE COMPRIME SOLO. SIN UPX, SE AVISA Y SIGUE
-def nativeCompress = providers.gradleProperty('native_compress').map { it.toBoolean() }.orElse(true)
-tasks.register('compressExe') {
+// EL INSTALADOR ELEVADO EXTRAE EL NUCLEO EN Program Files Y CONSERVA EL DESINSTALADOR MINIMO.
+def coreExe = layout.buildDirectory.file("native/nativeCompile/${appname}.exe")
+def setupExe = layout.buildDirectory.file("dist/${appname}-Setup.exe")
+def nativeImageDir = layout.buildDirectory.dir('native/image')
+
+tasks.register('packageSetup') {
     group = 'native'
-    description = 'Compresses the produced .exe with UPX when available (smaller single-file download)'
-    def exeFile = layout.buildDirectory.file("native/nativeCompile/${appname}.exe")
-    onlyIf { nativeCompress.get() }
+    description = 'Builds the elevated Windows installer and its uninstaller around the AOT core'
+    inputs.files(coreExe, 'src/main/native/setup.c', 'src/main/native/nexus.ico')
+    outputs.file(setupExe)
+    dependsOn 'nativeCompile'
+    // LOS FINALIZADORES CORREN TAMBIEN TRAS UN FALLO; NUNCA EMPAQUETAR EL EXE ANTERIOR EN ESE CASO.
+    onlyIf('Native compilation and publication completed successfully') {
+        def built = tasks.named('nativeCompile').get().state
+        built.failure == null && (built.didWork || built.upToDate)
+    }
     doLast {
-        def exe = exeFile.get().asFile
-        if (!exe.exists()) {
-            logger.warn("compressExe: ${exe} not found; skipping")
-            return
-        }
-        def upx = providers.environmentVariable('UPX_HOME').map { "$it${File.separator}upx" }.orElse('upx').get()
-        boolean available
-        try {
-            available = providers.exec { commandLine upx, '--version'; ignoreExitValue = true }.result.get().exitValue == 0
-        } catch (Exception ignored) {
-            available = false
-        }
-        if (!available) {
-            logger.warn("compressExe: UPX not found (set UPX_HOME or put upx on PATH); shipping the uncompressed ${exe.length() >> 20} MB exe")
-            return
-        }
-        // IDEMPOTENTE: upx -t DEVUELVE 0 SOLO SI YA ESTA EMPACADO; ASI UN nativeCompile UP-TO-DATE NO RE-EMPACA (UPX FALLARIA)
-        def packed = providers.exec { commandLine upx, '-t', exe.absolutePath; ignoreExitValue = true }.result.get().exitValue == 0
-        if (packed) {
-            logger.lifecycle("compressExe: ${exe.name} already UPX-packed (${exe.length() >> 20} MB); nothing to do")
-            return
-        }
-        def before = exe.length()
-        providers.exec { commandLine upx, '--best', '--lzma', exe.absolutePath }.result.get().assertNormalExitValue()
-        // VALIDA QUE EL PE EMPACADO SIGA ARRANCANDO: UPX DEJA UN native-image EN BAD_EXE_FORMAT (exit 193, verificado
-        // con GraalVM 25 + UPX 5.2.0). SI NO LEVANTA, REVIERTE CON upx -d Y CONSERVA EL EXE FUNCIONAL: NUNCA SE ENVIA UN BINARIO ROTO
-        def proc = new ProcessBuilder(exe.absolutePath).directory(exe.parentFile).start()
-        Thread.sleep(2500)
-        boolean alive = proc.isAlive()
-        int code = alive ? 0 : proc.exitValue()
-        if (alive) { proc.destroyForcibly(); proc.waitFor() }
-        if (!alive && code != 0) {
-            providers.exec { commandLine upx, '-d', exe.absolutePath }.result.get().assertNormalExitValue()
-            logger.warn("compressExe: UPX-packed exe failed to launch (exit ${code}); reverted to the working ${exe.length() >> 20} MB exe. UPX is incompatible with this GraalVM native image")
-        } else {
-            logger.lifecycle("compressExe: ${before >> 20} MB -> ${exe.length() >> 20} MB with UPX (verified it still launches)")
-        }
+        def core = coreExe.get().asFile
+        if (!core.isFile()) throw new GradleException("packageSetup: $core missing")
+        def dir = layout.buildDirectory.dir('native/setup').get().asFile
+        dir.mkdirs()
+        def cab = new File(dir, 'payload.cab'), ddf = new File(dir, 'payload.ddf')
+        def ddfPath = { File path -> path.absolutePath.replace('"', '""') }
+        ddf.text = ".OPTION EXPLICIT\r\n.Set CabinetNameTemplate=payload.cab\r\n.Set DiskDirectoryTemplate=\"${ddfPath(dir)}\"\r\n.Set MaxDiskSize=0\r\n.Set CompressionType=LZX\r\n.Set CompressionMemory=21\r\n.Set Cabinet=on\r\n.Set Compress=on\r\n\"${ddfPath(core)}\"\r\n"
+        providers.exec { workingDir ddf.parentFile; commandLine 'makecab.exe', '/F', ddf.absolutePath }.result.get().assertNormalExitValue()
+        def coreHashFile = new File(dir, 'core.sha256')
+        coreHashFile.text = MessageDigest.getInstance('SHA-256').digest(core.bytes).encodeHex().toString()
+        def rcExe = fileTree("${System.getenv('ProgramFiles(x86)')}/Windows Kits/10/bin") { include '*/x64/rc.exe' }.files.max { it.parentFile.parentFile.name }
+        if (rcExe == null) throw new GradleException('packageSetup: Windows SDK rc.exe missing')
+        def cl = fileTree("${System.getenv('ProgramFiles(x86)')}/Microsoft Visual Studio/2022") { include '**/Hostx64/x64/cl.exe' }.files.max { it.absolutePath }
+        if (cl == null) throw new GradleException('packageSetup: MSVC x64 compiler missing')
+        def vcvars = new File(cl.parentFile.parentFile.parentFile.parentFile.parentFile.parentFile.parentFile,
+                'Auxiliary/Build/vcvars64.bat')
+        if (!vcvars.isFile()) throw new GradleException('packageSetup: MSVC vcvars64.bat missing')
+        def rcPath = { File path -> path.absolutePath.replace('\\', '\\\\').replace('"', '\\"') }
+        def icon = "1 ICON \"${rcPath(file('src/main/native/nexus.ico'))}\"\r\n"
+        def uninstaller = new File(dir, 'uninstall.exe'), output = setupExe.get().asFile
+        output.parentFile.mkdirs()
+        new File(dir, 'uninstall.rc').text = icon
+        new File(dir, 'setup.rc').text = icon + "101 RCDATA \"${rcPath(cab)}\"\r\n103 RCDATA \"${rcPath(coreHashFile)}\"\r\n104 RCDATA \"${rcPath(uninstaller)}\"\r\n"
+        // EL MANIFIESTO EMBEBIDO EXIGE ADMINISTRADOR; UN .cmd EVITA EL ANIDAMIENTO DE COMILLAS DE /MANIFESTUAC
+        def source = file('src/main/native/setup.c').absolutePath
+        def link = "/link /SUBSYSTEM:WINDOWS /DEPENDENTLOADFLAG:0x800 /MANIFEST:EMBED \"/MANIFESTUAC:level='requireAdministrator' uiAccess='false'\" setupapi.lib advapi32.lib shell32.lib ole32.lib"
+        def script = new File(dir, 'build.cmd')
+        script.text = "@echo off\r\ncall \"${vcvars.absolutePath}\" >nul || exit /b 1\r\ncd /d \"${dir.absolutePath}\"\r\n" +
+                "\"${rcExe.absolutePath}\" /nologo /fo uninstall.res uninstall.rc || exit /b 1\r\n" +
+                "\"${cl.absolutePath}\" /nologo /O2 /W4 /WX /DUNICODE /D_UNICODE /DUNINSTALLER /Founinstall.obj \"$source\" uninstall.res /Feuninstall.exe $link || exit /b 1\r\n" +
+                "\"${rcExe.absolutePath}\" /nologo /fo setup.res setup.rc || exit /b 1\r\n" +
+                "\"${cl.absolutePath}\" /nologo /O2 /W4 /WX /DUNICODE /D_UNICODE /Fosetup.obj \"$source\" setup.res /Fe\"${output.absolutePath}\" $link || exit /b 1\r\n"
+        providers.exec { commandLine 'cmd.exe', '/d', '/c', script.absolutePath }.result.get().assertNormalExitValue()
+        logger.lifecycle("packageSetup: ${core.length() >> 20} MB core -> ${output.length() >> 20} MB setup, ${uninstaller.length() >> 10} KB uninstaller")
     }
 }
 
-// DESCARGA COMPRIMIDA: EL .exe ES AUTOCONTENIDO, ASI QUE EL ZIP SOLO LO LLEVA A EL (DEFLATE). EL USUARIO DESCOMPRIME Y LE QUEDA EL MISMO EXE UNICO
+// DESCARGA COMPRIMIDA: EL ZIP SOLO LLEVA EL INSTALADOR AUTOCONTENIDO (DEFLATE)
 tasks.register('distNativeZip', Zip) {
     group = 'native'
-    description = 'Packs the self-contained single-file .exe into a compressed distribution zip'
-    dependsOn 'nativeCompile'
-    from(layout.buildDirectory.file("native/nativeCompile/${appname}.exe"))
+    description = 'Packs the self-contained installer into a compressed distribution zip'
+    dependsOn 'nativeCompile', 'packageSetup'
+    from(setupExe)
     archiveFileName = "$appname-$version-win64.zip"
     destinationDirectory = layout.buildDirectory.dir('dist')
 }
 
 tasks.named('nativeCompile') {
+    // EL PLUGIN BORRA outputDirectory ANTES DE COMPILAR: ESTA CARPETA ES EXCLUSIVA DEL COMPILADOR.
+    outputDirectory = nativeImageDir
+    outputs.file(coreExe)
+    doLast { task ->
+        def output = coreExe.get().asFile
+        output.parentFile.mkdirs()
+        // PUBLICA SOLO EL EXE; SUS NATIVAS JAVA FX YA VIAJAN EMBEBIDAS Y SE EXTRAEN AL ARRANCAR.
+        Files.copy(task.outputFile.get().asFile.toPath(), output.toPath(), REPLACE_EXISTING)
+    }
     dependsOn 'compileIcon'
     inputs.file(nativeIcon)
-    finalizedBy 'compressExe'
+    finalizedBy 'packageSetup'
     doFirst { task ->
         // native-image SE TOMA DEL GraalVM DE GRAALVM_HOME; SIN EL, LA BUILD NATIVA FALLA DE INMEDIATO
         if (!graalvmHome.isPresent()) {

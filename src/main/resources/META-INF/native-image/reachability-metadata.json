@@ -1,7 +1,7 @@
 {
   "reflection": [
     {
-      "type": "com.nexus.diagnosis.NexusDiagnosis",
+      "type": "mx.nexus.diagnosis.NexusDiagnosis",
       "methods": [
         {
           "name": "<init>",
@@ -4315,21 +4315,6 @@
     },
     {
       "glob": "META-INF/services/java.time.zone.ZoneRulesProvider"
-    },
-    {
-      "glob": "META-INF/services/javax.imageio.spi.ImageInputStreamSpi"
-    },
-    {
-      "glob": "META-INF/services/javax.imageio.spi.ImageOutputStreamSpi"
-    },
-    {
-      "glob": "META-INF/services/javax.imageio.spi.ImageReaderSpi"
-    },
-    {
-      "glob": "META-INF/services/javax.imageio.spi.ImageTranscoderSpi"
-    },
-    {
-      "glob": "META-INF/services/javax.imageio.spi.ImageWriterSpi"
     },
     {
       "glob": "META-INF/services/javax.xml.parsers.DocumentBuilderFactory"

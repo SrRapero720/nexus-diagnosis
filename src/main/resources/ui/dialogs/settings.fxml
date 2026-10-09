@@ -68,9 +68,9 @@
             </VBox>
             <CheckBox fx:id="trace_resolve" id="trace-resolve" text="Resolver nombres de host (DNS inverso)" wrapText="true" />
             <VBox spacing="5">
-                <Label text="Redes IPv4 adicionales detrás de la VPN" styleClass="nx-field-label" wrapText="true" />
-                <TextField fx:id="vpn_networks" id="vpn-networks" styleClass="nx-input" promptText="192.168.0.0/24, 10.0.0.0/24" />
-                <Label text="Opcional cuando la VPN no anuncia las redes remotas. El sondeo permanece acotado por conexión." styleClass="nx-sub" wrapText="true" />
+                <Label text="Redes y destinos adicionales detrás de la VPN" styleClass="nx-field-label" wrapText="true" />
+                <TextField fx:id="vpn_networks" id="vpn-networks" styleClass="nx-input" promptText="192.168.0.0/24, fd00::60/128" />
+                <Label text="IPv4: ventanas acotadas. IPv6: destinos conocidos o /128 explícitos; no se enumera un /64." styleClass="nx-sub" wrapText="true" />
             </VBox>
         </VBox>
         <VBox fx:id="bandwidthCard" spacing="11.2" minWidth="0" styleClass="nx-card">

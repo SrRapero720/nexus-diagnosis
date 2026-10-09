@@ -16,7 +16,7 @@ $result = [ordered]@{
 }
 
 try {
-    $bridgeOutput = @(& "$env:SystemRoot\System32\netsh.exe" bridge show adapter 2>&1)
+    $bridgeOutput = @(& (Join-Path ([Environment]::SystemDirectory) 'netsh.exe') bridge show adapter 2>&1)
     if ($LASTEXITCODE -ne 0) { throw ($bridgeOutput -join ' ') }
     $guids = @($bridgeOutput | ForEach-Object { [string]$_ } |
         Where-Object { -not [string]::IsNullOrWhiteSpace($_) } | Select-Object -First 16)

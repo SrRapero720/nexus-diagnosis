@@ -1,4 +1,0 @@
-package com.nexus.diagnosis.report;
-
-// ESTADO VISUAL DE UNA PILDORA DE VEREDICTO: BUENO, MALO, AMBAR (CAUCION) O NEUTRAL (SIN MEDIR).
-public enum State {GOOD, BAD, AMBER, NEUTRAL}

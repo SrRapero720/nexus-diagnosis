@@ -1,0 +1,301 @@
+package mx.nexus.diagnosis.boot;
+
+import mx.nexus.diagnosis.nativebridge.Elevate;
+import mx.nexus.diagnosis.nativebridge.Privilege;
+import java.lang.foreign.Arena;
+import java.lang.foreign.FunctionDescriptor;
+import java.lang.foreign.Linker;
+import java.lang.foreign.MemoryLayout;
+import java.lang.foreign.MemorySegment;
+import java.lang.foreign.StructLayout;
+import java.lang.foreign.SymbolLookup;
+import java.lang.invoke.MethodHandle;
+import java.lang.invoke.VarHandle;
+import java.util.Arrays;
+import static mx.nexus.diagnosis.NexusDiagnosis.SMOKE;
+import static java.lang.foreign.ValueLayout.ADDRESS;
+import static java.lang.foreign.ValueLayout.JAVA_INT;
+import static java.lang.foreign.ValueLayout.JAVA_SHORT;
+
+// UNA INSTANCIA POR SESION DE WINDOWS, INDEPENDIENTE DE CARPETA, CACHE O VERSION.
+// EL EVENTO PERMITE PEDIR FOCO DESDE INTEGRIDAD MEDIA A LA PROPIA GUI ELEVADA.
+@SuppressWarnings("restricted")
+public final class InstanceGuard {
+    static final String GUI_EVENT = "Local\\NexusDiagnosis-Gui";
+    static final String QUIT_EVENT = "Local\\NexusDiagnosis-Quit";
+    static final String STARTUP_MUTEX = "Local\\NexusDiagnosis-Startup";
+    private static final int SYNCHRONIZE = 0x00100000, EVENT_MODIFY_STATE = 2, ERROR_ALREADY_EXISTS = 183;
+    private static final StructLayout CAPTURE = Linker.Option.captureStateLayout();
+    private static final VarHandle ERROR = CAPTURE.varHandle(MemoryLayout.PathElement.groupElement("GetLastError"));
+    private static MemorySegment startup = MemorySegment.NULL;
+    private static volatile MemorySegment gui = MemorySegment.NULL, quit = MemorySegment.NULL;
+    private static volatile boolean listening;
+
+    public static final class Desc {
+        public static final FunctionDescriptor CREATE = FunctionDescriptor.of(ADDRESS, ADDRESS, ADDRESS, JAVA_INT, JAVA_INT);
+        public static final FunctionDescriptor OPEN = FunctionDescriptor.of(ADDRESS, JAVA_INT, JAVA_INT, ADDRESS);
+        public static final FunctionDescriptor HANDLE = FunctionDescriptor.of(JAVA_INT, ADDRESS);
+        public static final FunctionDescriptor WAIT = FunctionDescriptor.of(JAVA_INT, ADDRESS, JAVA_INT);
+        public static final FunctionDescriptor SECURITY = FunctionDescriptor.of(JAVA_INT, ADDRESS, JAVA_INT, ADDRESS, ADDRESS);
+        public static final FunctionDescriptor FREE = FunctionDescriptor.of(ADDRESS, ADDRESS);
+        public static final FunctionDescriptor FIND_WINDOW = FunctionDescriptor.of(ADDRESS, ADDRESS, ADDRESS);
+        public static final FunctionDescriptor WINDOW_PID = FunctionDescriptor.of(JAVA_INT, ADDRESS, ADDRESS);
+        public static final FunctionDescriptor FOREGROUND = FunctionDescriptor.of(JAVA_INT, JAVA_INT);
+        public static final Linker.Option STATE = Linker.Option.captureCallState("GetLastError");
+        private Desc() {}
+    }
+
+    private InstanceGuard() {}
+
+    public static boolean allowLaunch(String[] args) {
+        if (excluded(args) || !System.getProperty("os.name", "").startsWith("Windows")) return true;
+        if (gui.address() != 0) return true;
+        try {
+            Native api = Native.INSTANCE;
+            if (activateExisting(0)) return false;
+            boolean pending;
+            try (Arena arena = Arena.ofConfined()) {
+                MemorySegment state = arena.allocate(CAPTURE);
+                startup = (MemorySegment) api.createMutex.invokeExact(state, MemorySegment.NULL,
+                        wide(arena, STARTUP_MUTEX), 0, SYNCHRONIZE);
+                if (startup.address() == 0) throw new IllegalStateException("Cannot create startup marker");
+                pending = (int) ERROR.get(state, 0L) == ERROR_ALREADY_EXISTS;
+            }
+            // EL HIJO RETIENE EL MARCADOR ANTES DE LEER SU TOKEN; SOBREVIVE A LA SALIDA O TIMEOUT DEL PADRE.
+            // UN SWITCH MANUAL SIN TOKEN ELEVADO NUNCA ATRAVIESA LA EXCLUSIVIDAD NI AUTORIZA LA GUI.
+            boolean continuation = Arrays.asList(args).contains("--elevated-start") && Privilege.elevated();
+            if (pending && !continuation) {
+                releaseStartup();
+                activateExisting(15_000);
+                return false;
+            }
+            if (activateExisting(0)) { releaseStartup(); return false; }
+            try {
+                if (!Elevate.allowGui(args)) return false;
+                return registerGui();
+            } finally { releaseStartup(); }
+        } catch (Throwable failure) {
+            releaseStartup();
+            throw new IllegalStateException("Cannot initialize the single application instance", failure);
+        }
+    }
+
+    static boolean registerGui() throws Throwable {
+        // SOLO SE COMPARTE LA SEÑAL DE ACTIVACION; EL HELPER NO USA ESTE OBJETO.
+        MemorySegment handle = event(GUI_EVENT, "D:P(A;;GA;;;SY)(A;;GA;;;BA)(A;;0x00100002;;;AU)S:(ML;;NW;;;ME)", true);
+        if (handle.address() == 0) return false;
+        gui = handle;
+        // EL CIERRE SOLO LO PIDE UN PROCESO ELEVADO (EL INSTALADOR AL ACTUALIZAR O DESINSTALAR); SIN ESTE EVENTO
+        // EL INSTALADOR TERMINA EL PROCESO TRAS SU ESPERA, ASI QUE SU AUSENCIA NO IMPIDE ABRIR LA GUI.
+        try {
+            MemorySegment exit = event(QUIT_EVENT, "D:P(A;;GA;;;SY)(A;;GA;;;BA)", false);
+            if (exit.address() != 0) quit = exit;
+        } catch (IllegalStateException unavailable) {
+            System.err.println("Nexus quit event unavailable: " + unavailable.getMessage());
+        }
+        return true;
+    }
+
+    // CREA EL EVENTO CON EL DESCRIPTOR SDDL; SI YA EXISTIA LO LIBERA (SEÑALANDOLO SOLO CON signal) Y DEVUELVE NULL.
+    private static MemorySegment event(String name, String permissions, boolean signal) throws Throwable {
+        Native api = Native.INSTANCE;
+        try (Arena arena = Arena.ofConfined()) {
+            MemorySegment descriptor = arena.allocate(ADDRESS);
+            if ((int) api.security.invokeExact(wide(arena, permissions), 1, descriptor, MemorySegment.NULL) == 0)
+                throw new IllegalStateException("Cannot prepare event security");
+            MemorySegment sd = descriptor.get(ADDRESS, 0);
+            try {
+                MemorySegment attributes = arena.allocate(24, 8);
+                attributes.set(JAVA_INT, 0, 24);
+                attributes.set(ADDRESS, 8, sd);
+                MemorySegment state = arena.allocate(CAPTURE);
+                MemorySegment handle = (MemorySegment) api.createEvent.invokeExact(state, attributes,
+                        wide(arena, name), 0, SYNCHRONIZE | EVENT_MODIFY_STATE);
+                if (handle.address() == 0) throw new IllegalStateException("Cannot create event " + name);
+                if ((int) ERROR.get(state, 0L) == ERROR_ALREADY_EXISTS) {
+                    if (signal) api.setEvent.invoke(handle);
+                    api.close.invoke(handle);
+                    return MemorySegment.NULL;
+                }
+                return handle;
+            } finally { MemorySegment ignored = (MemorySegment) api.free.invokeExact(sd); }
+        }
+    }
+
+    static boolean excluded(String[] args) {
+        if (SMOKE) return true;
+        if (args == null) return false;
+        for (String arg: args) if (arg != null && (arg.startsWith("--helper=") || arg.equals("--self-test")
+                || arg.startsWith("--install=") || arg.equals("--uninstall"))) return true;
+        return false;
+    }
+
+    /** Pide a la GUI en ejecución que se cierre; devuelve false si no hay GUI que lo reciba. */
+    public static boolean requestQuit() {
+        try (Arena arena = Arena.ofConfined()) {
+            Native api = Native.INSTANCE;
+            MemorySegment event = (MemorySegment) api.openEvent.invokeExact(EVENT_MODIFY_STATE, 0, wide(arena, QUIT_EVENT));
+            if (event.address() == 0) return false;
+            try { return (int) api.setEvent.invokeExact(event) != 0; }
+            finally { api.close.invoke(event); }
+        } catch (Throwable failure) {
+            throw new IllegalStateException("Cannot request the application to quit", failure);
+        }
+    }
+
+    /** Permite a cualquier proceso tomar el primer plano hasta la siguiente entrada del usuario (ASFW_ANY). */
+    public static void allowForeground() {
+        try {
+            if ((int) Native.INSTANCE.allowForeground.invokeExact(-1) == 0)
+                System.err.println("Nexus foreground permission was not granted");
+        } catch (Throwable failure) { System.err.println("Nexus foreground permission: " + failure); }
+    }
+
+    /** Indica si hay una GUI registrada en esta sesión de Windows. */
+    public static boolean running() {
+        try (Arena arena = Arena.ofConfined()) {
+            Native api = Native.INSTANCE;
+            MemorySegment event = (MemorySegment) api.openEvent.invokeExact(SYNCHRONIZE, 0, wide(arena, GUI_EVENT));
+            if (event.address() == 0) return false;
+            api.close.invoke(event);
+            return true;
+        } catch (Throwable failure) {
+            throw new IllegalStateException("Cannot inspect the application instance", failure);
+        }
+    }
+
+    /** Espera hasta el plazo a que una GUI se registre y la trae al frente; devuelve si apareció. */
+    public static boolean awaitGui(int timeoutMs) {
+        try { return activateExisting(timeoutMs); }
+        catch (InterruptedException interrupted) { Thread.currentThread().interrupt(); return false; }
+        catch (Throwable failure) { throw new IllegalStateException("Cannot wait for the elevated application", failure); }
+    }
+
+    // EL PADRE RETIENE EL MARCADOR HASTA QUE EL HIJO REGISTRA LA GUI O TERMINA, SIN HUECO ENTRE PROCESOS.
+    public static void awaitLaunch(long process) {
+        long deadline = System.nanoTime() + 30_000_000_000L;
+        try {
+            do {
+                if (activateExisting(0)) return;
+                if ((int) Native.INSTANCE.wait.invokeExact(MemorySegment.ofAddress(process), 0) == 0) return;
+                Thread.sleep(50);
+            } while (System.nanoTime() < deadline);
+        } catch (InterruptedException interrupted) { Thread.currentThread().interrupt(); }
+        catch (Throwable failure) { throw new IllegalStateException("Cannot wait for elevated application", failure); }
+    }
+
+    public static void listen(Runnable activate, Runnable exit) {
+        if (gui.address() == 0 || listening) return;
+        listening = true;
+        MemorySegment handle = gui, stop = quit;
+        if (stop.address() != 0) Thread.ofPlatform().daemon().name("nexus-quit").start(() -> {
+            try {
+                while (listening) {
+                    int waited = (int) Native.INSTANCE.wait.invokeExact(stop, 1000);
+                    if (waited == 0 && listening) { exit.run(); break; }
+                    else if (waited != 0 && waited != 258) break;
+                }
+            } catch (Throwable failure) { System.err.println("Nexus quit listener: " + failure); }
+            finally {
+                try { Native.INSTANCE.close.invoke(stop); } catch (Throwable ignored) {}
+                quit = MemorySegment.NULL;
+            }
+        });
+        Thread.ofPlatform().daemon().name("nexus-activation").start(() -> {
+            try {
+                while (listening) {
+                    int waited = (int) Native.INSTANCE.wait.invokeExact(handle, 1000);
+                    if (waited == 0 && listening) activate.run();
+                    else if (waited != 0 && waited != 258) break;
+                }
+            } catch (Throwable failure) { System.err.println("Nexus activation listener: " + failure); }
+            finally {
+                try { Native.INSTANCE.close.invoke(handle); } catch (Throwable ignored) {}
+                gui = MemorySegment.NULL;
+            }
+        });
+    }
+
+    public static void close() {
+        // CON ESCUCHA ACTIVA CADA HILO CIERRA SU PROPIO HANDLE AL VENCER SU ESPERA DE 1 s; TOCARLO DESDE AQUI
+        // CORRERIA CONTRA ESE CIERRE Y PODRIA SEÑALAR UN HANDLE YA REUTILIZADO
+        if (!listening) {
+            try {
+                if (gui.address() != 0) Native.INSTANCE.close.invoke(gui);
+                if (quit.address() != 0) Native.INSTANCE.close.invoke(quit);
+            } catch (Throwable ignored) {}
+            gui = MemorySegment.NULL;
+            quit = MemorySegment.NULL;
+        }
+        listening = false;
+        releaseStartup();
+    }
+
+    private static boolean activateExisting(int waitMs) throws Throwable {
+        long deadline = System.nanoTime() + waitMs * 1_000_000L;
+        Native api = Native.INSTANCE;
+        try (Arena arena = Arena.ofConfined()) {
+            MemorySegment name = wide(arena, GUI_EVENT), title = wide(arena, "Nexus Diagnosis");
+            do {
+                MemorySegment event = (MemorySegment) api.openEvent.invokeExact(EVENT_MODIFY_STATE, 0, name);
+                MemorySegment window = (MemorySegment) api.findWindow.invokeExact(MemorySegment.NULL, title);
+                if (event.address() != 0) {
+                    try {
+                        if (window.address() != 0) {
+                            MemorySegment pid = arena.allocate(JAVA_INT);
+                            api.windowPid.invoke(window, pid);
+                            api.allowForeground.invoke(pid.get(JAVA_INT, 0));
+                        }
+                        api.setEvent.invoke(event);
+                        return true;
+                    } finally { api.close.invoke(event); }
+                }
+                // UNA VENTANA EXISTENTE, INCLUSO OCULTA, TAMBIEN IDENTIFICA LA GUI; LOS HELPERS NO CREAN VENTANAS.
+                if (window.address() != 0) {
+                    api.showWindow.invoke(window, 9);
+                    api.foreground.invoke(window);
+                    return true;
+                }
+                if (waitMs == 0) return false;
+                Thread.sleep(50);
+            } while (System.nanoTime() < deadline);
+        }
+        return false;
+    }
+
+    private static void releaseStartup() {
+        try { if (startup.address() != 0) Native.INSTANCE.close.invoke(startup); } catch (Throwable ignored) {}
+        startup = MemorySegment.NULL;
+    }
+
+    private static MemorySegment wide(Arena arena, String value) {
+        MemorySegment text = arena.allocate((value.length() + 1L) * 2, 2);
+        for (int i = 0; i < value.length(); i++) text.set(JAVA_SHORT, i * 2L, (short) value.charAt(i));
+        return text;
+    }
+
+    private static final class Native {
+        static final Native INSTANCE = new Native();
+        final MethodHandle createMutex, createEvent, openEvent, setEvent, close, wait, security, free,
+                findWindow, windowPid, allowForeground, showWindow, foreground;
+        Native() {
+            Linker linker = Linker.nativeLinker();
+            SymbolLookup kernel = SymbolLookup.libraryLookup("kernel32.dll", Arena.global());
+            SymbolLookup advapi = SymbolLookup.libraryLookup("advapi32.dll", Arena.global());
+            SymbolLookup user = SymbolLookup.libraryLookup("user32.dll", Arena.global());
+            createMutex = linker.downcallHandle(kernel.findOrThrow("CreateMutexExW"), Desc.CREATE, Desc.STATE);
+            createEvent = linker.downcallHandle(kernel.findOrThrow("CreateEventExW"), Desc.CREATE, Desc.STATE);
+            openEvent = linker.downcallHandle(kernel.findOrThrow("OpenEventW"), Desc.OPEN);
+            setEvent = linker.downcallHandle(kernel.findOrThrow("SetEvent"), Desc.HANDLE);
+            close = linker.downcallHandle(kernel.findOrThrow("CloseHandle"), Desc.HANDLE);
+            wait = linker.downcallHandle(kernel.findOrThrow("WaitForSingleObject"), Desc.WAIT);
+            security = linker.downcallHandle(advapi.findOrThrow("ConvertStringSecurityDescriptorToSecurityDescriptorW"), Desc.SECURITY);
+            free = linker.downcallHandle(kernel.findOrThrow("LocalFree"), Desc.FREE);
+            findWindow = linker.downcallHandle(user.findOrThrow("FindWindowW"), Desc.FIND_WINDOW);
+            windowPid = linker.downcallHandle(user.findOrThrow("GetWindowThreadProcessId"), Desc.WINDOW_PID);
+            allowForeground = linker.downcallHandle(user.findOrThrow("AllowSetForegroundWindow"), Desc.FOREGROUND);
+            showWindow = linker.downcallHandle(user.findOrThrow("ShowWindowAsync"), Desc.WAIT);
+            foreground = linker.downcallHandle(user.findOrThrow("SetForegroundWindow"), Desc.HANDLE);
+        }
+    }
+}

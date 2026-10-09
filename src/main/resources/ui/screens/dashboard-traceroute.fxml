@@ -3,10 +3,12 @@
 <?import javafx.scene.control.*?>
 <?import javafx.scene.layout.*?>
 <VBox xmlns:fx="http://javafx.com/fxml/1" spacing="12" styleClass="nx-card" minWidth="0">
-    <!-- BLOQUE DE CONTENIDO: EL HISTORIAL CRECE DENTRO DE SU PROPIO SCROLL. -->
+    <!-- BLOQUE DE CONTENIDO: EL HISTORIAL CRECE DENTRO DE SU PROPIO SCROLL; LOS MODOS COMPARTEN EL MISMO CUERPO. -->
     <ScrollPane fitToWidth="true" minHeight="120" prefHeight="200" VBox.vgrow="ALWAYS" styleClass="nx-edge-scroll">
         <content>
-            <VBox fx:id="hops" />
+            <VBox fx:id="body" minWidth="0">
+                <VBox fx:id="hops" />
+            </VBox>
         </content>
     </ScrollPane>
 </VBox>
