@@ -1,4 +1,87 @@
-# VERSION 0.1.0.4 (ALFA)
+# 📦 RELEASE 0.1.0.4 (ALPHA)
+- ⚙️ MCP settings use the new setting names (for example `ping.host`, `bandwidth.host`); `nexus_configure` takes `values` and reports whether the change was saved
+- ⚙️ MCP network, results and evaluation answers use the unified network records; IP and MAC addresses travel as plain text and missing values as null
+- ⚙️ The MCP evaluation `multiwan` is now `wan` and its report section `wans`
+- ⚙️ `nexus_window` can switch between the network and security views
+- ✨ Added a network | security selector next to the general status banner
+  - The security view groups deep diagnosis, TLS interception, root certificates, proxy, network services and the new DNS security card
+- ✨ Settings are saved in `settings.toml` with a description for every value; the previous `connection.properties` is not imported
+- ✨ The iPerf server and port can be typed freely; DataPacket Querétaro and Dallas remain as presets
+- ✨ A DNS check entry can list several server addresses
+- ✨ Mode selectors can be used with the keyboard (Tab, arrows and Space)
+- 🛠️ Speed tests only run when you press ↻ or request one through MCP; automatic and periodic speed tests and their consent option were removed
+- 🛠️ Adapter driver settings, the adapter report, the bridge/ICS check and the installer talk to Windows directly instead of running PowerShell scripts; the adapter report opens in about 2 s instead of 7 s
+- 🛠️ IP address, gateway, DHCP and IPv6 temporary-address changes talk to Windows directly instead of running `netsh`; an address or gateway that already matches is kept instead of being removed and added again
+- 🛠️ A WAN stays listed while its router answers; WANs no longer turn "historical", and each WAN's public IP is checked by tracing its own connection
+- 🛠️ Background monitoring shares its work across fewer threads: lighter startup, fewer threads at peak and nothing left running after closing
+- 🛠️ Documentation and benchmark address ranges are no longer counted as public, IPv6 addresses use their standard short form and IPv4 addresses with leading zeros are rejected
+- 🛠️ DNS-over-HTTPS checks cover every server of each provider
+- 🛠️ DNS and Wi-Fi tables fit narrow windows without horizontal scrolling
+- 🐛 Fixed the upload speed test failing with "Connection reset" right after the download
+- 🐛 Fixed adapter driver changes staying half-applied when the app closed during the change; the change now finishes or rolls back, and gives up after 90 s
+- 🐛 Fixed the bridge check counting any output line as a bridged adapter
+- 🐛 Fixed fake WAN branches when a router skipped some trace replies, and private ISP routers behind CGNAT showing as WANs
+- 🐛 Fixed a VPN that identifies itself as Ethernet being taken as the main adapter
+- 🐛 Fixed deep diagnosis stopping until restart when its settings were saved while it was running
+- 🐛 Fixed IP conflict events from Windows always showing time 0
+- Build native executables with GraalVM -O3 to prioritize runtime performance over binary size
+- Isolate native compiler output from runtime files; preserve RAW settings/logs and prevent packaging stale executables after a build failure
+- Activate the existing Nexus window before elevation; serialize startup and launch the diagnostic window visibly
+- Start monitoring after the window is shown; fix automatic traceroute starvation, discarded startup results and deferred retries
+- Remove the cross-probe publication deadlock while preserving stale-result guards; keep device ping scope when unrelated settings change
+- Serialize certificate validity timestamps consistently through MCP; fix TLS, root-store and nested diagnostic results
+- Require administrator privileges before opening the window and show one native dialog if UAC is denied
+- Cap runtime heap at 256 MiB and young generation at 32 MiB
+- Use the BySpaceAndTime native GC policy; Adaptive2 deferred full GCs until the old generation reached the heap cap (~500 MiB process)
+  - Full GCs above 64 MiB release Prism/D3D native memory sooner: private 112 → 100 MiB, commit 268 → 206 MiB versus Proportionate
+- Build with Oracle GraalVM 25.4.4.1.1 (JDK 25.0.4.1.1) and the matching GraalVM SDK
+- Store settings and the MCP token in `%APPDATA%\nexus-diagnosis`; logs move from the working directory to `%LOCALAPPDATA%\NexusDiagnosis\logs`
+- Load JavaFX DLLs only from the executable's own `runtime\` folder; the Windows DLL search skips PATH and the working directory (Setup: System32 only)
+- Resolve System32, Program Files, ProgramData and the user profile from Windows known folders; child processes start with a minimal environment and the installed copy ignores `NEXUS_*` variables
+  - A non-elevated process could plant DLLs, junction the settings/log folders or redefine `%SystemRoot%`, `PSModulePath`, `COR_PROFILER` or `NEXUS_SHOT` in `HKCU\Environment` to hijack the elevated application
+- Fixed adapter rollback rewriting the DNS host name with the 15-character NetBIOS name from `%COMPUTERNAME%`; the snapshot keeps the persistent host name
+- Removed the Nexus orchestrator and client modes; the title-bar popup is now "Herramientas NeXus" with the network saturator
+- Added the NeXus Diagnosis intro banner fading into the UI; the window opens at 16:9 within 85% of the monitor work area and never exceeds small screens
+- Added a Traceroute mode selector (icon pill beside Reanalizar) with "Hot visor": continuous 3-probe pings to every hop on the trace's own interface and source
+  - Bars from purple to red show each hop's added latency over the previous responding hop, highlight the worst hop and warn on hops that ignore pings
+  - The ping chart pauses while Hot visor runs and resumes when it stops
+- Fixed HTTP requests occasionally failing with a raw socket timeout instead of the request timeout when headers stalled
+- Forward `-XX:`/`-D` runtime options when the native executable relaunches itself elevated; UAC previously dropped them silently
+- Stop the permanent 60 Hz JavaFX pulse; the event-log refresh runs on the probe scheduler every 500 ms
+- Skip rebuilding the general-status header when a repeated notice is unchanged (6–8 rebuilds per second while idle)
+- Disable bitmap caching of scroll-pane viewports; live values no longer re-rasterize whole nested panels into textures on every frame
+- Expire idle sweep, probe, monitor, DNS, enrichment, trace, deep and driver worker threads after 30 s
+- Store OUI vendors in sorted prefix tables with shared names (5.5 → 1.5 MiB retained)
+- Bound ASN, RDAP, reverse-DNS and router-name caches with shared LRU eviction
+- Add an exclusive adapter latch for diagnostic egress, automatic at startup; cancel stale measurements when selection changes
+- Share scoped DNS and HTTP/TLS acquisition across tools and bandwidth; retain interface binding, cancellation and bounded responses
+- Centralize FXML styles and adapter-toggle components in the shared theme
+- Unified MultiWAN public sampling and private-route discovery around the same STUN destinations; removed the device map's independent fixed-anchor probes
+- Preserved routes discovered before local inventory and across partial rounds; scan new WAN device scopes immediately without overlapping scans
+- Fixed Winsock error capture across FFM calls for scoped UDP, ICMP and DHCP; retained public mappings when route replies are unavailable
+- Kept VPN device ping, port scans and WoL on the selected connection; added IPv6 device actions and per-address ping selection
+- Fixed local refreshes retiring remote VPN LANs; replaced inferred disconnection with no-response state and accepted fresh service replies as presence evidence
+- Added routed NBNS names/MACs and SNMP interface MAC/IPv6 identity; bounded IPv6 discovery to declared /128 targets, routes and observed neighbors
+- Split VPN traceroutes into physical-carrier and tunnel legs in the dashboard, MCP and PDF; retained separate TTLs and explicit unavailable carrier evidence
+- Parallelized VPN route acquisition and bounded concurrent TCP service probes by one timeout per device; clarified public exits versus private WAN branches
+- Added compact, filtered and paginated MCP network queries, section-based reports/settings, device identity/WoL and adapter GUIDs for ping/trace/ports
+- Documented the Windows per-adapter routing design and the Auto/Ethernet/Wi-Fi/VPN selector integration plan
+- Added authenticated MCP on localhost:1032 to the Nexus window, with Codex registration and native-image serialization
+- Exposed all diagnostic families, shared network/report state, live settings, protected adapter writes, local load and window control through 14 MCP tools
+- Added bounded asynchronous MCP jobs, cancellation, schema validation and protocol/live-client checks; preserved UI validation, elevation and rollback paths
+- Fixed loopback probes selecting a physical source address; aligned local-load tests with the current rate limits
+- Removed artificial WAN-exit device rows and uncorrelated public labels from the LAN map; retained WAN evidence in the adapter panel
+- Reimplemented network state in `mx.nexus.diagnosis`: composed adapters, segments, devices, addresses, DNS and WAN paths shared by UI and reports
+- Centralized discovery and per-field metadata retries; removed duplicate presence stores and obsolete UI merge paths
+- Shared concurrent ICMP/DNS requests and short-lived results, isolated source interfaces and preserved independent jitter, traceroute and PMTU measurements
+- Linked private/public WAN observations in one model for map, router rows, counters and reports
+- Added same-flow STUN/UDP route correlation, protected rare public exits during revalidation and kept unknown private routes visible
+- Added continuous local load with a four-level rate slider, shared Home device table/actions, rotating pings and bounded event history; stops on link/source loss
+- Replaced production AWT/ImageIO screenshots with a compact PNG encoder; added native UI smoke mode without diagnostics or elevation
+- Replaced the portable executable with `NexusDiagnosis-Setup.exe`: one UAC installs or updates into `%ProgramFiles%\NeXus Diagnosis`, closing the running instance first
+  - Opens elevated without UAC through a highest-privilege scheduled task (normal priority, no 72 h limit); adds Start-menu/desktop shortcuts and an Apps & Features entry with a minimal `uninstall.exe`
+  - The installer uses the NeXus Telecomm banner; the uninstall dialog uses the logo
+  - An interrupted update never mixes DLL versions; DLLs dropped by the new version are removed
 - Documented the operable-node and route-line contract, including VPN composition, aliases, evidence limits and topology acceptance scenarios
 - Merged each LAN with its router/ONT and each VPN with its primary remote LAN; removed public-egress nodes from the device map
 - Aligned alternative WANs in one column, retained independent horizontal routes and attached VPNs to the carrier WAN observed by traceroute
@@ -48,7 +131,7 @@
 - Moved PDF export into the event-log dialog beside Close; set the default Ping target to usc-tx-p25-a10-s.kineticpanel.net and kept Cloudflare, Google and Quad9 as default DNS checks
 - Listed every observed public and local IP per adapter, with distinct ISP entries and matching ISP tooltips
 - Moved DHCP responder counts into Status, removed ETW capability from deep diagnosis and restored multiband Wi-Fi gradients
-- Started deep diagnosis automatically with one UAC request per session and periodic measurements; declining elevation keeps ordinary diagnostics available
+- Started deep diagnosis automatically with periodic measurements
 - Added custom Dual Stack / IPv6 targets while retaining default checks and set the default Ping count to 80
 - Rejected invalid settings before saving or applying them, bounded ICMP payloads and added tests for limits, empty DNS lists and elevated monitoring
 - Opened PDF exports in the active user's Windows Documents folder and clarified device Ping and port-scan icons
@@ -123,7 +206,7 @@
 - Fixed edit and device-action buttons rendering Fluent icons as ellipses by making them graphic-only controls with enough glyph space
 - Added a protected IP editor for the active NIC: IPv4/DHCP, IPv4/IPv6 gateways, per-family DNS, persistent stable IPv6 suffixes over the observed prefix length, and the global temporary-address policy apply through one authenticated UAC transaction with DAD/connectivity validation and automatic rollback
 - Exposed Windows IPv6 prefix/suffix origin as `SLAAC`, `DHCPv6` or `FIJA`, split adapter MTU into IPv4/IPv6 rows and removed the redundant clean-conflict evidence line from the dashboard
-- Redesigned Configuration with responsive WinUI cards, descriptions, the previously hidden bandwidth-consent option and direct access to protected local-network settings
+- Redesigned Configuration with responsive WinUI cards, descriptions and direct access to protected local-network settings
 - Preserved the selected router/ONT group across device refreshes, restored self and neighbor GUA/link-local IPv6 correlation, and added icon-only Ping, on-link Wake-on-LAN and cancelable 1–65535 TCP port-scan actions
 - Added dynamic Multi-WAN detection through per-interface STUN probes, deduplicating physical interfaces that share one public IPv4 and reporting inconclusive rounds without false positives
 - Renamed the dual-stack connection verdict to `Happy Eyeballs` in the dashboard and PDF, and revalidated its IPv4/IPv6 latencies every 15 seconds without overlapping rounds or distorting bandwidth tests
@@ -200,7 +283,7 @@
 - Replaced system-dependent MDL2 glyphs and emoji-like marks with the complete Microsoft Fluent UI System Icons Filled font (MIT), bundled for JVM and native-image; status glyphs are thicker and 15–16 px
 - Fixed "Reanalizar" (traceroute/bandwidth) and "Diagnóstico profundo" jumping the dashboard scroll: disabling the focused button made JavaFX traverse focus to the next focusable field below the fold and the ScrollPane revealed it; focus now leaves the button before it is disabled
 - Nexus mode hides the app title bar (report/config buttons) while active and restores it on exit
-- `connection.properties` is read and written as UTF-8 (no more `é` escapes); the bandwidth server and custom protocol persist stable keys (`QRO`/`DAL`/`CUSTOM`, `IPERF`/`HTTP`) instead of the Spanish UI labels
+- Settings are read and written as UTF-8 and persist stable values instead of the Spanish UI labels
 - Adapters expose their interface GUID (`Iphlp.Adapter.guid`, `AdapterFacts.Nic.guid`, parsed from `AdapterName`), the value the privileged write path (`NetConfig`) requires for every operation and that nothing produced before; covered by a native-gated test
 - Removed the offline ASN database tier: `Mmdb` reader, its test, the "Base ASN local" chip and the mmdb fixture staged in resources; ASN identity stays Cymru → RDAP
 - Removed the unused JSON report renderer, the `ReportRenderer` interface and the `Rendered` wrapper (PDF is the only export; `render()` returns the bytes)
@@ -232,7 +315,7 @@
     - Counters sum the full 65536-slot histogram, not the transmitted top-64, so a low-count mapped ID is never dropped; curated summary event 1480 stays unused because it is above the level-4 enable window
 - Fixed "Filtros WFP" always reporting `0 BLOCK` in green: `FWPM_FILTER0.action` was read at offset 124 instead of 128 (the 8-aligned `filterCondition` pointer pads 116..119), so the BLOCK check compared against the high half of a pointer and never matched. Struct size corrected to 200 too; verified against the Windows SDK headers with a compiled `offsetof` probe
     - The old assertions were satisfied by a zero, so a new elevated-gated test asserts that a readable ALE layer yields at least one BLOCK filter and one owning provider
-- The bandwidth test no longer runs by itself at startup: it needs one explicit consent (the ↻ button) and then auto-runs at launch only after 6 h. The card states it measures against third-party DataPacket iperf3 servers and moves several GB per run; every other probe now starts immediately instead of waiting for it
+- The bandwidth card states it measures against third-party DataPacket iperf3 servers and moves several GB per run; every other probe starts immediately instead of waiting for it
 - The elevated helper now authenticates the parent: the pipe name is enumerable by any process (`\\.\pipe\`), so it proves nothing. The helper checks `GetNamedPipeServerProcessId` against the launching PID and challenges the parent to answer with `HMAC-SHA256` over a secret that travels only on the elevated command line; a failed handshake exits without serving a single operation
 - Added `NOTICE.md` (IEEE OUI bundling, every third-party service queried) and a product `User-Agent` on all outbound HTTP
 - Deep diagnosis works on standard-user accounts: the pipe DACL grants Built-in Administrators too, since over-the-shoulder elevation runs the helper under a different SID and it could never open the pipe
