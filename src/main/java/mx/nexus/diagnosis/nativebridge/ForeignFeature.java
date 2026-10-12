@@ -1,19 +1,24 @@
 package mx.nexus.diagnosis.nativebridge;
 
+import mx.nexus.diagnosis.component.NetConfig;
+import mx.nexus.diagnosis.helper.HelperPipe;
 import mx.nexus.diagnosis.NexusDiagnosis;
 import mx.nexus.diagnosis.boot.CrashReporter;
 import mx.nexus.diagnosis.boot.InstanceGuard;
 import mx.nexus.diagnosis.boot.NativeLibs;
-import mx.nexus.diagnosis.backend.HelperPipe;
-import mx.nexus.diagnosis.backend.NetConfig;
-import mx.nexus.diagnosis.config.Settings;
+import mx.nexus.diagnosis.config.NexusConfig;
 import mx.nexus.diagnosis.mcp.McpTypes;
+import me.srrapero720.waterconfig.WaterConfigConfig;
 import org.graalvm.nativeimage.hosted.Feature;
 import org.graalvm.nativeimage.hosted.RuntimeForeignAccess;
 import org.graalvm.nativeimage.hosted.RuntimeReflection;
 
-// REGISTRA LLAMADAS FFM EN LA IMAGEN NATIVA CON LOS MISMOS DESCRIPTORES USADOS DURANTE LA EJECUCIÓN.
-// LEER LOS DESCRIPTORES NO CARGA DLL NI CREA ENLACES NATIVOS.
+import java.lang.foreign.FunctionDescriptor;
+import java.util.List;
+import java.util.stream.Stream;
+
+// REGISTRA LAS LLAMADAS FFM DE LA IMAGEN NATIVA CON LOS DESCRIPTORES DE EJECUCIÓN, SIN CARGAR DLL NI CREAR ENLACES.
+// UNICA CLASE DE nativebridge QUE IMPORTA PAQUETES SUPERIORES: COMO FEATURE DE COMPILACION RECORRE TODO EL GRAFO REFLEXIVO
 public final class ForeignFeature implements Feature {
 
     @Override
@@ -23,13 +28,23 @@ public final class ForeignFeature implements Feature {
             RuntimeReflection.register(record.getDeclaredFields());
             RuntimeReflection.register(record.getDeclaredMethods());
         }
-        RuntimeReflection.register(Settings.class);
-        RuntimeReflection.register(Settings.class.getFields());
+        // --- NexusConfig Y LA AUTOCONFIGURACION DE waterconfig: CAMPOS, ANOTACIONES, GENERICOS, CONSTRUCTORES Y RECORDS ---
+        // waterconfig LOS LEE Y ESCRIBE POR REFLEXION; LOS BORRADORES SE COPIAN CON EL CONSTRUCTOR SIN ARGUMENTOS
+        for (Class<?> owner: List.of(NexusConfig.class, WaterConfigConfig.class))
+            for (Class<?> type: Stream.concat(Stream.of(owner), Stream.of(owner.getDeclaredClasses())).toList()) {
+                RuntimeReflection.register(type);
+                RuntimeReflection.register(type.getDeclaredFields());
+                RuntimeReflection.register(type.getDeclaredConstructors());
+                RuntimeReflection.register(type.getDeclaredMethods());
+                RuntimeReflection.registerAllDeclaredClasses(type);
+                if (type.isRecord()) RuntimeReflection.registerAllRecordComponents(type);
+            }
         // EVENTO DE ACTIVACION GLOBAL Y MARCADOR ATOMICO ANTES DE UAC.
         RuntimeForeignAccess.registerForDowncall(InstanceGuard.Desc.CREATE, InstanceGuard.Desc.STATE);
         RuntimeForeignAccess.registerForDowncall(InstanceGuard.Desc.OPEN);
         RuntimeForeignAccess.registerForDowncall(InstanceGuard.Desc.HANDLE);
         RuntimeForeignAccess.registerForDowncall(InstanceGuard.Desc.WAIT);
+        RuntimeForeignAccess.registerForDowncall(InstanceGuard.Desc.WAIT_MANY);
         RuntimeForeignAccess.registerForDowncall(InstanceGuard.Desc.SECURITY);
         RuntimeForeignAccess.registerForDowncall(InstanceGuard.Desc.FREE);
         RuntimeForeignAccess.registerForDowncall(InstanceGuard.Desc.FIND_WINDOW);
@@ -37,10 +52,10 @@ public final class ForeignFeature implements Feature {
         RuntimeForeignAccess.registerForDowncall(InstanceGuard.Desc.FOREGROUND);
         RuntimeForeignAccess.registerForDowncall(Elevate.Desc.MESSAGE_BOX);
 
-        // --- NexusDiagnosis (kernel32 GetCommandLineW, para detectar el modo helper en la imagen nativa) ---
+        // --- NexusDiagnosis (kernel32 GetCommandLineW): DETECTA EL MODO HELPER EN LA IMAGEN NATIVA ---
         RuntimeForeignAccess.registerForDowncall(NexusDiagnosis.Desc.GET_CMDLINE);
 
-        // --- CrashReporter (kernel32 CreateFileW/SetFilePointerEx/SetStdHandle, stderr de la imagen GUI) ---
+        // --- CrashReporter (kernel32 CreateFileW/SetFilePointerEx/SetStdHandle): STDERR DE LA IMAGEN GUI ---
         RuntimeForeignAccess.registerForDowncall(CrashReporter.Desc.CREATE_FILE);
         RuntimeForeignAccess.registerForDowncall(CrashReporter.Desc.SET_FILE_POINTER);
         RuntimeForeignAccess.registerForDowncall(CrashReporter.Desc.SET_STD_HANDLE);
@@ -89,8 +104,7 @@ public final class ForeignFeature implements Feature {
         RuntimeForeignAccess.registerForDowncall(Ras.Desc.STATUS);
         RuntimeForeignAccess.registerForDowncall(Ras.Desc.PROJECTION);
 
-        // --- NetConfig (iphlpapi escritura + kernel32 nombre/dir + advapi32 SD/dueño): ruta privilegiada de escritura ---
-        RuntimeForeignAccess.registerForDowncall(NetConfig.Desc.INIT_UNI);
+        // --- NetConfig (iphlpapi, kernel32, advapi32): RUTA PRIVILEGIADA DE ESCRITURA, NOMBRE, DIRECTORIO Y DUEÑO ---
         RuntimeForeignAccess.registerForDowncall(NetConfig.Desc.ROW_OP);
         RuntimeForeignAccess.registerForDowncall(NetConfig.Desc.SET_DNS);
         RuntimeForeignAccess.registerForDowncall(NetConfig.Desc.SET_NAME);
@@ -137,6 +151,12 @@ public final class ForeignFeature implements Feature {
         RuntimeForeignAccess.registerForDowncall(NicHardware.Desc.CM_STATUS);
         RuntimeForeignAccess.registerForDowncall(NicHardware.Desc.REG_OPEN);
         RuntimeForeignAccess.registerForDowncall(NicHardware.Desc.REG_QUERY);
+        // REINICIO DEL ADAPTADOR CON DIF_PROPERTYCHANGE (setupapi); TRES CAPTURAN GetLastError
+        RuntimeForeignAccess.registerForDowncall(NicHardware.Desc.CREATE_LIST);
+        RuntimeForeignAccess.registerForDowncall(NicHardware.Desc.OPEN_INFO, NicHardware.Desc.CAPTURE);
+        RuntimeForeignAccess.registerForDowncall(NicHardware.Desc.SET_PARAMS, NicHardware.Desc.CAPTURE);
+        RuntimeForeignAccess.registerForDowncall(NicHardware.Desc.CALL_INSTALLER, NicHardware.Desc.CAPTURE);
+        RuntimeForeignAccess.registerForDowncall(NicHardware.Desc.GET_PARAMS);
 
         // --- Privilege (advapi32, kernel32) ---
         RuntimeForeignAccess.registerForDowncall(Privilege.Desc.CUR_PROC);
@@ -151,13 +171,29 @@ public final class ForeignFeature implements Feature {
         RuntimeForeignAccess.registerForDowncall(Registry.Desc.REG_OPEN);
         RuntimeForeignAccess.registerForDowncall(Registry.Desc.REG_QUERY);
         RuntimeForeignAccess.registerForDowncall(Registry.Desc.REG_CLOSE);
+        // ENUMERACION, CREACION, ESCRITURA Y BORRADO DE CLAVES (CONTROLADOR DEL ADAPTADOR Y ENTRADA DE DESINSTALACION)
+        RuntimeForeignAccess.registerForDowncall(Registry.Desc.REG_ENUM);
+        RuntimeForeignAccess.registerForDowncall(Registry.Desc.REG_CREATE);
+        RuntimeForeignAccess.registerForDowncall(Registry.Desc.REG_SET);
+        RuntimeForeignAccess.registerForDowncall(Registry.Desc.REG_DELETE_TREE);
+
+        // --- Com (ole32, oleaut32): APARTAMENTO STA Y LAS FORMAS DE VTABLE DE WMI, TASK SCHEDULER, IShellLinkW Y HNetCfg ---
+        // LAS LLAMADAS DE VTABLE USAN MANEJADORES SIN DIRECCION FIJA; CADA FORMA (VARIANT POR VALOR INCLUIDO) SE REGISTRA
+        for (FunctionDescriptor shape: List.of(Com.Desc.CO_INIT, Com.Desc.CO_UNINIT, Com.Desc.CO_CREATE, Com.Desc.BLANKET,
+                Com.Desc.SYS_ALLOC, Com.Desc.SYS_FREE, Com.Desc.SELF, Com.Desc.PTR, Com.Desc.PTR_PTR, Com.Desc.INT, Com.Desc.PTR_INT,
+                Com.Desc.INT_PTR, Com.Desc.SET_VALUE, Com.Desc.VARIANT_NEXT, Com.Desc.OBJECT_NEXT, Com.Desc.PROPERTY_NEXT,
+                Com.Desc.PROPERTY_GET, Com.Desc.EXEC_QUERY, Com.Desc.EXEC_METHOD, Com.Desc.CONNECT_SERVER, Com.Desc.TASK_CONNECT,
+                Com.Desc.CREATE_FOLDER, Com.Desc.REGISTER_TASK, Com.Desc.RUN_TASK))
+            RuntimeForeignAccess.registerForDowncall(shape);
+        // SHLoadIndirectString (shlwapi): ETIQUETAS MUI "@archivo,-id" DE Ndi\Params
+        RuntimeForeignAccess.registerForDowncall(WinTools.Desc.INDIRECT);
 
         // --- RootStore (crypt32) ---
         RuntimeForeignAccess.registerForDowncall(RootStore.Desc.OPEN_STORE);
         RuntimeForeignAccess.registerForDowncall(RootStore.Desc.ENUM_CERTS);
         RuntimeForeignAccess.registerForDowncall(RootStore.Desc.CLOSE_STORE);
 
-        // --- Wfp (fwpuclnt): apertura del motor + enumeracion de filtros ALE ---
+        // --- Wfp (fwpuclnt): APERTURA DEL MOTOR Y ENUMERACION DE FILTROS ALE ---
         RuntimeForeignAccess.registerForDowncall(Wfp.Desc.ENGINE_OPEN);
         RuntimeForeignAccess.registerForDowncall(Wfp.Desc.ENGINE_CLOSE);
         RuntimeForeignAccess.registerForDowncall(Wfp.Desc.ENUM_CREATE);
@@ -165,7 +201,7 @@ public final class ForeignFeature implements Feature {
         RuntimeForeignAccess.registerForDowncall(Wfp.Desc.ENUM_DESTROY);
         RuntimeForeignAccess.registerForDowncall(Wfp.Desc.FREE_MEM);
 
-        // --- Etw (advapi32): muestra de sesion de traza en tiempo real acotada + consumidor por evento ---
+        // --- Etw (advapi32): MUESTRA ACOTADA DE UNA SESION DE TRAZA EN TIEMPO REAL Y CONSUMIDOR POR EVENTO ---
         RuntimeForeignAccess.registerForDowncall(Etw.Desc.START_TRACE);
         RuntimeForeignAccess.registerForDowncall(Etw.Desc.CONTROL_TRACE);
         RuntimeForeignAccess.registerForDowncall(Etw.Desc.ENABLE_TRACE);

@@ -290,6 +290,8 @@ Este módulo genera falsos positivos si se trata como binario. Tres categorías 
 
 > Usar `Thread` plataforma para los flujos paralelos de medición, no virtual threads: el scheduler contamina las muestras de latencia.
 
+> **Cierre ordenado de iperf3.** Al terminar la ventana medida el cliente deja de contar bytes pero sigue drenando los flujos de descarga, manda `TEST_END`, completa `EXCHANGE_RESULTS` → `DISPLAY_RESULTS` → `IPERF_DONE` y espera a que el servidor cierre el control antes de cerrar los sockets de datos. Cerrar con datos sin leer provoca un RST y el servidor aborta la prueba. Entre descarga y subida el servidor tarda en volver a escuchar: antes de `TEST_RUNNING`, un rechazo, reset, EOF o `ACCESS_DENIED` se reintenta con espera corta (hasta 3 s) sin gastar un reintento de la fase. La prueba solo corre a petición del usuario o de MCP.
+
 ---
 
 ## 8. Módulo: ruptura IPv4 / IPv6
@@ -328,7 +330,7 @@ Módulo dedicado — es el caso de uso estrella ("internet va en algunas página
 
 - **PDH (`pdh.dll`)** — contadores `Network Interface(*)\Packets Received Errors`, `Output Queue Length`, `TCPv4\Segments Retransmitted/sec`. Binding FFM trivial, da series temporales.
 - **`DeviceIoControl` + `IOCTL_NDIS_QUERY_GLOBAL_STATS`** para OIDs directos (legacy pero funciona). Alternativa moderna: `GetIfEntry2` + `MSNdis_*` en `root\WMI`.
-- **WMI desde Java es doloroso** (COM). Opción pragmática: un **proceso PowerShell persistente** alimentado por stdin con `ConvertTo-Json`, en vez de lanzar un proceso por consulta (~500 ms cada uno). Vigilar ExecutionPolicy y AppLocker en equipos corporativos — necesita fallback nativo.
+- **WMI por COM nativo** (`nativebridge/Com` + `nativebridge/Wmi`): un hilo STA propio, llamadas por vtable con FFM y consultas con plazo (`IWbemServices::ExecQuery` + `IEnumWbemClassObject::Next`). Sustituye a los scripts PowerShell (sin ExecutionPolicy, AppLocker ni ~500 ms de arranque por proceso). Task Scheduler, `IShellLinkW` y `HNetCfg` usan el mismo runtime COM.
 
 ---
 
@@ -378,7 +380,7 @@ Todo `wlanapi.dll`. Hay más profundidad de la que parece.
 
 ## 13. Arquitectura y empaquetado
 
-**Separación de privilegios.** Colector sin elevación (iphlpapi, wlanapi, DNS, bandwidth, la mayor parte de §4 y §5) + helper elevado (WFP, ETW, `netsh` reset, cambios de driver), comunicados por named pipe. Evita que todo el programa pida UAC al arrancar: se eleva solo cuando el usuario acepta el diagnóstico profundo o una corrección.
+**Separación de privilegios.** La ventana instalada siempre corre elevada (tarea programada sin UAC), así que WFP, ETW, DHCP y la auditoría de puente se ejecutan dentro del proceso. El helper elevado, comunicado por named pipe autenticado, queda solo para las escrituras transaccionales (configuración IP/DNS y ajustes avanzados del driver): aísla la transacción en otro proceso para que termine o se revierta aunque la ventana se cierre.
 
 **`native-image`.** `--enable-native-access=ALL-UNNAMED`. Vigilar que ningún `FunctionDescriptor` se construya en runtime.
 

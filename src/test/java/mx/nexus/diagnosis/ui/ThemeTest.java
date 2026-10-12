@@ -4,7 +4,7 @@ import mx.nexus.diagnosis.ui.dialogs.SettingsDialog;
 
 import mx.nexus.diagnosis.ui.components.Components;
 
-import mx.nexus.diagnosis.config.Settings;
+import mx.nexus.diagnosis.config.NexusConfig.Draft;
 import javafx.application.Platform;
 import javafx.css.PseudoClass;
 import javafx.geometry.Insets;
@@ -122,7 +122,7 @@ class ThemeTest {
                     "A long subtitle must not truncate the card action");
 
             for (int size: new int[]{1320, 560}) {
-                SettingsDialog config = new SettingsDialog(Settings.get().copy(), () -> {}, settings -> {}, () -> {});
+                SettingsDialog config = new SettingsDialog(Draft.current(), settings -> {}, () -> {});
                 StackPane owner = new StackPane();
                 Scene configScene = scene(owner, size, 860);
                 Runnable dismiss = Components.popup(owner, config.node(), 1100, 780, () -> {});

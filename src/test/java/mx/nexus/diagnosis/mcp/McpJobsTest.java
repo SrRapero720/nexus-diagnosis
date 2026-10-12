@@ -1,6 +1,6 @@
 package mx.nexus.diagnosis.mcp;
 
-import mx.nexus.diagnosis.backend.Diagnostics;
+import mx.nexus.diagnosis.component.Diagnostics;
 import org.junit.jupiter.api.Test;
 import java.time.Duration;
 import java.util.Map;

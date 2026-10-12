@@ -1,9 +1,0 @@
-<?xml version="1.0" encoding="utf-8"?>
-<?import javafx.scene.control.*?>
-<?import javafx.scene.layout.*?>
-<VBox xmlns:fx="http://javafx.com/fxml/1" spacing="12" styleClass="nx-card" minWidth="0">
-    <!-- BLOQUE DE CONTENIDO: ESTADO GENERAL Y SERVICIOS INDIVIDUALES. -->
-    <VBox fx:id="body" spacing="6">
-        <FlowPane fx:id="services" hgap="8" vgap="8" />
-    </VBox>
-</VBox>

@@ -1,6 +1,10 @@
 package mx.nexus.diagnosis.ui;
 
+import mx.nexus.diagnosis.component.Traceroute;
+import mx.nexus.diagnosis.data.Ip;
+import mx.nexus.diagnosis.data.Hop;
 import mx.nexus.diagnosis.ui.screens.DashboardScreen;
+import mx.nexus.diagnosis.ui.screens.DashboardScreen.TraceRow;
 
 import java.util.List;
 import java.util.concurrent.Callable;
@@ -15,7 +19,6 @@ import javafx.scene.control.TextInputControl;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 
-import mx.nexus.diagnosis.backend.Traceroute;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -26,12 +29,12 @@ class DiagnosisControllerTraceTest {
     @Test
     void timeoutRunsAndTtlNumbersStayInsideTheirVpnLeg() {
         var rows = DiagnosisController.displayLegs(List.of(
-                new Traceroute.Leg("carrier", "ONT → VPN", "203.0.113.1", 20, "192.168.0.72", List.of(timeout(1), timeout(2)), ""),
-                new Traceroute.Leg("tunnel", "VPN → destino", "1.1.1.1", 52, "192.168.0.81", List.of(timeout(1), hop(2, "192.168.1.1")), "")), false);
+                new Traceroute.Leg("carrier", "ONT → VPN", Ip.parse("203.0.113.1"), 20, Ip.parse("192.168.0.72"), List.of(timeout(1), timeout(2)), ""),
+                new Traceroute.Leg("tunnel", "VPN → destino", Ip.parse("1.1.1.1"), 52, Ip.parse("192.168.0.81"), List.of(timeout(1), hop(2, "192.168.1.1")), "")), false);
         assertEquals(5, rows.size());
-        assertEquals("1–2", rows.get(1)[0]);
-        assertEquals("1", rows.get(3)[0]);
-        assertTrue(rows.get(2)[2].contains("VPN"));
+        assertEquals("1–2", rows.get(1).number());
+        assertEquals("1", rows.get(3).number());
+        assertTrue(rows.get(2).address().contains("VPN"));
     }
 
     @BeforeAll
@@ -43,41 +46,41 @@ class DiagnosisControllerTraceTest {
 
     @Test
     void consecutiveTimeoutsBecomeOneCountedRow() {
-        List<Traceroute.Hop> hops = List.of(
+        List<Hop> hops = List.of(
                 hop(1, "192.168.1.1"), timeout(2), timeout(3), timeout(4), hop(5, "203.0.113.5"));
 
-        List<String[]> rows = DiagnosisController.displayHops(hops, false);
+        List<TraceRow> rows = DiagnosisController.displayHops(hops, false);
 
         assertEquals(3, rows.size());
-        assertEquals("2–4", rows.get(1)[0]);
-        assertEquals("sin respuesta x3", rows.get(1)[3]);
+        assertEquals("2–4", rows.get(1).number());
+        assertEquals("sin respuesta x3", rows.get(1).detail());
         assertEquals(5, hops.size());
     }
 
     @Test
     void separatedAndSingleTimeoutsRemainDistinct() {
-        List<String[]> rows = DiagnosisController.displayHops(List.of(
+        List<TraceRow> rows = DiagnosisController.displayHops(List.of(
                 timeout(1), hop(2, "192.0.2.2"), timeout(3), timeout(4), hop(5, "192.0.2.5")), false);
 
         assertEquals(4, rows.size());
-        assertEquals("sin respuesta", rows.get(0)[3]);
-        assertEquals("3–4", rows.get(2)[0]);
-        assertEquals("sin respuesta x2", rows.get(2)[3]);
+        assertEquals("sin respuesta", rows.get(0).detail());
+        assertEquals("3–4", rows.get(2).number());
+        assertEquals("sin respuesta x2", rows.get(2).detail());
     }
 
     @Test
     void mappedIpv4OnlyChangesAnsweredRows() {
-        List<String[]> rows = DiagnosisController.displayHops(List.of(hop(1, "192.0.2.1"), timeout(2)), true);
+        List<TraceRow> rows = DiagnosisController.displayHops(List.of(hop(1, "192.0.2.1"), timeout(2)), true);
 
-        assertEquals("::ffff:192.0.2.1", rows.get(0)[2]);
-        assertEquals("· · ·", rows.get(1)[2]);
+        assertEquals("::ffff:192.0.2.1", rows.get(0).address());
+        assertEquals("· · ·", rows.get(1).address());
     }
 
     @Test
     void incrementalRenderingReplacesTheGrowingRunAndResetsCleanly() throws Exception {
         runFx(() -> {
             DashboardScreen view = new DashboardScreen();
-            List<Traceroute.Hop> hops = List.of(hop(1, "192.0.2.1"));
+            List<Hop> hops = List.of(hop(1, "192.0.2.1"));
             view.updateTrace(DiagnosisController.displayHops(hops, false), "traza");
             assertEquals(1, view.traceHops.getChildren().size());
 
@@ -102,12 +105,12 @@ class DiagnosisControllerTraceTest {
         });
     }
 
-    private static Traceroute.Hop hop(int number, String ip) {
-        return new Traceroute.Hop(number, ip, "host-" + number, true, number + " ms");
+    private static Hop hop(int number, String ip) {
+        return new Hop(number, Ip.parse(ip), "host-" + number, number + " ms");
     }
 
-    private static Traceroute.Hop timeout(int number) {
-        return new Traceroute.Hop(number, "", "", false, "");
+    private static Hop timeout(int number) {
+        return new Hop(number, null, "", "");
     }
 
     private static String text(Node node) {

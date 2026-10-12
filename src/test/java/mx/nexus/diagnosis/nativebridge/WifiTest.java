@@ -1,7 +1,7 @@
 package mx.nexus.diagnosis.nativebridge;
 
+import mx.nexus.diagnosis.data.WifiState;
 import mx.nexus.diagnosis.TestShell;
-import mx.nexus.diagnosis.backend.result.WifiState;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;

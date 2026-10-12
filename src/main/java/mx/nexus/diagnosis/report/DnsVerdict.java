@@ -1,8 +1,9 @@
 package mx.nexus.diagnosis.report;
 
-import mx.nexus.diagnosis.backend.result.DnsHealth;
-import mx.nexus.diagnosis.backend.result.DnsHealth.Probe;
 
+import mx.nexus.diagnosis.data.DnsHealth.Probe;
+import mx.nexus.diagnosis.data.State;
+import mx.nexus.diagnosis.data.DnsHealth;
 import java.util.List;
 import java.util.function.Function;
 
@@ -48,25 +49,10 @@ public final class DnsVerdict {
 
     // ===================== AGREGADO (PEOR CASO ENTRE RESOLVERS) =====================
 
-    // LA SEGURIDAD ES TAN FUERTE COMO SU ESLABON MAS DEBIL: EL ESTADO MAS SEVERO GANA; LISTA VACIA = NEUTRAL
+    // LA SEGURIDAD ES TAN FUERTE COMO SU ESLABON MAS DEBIL: EL ESTADO MAS SEVERO GANA Y UN RESOLVER SIN SONDEAR
+    // PESA MAS QUE UNO CORRECTO (REDUCTOR ESTRICTO); LISTA VACIA = NEUTRAL
     public static State aggregate(List<DnsHealth> hs, Function<DnsHealth, State> pill) {
-        if (hs.isEmpty()) return State.NEUTRAL;
-        State worst = State.GOOD;
-        for (DnsHealth h: hs) {
-            State s = pill.apply(h);
-            if (severity(s) > severity(worst)) worst = s;
-        }
-        return worst;
-    }
-
-    // ORDEN DE SEVERIDAD: GOOD < NEUTRAL (DESCONOCIDO ES MAS DEBIL QUE CONFIRMADO) < AMBER < BAD
-    static int severity(State s) {
-        return switch (s) {
-            case GOOD -> 0;
-            case NEUTRAL -> 1;
-            case AMBER -> 2;
-            case BAD -> 3;
-        };
+        return State.worst(true, hs.stream().map(pill).toArray(State[]::new));
     }
 
 }

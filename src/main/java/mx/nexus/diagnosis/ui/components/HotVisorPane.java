@@ -1,7 +1,8 @@
 package mx.nexus.diagnosis.ui.components;
 
-import mx.nexus.diagnosis.backend.HotVisor;
-import mx.nexus.diagnosis.backend.Text;
+import mx.nexus.diagnosis.component.HotVisor;
+import mx.nexus.diagnosis.data.Ip;
+import mx.nexus.diagnosis.support.Text;
 import java.util.ArrayList;
 import java.util.List;
 import javafx.beans.property.DoubleProperty;
@@ -11,7 +12,6 @@ import javafx.scene.Node;
 import javafx.geometry.Insets;
 import javafx.geometry.Pos;
 import javafx.scene.control.Label;
-import javafx.scene.control.Tooltip;
 import javafx.scene.layout.HBox;
 import javafx.scene.layout.Priority;
 import javafx.scene.layout.Region;
@@ -27,7 +27,7 @@ public final class HotVisorPane extends VBox {
     private static final String SILENT_TIP = "Este salto no responde a ping directo. Muchos routers limitan o ignoran ICMP "
             + "al tráfico que no cruza por ellos; no es prueba de una falla.";
 
-    private record Key(int leg, String label, int n, String ip) {}
+    private record Key(int leg, String label, int n, Ip ip) {}
 
     private final List<Key> keys = new ArrayList<>();
     private final List<Entry> entries = new ArrayList<>();
@@ -56,7 +56,7 @@ public final class HotVisorPane extends VBox {
         List<Key> next = new ArrayList<>(rows.size());
         for (HotVisor.Row row: rows) {
             HotVisor.Target target = row.target();
-            next.add(new Key(target.leg(), target.label(), target.n(), target.ip()));
+            next.add(new Key(target.leg(), target.label(), target.hop().n(), target.hop().ip()));
         }
         if (hint != null || !next.equals(keys)) {
             hint = null;
@@ -68,7 +68,7 @@ public final class HotVisorPane extends VBox {
             for (HotVisor.Row row: rows) {
                 HotVisor.Target target = row.target();
                 if (!target.label().isEmpty() && !target.label().equals(label)) {
-                    Label header = colored(target.label(), SCALE_LABEL, ACCENT_300);
+                    Label header = colored(target.label(), SCALE_LABEL, Tone.ACCENT);
                     header.getStyleClass().add("nx-bold");
                     header.setPadding(new Insets(10, 0, 4, 2));
                     nodes.add(header);
@@ -88,18 +88,18 @@ public final class HotVisorPane extends VBox {
         private final Label added = new Label(), mean = new Label();
         private final Region bar = new Region();
         private final StackPane track = new StackPane(bar);
-        private final Label warn = icon(I_WARN, 16, AMBER);
+        private final Label warn = icon(I_WARN, 16, Tone.WARN);
         private final DoubleProperty ratio = new SimpleDoubleProperty();
         private String addedText = "", meanText = "", color = "";
         private boolean silent, peak, first = true;
 
         Entry(HotVisor.Target target) {
-            Label num = colored(Integer.toString(target.n()), SCALE_LABEL, ACCENT_300);
+            Label num = colored(Integer.toString(target.hop().n()), SCALE_LABEL, Tone.ACCENT);
             num.setMinWidth(36);
             num.setAlignment(Pos.CENTER_RIGHT);
             num.getStyleClass().add("nx-bold");
-            VBox names = new VBox(copyCell(target.ip(), SCALE_LABEL, TEXT));
-            if (!target.host().isBlank()) names.getChildren().add(styled(target.host(), "nx-sub"));
+            VBox names = new VBox(copyCell(target.hop().ip().text(), SCALE_LABEL, Tone.TEXT));
+            if (!target.hop().host().isBlank()) names.getChildren().add(styled(target.hop().host(), "nx-sub"));
             names.setMinWidth(0);
             HBox.setHgrow(names, Priority.ALWAYS);
             track.getStyleClass().add("nx-hot-track");
@@ -109,8 +109,7 @@ public final class HotVisorPane extends VBox {
             bar.getStyleClass().add("nx-hot-bar");
             StackPane.setAlignment(bar, Pos.CENTER_LEFT);
             bar.maxWidthProperty().bind(track.widthProperty().multiply(ratio));
-            Tooltip.install(warn, tooltip(SILENT_TIP));
-            warn.setAccessibleText(SILENT_TIP);
+            tip(warn, SILENT_TIP);
             StackPane slot = new StackPane(track, warn);
             slot.setAlignment(Pos.CENTER_LEFT);
             slot.setMinWidth(60);
@@ -136,7 +135,9 @@ public final class HotVisorPane extends VBox {
                 warn.setVisible(quiet);
             }
             String addedNow = quiet ? "—" : "+" + Text.ms(data.added()), meanNow = quiet ? "sin eco" : Text.ms(data.mean());
-            String colorNow = toHex(heat(data.ratio()));
+            Color heat = heat(data.ratio());
+            String colorNow = String.format("#%02X%02X%02X", Math.round(heat.getRed() * 255), Math.round(heat.getGreen() * 255),
+                    Math.round(heat.getBlue() * 255));
             if (!quiet && ratio.get() != data.ratio()) ratio.set(data.ratio());
             if (first || !colorNow.equals(color)) {
                 color = colorNow;
@@ -149,10 +150,5 @@ public final class HotVisorPane extends VBox {
             if (first || data.peak() != peak) row.pseudoClassStateChanged(PEAK, peak = data.peak());
             first = false;
         }
-    }
-
-    private static String toHex(Color color) {
-        return String.format("#%02X%02X%02X", Math.round(color.getRed() * 255), Math.round(color.getGreen() * 255),
-                Math.round(color.getBlue() * 255));
     }
 }

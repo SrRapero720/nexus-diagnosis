@@ -1,6 +1,8 @@
 package mx.nexus.diagnosis.ui;
 
-import mx.nexus.diagnosis.backend.HotVisor;
+import mx.nexus.diagnosis.component.HotVisor;
+import mx.nexus.diagnosis.data.Ip;
+import mx.nexus.diagnosis.data.Hop;
 import mx.nexus.diagnosis.ui.components.Components;
 import mx.nexus.diagnosis.ui.components.HotVisorPane;
 import mx.nexus.diagnosis.ui.components.TraceMode;
@@ -26,7 +28,7 @@ class HotVisorPaneTest {
     }
 
     private static HotVisor.Row row(int n, double mean, double added, double ratio, boolean peak) {
-        return new HotVisor.Row(new HotVisor.Target(0, "", n, "192.0.2." + n, "", 7, ""), mean, added, ratio, peak);
+        return new HotVisor.Row(new HotVisor.Target(0, "", new Hop(n, Ip.parse("192.0.2." + n), "", ""), 7, null), mean, added, ratio, peak);
     }
 
     @Test
@@ -38,11 +40,12 @@ class HotVisorPaneTest {
     }
 
     @Test
-    void modesExposeTheirSpanishLabelsInSliderOrder() {
-        assertEquals("Ruta", TraceMode.at(0).label());
-        assertEquals("Hot visor", TraceMode.at(1).label());
-        assertSame(TraceMode.HOT_VISOR, TraceMode.at(9));
-        assertSame(TraceMode.ROUTE, TraceMode.at(-3));
+    void modesExposeTheirSpanishLabelsAndIconsInSelectorOrder() {
+        assertEquals(List.of(TraceMode.ROUTE, TraceMode.HOT_VISOR), List.of(TraceMode.values()));
+        assertEquals("Ruta", TraceMode.ROUTE.label());
+        assertEquals("Hot visor", TraceMode.HOT_VISOR.label());
+        assertEquals(Components.I_HOPS, TraceMode.ROUTE.glyph());
+        assertEquals(Components.I_HOT, TraceMode.HOT_VISOR.glyph());
     }
 
     @Test

@@ -1,12 +1,14 @@
 package mx.nexus.diagnosis.ui;
 
-import mx.nexus.diagnosis.backend.result.IphlpRoute;
-import mx.nexus.diagnosis.backend.result.IphlpUnicast;
-import mx.nexus.diagnosis.backend.AdapterFacts;
+import mx.nexus.diagnosis.data.Route;
+import mx.nexus.diagnosis.data.AssignedIp;
+import mx.nexus.diagnosis.data.Ip;
+import mx.nexus.diagnosis.data.Prefix;
 import mx.nexus.diagnosis.ui.components.LatencyChart;
 import mx.nexus.diagnosis.ui.components.NetworkPathPane;
 import mx.nexus.diagnosis.ui.components.SpeedGauge;
 import mx.nexus.diagnosis.nativebridge.Iphlp;
+import mx.nexus.diagnosis.data.Adapter;
 import javafx.application.Platform;
 import javafx.scene.Node;
 import javafx.scene.Scene;
@@ -40,12 +42,12 @@ class DiagnosticComponentsTest {
         runFx(() -> {
             LatencyChart expected = new LatencyChart();
             expected.resize(220, 100);
-            expected.setSamples(new double[]{3, 9, 12});
+            expected.samples(new double[]{3, 9, 12});
             expected.layout();
             LatencyChart actual = new LatencyChart();
             actual.resize(220, 100);
             double[] samples = {3, Double.NaN, 9, Double.POSITIVE_INFINITY, -1, 12};
-            actual.setSamples(samples);
+            actual.samples(samples);
             samples[0] = 10_000;
             actual.layout();
             SnapshotParameters parameters = new SnapshotParameters();
@@ -56,7 +58,7 @@ class DiagnosticComponentsTest {
                 for (int x = 0; x < 220; x++)
                     assertEquals(left.getPixelReader().getArgb(x, y), right.getPixelReader().getArgb(x, y));
             }
-            actual.setSamples(new double[]{Double.NaN, -1});
+            actual.samples(new double[]{Double.NaN, -1});
             actual.layout();
             Canvas canvas = (Canvas) actual.getChildren().getFirst();
             WritableImage empty = canvas.snapshot(parameters, null);
@@ -72,8 +74,8 @@ class DiagnosticComponentsTest {
         runFx(() -> {
             SpeedGauge gauge = new SpeedGauge();
             List<Double> values = new ArrayList<>();
-            gauge.setOnValue(values::add);
-            gauge.setValue(1000, false);
+            gauge.onValue(values::add);
+            gauge.value(1000, false);
             assertEquals(1000, values.getLast());
             StackPane root = new StackPane(gauge);
             new Scene(root, 380, 300);
@@ -83,12 +85,12 @@ class DiagnosticComponentsTest {
             root.getChildren().clear();
             assertEquals(List.of("finished"), completed);
             assertEquals(0, values.getLast());
-            gauge.setValue(Double.NaN, false);
-            gauge.setValue(Double.POSITIVE_INFINITY, false);
+            gauge.value(Double.NaN, false);
+            gauge.value(Double.POSITIVE_INFINITY, false);
             assertTrue(values.stream().allMatch(Double::isFinite));
             int emitted = values.size();
             gauge.close();
-            gauge.setValue(80, false);
+            gauge.value(80, false);
             assertEquals(emitted, values.size());
             assertEquals(List.of("finished"), completed);
             return null;
@@ -98,13 +100,13 @@ class DiagnosticComponentsTest {
     @Test
     void adapterRowsSurviveTrafficUpdatesButRefreshVisibleErrors() throws Exception {
         runFx(() -> {
-            AdapterFacts.Nic nic = new AdapterFacts.Nic("Ethernet", "NIC", "AA", "{7}",
-                    AdapterFacts.Category.ETHERNET, true, 6, 7, 7, 1000, 1000, 1500, 1500, 10, 10,
-                    true, "192.168.1.1", "", List.of(new IphlpUnicast("192.168.1.20", 24, 4, 0, 0)),
-                    List.of(), List.of(), List.of(), "192.168.1.1", "", false, false);
-            IphlpRoute route = new IphlpRoute("0.0.0.0", 0, "192.168.1.1", 7, 10, false);
-            AdapterFacts.Snapshot snapshot = new AdapterFacts.Snapshot(List.of(nic), nic, List.of(route));
-            NetworkPathPane view = new NetworkPathPane((id, title, state, measured, target, reveal) -> {});
+            Adapter nic = new Adapter("Ethernet", "NIC", null, "{7}",
+                    Adapter.Category.ETHERNET, true, 6, 7, 7, 1000, 1000, 1500, 1500, 10, 10,
+                    true, Ip.parse("192.168.1.1"), "", List.of(new AssignedIp(Ip.parse("192.168.1.20"), 24, 4, 0, 0)),
+                    List.of(), List.of(), List.of(), Ip.parse("192.168.1.1"), null, false, false);
+            Route route = new Route(Prefix.parse("0.0.0.0/0"), Ip.parse("192.168.1.1"), 7, 10, false);
+            Adapter.Snapshot snapshot = new Adapter.Snapshot(List.of(nic), nic, List.of(route));
+            NetworkPathPane view = new NetworkPathPane((id, title, state, measured, target) -> {});
             StackPane root = new StackPane(view.adaptersNode());
             new Scene(root, 1300, 900);
             view.updateRoutes(snapshot, List.of(stats(0, 0)), 1);

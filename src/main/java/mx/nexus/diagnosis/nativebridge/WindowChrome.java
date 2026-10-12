@@ -27,27 +27,18 @@ public final class WindowChrome {
     private static final int DARK_MODE = 20;
     private static final int DARK_MODE_OLD = 19;
 
-    private static final MethodHandle FIND_WINDOW = bindFindWindow();
-    private static final MethodHandle DWM_SET = bindDwmSet();
+    private static final MethodHandle FIND_WINDOW = bind("user32", "FindWindowW", Desc.FIND_WINDOW);
+    private static final MethodHandle DWM_SET = bind("dwmapi", "DwmSetWindowAttribute", Desc.DWM_SET);
 
     private WindowChrome() {}
 
-    private static MethodHandle bindFindWindow() {
+    // CADA FUNCION SE ENLAZA POR SEPARADO; SI FALTA, LA VENTANA CONSERVA SU BARRA PREDETERMINADA
+    private static MethodHandle bind(String library, String symbol, FunctionDescriptor descriptor) {
         try {
-            MemorySegment addr = SymbolLookup.libraryLookup("user32", Arena.global()).find("FindWindowW").orElseThrow();
-            return Linker.nativeLinker().downcallHandle(addr, Desc.FIND_WINDOW);
+            MemorySegment addr = SymbolLookup.libraryLookup(library, Arena.global()).find(symbol).orElseThrow();
+            return Linker.nativeLinker().downcallHandle(addr, descriptor);
         } catch (Throwable t) {
-            LOGGER.debug(IT, "Cannot bind user32!FindWindowW", t);
-            return null;
-        }
-    }
-
-    private static MethodHandle bindDwmSet() {
-        try {
-            MemorySegment addr = SymbolLookup.libraryLookup("dwmapi", Arena.global()).find("DwmSetWindowAttribute").orElseThrow();
-            return Linker.nativeLinker().downcallHandle(addr, Desc.DWM_SET);
-        } catch (Throwable t) {
-            LOGGER.debug(IT, "Cannot bind dwmapi!DwmSetWindowAttribute", t);
+            LOGGER.debug(IT, "Cannot bind {}!{}", library, symbol, t);
             return null;
         }
     }

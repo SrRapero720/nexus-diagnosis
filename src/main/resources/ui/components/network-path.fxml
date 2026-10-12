@@ -1,8 +1,0 @@
-<?xml version="1.0" encoding="utf-8"?>
-<?import javafx.scene.control.*?>
-<?import javafx.scene.layout.*?>
-<!-- CUERPO: LAS TARJETAS COMPARTEN COLUMNAS RESPONSIVAS Y UNA SEPARACION DE SECCION. -->
-<VBox xmlns:fx="http://javafx.com/fxml/1" spacing="18">
-    <Region styleClass="nx-section-divider" mouseTransparent="true" />
-    <GridPane fx:id="cards" hgap="14" vgap="14" />
-</VBox>

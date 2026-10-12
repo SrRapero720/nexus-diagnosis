@@ -1,6 +1,7 @@
 package mx.nexus.diagnosis.ui.components;
 
-import mx.nexus.diagnosis.backend.PingProbe;
+import mx.nexus.diagnosis.component.PingProbe;
+import mx.nexus.diagnosis.data.Ip;
 import javafx.application.Platform;
 import javafx.scene.Scene;
 import javafx.scene.control.Label;
@@ -25,12 +26,12 @@ class DnsEditorTest {
     @Test
     void missingIpv4DoesNotEraseAManualIpv6Draft() throws Exception {
         fx(() -> {
-            try (DnsEditor editor = new DnsEditor(null, List.of("2606:4700:4700::1111"))) {
+            try (DnsEditor editor = new DnsEditor(null, List.of(Ip.parse("2606:4700:4700::1111")))) {
                 new Scene(editor.node(), 740, 800);
                 editor.node().applyCss();
                 editor.node().layout();
                 assertFalse(editor.automatic().isSelected());
-                assertEquals(List.of("2606:4700:4700::1111"), editor.servers());
+                assertEquals(List.of(Ip.parse("2606:4700:4700::1111")), editor.servers());
                 assertEquals("", editor.problem());
                 assertEquals(6, editor.presets().getChildren().size());
                 assertEquals(6, editor.node().lookupAll(".nx-state-badge").size());
@@ -67,14 +68,14 @@ class DnsEditorTest {
                     try { waiting = !release.await(5, TimeUnit.SECONDS); }
                     catch (InterruptedException ignored) {}
                 }
-                return new PingProbe.Result("192.0.2.1", 999, true, true);
+                return new PingProbe.Result(Ip.parse("192.0.2.1"), 999, true, true);
             });
             return created;
         });
         try {
             assertTrue(started.await(5, TimeUnit.SECONDS));
             fx(() -> {
-                editor.measure(preset -> new PingProbe.Result("192.0.2.2", 7, true, true));
+                editor.measure(preset -> new PingProbe.Result(Ip.parse("192.0.2.2"), 7, true, true));
                 return null;
             });
             release.countDown();

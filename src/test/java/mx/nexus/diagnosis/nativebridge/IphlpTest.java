@@ -1,6 +1,12 @@
 package mx.nexus.diagnosis.nativebridge;
 
+import mx.nexus.diagnosis.data.Dns;
+import mx.nexus.diagnosis.data.Ip;
+import mx.nexus.diagnosis.component.AdapterFacts;
+import mx.nexus.diagnosis.component.NetConfig;
+import mx.nexus.diagnosis.data.Adapter;
 import mx.nexus.diagnosis.TestShell;
+import mx.nexus.diagnosis.data.Neighbor;
 import java.io.BufferedReader;
 import java.io.InputStreamReader;
 import java.nio.charset.StandardCharsets;
@@ -8,7 +14,6 @@ import java.net.InetAddress;
 import java.util.ArrayList;
 import java.util.List;
 
-import mx.nexus.diagnosis.backend.result.IphlpAdapter;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -16,8 +21,6 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
-import mx.nexus.diagnosis.backend.AdapterFacts;
-import mx.nexus.diagnosis.backend.NetConfig;
 
 // PRUEBAS DE HUMO DEL BINDING IPHLP CONTRA LA MAQUINA REAL: VALIDA EL LAYOUT POR EL CAMPO LENGTH Y CRUZA PUERTA DE
 // ENLACE, DNS Y VECINOS CONTRA POWERSHELL. SE SALTAN SI EL BINDING NO ESTA DISPONIBLE.
@@ -35,10 +38,10 @@ class IphlpTest {
     @Test
     void everyRealAdapterHasGuidThatValidates() {
         assumeTrue(Iphlp.available(), "iphlpapi binding unavailable");
-        List<IphlpAdapter> adapters = Iphlp.adapters();
+        List<Adapter> adapters = Iphlp.adapters();
         assumeTrue(!adapters.isEmpty(), "no adapters reported");
         boolean any = false;
-        for (IphlpAdapter a: adapters) {
+        for (Adapter a: adapters) {
             if (a.ifIndex() <= 0) continue;
             any = true;
             assertNotNull(a.guid(), "adapter " + a.friendly() + " must expose an AdapterName GUID");
@@ -51,44 +54,45 @@ class IphlpTest {
     @Test
     void gatewayV4MatchesRoutePrint() {
         assumeTrue(Iphlp.available(), "iphlpapi binding unavailable");
-        AdapterFacts.Nic primary = AdapterFacts.capture().primary();
-        assumeTrue(primary != null && primary.gatewayV4() != null && !primary.gatewayV4().isBlank(),
+        Adapter primary = AdapterFacts.capture().primary();
+        assumeTrue(primary != null && primary.gatewayV4() != null,
                 "no active adapter with an IPv4 gateway");
-        String iphlpGw = primary.gatewayV4();
+        Ip iphlpGw = primary.gatewayV4();
         String psGw = ps("(Get-NetRoute -DestinationPrefix '0.0.0.0/0' -InterfaceIndex " + primary.ifIndex()
                 + " | Sort-Object RouteMetric | Select-Object -First 1).NextHop").trim();
         assumeTrue(!psGw.isBlank(), "PowerShell reported no default route");
-        assertEquals(psGw, iphlpGw, "Iphlp default gateway must match Get-NetRoute NextHop");
+        assertEquals(Ip.parse(psGw), iphlpGw, "Iphlp default gateway must match Get-NetRoute NextHop");
     }
 
     @Test
     void pathTableRetainsSourceDestinationInterfaceAndPmtu() throws Exception {
         assumeTrue(Iphlp.available(), "iphlpapi binding unavailable");
-        IphlpAdapter active = activeAdapter();
+        Adapter active = activeAdapter();
         assumeTrue(active != null, "no active adapter with an IPv4 gateway");
-        InetAddress target = InetAddress.getByName("1.1.1.1");
+        Ip anchor = Dns.CLOUDFLARE.primary(false);
+        InetAddress target = anchor.inet();
         IcmpEcho.probe(target, 128, 2_000);
         Iphlp.PathSnapshot snapshot = Iphlp.pathSnapshot();
         assertTrue(snapshot.ok(), "GetIpPathTable must distinguish success from an empty cache");
         Iphlp.IpPath path = snapshot.paths().stream()
-                .filter(value -> value.ifIndex() == active.ifIndex() && "1.1.1.1".equals(value.destination()))
+                .filter(value -> value.ifIndex() == active.ifIndex() && anchor.equals(value.destination()))
                 .findFirst().orElse(null);
         assumeTrue(path != null, "Windows did not retain the public ICMP destination in its path cache");
         assertTrue(active.unicastV4().stream().anyMatch(address -> address.ip().equals(path.source())),
                 "MIB_IPPATH_ROW source must belong to the reported interface: " + path);
         assertTrue(path.pathMtu() >= 576 && path.pathMtu() <= 65_535, "invalid PathMtu layout: " + path);
-        assertFalse(path.nextHop().isBlank(), "the public path must retain its current next hop");
+        assertNotNull(path.nextHop(), "the public path must retain its current next hop");
     }
 
     @Test
     void dnsServerAppearsInDnsClient() {
         assumeTrue(Iphlp.available(), "iphlpapi binding unavailable");
-        List<String> iphlpDns = new ArrayList<>();
-        for (IphlpAdapter a: Iphlp.adapters()) if (a.up()) iphlpDns.addAll(a.dnsV4());
+        List<Ip> iphlpDns = new ArrayList<>();
+        for (Adapter a: Iphlp.adapters()) if (a.up()) iphlpDns.addAll(a.dnsV4());
         assumeTrue(!iphlpDns.isEmpty(), "Iphlp reported no IPv4 DNS servers");
         String ps = ps("(Get-DnsClientServerAddress -AddressFamily IPv4).ServerAddresses");
         boolean match = false;
-        for (String dns: iphlpDns) if (ps.contains(dns)) match = true;
+        for (Ip dns: iphlpDns) if (ps.contains(dns.text())) match = true;
         assertTrue(match, "at least one Iphlp DNS server must appear in Get-DnsClientServerAddress: " + iphlpDns);
     }
 
@@ -97,19 +101,19 @@ class IphlpTest {
         assumeTrue(Iphlp.available(), "iphlpapi binding unavailable");
         Iphlp.NeighborSnapshot snapshot = Iphlp.neighborSnapshot();
         assertTrue(snapshot.ok(), "GetIpNetTable2 must distinguish success from an empty table");
-        List<Iphlp.Neighbor> neighbors = snapshot.neighbors();
+        List<Neighbor> neighbors = snapshot.neighbors();
         assumeTrue(!neighbors.isEmpty(), "neighbor cache empty on this machine (skipped)");
-        for (Iphlp.Neighbor n: neighbors) {
+        for (Neighbor n: neighbors) {
             assertTrue(n.ifIndex() > 0, "neighbor must retain its interface index");
-            assertTrue(n.mac().matches("([0-9A-F]{2}:){5}[0-9A-F]{2}"), "malformed MAC: " + n.mac());
-            assertFalse(n.mac().startsWith("33:33") || n.mac().startsWith("01:00:5E"), "multicast leaked: " + n.mac());
+            assertNotNull(n.mac(), "a neighbor row needs a 6-byte MAC");
+            assertTrue(n.mac().unicast(), "multicast leaked: " + n.mac());
         }
     }
 
     @Test
     void ifStatsCountersMatchNetAdapterStatistics() {
         assumeTrue(Iphlp.available(), "iphlpapi binding unavailable");
-        IphlpAdapter act = activeAdapter();
+        Adapter act = activeAdapter();
         assumeTrue(act != null, "no active adapter with an IPv4 gateway");
         Iphlp.IfStats st = null;
         for (Iphlp.IfStats s: Iphlp.ifStats()) if (s.ifIndex() == act.ifIndex()) st = s;
@@ -149,7 +153,7 @@ class IphlpTest {
     @Test
     void dadStateAndTransmitsMatchTheActiveIpv4Interface() {
         assumeTrue(Iphlp.available(), "iphlpapi binding unavailable");
-        IphlpAdapter active = activeAdapter();
+        Adapter active = activeAdapter();
         assumeTrue(active != null, "no active adapter with an IPv4 gateway");
         int dad = -1, retransmit = -1;
         for (Iphlp.IfRow row: Iphlp.interfaces())
@@ -172,10 +176,10 @@ class IphlpTest {
     @Test
     void ipv6PrefixAndSuffixOriginsMatchPowerShell() {
         assumeTrue(Iphlp.available(), "iphlpapi binding unavailable");
-        IphlpAdapter active = activeAdapter();
+        Adapter active = activeAdapter();
         assumeTrue(active != null, "no active adapter");
         var address = active.unicastV6().stream()
-                .filter(value -> mx.nexus.diagnosis.backend.IpTools.isGlobalV6(value.ip())).findFirst().orElse(null);
+                .filter(value -> value.ip().global()).findFirst().orElse(null);
         assumeTrue(address != null, "no global IPv6 on the active adapter");
         int ifIndex = active.ipv6IfIndex() > 0 ? active.ipv6IfIndex() : active.ifIndex();
         String command = "$a=Get-NetIPAddress -AddressFamily IPv6 -InterfaceIndex " + ifIndex
@@ -190,30 +194,30 @@ class IphlpTest {
     @Test
     void directedArpResolutionFindsTheActiveGateway() {
         assumeTrue(Iphlp.available(), "iphlpapi binding unavailable");
-        IphlpAdapter active = activeAdapter();
+        Adapter active = activeAdapter();
         assumeTrue(active != null, "no active adapter with an IPv4 gateway");
         Iphlp.NeighborResolution result = Iphlp.resolveNeighbor(active.ifIndex(), active.gatewayV4());
         assertTrue(result.checked(), "ResolveIpNetEntry2 must complete for the active gateway: " + result.code());
-        assertTrue(result.mac().matches("([0-9A-F]{2}:){5}[0-9A-F]{2}"),
+        assertNotNull(result.mac(),
                 "the active gateway must resolve to a MAC: " + result.mac());
     }
 
     @Test
     void directedNdpResolutionFindsTheActiveIpv6Gateway() {
         assumeTrue(Iphlp.available(), "iphlpapi binding unavailable");
-        IphlpAdapter active = activeAdapter();
-        assumeTrue(active != null && active.gatewayV6() != null && !active.gatewayV6().isBlank(),
+        Adapter active = activeAdapter();
+        assumeTrue(active != null && active.gatewayV6() != null,
                 "no active adapter with an IPv6 gateway");
         int ifIndex = active.ipv6IfIndex() > 0 ? active.ipv6IfIndex() : active.ifIndex();
         Iphlp.NeighborResolution result = Iphlp.resolveNeighbor(ifIndex, active.gatewayV6());
         assertTrue(result.checked(), "ResolveIpNetEntry2 NDP must complete for the IPv6 gateway: " + result.code());
-        assertTrue(result.mac().matches("([0-9A-F]{2}:){5}[0-9A-F]{2}"),
+        assertNotNull(result.mac(),
                 "the IPv6 gateway must resolve to a MAC: " + result.mac());
     }
 
-    private static IphlpAdapter activeAdapter() {
-        for (IphlpAdapter a: Iphlp.adapters()) {
-            if (a.up() && a.gatewayV4() != null && !a.gatewayV4().isBlank() && !a.unicastV4().isEmpty()) return a;
+    private static Adapter activeAdapter() {
+        for (Adapter a: Iphlp.adapters()) {
+            if (a.up() && a.gatewayV4() != null && !a.unicastV4().isEmpty()) return a;
         }
         return null;
     }

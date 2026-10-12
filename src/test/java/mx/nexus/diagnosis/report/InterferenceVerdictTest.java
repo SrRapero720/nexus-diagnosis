@@ -1,20 +1,20 @@
 package mx.nexus.diagnosis.report;
 
+import mx.nexus.diagnosis.component.DeepDiagnosis;
+import mx.nexus.diagnosis.data.State;
+import mx.nexus.diagnosis.component.ProxyConfig;
+import mx.nexus.diagnosis.component.TlsInspect;
 import java.time.Instant;
 import java.util.List;
 
 import org.junit.jupiter.api.Test;
 
-import mx.nexus.diagnosis.backend.DeepDiagnosis;
 import mx.nexus.diagnosis.nativebridge.Etw;
 import mx.nexus.diagnosis.nativebridge.BridgeAudit;
 import mx.nexus.diagnosis.nativebridge.NetServices;
-import mx.nexus.diagnosis.backend.ProxyConfig;
 import mx.nexus.diagnosis.nativebridge.RootStore;
-import mx.nexus.diagnosis.backend.TlsInspect;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -305,17 +305,6 @@ class InterferenceVerdictTest {
     @Test
     void deepOkIsGood() {
         assertEquals(State.GOOD, InterferenceVerdict.deepState(new DeepDiagnosis.DeepResult(DeepDiagnosis.State.OK, true, 0)));
-    }
-
-    @Test
-    void deepDeclinedIsNeutralNotError() {
-        // CALIBRACION: DECLINED ES UNA ELECCION LEGITIMA, NO UN ERROR
-        assertEquals(State.NEUTRAL, InterferenceVerdict.deepState(new DeepDiagnosis.DeepResult(DeepDiagnosis.State.DECLINED, false, 0)));
-    }
-
-    @Test
-    void deepUnavailableInDevIsNeutral() {
-        assertEquals(State.NEUTRAL, InterferenceVerdict.deepState(new DeepDiagnosis.DeepResult(DeepDiagnosis.State.UNAVAILABLE_IN_DEV, false, 0)));
     }
 
     @Test

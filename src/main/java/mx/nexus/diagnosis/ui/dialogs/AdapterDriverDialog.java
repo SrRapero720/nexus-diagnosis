@@ -25,8 +25,6 @@ import javafx.scene.control.TableView;
 import javafx.scene.control.TextArea;
 import javafx.scene.control.TextField;
 import javafx.scene.control.Tooltip;
-import javafx.scene.input.Clipboard;
-import javafx.scene.input.ClipboardContent;
 import javafx.scene.layout.GridPane;
 import javafx.scene.layout.HBox;
 import javafx.scene.layout.Priority;
@@ -60,8 +58,7 @@ public final class AdapterDriverDialog {
         Label empty = styled(fields.isEmpty() ? "El controlador no publica ajustes disponibles."
                 : "No hay ajustes que coincidan con la búsqueda.", "nx-sub");
         empty.setWrapText(true);
-        empty.setVisible(fields.isEmpty());
-        empty.managedProperty().bind(empty.visibleProperty());
+        show(empty, fields.isEmpty());
         rows.getChildren().add(empty);
         filter.textProperty().addListener((o, before, after) -> {
             String search = after.strip().toLowerCase(Locale.ROOT);
@@ -69,15 +66,13 @@ public final class AdapterDriverDialog {
             for (SettingField field: fields) {
                 boolean match = (field.setting.label() + ' ' + field.setting.key() + ' ' + field.setting.note())
                         .toLowerCase(Locale.ROOT).contains(search);
-                field.row.setVisible(match);
+                show(field.row, match);
                 visible |= match;
             }
-            empty.setVisible(!visible);
+            show(empty, !visible);
         });
         CheckBox restart = view.node("restart");
-        Label error = view.node("error");
-        error.visibleProperty().bind(error.textProperty().isNotEmpty());
-        error.managedProperty().bind(error.visibleProperty());
+        Label error = collapseEmpty(view.node("error"));
         Button apply = button("Aplicar ajustes", null, true);
         apply.setId("adapter-driver-settings-apply");
         apply.setDisable(true);
@@ -92,12 +87,11 @@ public final class AdapterDriverDialog {
             notes.setMinHeight(Region.USE_PREF_SIZE);
             rows.getChildren().add(notes);
         }
-        VBox panel = dialogPanel(I_SETTING, "Ajustes del adaptador", snapshot.name()
+        Dialog dialog = dialog(owner, I_SETTING, "Ajustes del adaptador", snapshot.name()
                 + " · Opciones publicadas por el controlador; sólo se aplican los valores modificados.",
-                view.root(), cancel, apply);
-        panel.setId("adapter-driver-settings-popup");
-        Runnable dismiss = popup(owner, panel, 820, 760, onClose);
-        cancel.setOnAction(event -> dismiss.run());
+                view.root(), 820, 760, onClose, cancel, apply);
+        dialog.panel().setId("adapter-driver-settings-popup");
+        Runnable dismiss = dialog.dismiss();
         apply.setOnAction(event -> {
             List<AdapterDriver.Change> changes = new ArrayList<>();
             for (SettingField field: fields) if (field.changed())
@@ -152,18 +146,13 @@ public final class AdapterDriverDialog {
         });
         copy.setOnAction(event -> {
             AdapterDriver.Value selected = table.getSelectionModel().getSelectedItem();
-            if (selected == null) return;
-            ClipboardContent content = new ClipboardContent();
-            content.putString(selected.value() == null ? "(nulo)" : selected.value());
-            Clipboard.getSystemClipboard().setContent(content);
+            if (selected != null) clipboard(selected.value() == null ? "(nulo)" : selected.value());
         });
         Button close = button("Cerrar", null, false);
         close.setId("adapter-driver-report-close");
-        VBox panel = dialogPanel(I_STREAM, "Informe del adaptador", snapshot.name() + " · Captura "
-                + CAPTURE_TIME.format(Instant.ofEpochMilli(snapshot.capturedAt())), view.root(), copy, close);
-        panel.setId("adapter-driver-report-popup");
-        Runnable dismiss = popup(owner, panel, 1100, 760, onClose);
-        close.setOnAction(event -> dismiss.run());
+        dialog(owner, I_STREAM, "Informe del adaptador", snapshot.name() + " · Captura "
+                + CAPTURE_TIME.format(Instant.ofEpochMilli(snapshot.capturedAt())), view.root(), 1100, 760, onClose, copy, close)
+                .panel().setId("adapter-driver-report-popup");
         filter.requestFocus();
     }
 
@@ -201,7 +190,7 @@ public final class AdapterDriverDialog {
             row = view.root();
             Label title = view.node("title");
             title.setText(setting.label().isBlank() ? setting.key() : setting.label());
-            title.setTooltip(tooltip(setting.key()));
+            tip(title, setting.key());
             HBox heading = view.node("heading");
             VBox caption = view.node("caption");
             String limits = setting.kind() == AdapterDriver.Kind.NUMBER && setting.min() != null && setting.max() != null
@@ -259,7 +248,7 @@ public final class AdapterDriverDialog {
                         : String.join(" · ", setting.values()));
                 current.setEditable(false);
                 current.setMinWidth(0);
-                current.setTooltip(tooltip("Sólo lectura\n" + current.getText()));
+                tip(current, "Sólo lectura\n" + current.getText());
                 Label readOnly = badge("Sólo lectura", BadgeVariant.AMBER);
                 readOnly.setId("adapter-driver-readonly");
                 readOnly.setMinSize(Region.USE_PREF_SIZE, Region.USE_PREF_SIZE);
@@ -271,7 +260,6 @@ public final class AdapterDriverDialog {
             editor.setUserData(setting.key());
             row.add(editor, 1, 0);
             GridPane.setHgrow(editor, Priority.ALWAYS);
-            row.managedProperty().bind(row.visibleProperty());
         }
 
         boolean changed() { return !setting.values().equals(values.get()); }

@@ -1,18 +1,16 @@
 package mx.nexus.diagnosis.ui;
 
-import mx.nexus.diagnosis.backend.AdapterFacts;
-import mx.nexus.diagnosis.backend.MultiWan;
-import mx.nexus.diagnosis.backend.Topology;
-import mx.nexus.diagnosis.model.Computer;
-import mx.nexus.diagnosis.model.Network;
-import mx.nexus.diagnosis.model.NetworkAdapter;
-import mx.nexus.diagnosis.model.WanPath;
-import mx.nexus.diagnosis.model.Wan;
-import mx.nexus.diagnosis.model.NetworkDevice;
-import mx.nexus.diagnosis.model.IpAddress;
-import mx.nexus.diagnosis.backend.result.HostEvidence;
-import mx.nexus.diagnosis.ui.components.Components;
+import mx.nexus.diagnosis.data.Computer;
+import mx.nexus.diagnosis.data.HostEvidence;
+import mx.nexus.diagnosis.data.Ip;
+import mx.nexus.diagnosis.data.DeviceKind;
+import mx.nexus.diagnosis.data.Prefix;
+import mx.nexus.diagnosis.data.Device;
+import mx.nexus.diagnosis.data.Wan;
+import mx.nexus.diagnosis.data.WanPath;
 import mx.nexus.diagnosis.ui.screens.DashboardScreen;
+import mx.nexus.diagnosis.data.Adapter;
+import mx.nexus.diagnosis.data.Segment;
 import javafx.application.Platform;
 import javafx.scene.Node;
 import java.nio.file.Path;
@@ -26,36 +24,35 @@ import java.util.concurrent.TimeUnit;
 import static org.junit.jupiter.api.Assertions.*;
 
 class DashboardNetworkSnapshotTest {
+    private static final Adapter NIC = new Adapter("Ethernet", "", null, "fixture", Adapter.Category.ETHERNET, true, 6, 7, 7, 0, 0,
+            1500, 1500, 10, 10, false, null, "", List.of(), List.of(), List.of(), List.of(), null, null, false, false);
+
     @Test
     void publicExitEvidenceNeverCreatesDeviceRowsAndRealDevicesRemainVisible() throws Exception {
         try { Platform.startup(() -> {}); } catch (IllegalStateException ignored) {}
         FutureTask<Void> task = new FutureTask<>(() -> {
             DashboardScreen screen = new DashboardScreen();
             try {
-                var exits = List.of(new MultiWan.Exit("8.8.8.8", 3, 1, true), new MultiWan.Exit("9.9.9.9", 2, 1, true),
-                        new MultiWan.Exit("1.1.1.1", 1, 1, true));
-                var path = new MultiWan.Path(new MultiWan.Candidate("Ethernet", "fixture", 7, "192.168.1.20", "192.168.1.1"), exits, 24, 12, 3);
-                var wans = exits.stream().map(exit -> new Wan(exit.publicIp(), "fixture", "192.168.1.20", "", "",
-                        exit.publicIp(), Wan.Knowledge.UNKNOWN, Wan.Freshness.RECENT, exit.flows(), 1, 1, 1,
-                        exit.flows() >= 2 ? 1 : 0)).toList();
-                var network = new Network("lan:7:192.168.1.0/24", "", 7, "Router", "192.168.1.0/24", Components.I_NETWORK,
-                        Topology.Kind.PRIMARY_DHCP, Topology.Layout.CHAIN, 0, List.of(), wans, "", "");
-                var adapter = new NetworkAdapter("fixture", 7, 7, "Ethernet", "", "", AdapterFacts.Category.ETHERNET,
-                        true, 0, 0, List.of(), List.of(), List.of(), List.of(network), List.of(WanPath.from(path, wans)), null);
-                screen.applyNetwork(new Computer.Snapshot(1, 1, List.of(adapter)));
+                var connection = new Wan.Connection("Ethernet", "fixture", 7, Ip.parse("192.168.1.20"), Ip.parse("192.168.1.1"));
+                var wans = List.of("8.8.8.8", "9.9.9.9", "1.1.1.1").stream().map(ip -> new Wan(connection, null, "",
+                        Ip.parse(ip), 2, 1, 1)).toList();
+                var path = new WanPath(connection, wans, 24, 12, 3);
+                var network = new Segment("lan:7:192.168.1.0/24", "", Prefix.parse("192.168.1.0/24"), "Router",
+                        Segment.Kind.PRIMARY_DHCP, Segment.Layout.CHAIN, 0, List.of(), List.of(), "", "");
+                var adapter = new Computer.Link(NIC, List.of(network), List.of(path));
+                screen.applyNetwork(new Computer(1, 1, List.of(adapter)));
                 var root = new StackPane(screen.node());
                 ThemeTest.scene(root, 1320, 860);
                 assertTrue(screen.deviceRows.getChildren().isEmpty());
                 assertTrue(root.lookupAll("#device-wan-exit").isEmpty());
-                var devices = IntStream.rangeClosed(1, 5).mapToObj(number -> new NetworkDevice("device-" + number,
-                        "Device " + number, number == 1 ? "Router" : "Dispositivo", "host-" + number, "", "", number == 1,
-                        List.of(IpAddress.observed("192.168.1." + number)), HostEvidence.NONE,
-                        NetworkDevice.Presence.OBSERVED, 2, 2)).toList();
-                var populated = new Network(network.id(), "", 7, "Router", network.cidr(), Components.I_NETWORK,
-                        network.kind(), network.layout(), 0, devices, wans, "", network.cidr());
-                adapter = new NetworkAdapter("fixture", 7, 7, "Ethernet", "", "", AdapterFacts.Category.ETHERNET,
-                        true, 0, 0, List.of(), List.of(), List.of(), List.of(populated), List.of(WanPath.from(path, wans)), null);
-                screen.applyNetwork(new Computer.Snapshot(2, 2, List.of(adapter)));
+                var devices = IntStream.rangeClosed(1, 5).mapToObj(number -> new Device("device-" + number,
+                        Ip.parse("192.168.1." + number), null, number == 1, null, null, List.of(), "Device " + number,
+                        number == 1 ? DeviceKind.ROUTER : DeviceKind.GENERIC, "host-" + number, "", HostEvidence.NONE,
+                        Device.Presence.OBSERVED, 2, 2)).toList();
+                var populated = new Segment(network.id(), "", network.anchor(), "Router", network.kind(), network.layout(), 0, devices,
+                        List.of(), "", network.anchor().text());
+                adapter = new Computer.Link(NIC, List.of(populated), List.of(path));
+                screen.applyNetwork(new Computer(2, 2, List.of(adapter)));
                 root.applyCss(); root.layout();
                 capture(root, "wan-unresolved");
                 assertEquals(5, screen.deviceRows.getChildren().size());
@@ -64,9 +61,13 @@ class DashboardNetworkSnapshotTest {
                         .anyMatch(label -> label.getText().equals("Salida WAN") || label.getText().contains("Local no observable")));
                 assertTrue(root.lookupAll(".label").stream().filter(Label.class::isInstance).map(Label.class::cast)
                         .anyMatch(label -> label.getText().equals("5 conectados")));
-                assertEquals(3, adapter.wanPaths().getFirst().observedCount());
-                assertEquals(2, adapter.wanPaths().getFirst().confirmedCount());
-                screen.applyNetwork(new Computer.Snapshot(3, 3, List.of()));
+                assertEquals(3, adapter.wanPaths().getFirst().publics().size());
+                assertTrue(adapter.wanPaths().getFirst().multipleEgress());
+                assertFalse(screen.deviceRows.lookupAll(".label").stream().filter(Label.class::isInstance).map(Label.class::cast)
+                        .anyMatch(label -> label.getText().contains("8.8.8.8")), "branchless public IPs stay out of the device rows");
+                assertTrue(root.lookupAll("#topology-node").stream().noneMatch(node -> String.valueOf(node.getAccessibleText()).contains("8.8.8.8")),
+                        "branchless public IPs stay out of the map");
+                screen.applyNetwork(new Computer(3, 3, List.of()));
                 assertTrue(screen.deviceRows.getChildren().isEmpty());
             } finally { screen.close(); }
             return null;
@@ -81,16 +82,15 @@ class DashboardNetworkSnapshotTest {
             DashboardScreen screen = new DashboardScreen();
             try {
                 String local = "192.168.100.1", branch = "path:7:wan:192.168.100.1", rootId = "lan:7:192.168.1.0/24";
-                var wans = List.of(new Wan("wan-a", "fixture", "192.168.1.20", branch, local, "8.8.8.8", Wan.Knowledge.CORRELATED,
-                        Wan.Freshness.RECENT, 2, 2, 1, 2, 2), new Wan("wan-b", "fixture", "192.168.1.20", branch, local, "9.9.9.9", Wan.Knowledge.CORRELATED,
-                        Wan.Freshness.RECENT, 2, 2, 1, 2, 2));
-                var router = new NetworkDevice("router", "Router", "Router", "router.local", "", "", true,
-                        List.of(IpAddress.observed(local)), HostEvidence.NONE, NetworkDevice.Presence.OBSERVED, 2, 2);
-                var lan = new Network(rootId, "", 7, "LAN", "192.168.1.0/24", "", Topology.Kind.LAN, Topology.Layout.CHAIN, 0, List.of(), List.of(), "", "");
-                var wan = new Network(branch, rootId, 7, "WAN0", local, "", Topology.Kind.WAN, Topology.Layout.CHAIN, 1, List.of(router), wans, "", local);
-                var adapter = new NetworkAdapter("fixture", 7, 7, "Ethernet", "", "", AdapterFacts.Category.ETHERNET, true, 0, 0,
-                        List.of(), List.of(), List.of(), List.of(lan, wan), List.of(new WanPath(7, "192.168.1.20", "192.168.1.1", wans, 24, 24, 3)), null);
-                screen.applyNetwork(new Computer.Snapshot(1, 2, List.of(adapter)));
+                var connection = new Wan.Connection("Ethernet", "fixture", 7, Ip.parse("192.168.1.20"), Ip.parse("192.168.1.1"));
+                var wans = List.of(new Wan(connection, Ip.parse(local), branch, Ip.parse("8.8.8.8"), 2, 2, 2),
+                        new Wan(connection, Ip.parse(local), branch, Ip.parse("9.9.9.9"), 2, 2, 2));
+                var router = new Device("router", Ip.parse(local), null, true, null, null, List.of(), "Router", DeviceKind.ROUTER,
+                        "router.local", "", HostEvidence.NONE, Device.Presence.OBSERVED, 2, 2);
+                var lan = new Segment(rootId, "", Prefix.parse("192.168.1.0/24"), "LAN", Segment.Kind.LAN, Segment.Layout.CHAIN, 0, List.of(), List.of(), "", "");
+                var wan = new Segment(branch, rootId, Ip.parse(local), "WAN0", Segment.Kind.WAN, Segment.Layout.CHAIN, 1, List.of(router), wans, "", local);
+                var adapter = new Computer.Link(NIC, List.of(lan, wan), List.of(new WanPath(connection, wans, 24, 24, 3)));
+                screen.applyNetwork(new Computer(1, 2, List.of(adapter)));
                 screen.selectSubnet(branch);
                 var root = new StackPane(screen.node());
                 ThemeTest.scene(root, 1320, 860);

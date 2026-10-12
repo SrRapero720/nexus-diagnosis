@@ -160,7 +160,7 @@ public final class Elevate {
         return "runtime".equals(System.getProperty("org.graalvm.nativeimage.imagecode"));
     }
 
-    // LANZA EL AYUDANTE CON ENDPOINT, SECRETO Y PID LOCAL PARA UNA SESION AUTORIZADA POR UAC.
+    // LANZA EL AYUDANTE CON ENDPOINT, SECRETO Y PID LOCAL; SIN ELEVACION PREVIA LA SESION LA AUTORIZA UAC.
     // EN DESARROLLO REQUIERE ACTIVAR LA OPCIÓN DE ELEVACIÓN; SIN ELLA DEVUELVE UNAVAILABLE_IN_DEV.
     public static Result launch(String helperId, String token) {
         return launch(helperId, token, Boolean.getBoolean("nexus.dev.elevate"));
@@ -193,18 +193,19 @@ public final class Elevate {
                     .collect(Collectors.joining(" ")) + " " + switches;
         }
 
-        return execute("runas", file, params, null, SW_HIDE);
-    }
-
-    /** Ejecuta un programa oculto y sin elevar, espera hasta 15 s y devuelve su código de salida (-1 si falla). */
-    public static int open(String file, String params) {
-        Result result = execute("open", file, params, null, SW_HIDE);
-        return result.state() == State.LAUNCHED ? reap(result.process(), 15_000) : -1;
+        // UN PADRE YA ELEVADO LANZA CON "open": EL HIJO HEREDA SU TOKEN COMPLETO SIN PEDIR CONSENTIMIENTO NI MOSTRAR UAC
+        return execute(Privilege.elevated() ? "open" : "runas", file, params, null, SW_HIDE);
     }
 
     private static Result execute(String verb, String file, String params, String directory, int show) {
         if (SHELL_EXEC == null || file == null) return new Result(State.FAILED, 0, 0, -1);
-        boolean coInit = coInitialize();
+        // S_OK Y S_FALSE AUMENTAN EL CONTADOR COM; AMBOS EXIGEN CoUninitialize, RPC_E_CHANGED_MODE NO.
+        boolean coInit = false;
+        if (CO_INIT != null) try {
+            coInit = (int) CO_INIT.invokeExact(MemorySegment.NULL, COINIT_APARTMENTTHREADED) >= 0;
+        } catch (Throwable t) {
+            LOGGER.debug(IT, "CoInitializeEx failed", t);
+        }
         try (Arena ar = Arena.ofConfined()) {
             MemorySegment sei = ar.allocate(SEI_SIZE);
             sei.set(JAVA_INT, OFF_CBSIZE, (int) SEI_SIZE);
@@ -238,11 +239,20 @@ public final class Elevate {
                 LOGGER.warn(IT, "ShellExecuteExW returned TRUE but hProcess is NULL");
                 return new Result(State.FAILED, 0, 0, 0);
             }
-            long pid = processId(hProcess);
+            long pid = 0;
+            try {
+                pid = (int) GET_PROCESS_ID.invokeExact(MemorySegment.ofAddress(hProcess)) & 0xFFFFFFFFL;
+            } catch (Throwable t) {
+                LOGGER.debug(IT, "GetProcessId failed", t);
+            }
             LOGGER.info(IT, "Elevated process launched pid={}", pid);
             return new Result(State.LAUNCHED, pid, hProcess, 0);
         } finally {
-            if (coInit) coUninitialize();
+            if (coInit) try {
+                CO_UNINIT.invokeExact();
+            } catch (Throwable t) {
+                LOGGER.debug(IT, "CoUninitialize failed", t);
+            }
         }
     }
 
@@ -280,37 +290,6 @@ public final class Elevate {
             }
         }
         return code;
-    }
-
-    // ===================== HELPERS NATIVOS =====================
-
-    private static long processId(long hProcess) {
-        try {
-            return (int) GET_PROCESS_ID.invokeExact(MemorySegment.ofAddress(hProcess)) & 0xFFFFFFFFL;
-        } catch (Throwable t) {
-            LOGGER.debug(IT, "GetProcessId failed", t);
-            return 0;
-        }
-    }
-
-    // S_OK Y S_FALSE AUMENTAN EL CONTADOR COM; AMBOS EXIGEN CoUninitialize, RPC_E_CHANGED_MODE NO.
-    private static boolean coInitialize() {
-        if (CO_INIT == null) return false;
-        try {
-            int hr = (int) CO_INIT.invokeExact(MemorySegment.NULL, COINIT_APARTMENTTHREADED);
-            return hr >= 0;
-        } catch (Throwable t) {
-            LOGGER.debug(IT, "CoInitializeEx failed", t);
-            return false;
-        }
-    }
-
-    private static void coUninitialize() {
-        try {
-            CO_UNINIT.invokeExact();
-        } catch (Throwable t) {
-            LOGGER.debug(IT, "CoUninitialize failed", t);
-        }
     }
 
 }

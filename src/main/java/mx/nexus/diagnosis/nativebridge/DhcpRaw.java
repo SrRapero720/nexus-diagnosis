@@ -1,37 +1,28 @@
 package mx.nexus.diagnosis.nativebridge;
 
-import mx.nexus.diagnosis.backend.result.IphlpAdapter;
-import mx.nexus.diagnosis.backend.result.IphlpUnicast;
-import mx.nexus.diagnosis.backend.result.LanAnomalies.DhcpScan;
-import mx.nexus.diagnosis.backend.DhcpProbe;
+import mx.nexus.diagnosis.data.Ip;
 import org.apache.logging.log4j.Marker;
 import org.apache.logging.log4j.MarkerManager;
 
 import java.lang.foreign.*;
 import java.lang.invoke.MethodHandle;
 import java.lang.invoke.VarHandle;
-import java.net.Inet4Address;
-import java.net.InetAddress;
-import java.security.SecureRandom;
-import java.util.List;
+import java.util.function.Consumer;
 
 import static mx.nexus.diagnosis.NexusDiagnosis.LOGGER;
-import static mx.nexus.diagnosis.config.Timing.DHCP_RETRY;
-import static mx.nexus.diagnosis.config.Timing.DHCP_WINDOW;
 import static java.lang.foreign.ValueLayout.*;
 
-// SONDA DHCPV4 ELEVADA CON WINSOCK RAW Y SIO_RCVALL; VALIDA GUID E IPV4 CONTRA EL ADAPTADOR REAL.
-// EMITE DOS DHCPINFORM SIN ENLAZAR UDP/68 NI DESPLAZAR AL SERVICIO DHCP DE WINDOWS.
+// INTERCAMBIO DHCPV4 CRUDO PARA DhcpProbe: ENVIA SU PETICION POR DIFUSION Y CAPTURA LAS RESPUESTAS CON SIO_RCVALL,
+// SIN ENLAZAR UDP/68 NI DESPLAZAR AL SERVICIO DHCP DE WINDOWS. EL CODEC Y LA VALIDACION VIVEN EN EL COMPONENTE
 @SuppressWarnings("restricted")
 public final class DhcpRaw {
     private static final Marker IT = MarkerManager.getMarker(DhcpRaw.class.getSimpleName());
-    private static final SecureRandom RANDOM = new SecureRandom();
     private static final int AF_INET = 2, SOCK_RAW = 3, IPPROTO_IP = 0, IPPROTO_UDP = 17;
     private static final int SOL_SOCKET = 0xFFFF, SO_BROADCAST = 0x0020, SO_SNDTIMEO = 0x1005, SO_RCVTIMEO = 0x1006;
     private static final int SIO_RCVALL = (int) 0x98000001L, RCVALL_OFF = 0, RCVALL_IPLEVEL = 3;
     private static final int SOCKET_ERROR = -1, WSAETIMEDOUT = 10060, WSAEWOULDBLOCK = 10035, WSAEINTR = 10004;
     private static final long INVALID_SOCKET = -1L;
-    private static final int RECEIVE_MS = 180, PACKET_CAP = 50_000, IF_TYPE_LOOPBACK = 24, IF_TYPE_TUNNEL = 131;
+    private static final int RECEIVE_MS = 180, PACKET_CAP = 50_000;
 
     // DESCRIPTORES FFM PUROS PARA EL REGISTRO ANTICIPADO DE NATIVE-IMAGE.
     public static final class Desc {
@@ -93,26 +84,14 @@ public final class DhcpRaw {
                 && SET_OPT != null && IOCTL != null && SEND_TO != null && RECV != null;
     }
 
-    // AUDITA EL ADAPTADOR CUYO GUID E IPV4 COINCIDEN CON LA MISMA INTERFAZ ACTIVA; REQUIERE ELEVACIÓN.
-    // ACOTA LA OBSERVACIÓN AL PLAZO EN MILISEGUNDOS, AUN SI NO LLEGA NINGUNA RESPUESTA.
-    public static DhcpScan audit(String ifGuid, String localV4, int windowMs, int retryMs) {
-        if (windowMs != DHCP_WINDOW.clamp(windowMs) || retryMs != DHCP_RETRY.clamp(retryMs) || retryMs >= windowMs)
-            throw new IllegalArgumentException("invalid DHCP observation timing");
+    // RESULTADO DE UN INTERCAMBIO: attempted ES VERDADERO EN CUANTO LA CAPTURA QUEDO ACTIVA Y failure ES EL MOTIVO DE UN
+    // FALLO, O null SI LA VENTANA DE OBSERVACION TERMINO CON NORMALIDAD
+    public record Exchange(boolean attempted, String failure) {}
+
+    // ENVIA request POR DIFUSION DESDE localV4, LO REPITE A retryMs Y ENTREGA A sink CADA DATAGRAMA IPV4 UDP 67->68
+    // CAPTURADO HASTA windowMs; LA CAPTURA RAW (SIO_RCVALL) SOLO FUNCIONA ELEVADA
+    public static Exchange exchange(Ip localV4, byte[] request, int windowMs, int retryMs, Consumer<byte[]> sink) {
         long startedAt = System.nanoTime(), deadline = startedAt + windowMs * 1_000_000L;
-        if (!Privilege.elevated()) return failed(false, "La sonda DHCP raw requiere elevacion");
-        if (!available()) return failed(false, "Winsock raw no esta disponible");
-        IphlpAdapter adapter = target(ifGuid, localV4);
-        if (adapter == null) return failed(false, "GUID o IPv4 no corresponden a un adaptador activo");
-
-        int xid = RANDOM.nextInt();
-        byte[] request;
-        try {
-            request = DhcpProbe.inform(localV4, adapter.mac(), xid);
-        } catch (IllegalArgumentException e) {
-            return failed(false, e.getMessage());
-        }
-        DhcpProbe.Collector collector = DhcpProbe.collector(xid, adapter.mac(), localV4);
-
         Arena arena = Arena.ofConfined();
         MemorySegment state = arena.allocate(Desc.STATE);
         long receiveSocket = INVALID_SOCKET, sendSocket = INVALID_SOCKET;
@@ -120,43 +99,47 @@ public final class DhcpRaw {
         try {
             MemorySegment wsaData = arena.allocate(512, 8);
             int rc = (int) STARTUP.invokeExact((short) 0x0202, wsaData);
-            if (rc != 0) return failed(false, "WSAStartup fallo con " + rc);
+            if (rc != 0) return new Exchange(false, "WSAStartup fallo con " + rc);
             startupDone = true;
 
+            // EL SOCKET CRUDO IP ATADO A NUESTRA IPV4 CON SIO_RCVALL VE TODOS LOS DATAGRAMAS DE LA INTERFAZ, INCLUIDAS LAS
+            // RESPUESTAS AL PUERTO 68 QUE EL SERVICIO DHCP DE WINDOWS YA TIENE ENLAZADO
             receiveSocket = (long) SOCKET.invokeExact(state, AF_INET, SOCK_RAW, IPPROTO_IP);
-            if (receiveSocket == INVALID_SOCKET) return failed(false, error("socket de captura", state));
+            if (receiveSocket == INVALID_SOCKET) return new Exchange(false, error("socket de captura", state));
             MemorySegment local = sockaddr(arena, localV4);
             if ((int) BIND.invokeExact(state, receiveSocket, local, 16) == SOCKET_ERROR)
-                return failed(false, error("bind de captura", state));
+                return new Exchange(false, error("bind de captura", state));
             MemorySegment timeout = arena.allocate(JAVA_INT);
             timeout.set(JAVA_INT, 0, RECEIVE_MS);
             if ((int) SET_OPT.invokeExact(state, receiveSocket, SOL_SOCKET, SO_RCVTIMEO, timeout, 4) == SOCKET_ERROR)
-                return failed(false, error("timeout de captura", state));
+                return new Exchange(false, error("timeout de captura", state));
 
             MemorySegment mode = arena.allocate(JAVA_INT), returned = arena.allocate(JAVA_INT);
             mode.set(JAVA_INT, 0, RCVALL_IPLEVEL);
             if ((int) IOCTL.invokeExact(state, receiveSocket, SIO_RCVALL, mode, 4, MemorySegment.NULL, 0,
                     returned, MemorySegment.NULL, MemorySegment.NULL) == SOCKET_ERROR)
-                return failed(false, error("SIO_RCVALL", state));
+                return new Exchange(false, error("SIO_RCVALL", state));
             captureOn = true;
 
+            // EL ENVIO VA POR UN SOCKET CRUDO UDP: request YA TRAE LA CABECERA UDP 68->67 Y WINDOWS SOLO PONE LA IP
             sendSocket = (long) SOCKET.invokeExact(state, AF_INET, SOCK_RAW, IPPROTO_UDP);
-            if (sendSocket == INVALID_SOCKET) return failed(true, error("socket de envio", state));
+            if (sendSocket == INVALID_SOCKET) return new Exchange(true, error("socket de envio", state));
             if ((int) BIND.invokeExact(state, sendSocket, local, 16) == SOCKET_ERROR)
-                return failed(true, error("bind de envio", state));
+                return new Exchange(true, error("bind de envio", state));
             MemorySegment enabled = arena.allocate(JAVA_INT);
             enabled.set(JAVA_INT, 0, 1);
             if ((int) SET_OPT.invokeExact(state, sendSocket, SOL_SOCKET, SO_BROADCAST, enabled, 4) == SOCKET_ERROR)
-                return failed(true, error("SO_BROADCAST", state));
+                return new Exchange(true, error("SO_BROADCAST", state));
             if ((int) SET_OPT.invokeExact(state, sendSocket, SOL_SOCKET, SO_SNDTIMEO, timeout, 4) == SOCKET_ERROR)
-                return failed(true, error("timeout de envio", state));
+                return new Exchange(true, error("timeout de envio", state));
 
-            MemorySegment destination = sockaddr(arena, "255.255.255.255");
+            // LA PETICION VA A LA DIFUSION LIMITADA DEL ENLACE: RESPONDE CUALQUIER SERVIDOR DHCP PRESENTE
+            MemorySegment destination = sockaddr(arena, Ip.BROADCAST);
             MemorySegment wire = arena.allocate(request.length, 1);
             for (int i = 0; i < request.length; i++) wire.set(JAVA_BYTE, i, request[i]);
             attempted = true;
             if ((int) SEND_TO.invokeExact(state, sendSocket, wire, request.length, 0, destination, 16) != request.length)
-                return failed(true, error("primer DHCPINFORM", state));
+                return new Exchange(true, error("primer DHCPINFORM", state));
 
             long retryAt = System.nanoTime() + retryMs * 1_000_000L;
             boolean retried = false;
@@ -166,22 +149,21 @@ public final class DhcpRaw {
                 if (!retried && System.nanoTime() >= retryAt) {
                     retried = true;
                     if ((int) SEND_TO.invokeExact(state, sendSocket, wire, request.length, 0, destination, 16) != request.length)
-                        return withServers(collector, "El segundo DHCPINFORM fallo: " + error("sendto", state));
+                        return new Exchange(true, "El segundo DHCPINFORM fallo: " + error("sendto", state));
                 }
                 int read = (int) RECV.invokeExact(state, receiveSocket, buffer, 65_535, 0);
                 if (read == SOCKET_ERROR) {
                     int code = (int) Desc.ERROR.get(state, 0L);
                     if (code == WSAETIMEDOUT || code == WSAEWOULDBLOCK || code == WSAEINTR) continue;
-                    return withServers(collector, "recv fallo con Winsock " + code);
+                    return new Exchange(true, "recv fallo con Winsock " + code);
                 }
-                if (++packets > PACKET_CAP) return withServers(collector, "Captura DHCP saturada");
-                if (!dhcpCandidate(buffer, read)) continue;
-                collector.accept(buffer.asSlice(0, read).toArray(JAVA_BYTE), read);
+                if (++packets > PACKET_CAP) return new Exchange(true, "Captura DHCP saturada");
+                if (dhcpCandidate(buffer, read)) sink.accept(buffer.asSlice(0, read).toArray(JAVA_BYTE));
             }
-            return collector.result();
+            return new Exchange(true, null);
         } catch (Throwable t) {
-            LOGGER.warn(IT, "DHCP raw audit failed", t);
-            return withServers(collector, "Fallo nativo DHCP: " + t.getClass().getSimpleName());
+            LOGGER.warn(IT, "DHCP raw exchange failed", t);
+            return new Exchange(attempted || captureOn, "Fallo nativo DHCP: " + t.getClass().getSimpleName());
         } finally {
             if (captureOn && receiveSocket != INVALID_SOCKET) {
                 try {
@@ -204,55 +186,12 @@ public final class DhcpRaw {
             }
             arena.close();
             if (attempted && System.nanoTime() - startedAt > (windowMs + 1000L) * 1_000_000L)
-                LOGGER.warn(IT, "DHCP raw audit exceeded its absolute five-second contract");
+                LOGGER.warn(IT, "DHCP raw exchange exceeded its observation window by more than a second");
         }
     }
 
-    private static IphlpAdapter target(String guid, String localV4) {
-        if (guid == null || localV4 == null) return null;
-        InetAddress parsed;
-        try {
-            parsed = InetAddress.ofLiteral(localV4);
-        } catch (IllegalArgumentException e) {
-            return null;
-        }
-        if (!(parsed instanceof Inet4Address) || parsed.isAnyLocalAddress() || parsed.isLoopbackAddress()
-                || parsed.isLinkLocalAddress() || parsed.isMulticastAddress()) return null;
-        for (IphlpAdapter adapter: Iphlp.adapters()) {
-            if (!adapter.up() || adapter.ifType() == IF_TYPE_LOOPBACK || adapter.ifType() == IF_TYPE_TUNNEL
-                    || adapter.guid() == null || !adapter.guid().equalsIgnoreCase(guid)) continue;
-            boolean owns = false;
-            for (IphlpUnicast address: adapter.unicastV4())
-                if (localV4.equals(address.ip())) {
-                    owns = true;
-                    break;
-                }
-            if (owns && validMac(adapter.mac())) return adapter;
-        }
-        return null;
-    }
-
-    private static boolean validMac(String value) {
-        if (value == null) return false;
-        String[] parts = value.split("[:-]", -1);
-        if (parts.length != 6) return false;
-        try {
-            int nonzero = 0, first = -1;
-            for (int i = 0; i < parts.length; i++) {
-                String part = parts[i];
-                if (part.length() != 2) return false;
-                int octet = Integer.parseInt(part, 16);
-                if (i == 0) first = octet;
-                nonzero |= octet;
-            }
-            return nonzero != 0 && (first & 1) == 0;
-        } catch (NumberFormatException e) {
-            return false;
-        }
-    }
-
-    private static MemorySegment sockaddr(Arena arena, String ipv4) {
-        byte[] address = InetAddress.ofLiteral(ipv4).getAddress();
+    private static MemorySegment sockaddr(Arena arena, Ip ipv4) {
+        byte[] address = ipv4.bytes();
         MemorySegment socketAddress = arena.allocate(16, 4);
         socketAddress.fill((byte) 0);
         socketAddress.set(JAVA_SHORT_UNALIGNED, 0, (short) AF_INET);
@@ -260,6 +199,8 @@ public final class DhcpRaw {
         return socketAddress;
     }
 
+    // DATAGRAMA IPV4 (NIBBLE ALTO 4) Y UDP (PROTOCOLO 17 @9) DEL PUERTO 67 DEL SERVIDOR AL 68 DEL CLIENTE; LA CABECERA
+    // IP MIDE EL NIBBLE BAJO DEL PRIMER BYTE POR 4 Y LOS PUERTOS UDP VAN JUSTO DESPUES
     private static boolean dhcpCandidate(MemorySegment packet, int length) {
         if (length < 28 || (packet.get(JAVA_BYTE, 0) & 0xF0) != 0x40 || packet.get(JAVA_BYTE, 9) != 17) return false;
         int ihl = (packet.get(JAVA_BYTE, 0) & 0x0F) * 4;
@@ -267,16 +208,6 @@ public final class DhcpRaw {
         int source = ((packet.get(JAVA_BYTE, ihl) & 0xFF) << 8) | (packet.get(JAVA_BYTE, ihl + 1) & 0xFF);
         int destination = ((packet.get(JAVA_BYTE, ihl + 2) & 0xFF) << 8) | (packet.get(JAVA_BYTE, ihl + 3) & 0xFF);
         return source == 67 && destination == 68;
-    }
-
-    private static DhcpScan failed(boolean attempted, String reason) {
-        return new DhcpScan(System.currentTimeMillis(), attempted,
-                reason == null ? "Fallo DHCP" : reason, false, List.of());
-    }
-
-    private static DhcpScan withServers(DhcpProbe.Collector collector, String reason) {
-        DhcpScan result = collector.result();
-        return new DhcpScan(result.at(), true, reason, result.identityConflict(), result.servers());
     }
 
     private static String error(String operation, MemorySegment state) {

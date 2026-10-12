@@ -1,0 +1,112 @@
+package mx.nexus.diagnosis.data;
+
+import java.util.List;
+
+/**
+ * Destino externo con nombre: un host (IP literal o nombre DNS) y su puerto; 0 cuando el protocolo no usa puerto (ICMP).
+ * Los destinos fijos del programa son constantes de esta clase; ninguna otra clase repite sus hosts.
+ *
+ * @param name nombre visible del destino
+ * @param host IP literal o nombre DNS válido
+ * @param port puerto TCP/UDP, o 0 si no aplica
+ */
+public record Endpoint(String name, String host, int port) {
+    /** Puerto estándar de iperf3. */
+    public static final int IPERF_PORT = 5201;
+    /** Servidor iperf3 público de DataPacket en Querétaro; destino predeterminado de ancho de banda. */
+    public static final Endpoint IPERF_QRO = new Endpoint("Querétaro — DataPacket iPerf", "121.127.43.65", IPERF_PORT);
+    /** Servidor iperf3 público de DataPacket en Dallas. */
+    public static final Endpoint IPERF_DALLAS = new Endpoint("Dallas, TX — DataPacket iPerf", "89.187.164.1", IPERF_PORT);
+    /** Servidores iperf3 ofrecidos al usuario, en orden de presentación. */
+    public static final List<Endpoint> IPERF = List.of(IPERF_QRO, IPERF_DALLAS);
+
+    /** Destino predeterminado de ping: un servidor de juego en Texas, sensible a la latencia real. */
+    public static final Endpoint PING = new Endpoint("Kinetic Panel, Texas", "usc-tx-p25-a10-s.kineticpanel.net", 0);
+    /** Destino predeterminado de traceroute: el servidor primario de Cloudflare. */
+    public static final Endpoint TRACE = new Endpoint(Dns.CLOUDFLARE.name(), Dns.CLOUDFLARE.primary(false).text(), 0);
+
+    // STUN DEVUELVE LA IP Y EL PUERTO PUBLICOS CON LOS QUE EL NAT TRADUJO UN FLUJO UDP; ASI SE VE CADA SALIDA WAN
+    /** Servidor STUN de Cloudflare. */
+    public static final Endpoint STUN_CLOUDFLARE = new Endpoint("Cloudflare STUN", "stun.cloudflare.com", 3478);
+    /** Servidor STUN de Google. */
+    public static final Endpoint STUN_GOOGLE = new Endpoint("Google STUN", "stun.l.google.com", 19302);
+    /** Servidor STUN global de Twilio. */
+    public static final Endpoint STUN_TWILIO = new Endpoint("Twilio STUN", "global.stun.twilio.com", 3478);
+    /** Servidores STUN que consulta el validador WAN. */
+    public static final List<Endpoint> STUN = List.of(STUN_CLOUDFLARE, STUN_GOOGLE, STUN_TWILIO);
+
+    /** Nombre que OpenDNS responde con la IP pública de quien pregunta. */
+    public static final Endpoint OPENDNS_MYIP = new Endpoint("OpenDNS myip", "myip.opendns.com", 53);
+    /** Nombre TXT de clase CHAOS que Cloudflare responde con la IP pública de quien pregunta. */
+    public static final Endpoint CLOUDFLARE_WHOAMI = new Endpoint("Cloudflare whoami", "whoami.cloudflare", 53);
+    /** Respaldo HTTPS de ipify que devuelve la IP pública IPv4. */
+    public static final Endpoint IPIFY_V4 = new Endpoint("ipify IPv4", "api.ipify.org", 443);
+    /** Respaldo HTTPS de ipify que devuelve la IP pública IPv6. */
+    public static final Endpoint IPIFY_V6 = new Endpoint("ipify IPv6", "api6.ipify.org", 443);
+    /** Pasarela RDAP que redirige al registro regional dueño de cada IP. */
+    public static final Endpoint RDAP = new Endpoint("RDAP", "rdap.org", 443);
+    /** Zona DNS de Team Cymru que asocia una IPv4 con su sistema autónomo. */
+    public static final Endpoint CYMRU_V4 = new Endpoint("Team Cymru IPv4", "origin.asn.cymru.com", 53);
+    /** Zona DNS de Team Cymru que asocia una IPv6 con su sistema autónomo. */
+    public static final Endpoint CYMRU_V6 = new Endpoint("Team Cymru IPv6", "origin6.asn.cymru.com", 53);
+    /** Zona DNS de Team Cymru con el nombre de cada sistema autónomo. */
+    public static final Endpoint CYMRU_AS = new Endpoint("Team Cymru AS", "asn.cymru.com", 53);
+
+    /** Sitio de Google para doble pila e inspección TLS. */
+    public static final Endpoint GOOGLE_WEB = new Endpoint("Google", "google.com", 443);
+    /** Sitio de Cloudflare para doble pila e inspección TLS; su zona está firmada con DNSSEC. */
+    public static final Endpoint CLOUDFLARE_WEB = new Endpoint("Cloudflare", "cloudflare.com", 443);
+    /** Sitio de Wikipedia para doble pila e inspección TLS. */
+    public static final Endpoint WIKIPEDIA = new Endpoint("Wikipedia", "wikipedia.org", 443);
+    /** Sitios con IPv4 e IPv6 que siempre participan en la comprobación de doble pila y en la inspección TLS. */
+    public static final List<Endpoint> DUAL_STACK = List.of(GOOGLE_WEB, CLOUDFLARE_WEB, WIKIPEDIA);
+
+    // EL ANCLA COMPARA RESPUESTAS ENTRE RESOLUTORES; LA ZONA FIRMADA DEBE VALIDAR Y LA ROTA DEBE FALLAR CON DNSSEC
+    /** Nombre estable que todos los resolutores deben responder igual; destino predeterminado de la comprobación DNS. */
+    public static final Endpoint DNS_ANCHOR = new Endpoint("Ancla DNS", "example.com", 53);
+    /** Zona firmada con DNSSEC válido: un resolutor que valida devuelve la bandera AD. */
+    public static final Endpoint DNSSEC_SIGNED = new Endpoint("Zona DNSSEC firmada", CLOUDFLARE_WEB.host, 53);
+    /** Zona con firma DNSSEC rota a propósito: un resolutor que valida responde SERVFAIL. */
+    public static final Endpoint DNSSEC_BOGUS = new Endpoint("Zona DNSSEC rota", "dnssec-failed.org", 53);
+
+    // mDNS (RFC 6762) PREGUNTA POR NOMBRES .local A UN GRUPO MULTICAST DEL ENLACE EN VEZ DE A UN SERVIDOR DNS
+    /** Grupo multicast IPv4 de mDNS. */
+    public static final Endpoint MDNS_V4 = new Endpoint("mDNS", "224.0.0.251", 5353);
+    /** Grupo multicast IPv6 de mDNS con alcance de enlace. */
+    public static final Endpoint MDNS_V6 = new Endpoint("mDNS IPv6", "ff02::fb", 5353);
+
+    public Endpoint {
+        if (name == null || name.isBlank() || !validHost(host) || port < 0 || port > 65_535)
+            throw new IllegalArgumentException("Invalid endpoint: " + name + " " + host + ":" + port);
+    }
+
+    /** Verdadero si el host es una IP literal o un nombre DNS válido, sin espacios alrededor. */
+    public static boolean validHost(String host) {
+        if (host == null || host.isBlank() || !host.equals(host.strip())) return false;
+        // UN TEXTO SOLO DE DIGITOS Y PUNTOS QUE NO ES UNA IPV4 ESTRICTA NUNCA SE ACEPTA COMO NOMBRE
+        return Ip.parse(host) != null || !host.matches("[0-9.]+") && validName(host);
+    }
+
+    /**
+     * Verdadero si el texto es un nombre DNS: etiquetas de 1 a 63 letras, dígitos o guiones que no empiezan ni
+     * terminan en guion, hasta 253 caracteres y con un punto final opcional.
+     */
+    public static boolean validName(String host) {
+        if (host == null || host.isBlank() || host.length() > 253) return false;
+        String name = host.endsWith(".") ? host.substring(0, host.length() - 1) : host;
+        for (String label: name.split("\\.", -1))
+            if (!label.matches("[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?")) return false;
+        return true;
+    }
+
+    /** Servidor iPerf predefinido con ese host (sin distinguir mayúsculas) y puerto; null si ninguno coincide. */
+    public static Endpoint iperf(String host, int port) {
+        for (Endpoint preset: IPERF) if (preset.host.equalsIgnoreCase(host) && preset.port == port) return preset;
+        return null;
+    }
+
+    /** El host como dirección si es una IP literal; null si es un nombre que requiere DNS. */
+    public Ip ip() {
+        return Ip.parse(host);
+    }
+}

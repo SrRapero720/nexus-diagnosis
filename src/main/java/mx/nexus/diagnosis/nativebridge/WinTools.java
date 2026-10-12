@@ -2,15 +2,18 @@ package mx.nexus.diagnosis.nativebridge;
 
 import java.io.File;
 import java.lang.foreign.Arena;
+import java.lang.foreign.FunctionDescriptor;
 import java.lang.foreign.Linker;
 import java.lang.foreign.MemorySegment;
 import java.lang.foreign.SymbolLookup;
 import java.lang.invoke.MethodHandle;
+import java.util.Locale;
 import java.util.Map;
+import java.util.UUID;
 
 import static java.lang.foreign.ValueLayout.*;
 
-// CONVIERTE CADENAS JAVA A UTF-16 NATIVO Y LEE CADENAS WIN32 UTF-16 O ANSI PARA LOS ENLACES FFM.
+// CONVIERTE CADENAS JAVA A UTF-16 NATIVO, LEE CADENAS WIN32 UTF-16 O ANSI Y RESUELVE CADENAS MUI PARA LOS ENLACES FFM.
 // LAS LECTURAS ACOTAN EL RECORRIDO Y ADMITEN PUNTEROS DESALINEADOS.
 @SuppressWarnings("restricted")
 public final class WinTools {
@@ -19,9 +22,39 @@ public final class WinTools {
     // TOPE PARA UNA CADENA ANSI (AdapterName = GUID CON LLAVES, MUY POR DEBAJO DE 128)
     private static final long ANSI_BYTES = 128;
 
+    // TOPE DE UNA CADENA MUI RESUELTA (ETIQUETAS DE CONTROLADOR, MUY POR DEBAJO)
+    private static final int INDIRECT_CHARS = 1024;
+
     private static volatile String module;
 
+    // DESCRIPTORES FFM PUROS — SEPARADOS PARA QUE ForeignFeature LOS LEA SIN DISPARAR CARGA DE DLL
+    public static final class Desc {
+        public static final FunctionDescriptor INDIRECT = FunctionDescriptor.of(JAVA_INT, ADDRESS, ADDRESS, JAVA_INT, ADDRESS);
+
+        private Desc() {}
+    }
+
     private WinTools() {}
+
+    /** Texto de una cadena indirecta "@archivo,-id" (recurso MUI) vía SHLoadIndirectString; cualquier otro texto o un fallo devuelve el original. */
+    public static String indirect(String text) {
+        if (text == null || !text.startsWith("@")) return text;
+        try (Arena arena = Arena.ofConfined()) {
+            MethodHandle load = Linker.nativeLinker().downcallHandle(SymbolLookup.libraryLookup("shlwapi.dll", arena)
+                    .findOrThrow("SHLoadIndirectString"), Desc.INDIRECT);
+            MemorySegment out = arena.allocate(INDIRECT_CHARS * 2L);
+            if ((int) load.invokeExact(wide(arena, text), out, INDIRECT_CHARS, MemorySegment.NULL) < 0) return text;
+            StringBuilder value = new StringBuilder();
+            for (long i = 0; i < INDIRECT_CHARS; i++) {
+                char c = (char) (out.get(JAVA_SHORT, i * 2) & 0xFFFF);
+                if (c == 0) break;
+                value.append(c);
+            }
+            return value.toString();
+        } catch (Throwable failure) {
+            return text;
+        }
+    }
 
     /** Ruta del ejecutable en curso según GetModuleFileNameW, o null si no puede resolverse; no depende de log4j. */
     public static String moduleFileName() {
@@ -43,7 +76,7 @@ public final class WinTools {
 
     /**
      * Proceso hijo de un ejecutable del sistema con entorno mínimo construido desde carpetas conocidas.
-     * La aplicación corre elevada sin UAC, así que nunca hereda COR_PROFILER, PSModulePath, PATH ni rutas del usuario.
+     * La aplicación corre elevada sin UAC, así que nunca hereda COR_PROFILER, PATH ni rutas del usuario.
      */
     public static ProcessBuilder process(String... command) {
         File system = UserFolders.system();
@@ -56,11 +89,10 @@ public final class WinTools {
         environment.put("windir", windows);
         environment.put("SystemDrive", windows.substring(0, 2));
         environment.put("ComSpec", system32 + "\\cmd.exe");
-        environment.put("PATH", system32 + ';' + windows + ';' + system32 + "\\Wbem;" + system32 + "\\WindowsPowerShell\\v1.0");
+        environment.put("PATH", system32 + ';' + windows + ';' + system32 + "\\Wbem");
         environment.put("PATHEXT", ".COM;.EXE;.BAT;.CMD");
         environment.put("TEMP", windows + "\\Temp");
         environment.put("TMP", windows + "\\Temp");
-        environment.put("PSModulePath", system32 + "\\WindowsPowerShell\\v1.0\\Modules");
         environment.put("PROCESSOR_ARCHITECTURE", "AMD64");
         return builder;
     }
@@ -89,6 +121,28 @@ public final class WinTools {
     // IGUAL QUE wstr(MemorySegment) A PARTIR DE UNA DIRECCION CRUDA (PWCHAR DEVUELTA POR VALOR)
     public static String wstr(long ptr) {
         return wstr(MemorySegment.ofAddress(ptr));
+    }
+
+    // GUID BINARIO (16 BYTES) DESDE SU TEXTO CON O SIN LLAVES: Data1/2/3 EN LITTLE-ENDIAN Y Data4 EN ORDEN DE BYTES
+    public static MemorySegment guid(Arena ar, String text) {
+        UUID uuid = UUID.fromString(text.replace("{", "").replace("}", ""));
+        long high = uuid.getMostSignificantBits(), low = uuid.getLeastSignificantBits();
+        MemorySegment seg = ar.allocate(16, 4);
+        seg.set(JAVA_INT, 0, (int) (high >>> 32));
+        seg.set(JAVA_SHORT, 4, (short) (high >>> 16));
+        seg.set(JAVA_SHORT, 6, (short) high);
+        for (int i = 0; i < 8; i++) seg.set(JAVA_BYTE, 8 + i, (byte) (low >>> (56 - 8 * i)));
+        return seg;
+    }
+
+    // TEXTO {XXXXXXXX-XXXX-XXXX-XXXX-XXXXXXXXXXXX} DE UN GUID BINARIO EMBEBIDO EN seg DESDE off
+    public static String guid(MemorySegment seg, long off) {
+        long high = (Integer.toUnsignedLong(seg.get(JAVA_INT_UNALIGNED, off)) << 32)
+                | (Short.toUnsignedLong(seg.get(JAVA_SHORT_UNALIGNED, off + 4)) << 16)
+                | Short.toUnsignedLong(seg.get(JAVA_SHORT_UNALIGNED, off + 6));
+        long low = 0;
+        for (int i = 0; i < 8; i++) low = low << 8 | (seg.get(JAVA_BYTE, off + 8 + i) & 0xFF);
+        return '{' + new UUID(high, low).toString().toUpperCase(Locale.ROOT) + '}';
     }
 
     // CADENA ANSI NULL-TERMINADA APUNTADA POR ptr (PCHAR); AdapterName ES EL GUID CON LLAVES QUE validGuid EXIGE

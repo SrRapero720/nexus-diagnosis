@@ -1,6 +1,7 @@
 package mx.nexus.diagnosis.mcp;
 
-import mx.nexus.diagnosis.backend.Diagnostics;
+import mx.nexus.diagnosis.component.Diagnostics;
+import mx.nexus.diagnosis.support.Threads;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.UUID;
@@ -56,7 +57,9 @@ public final class McpJobs implements AutoCloseable {
         }
         Job job = new Job(name, cancellable);
         jobs.put(job.id, job);
-        job.thread = Thread.ofVirtual().name("mcp-" + name).unstarted(() -> {
+        // HILO DEDICADO DE PLATAFORMA POR TRABAJO (COMO MUCHO CUATRO): SUS ECOS ICMP Y LECTURAS IPHLP SON LLAMADAS NATIVAS
+        // BLOQUEANTES QUE FIJARIAN EL PORTADOR DE UN HILO VIRTUAL
+        job.thread = Threads.factory("nexus-mcp-" + name).newThread(() -> {
             String terminal = "failed";
             try {
                 if (!job.current()) throw new CancellationException();

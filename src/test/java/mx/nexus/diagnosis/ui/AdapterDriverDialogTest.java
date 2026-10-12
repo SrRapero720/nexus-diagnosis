@@ -1,8 +1,8 @@
 package mx.nexus.diagnosis.ui;
 
+import mx.nexus.diagnosis.data.Adapter;
 import mx.nexus.diagnosis.ui.dialogs.AdapterDriverDialog;
 
-import mx.nexus.diagnosis.backend.NetConfig;
 import mx.nexus.diagnosis.nativebridge.AdapterDriver;
 import javafx.application.Platform;
 import javafx.geometry.Bounds;
@@ -243,7 +243,7 @@ class AdapterDriverDialogTest {
     }
 
     private static AdapterDriver.Snapshot snapshot() {
-        return new AdapterDriver.Snapshot(new NetConfig.Target(7, "{12345678-1234-1234-1234-123456789ABC}"),
+        return new AdapterDriver.Snapshot(new Adapter.Target(7, "{12345678-1234-1234-1234-123456789ABC}"),
                 "PCI\\VEN_1D6A&DEV_07B1\\TEST", "Ethernet · Marvell AQtion 10Gbit Network Adapter", 1_783_296_000_000L,
                 List.of(new AdapterDriver.Setting("*SpeedDuplex", "Velocidad y dúplex", List.of("0"), AdapterDriver.Kind.CHOICE,
                                 List.of(new AdapterDriver.Choice("0", "Negociación automática"),

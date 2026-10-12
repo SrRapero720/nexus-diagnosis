@@ -4,8 +4,15 @@ import mx.nexus.diagnosis.ui.dialogs.SettingsDialog;
 
 import mx.nexus.diagnosis.ui.components.Components;
 
-import mx.nexus.diagnosis.config.Settings;
-import mx.nexus.diagnosis.config.Timing;
+import mx.nexus.diagnosis.config.NexusConfig;
+import mx.nexus.diagnosis.config.NexusConfig.Draft;
+import mx.nexus.diagnosis.config.NexusConfig.Entry;
+import mx.nexus.diagnosis.config.NexusConfig.Family;
+import mx.nexus.diagnosis.config.NexusConfig.Group;
+import mx.nexus.diagnosis.config.NexusConfig.Holder;
+import mx.nexus.diagnosis.config.NexusConfig.Protocol;
+import mx.nexus.diagnosis.data.Endpoint;
+import mx.nexus.diagnosis.data.Ip;
 import javafx.application.Platform;
 import javafx.scene.Node;
 import javafx.scene.Parent;
@@ -32,10 +39,16 @@ import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Base64;
 import java.util.List;
+import java.util.concurrent.Callable;
 import java.util.concurrent.FutureTask;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 
+import static mx.nexus.diagnosis.config.NexusConfig.BANDWIDTH_TIMING;
+import static mx.nexus.diagnosis.config.NexusConfig.DEEP;
+import static mx.nexus.diagnosis.config.NexusConfig.LAN;
+import static mx.nexus.diagnosis.config.NexusConfig.MONITOR;
+import static mx.nexus.diagnosis.config.NexusConfig.TIMEOUTS;
 import static org.junit.jupiter.api.Assertions.*;
 
 // COMPRUEBA QUE LA PANTALLA EDITA UN BORRADOR COMPLETO Y NO TOCA LA CONFIGURACION ACTIVA.
@@ -51,19 +64,20 @@ class SettingsDialogTest {
 
     @Test
     void savePublishesEditedDraftAndCancelLeavesLiveSettingsUntouched() throws Exception {
-        Settings live = Settings.get().copy();
-        live.pingHost = "old.example";
-        live.dnsRecords.add("CNAME");
-        AtomicReference<Settings> published = new AtomicReference<>();
-        AtomicReference<SettingsDialog> view = new AtomicReference<>();
+        Draft live = Draft.current();
+        live.ping().host = "old.example";
+        live.dns().records = List.of("A", "AAAA", "NS", "CNAME");
+        List<Holder> timings = List.of(MONITOR, TIMEOUTS, LAN, BANDWIDTH_TIMING, DEEP);
+        AtomicReference<Draft> published = new AtomicReference<>();
         runFx(() -> {
-            SettingsDialog config = new SettingsDialog(live, () -> {}, published::set, () -> {});
-            view.set(config);
+            SettingsDialog config = new SettingsDialog(live, published::set, () -> {});
             Scene scene = new Scene(new StackPane(config.node()));
             scene.getRoot().applyCss();
-            for (Timing timing: Timing.values()) field(config, "timing-" + timing.name()).setText(Integer.toString(timing.min()));
-            field(config, "timing-DHCP_WINDOW").setText("1000");
-            field(config, "timing-DHCP_RETRY").setText("200");
+            for (Holder timing: timings)
+                for (Entry entry: NexusConfig.group(timing.getClass()).entries())
+                    field(config, "timing-" + entry.id().replace('.', '-')).setText(Integer.toString(entry.min()));
+            field(config, "timing-deep-dhcpWindowMs").setText("1000");
+            field(config, "timing-deep-dhcpRetryMs").setText("200");
             field(config, "ping-host").setText("new.example");
             field(config, "ping-count").setText("7");
             field(config, "ping-interval").setText("1000");
@@ -74,13 +88,16 @@ class SettingsDialogTest {
             ((CheckBox) config.node().lookup("#trace-resolve")).setSelected(true);
             ((ToggleButton) config.node().lookup("#trace-ipv6")).setSelected(true);
             @SuppressWarnings("unchecked") ComboBox<String> server = (ComboBox<String>) config.node().lookup("#bandwidth-server");
-            server.getSelectionModel().select(Settings.BW_CUSTOM);
+            server.getSelectionModel().select(Endpoint.IPERF_DALLAS.name());
+            assertEquals(Endpoint.IPERF_DALLAS.host(), field(config, "bandwidth-host").getText());
             ((ToggleButton) config.node().lookup("#bandwidth-ipv6")).setSelected(true);
             field(config, "bandwidth-duration").setText("8");
             field(config, "bandwidth-retries").setText("5");
-            field(config, "bandwidth-custom-host").setText("speed.example");
+            field(config, "bandwidth-host").setText("speed.example");
             ((ToggleButton) config.node().lookup("#bandwidth-protocol-http")).setSelected(true);
-            ((CheckBox) config.node().lookup("#bandwidth-consent")).setSelected(true);
+            assertEquals("Personalizado", server.getValue());
+            assertTrue(field(config, "bandwidth-port").isDisabled(), "HTTP takes its port from the URL");
+            assertNull(config.node().lookup("#bandwidth-consent"));
             @SuppressWarnings("unchecked") ComboBox<Integer> wifi = (ComboBox<Integer>) config.node().lookup("#wifi-refresh");
             wifi.getSelectionModel().select(Integer.valueOf(3));
             field(config, "dns-hostname").setText("dns.example");
@@ -89,39 +106,41 @@ class SettingsDialogTest {
             click(config, "Guardar cambios");
             return null;
         });
-        Settings draft = published.get();
+        Draft draft = published.get();
         assertNotNull(draft);
         assertNotSame(live, draft);
-        for (Timing timing: Timing.values()) {
-            int expected = timing.min();
-            if (timing == Timing.DHCP_WINDOW) expected = 1000;
-            if (timing == Timing.DHCP_RETRY) expected = 200;
-            assertEquals(expected, draft.timing(timing), timing.name());
+        for (Holder timing: timings) {
+            Group group = NexusConfig.group(timing.getClass());
+            for (Entry entry: group.entries()) {
+                int expected = entry.id().equals("deep.dhcpWindowMs") ? 1000 : entry.id().equals("deep.dhcpRetryMs") ? 200 : entry.min();
+                assertEquals(expected, entry.value(draft.holder(group)), entry.id());
+            }
         }
-        assertEquals("new.example", draft.pingHost);
-        assertEquals(7, draft.pingCount);
-        assertEquals(1000, draft.pingIntervalMs);
-        assertEquals(900, draft.pingTimeoutMs);
-        assertEquals("IPv6", draft.pingFamily);
-        assertEquals("trace.example", draft.traceHost);
-        assertTrue(draft.traceResolve);
-        assertEquals("IPv6", draft.traceFamily);
-        assertEquals(Settings.BW_CUSTOM, draft.bwServer);
-        assertEquals("IPv6", draft.bwFamily);
-        assertEquals(8, draft.bwDurationSec);
-        assertEquals(5, draft.bwRetries);
-        assertEquals("HTTP", draft.bwCustomProtocol);
-        assertTrue(draft.bwConsent);
-        assertEquals(3, draft.wifiRefreshSeconds);
-        assertEquals("dns.example", draft.dnsHostname);
-        assertEquals("192.0.2.53", draft.resolvers.get(0).ip());
-        assertTrue(draft.dnsRecords.contains("CNAME"));
-        assertEquals("old.example", live.pingHost);
-        assertTrue(live.dnsRecords.contains("CNAME"));
+        assertEquals("new.example", draft.ping().host);
+        assertEquals(7, draft.ping().count);
+        assertEquals(1000, draft.ping().intervalMs);
+        assertEquals(900, draft.ping().timeoutMs);
+        assertEquals(Family.IPv6, draft.ping().family);
+        assertEquals("trace.example", draft.trace().host);
+        assertEquals(12, draft.trace().maxHops);
+        assertTrue(draft.trace().resolve);
+        assertEquals(Family.IPv6, draft.trace().family);
+        assertEquals("speed.example", draft.bandwidth().host);
+        assertEquals(Family.IPv6, draft.bandwidth().family);
+        assertEquals(8, draft.bandwidth().durationSec);
+        assertEquals(5, draft.bandwidth().retries);
+        assertEquals(Protocol.HTTP, draft.bandwidth().protocol);
+        assertEquals(3, draft.wifi().refreshSec);
+        assertEquals("dns.example", draft.dns().hostname);
+        assertEquals(List.of(Ip.parse("192.0.2.53")), draft.dns().resolvers.get(0).servers());
+        assertTrue(draft.dns().records.contains("CNAME"));
+        assertEquals("", draft.error());
+        assertEquals("old.example", live.ping().host);
+        assertTrue(live.dns().records.contains("CNAME"));
 
-        AtomicReference<Settings> canceled = new AtomicReference<>();
+        AtomicReference<Draft> canceled = new AtomicReference<>();
         runFx(() -> {
-            SettingsDialog config = new SettingsDialog(live, () -> {}, canceled::set, () -> {});
+            SettingsDialog config = new SettingsDialog(live, canceled::set, () -> {});
             Scene scene = new Scene(new StackPane(config.node()));
             scene.getRoot().applyCss();
             field(config, "ping-host").setText("discarded.example");
@@ -129,14 +148,35 @@ class SettingsDialogTest {
             return null;
         });
         assertNull(canceled.get());
-        assertEquals("old.example", live.pingHost);
+        assertEquals("old.example", live.ping().host);
+    }
+
+    @Test
+    void iperfDurationBecomesEvenButHttpKeepsTheRequestedSeconds() throws Exception {
+        runFx(() -> {
+            for (boolean http: new boolean[]{false, true}) {
+                AtomicReference<Draft> published = new AtomicReference<>();
+                SettingsDialog config = new SettingsDialog(Draft.current(), published::set, () -> {});
+                Scene scene = new Scene(new StackPane(config.node()));
+                scene.getRoot().applyCss();
+                if (http) {
+                    ((ToggleButton) config.node().lookup("#bandwidth-protocol-http")).setSelected(true);
+                    field(config, "bandwidth-host").setText("https://speed.example/file");
+                }
+                field(config, "bandwidth-duration").setText("15");
+                click(config, "Guardar cambios");
+                assertNotNull(published.get(), "http=" + http);
+                assertEquals(http ? 15 : 16, published.get().bandwidth().durationSec, "http=" + http);
+            }
+            return null;
+        });
     }
 
     @Test
     void dialogKeepsHeaderAndActionsOutsideTheSingleScrollableSettingsArea() throws Exception {
         runFx(() -> {
             for (int width: new int[]{1320, 560}) {
-                SettingsDialog config = new SettingsDialog(Settings.get().copy(), () -> {}, ignored -> {}, () -> {});
+                SettingsDialog config = new SettingsDialog(Draft.current(), ignored -> {}, () -> {});
                 Button opener = new Button("Settings");
                 StackPane root = new StackPane(opener);
                 Scene scene = themedScene(root, width, width == 560 ? 520 : 860);
@@ -176,7 +216,7 @@ class SettingsDialogTest {
     @Test
     void cardsBalanceByManagedHeightAndReturnToOneColumnAtNarrowWidth() throws Exception {
         runFx(() -> {
-            SettingsDialog wide = new SettingsDialog(Settings.get().copy(), () -> {}, ignored -> {}, () -> {});
+            SettingsDialog wide = new SettingsDialog(Draft.current(), ignored -> {}, () -> {});
             StackPane wideRoot = new StackPane();
             themedScene(wideRoot, 1320, 860);
             Runnable closeWide = Components.popup(wideRoot, wide.node(), 1100, 780, () -> {});
@@ -204,7 +244,7 @@ class SettingsDialogTest {
             assertTrue(balanced < alternating, "balanced=" + balanced + ", alternating=" + alternating);
             closeWide.run();
 
-            SettingsDialog narrow = new SettingsDialog(Settings.get().copy(), () -> {}, ignored -> {}, () -> {});
+            SettingsDialog narrow = new SettingsDialog(Draft.current(), ignored -> {}, () -> {});
             StackPane narrowRoot = new StackPane();
             themedScene(narrowRoot, 560, 860);
             Runnable closeNarrow = Components.popup(narrowRoot, narrow.node(), 1100, 780, () -> {});
@@ -227,7 +267,7 @@ class SettingsDialogTest {
         AtomicReference<List<Node>> collapsedLeftRef = new AtomicReference<>();
         AtomicReference<List<Node>> collapsedRightRef = new AtomicReference<>();
         double collapsed = runFx(() -> {
-            SettingsDialog config = new SettingsDialog(Settings.get().copy(), () -> {}, ignored -> {}, () -> {});
+            SettingsDialog config = new SettingsDialog(Draft.current(), ignored -> {}, () -> {});
             StackPane root = new StackPane();
             themedScene(root, 1320, 860);
             closeRef.set(Components.popup(root, config.node(), 1100, 780, () -> {}));
@@ -235,7 +275,7 @@ class SettingsDialogTest {
             root.layout();
             rootRef.set(root);
             viewRef.set(config);
-            VBox fields = (VBox) field(config, "timing-DNS_TIMEOUT").getParent().getParent();
+            VBox fields = (VBox) field(config, "timing-timeouts-dnsMs").getParent().getParent();
             VBox timingCard = (VBox) fields.getParent();
             Button toggle = (Button) timingCard.getChildren().get(timingCard.getChildren().size() - 2);
             toggleRef.set(toggle);
@@ -288,9 +328,9 @@ class SettingsDialogTest {
 
     @Test
     void invalidDraftOpensTheNestedValidationPopupWithoutPublishing() throws Exception {
-        AtomicReference<Settings> published = new AtomicReference<>();
+        AtomicReference<Draft> published = new AtomicReference<>();
         runFx(() -> {
-            SettingsDialog config = new SettingsDialog(Settings.get().copy(), () -> {}, published::set, () -> {});
+            SettingsDialog config = new SettingsDialog(Draft.current(), published::set, () -> {});
             StackPane root = new StackPane(new Button("Dashboard"));
             themedScene(root, 800, 600);
             Runnable close = Components.popup(root, config.node(), 1100, 780, () -> {});
@@ -316,11 +356,11 @@ class SettingsDialogTest {
     void dnsRowsAndRecordsCannotBeSavedEmptyOrMalformed() throws Exception {
         for (int scenario = 0; scenario < 4; scenario++) {
             int selected = scenario;
-            AtomicReference<Settings> published = new AtomicReference<>();
+            AtomicReference<Draft> published = new AtomicReference<>();
             runFx(() -> {
-                Settings live = Settings.get().copy();
-                if (selected == 3) live.dnsRecords.clear();
-                SettingsDialog config = new SettingsDialog(live, () -> {}, published::set, () -> {});
+                Draft live = Draft.current();
+                if (selected == 3) live.dns().records = List.of();
+                SettingsDialog config = new SettingsDialog(live, published::set, () -> {});
                 StackPane root = new StackPane(config.node());
                 themedScene(root, 800, 600);
                 root.applyCss();
@@ -331,7 +371,7 @@ class SettingsDialogTest {
                 click(config, "Guardar cambios");
                 assertNull(published.get());
                 assertNotNull(root.lookup("#message-popup"));
-                assertFalse(live.resolvers.isEmpty());
+                assertFalse(live.dns().resolvers.isEmpty());
                 return null;
             });
         }
@@ -339,11 +379,11 @@ class SettingsDialogTest {
 
     @Test
     void additionalDualStackDestinationsKeepTheDefaultsAndRejectUrls() throws Exception {
-        AtomicReference<Settings> published = new AtomicReference<>();
+        AtomicReference<Draft> published = new AtomicReference<>();
         runFx(() -> {
-            Settings live = Settings.get().copy();
-            live.ipv6Hosts.clear();
-            SettingsDialog config = new SettingsDialog(live, () -> {}, published::set, () -> {});
+            Draft live = Draft.current();
+            live.ipv6().hosts = List.of();
+            SettingsDialog config = new SettingsDialog(live, published::set, () -> {});
             StackPane root = new StackPane(config.node());
             themedScene(root, 800, 600);
             root.applyCss();
@@ -352,9 +392,9 @@ class SettingsDialogTest {
             field(config, "ipv6-host").setText("Example.COM");
             click(config, "Guardar cambios");
             assertNotNull(published.get());
-            assertEquals(List.of("example.com"), published.get().ipv6Hosts);
-            assertEquals(List.of("google.com", "cloudflare.com", "wikipedia.org", "example.com"), published.get().ipv6Targets());
-            assertTrue(live.ipv6Hosts.isEmpty());
+            assertEquals(List.of("example.com"), published.get().ipv6().hosts);
+            assertEquals(List.of("google.com", "cloudflare.com", "wikipedia.org", "example.com"), published.get().ipv6().targets());
+            assertTrue(live.ipv6().hosts.isEmpty());
 
             published.set(null);
             field(config, "ipv6-host").setText("https://example.com");
@@ -370,15 +410,15 @@ class SettingsDialogTest {
     void bandwidthRetryInputAcceptsZeroAndRejectsInvalidLimits() throws Exception {
         runFx(() -> {
             for (String value: List.of("0", "-1", "6", "2147483648", "invalid", "")) {
-                AtomicReference<Settings> published = new AtomicReference<>();
-                SettingsDialog config = new SettingsDialog(Settings.get().copy(), () -> {}, published::set, () -> {});
+                AtomicReference<Draft> published = new AtomicReference<>();
+                SettingsDialog config = new SettingsDialog(Draft.current(), published::set, () -> {});
                 Scene scene = new Scene(new StackPane(config.node()));
                 scene.getRoot().applyCss();
                 field(config, "bandwidth-retries").setText(value);
                 click(config, "Guardar cambios");
                 if (value.equals("0")) {
                     assertNotNull(published.get());
-                    assertEquals(0, published.get().bwRetries);
+                    assertEquals(0, published.get().bandwidth().retries);
                 } else assertNull(published.get(), "bandwidth-retries=" + value);
             }
             return null;
@@ -388,10 +428,10 @@ class SettingsDialogTest {
     @Test
     void negativeExcessiveAndNonNumericInputsNeverPublish() throws Exception {
         runFx(() -> {
-            for (String id: List.of("ping-count", "ping-interval", "ping-timeout", "trace-max-hops", "bandwidth-duration", "timing-EYE_BUDGET")) {
+            for (String id: List.of("ping-count", "ping-interval", "ping-timeout", "trace-max-hops", "bandwidth-duration", "timing-timeouts-dualStackBudgetMs")) {
                 for (String value: List.of("-1", "0", "2147483648", "invalid", "")) {
-                    AtomicReference<Settings> published = new AtomicReference<>();
-                    SettingsDialog config = new SettingsDialog(Settings.get().copy(), () -> {}, published::set, () -> {});
+                    AtomicReference<Draft> published = new AtomicReference<>();
+                    SettingsDialog config = new SettingsDialog(Draft.current(), published::set, () -> {});
                     Scene scene = new Scene(new StackPane(config.node()));
                     scene.getRoot().applyCss();
                     field(config, id).setText(value);
@@ -406,14 +446,14 @@ class SettingsDialogTest {
     @Test
     void visibleSettingsTextIsInSpanish() throws Exception {
         runFx(() -> {
-            SettingsDialog config = new SettingsDialog(Settings.get().copy(), () -> {}, ignored -> {}, () -> {});
+            SettingsDialog config = new SettingsDialog(Draft.current(), ignored -> {}, () -> {});
             Scene scene = new Scene(new StackPane(config.node()));
             scene.getRoot().applyCss();
             String text = visibleText(config.node());
             assertTrue(text.contains("Monitorización"), text);
             assertTrue(text.contains("Comprobaciones automáticas de conexión"), text);
             assertTrue(text.contains("Tiempos de espera y ventanas de medición"), text);
-            assertTrue(text.contains("Permitir pruebas automáticas después del intervalo configurado"), text);
+            assertFalse(text.contains("Permitir pruebas automáticas"), text);
             assertTrue(text.contains("Duración total (s; iPerf usa valores pares)"), text);
             assertTrue(text.contains("Comprobación DNS"), text);
             for (String english: List.of("Saved intervals", "Automatic connection checks", "Edit time limits",
@@ -472,7 +512,7 @@ class SettingsDialogTest {
         return text.toString();
     }
 
-    private static <T> T runFx(java.util.concurrent.Callable<T> action) throws Exception {
+    private static <T> T runFx(Callable<T> action) throws Exception {
         FutureTask<T> task = new FutureTask<>(action);
         Platform.runLater(task);
         return task.get();

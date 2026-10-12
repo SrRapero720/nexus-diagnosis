@@ -1,12 +1,15 @@
 package mx.nexus.diagnosis.nativebridge;
 
-import mx.nexus.diagnosis.backend.result.IphlpUnicast;
-import mx.nexus.diagnosis.backend.AdapterFacts;
+import mx.nexus.diagnosis.data.AssignedIp;
+import mx.nexus.diagnosis.data.Ip;
+import mx.nexus.diagnosis.data.Mac;
+import mx.nexus.diagnosis.data.Adapter;
 import org.apache.logging.log4j.Marker;
 import org.apache.logging.log4j.MarkerManager;
 
 import java.lang.foreign.*;
 import java.lang.invoke.MethodHandle;
+import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.time.format.DateTimeParseException;
 import java.util.*;
@@ -22,13 +25,15 @@ import static java.lang.foreign.ValueLayout.JAVA_INT;
 @SuppressWarnings("restricted")
 public final class Tcpip4199 {
     private static final Marker IT = MarkerManager.getMarker(Tcpip4199.class.getSimpleName());
-    private static final int EVT_QUERY_CHANNEL_PATH = 0x1, EVT_QUERY_FORWARD_DIRECTION = 0x100,
-            EVT_QUERY_REVERSE_DIRECTION = 0x200, EVT_RENDER_EVENT_XML = 1, BATCH = 64;
+    private static final int EVT_QUERY_CHANNEL_PATH = 0x1, EVT_QUERY_REVERSE_DIRECTION = 0x200, EVT_RENDER_EVENT_XML = 1;
+    // TOPE DE EVENTOS REVISADOS POR LECTURA (~0.1 ms CADA UNO); ENTRE DOS LECTURAS EL CANAL SUELE SUMAR UNOS POCOS
+    private static final int SCAN_LIMIT = 512;
     private static final String CHANNEL = "System";
-    private static final String BASE_QUERY = "*[System[Provider[@Name='Tcpip'] and EventID=4199]]";
     private static final Pattern RECORD = Pattern.compile("<EventRecordID>(\\d+)</EventRecordID>");
-    private static final Pattern TIME = Pattern.compile("<TimeCreated\\s+[^>]*SystemTime=\"([^\"]+)\"");
-    private static final Pattern DATA = Pattern.compile("<Data(?:\\s+Name=\"([^\"]*)\")?[^>]*>(.*?)</Data>", Pattern.DOTALL);
+    private static final Pattern CONFLICT = Pattern.compile("(?s)<Provider\\s+Name=['\"]Tcpip['\"].*?<EventID[^>]*>4199</EventID>");
+    // EvtRender ESCRIBE LOS ATRIBUTOS CON COMILLA SIMPLE; SE ACEPTAN AMBAS PARA NO PERDER LA HORA NI EL NOMBRE DEL DATO
+    private static final Pattern TIME = Pattern.compile("<TimeCreated\\s+[^>]*SystemTime=['\"]([^'\"]+)['\"]");
+    private static final Pattern DATA = Pattern.compile("<Data(?:\\s+Name=['\"]([^'\"]*)['\"])?[^>]*>(.*?)</Data>", Pattern.DOTALL);
     private static final Pattern IPV4 = Pattern.compile("(?<![0-9])(?:[0-9]{1,3}\\.){3}[0-9]{1,3}(?![0-9])");
     private static final Pattern MAC = Pattern.compile("(?i)(?<![0-9a-f])(?:[0-9a-f]{2}[:-]){5}[0-9a-f]{2}(?![0-9a-f])");
 
@@ -64,16 +69,19 @@ public final class Tcpip4199 {
     }
 
     // EVENTO 4199 NORMALIZADO DESDE XML, ANTES DE CORRELACIONARLO CON LAS NIC LOCALES.
-    public record Event(long recordId, long atMillis, String ip, String mac) {}
+    public record Event(long recordId, long atMillis, Ip ip, Mac mac) {}
 
     // EVENTO YA CONFIRMADO CONTRA UNA IPV4 Y MAC LOCAL ACTUALMENTE ACTIVAS.
-    public record Observation(int ifIndex, String adapter, String ip, String foreignMac, int dadState, long recordId) {}
+    public record Observation(int ifIndex, String adapter, Ip ip, Mac foreignMac, int dadState, long recordId) {}
 
     // RESULTADO DE UNA LECTURA; LA PRIMERA LLAMADA RECHAZA HISTORIAL ANTERIOR AL INICIO DEL MONITOR.
     public record Poll(boolean available, boolean initialized, int code, List<Event> events) {}
 
-    // SIGUIENTE MARCA DE AGUA CALCULADA SIN API NATIVA, PARA CONSERVAR LA SEMÁNTICA COMPROBABLE EN PRUEBAS.
-    record Watermark(boolean initialized, long recordId, List<Event> events) {}
+    // UN EVENTO CUALQUIERA DEL CANAL LEIDO DEL MAS NUEVO AL MAS VIEJO; conflict SOLO EXISTE SI ES UN 4199 DE TCPIP
+    record Entry(long recordId, long atMillis, Event conflict) {}
+
+    // SIGUIENTE MARCA DE AGUA (EL EVENTO MAS NUEVO DEL CANAL) Y LOS 4199 NUEVOS, CALCULADOS SIN API NATIVA PARA PROBARLOS
+    record Watermark(long recordId, List<Event> events) {}
 
     private boolean initialized;
     private long watermark;
@@ -87,15 +95,10 @@ public final class Tcpip4199 {
     public synchronized Poll poll() {
         if (!available()) return new Poll(false, initialized, -1, List.of());
         try {
-            List<Event> recent = read(BASE_QUERY, EVT_QUERY_REVERSE_DIRECTION, initialized ? 1 : BATCH);
-            Event latest = recent.isEmpty() ? null : recent.getFirst();
-            List<Event> newer = !initialized ? recent : latest != null && latest.recordId() > watermark
-                                                        ? read("*[System[Provider[@Name='Tcpip'] and EventID=4199 and EventRecordID > "
-                                                               + watermark + "]]", EVT_QUERY_FORWARD_DIRECTION, BATCH) : List.of();
-            Watermark next = advance(initialized, watermark, startedAt, latest, newer);
-            initialized = next.initialized();
+            Watermark next = advance(initialized, watermark, startedAt, read());
+            initialized = true;
             watermark = next.recordId();
-            return new Poll(true, initialized, 0, next.events());
+            return new Poll(true, true, 0, next.events());
         } catch (NativeFailure failure) {
             LOGGER.debug(IT, "Tcpip 4199 Event Log read failed: code={}", failure.code);
             return new Poll(true, initialized, failure.code, List.of());
@@ -106,14 +109,14 @@ public final class Tcpip4199 {
     }
 
     // CORRELACIONA ÚNICAMENTE IPV4 UNICAST ACTUALMENTE LOCALES CON UNA MAC EXTRANJERA VÁLIDA.
-    public static List<Observation> relevant(List<Event> events, AdapterFacts.Snapshot adapters) {
+    public static List<Observation> relevant(List<Event> events, Adapter.Snapshot adapters) {
         if (events == null || adapters == null || adapters.nics() == null) return List.of();
-        Map<String, Local> locals = new HashMap<>();
-        for (AdapterFacts.Nic nic: adapters.nics()) {
+        Map<Ip, Local> locals = new HashMap<>();
+        for (Adapter nic: adapters.nics()) {
             if (nic == null || !nic.up() || nic.unicastV4() == null) continue;
-            String localMac = normalizeMac(nic.mac());
-            if (localMac.isEmpty()) continue;
-            for (IphlpUnicast address: nic.unicastV4()) {
+            Mac localMac = nic.mac();
+            if (localMac == null) continue;
+            for (AssignedIp address: nic.unicastV4()) {
                 if (address == null || !unicastV4(address.ip())) continue;
                 locals.put(address.ip(), new Local(nic.ifIndex(), adapter(nic), localMac, address.dadState()));
             }
@@ -122,11 +125,17 @@ public final class Tcpip4199 {
         for (Event event: events) {
             if (event == null || !unicastV4(event.ip())) continue;
             Local local = locals.get(event.ip());
-            String foreign = normalizeMac(event.mac());
+            Mac foreign = event.mac();
             if (local == null || !validForeignMac(foreign, local.mac)) continue;
             out.add(new Observation(local.ifIndex, local.adapter, event.ip(), foreign, local.dadState, event.recordId()));
         }
         return List.copyOf(out);
+    }
+
+    // CABECERA DE CUALQUIER EVENTO (NUMERO Y HORA) Y, SI ES UN 4199 DE TCPIP, SU CONFLICTO
+    static Entry entry(String xml) {
+        Event parsed = parse(xml);
+        return parsed == null ? null : new Entry(parsed.recordId(), parsed.atMillis(), CONFLICT.matcher(xml).find() ? parsed : null);
     }
 
     static Event parse(String xml) {
@@ -139,85 +148,77 @@ public final class Tcpip4199 {
         } catch (NumberFormatException ignored) {
             return null;
         }
-        String ip = "", mac = "";
+        Ip ip = null;
+        Mac mac = null;
         Matcher data = DATA.matcher(xml);
         while (data.find()) {
             String name = data.group(1) == null ? "" : data.group(1).toLowerCase(Locale.ROOT);
-            String value = unescape(data.group(2)).trim();
-            if (ip.isEmpty() && (name.contains("ip") || name.contains("address"))) ip = ipv4(value);
-            if (mac.isEmpty() && (name.contains("mac") || name.contains("physical"))) mac = mac(value);
-            if (ip.isEmpty()) ip = ipv4(value);
-            if (mac.isEmpty()) mac = mac(value);
+            String value = data.group(2).replace("&amp;", "&").replace("&lt;", "<").replace("&gt;", ">")
+                    .replace("&quot;", "\"").replace("&apos;", "'").trim();
+            if (ip == null && (name.contains("ip") || name.contains("address"))) ip = ipv4(value);
+            if (mac == null && (name.contains("mac") || name.contains("physical"))) mac = mac(value);
+            if (ip == null) ip = ipv4(value);
+            if (mac == null) mac = mac(value);
         }
-        return new Event(recordId, time(xml), ip, normalizeMac(mac));
+        return new Event(recordId, time(xml), ip, mac);
     }
 
-    static boolean unicastV4(String ip) {
-        if (ip == null) return false;
-        String[] octets = ip.split("\\.", -1);
-        if (octets.length != 4) return false;
-        int[] value = new int[4];
-        try {
-            for (int i = 0; i < value.length; i++) {
-                value[i] = Integer.parseInt(octets[i]);
-                if (value[i] < 0 || value[i] > 255) return false;
-            }
-        } catch (NumberFormatException ignored) {
-            return false;
-        }
-        return value[0] != 0 && value[0] != 127 && value[0] < 224 && !"255.255.255.255".equals(ip);
+    // IPV4 QUE UNA NIC PUEDE TENER ASIGNADA, APIPA Y RESERVADAS DE TUN/CLAT INCLUIDAS (Ip.assignable): UN CONFLICTO
+    // EN CUALQUIERA DE ELLAS DEJA AL ADAPTADOR SIN ESA DIRECCION
+    static boolean unicastV4(Ip ip) {
+        return ip != null && !ip.v6() && ip.assignable();
     }
 
-    static boolean validForeignMac(String mac, String local) {
-        if (mac == null || !mac.matches("(?:[0-9A-F]{2}:){5}[0-9A-F]{2}")) return false;
-        if ("00:00:00:00:00:00".equals(mac) || "FF:FF:FF:FF:FF:FF".equals(mac) || mac.equals(local)) return false;
-        return (Integer.parseInt(mac.substring(0, 2), 16) & 1) == 0;
+    // UNA MAC EXTRANJERA VALIDA IDENTIFICA A OTRO EQUIPO: UNICAST Y DISTINTA DE LA PROPIA
+    static boolean validForeignMac(Mac mac, Mac local) {
+        return mac != null && mac.unicast() && !mac.equals(local);
     }
 
-    static String normalizeMac(String mac) {
-        if (mac == null) return "";
-        Matcher found = MAC.matcher(mac);
-        if (!found.find()) return "";
-        return found.group().replace('-', ':').toUpperCase(Locale.ROOT);
+    // LOS 4199 NUEVOS DE UNA LECTURA EN ORDEN DE LLEGADA; LA MARCA DE AGUA PASA AL EVENTO MAS NUEVO DEL CANAL, SEA CUAL SEA
+    static Watermark advance(boolean initialized, long watermark, long startedAt, List<Entry> newestFirst) {
+        if (newestFirst.isEmpty()) return new Watermark(watermark, List.of());
+        long newest = newestFirst.getFirst().recordId();
+        List<Event> fresh = new ArrayList<>();
+        for (Entry entry: newestFirst)
+            if (entry.conflict() != null && fresh(entry, newest, initialized, watermark, startedAt)) fresh.add(entry.conflict());
+        fresh.sort(Comparator.comparingLong(Event::recordId));
+        return new Watermark(newest, List.copyOf(fresh));
     }
 
-    static Watermark advance(boolean initialized, long watermark, long startedAt, Event latest, List<Event> newer) {
-        if (!initialized) {
-            List<Event> fresh = new ArrayList<>();
-            if (newer != null) for (Event event : newer)
-                if (event != null && event.atMillis() >= startedAt) fresh.add(event);
-            fresh.sort((first, second) -> Long.compare(first.recordId(), second.recordId()));
-            return new Watermark(true, latest == null ? 0 : latest.recordId(), List.copyOf(fresh));
-        }
-        if (latest == null || latest.recordId() == watermark) return new Watermark(true, watermark, List.of());
-        // UN LOG BORRADO REINICIA EventRecordID. SOLO ADMITE EL NUEVO REGISTRO SI NACIÓ DESPUÉS DEL MONITOR.
-        if (latest.recordId() < watermark) return latest.atMillis() >= startedAt
-                ? new Watermark(true, latest.recordId(), List.of(latest)) : new Watermark(true, latest.recordId(), List.of());
-        if (newer == null || newer.isEmpty()) return new Watermark(true, watermark, List.of());
-        return new Watermark(true, newer.getLast().recordId(), List.copyOf(newer));
+    // FRONTERA DE UNA LECTURA: LO POSTERIOR A LA MARCA DE AGUA. EN LA PRIMERA, O SI EL LOG SE BORRO (EventRecordID VUELVE
+    // A EMPEZAR), SOLO LO NACIDO DESPUES DEL MONITOR: EL HISTORIAL ANTERIOR NUNCA SE IMPORTA
+    private static boolean fresh(Entry entry, long newest, boolean initialized, long watermark, long startedAt) {
+        return !initialized || newest < watermark ? entry.atMillis() >= startedAt : entry.recordId() > watermark;
     }
 
-    private List<Event> read(String query, int direction, int limit) {
+    // UN FILTRO XPATH RECORRE EL CANAL ENTERO (~100 ms CON UN LOG GRANDE) AUNQUE PIDA EventRecordID > N; SIN FILTRO, DEL
+    // MAS NUEVO AL MAS VIEJO, CADA LECTURA SOLO RENDERIZA LO LLEGADO DESDE LA ANTERIOR Y SE DETIENE EN SU FRONTERA
+    private List<Entry> read() {
         try (Arena arena = Arena.ofConfined()) {
             MemorySegment handle = (MemorySegment) QUERY.invokeExact(MemorySegment.NULL, WinTools.wide(arena, CHANNEL),
-                    WinTools.wide(arena, query), EVT_QUERY_CHANNEL_PATH | direction);
+                    WinTools.wide(arena, "*"), EVT_QUERY_CHANNEL_PATH | EVT_QUERY_REVERSE_DIRECTION);
             if (handle == null || handle.address() == 0) throw new NativeFailure(-1);
             try {
-                List<Event> events = new ArrayList<>();
-                for (int i = 0; i < limit; i++) {
+                List<Entry> entries = new ArrayList<>();
+                for (int i = 0; i < SCAN_LIMIT; i++) {
                     MemorySegment eventOut = arena.allocate(ADDRESS);
                     MemorySegment returned = arena.allocate(JAVA_INT);
                     int ok = (int) NEXT.invokeExact(handle, 1, eventOut, 0, 0, returned);
-                    if (ok == 0) break;
+                    if (ok == 0) return entries;
                     MemorySegment event = eventOut.get(ADDRESS, 0);
+                    Entry entry;
                     try {
-                        Event parsed = render(arena, event);
-                        if (parsed != null) events.add(parsed);
+                        entry = render(arena, event);
                     } finally {
                         close(event);
                     }
+                    if (entry == null) continue;
+                    // EL MAS NUEVO SIEMPRE ENTRA: FIJA LA SIGUIENTE MARCA DE AGUA AUNQUE NO SEA NUEVO
+                    entries.add(entry);
+                    if (!fresh(entry, entries.getFirst().recordId(), initialized, watermark, startedAt)) return entries;
                 }
-                return List.copyOf(events);
+                LOGGER.debug(IT, "System log burst: only the newest {} events were checked for Tcpip 4199", SCAN_LIMIT);
+                return entries;
             } finally {
                 close(handle);
             }
@@ -228,7 +229,7 @@ public final class Tcpip4199 {
         }
     }
 
-    private Event render(Arena arena, MemorySegment event) {
+    private Entry render(Arena arena, MemorySegment event) {
         MemorySegment used = arena.allocate(JAVA_INT), properties = arena.allocate(JAVA_INT);
         try {
             int ok = (int) RENDER.invokeExact(MemorySegment.NULL, event, EVT_RENDER_EVENT_XML, 0,
@@ -238,20 +239,26 @@ public final class Tcpip4199 {
             MemorySegment xml = arena.allocate(bytes, 2);
             ok = (int) RENDER.invokeExact(MemorySegment.NULL, event, EVT_RENDER_EVENT_XML, bytes, xml, used, properties);
             if (ok == 0) return null;
-            return parse(xml.getString(0, java.nio.charset.StandardCharsets.UTF_16LE));
+            return entry(xml.getString(0, StandardCharsets.UTF_16LE));
         } catch (Throwable t) {
             throw new NativeFailure(-1, t);
         }
     }
 
-    private static String ipv4(String value) {
+    // PRIMERA IPV4 ASIGNABLE QUE APARECE EN EL TEXTO DEL EVENTO; null SI NO HAY NINGUNA
+    private static Ip ipv4(String value) {
         Matcher found = IPV4.matcher(value == null ? "" : value);
-        while (found.find()) if (unicastV4(found.group())) return found.group();
-        return "";
+        while (found.find()) {
+            Ip ip = Ip.parse(found.group());
+            if (unicastV4(ip)) return ip;
+        }
+        return null;
     }
 
-    private static String mac(String value) {
-        return normalizeMac(value);
+    // PRIMERA MAC (AA:BB... O AA-BB...) QUE APARECE EN EL TEXTO DEL EVENTO; null SI NO HAY NINGUNA
+    private static Mac mac(String value) {
+        Matcher found = MAC.matcher(value == null ? "" : value);
+        return found.find() ? Mac.parse(found.group()) : null;
     }
 
     private static long time(String xml) {
@@ -264,12 +271,7 @@ public final class Tcpip4199 {
         }
     }
 
-    private static String unescape(String value) {
-        return value.replace("&amp;", "&").replace("&lt;", "<").replace("&gt;", ">")
-                .replace("&quot;", "\"").replace("&apos;", "'");
-    }
-
-    private static String adapter(AdapterFacts.Nic nic) {
+    private static String adapter(Adapter nic) {
         if (nic.friendly() != null && !nic.friendly().isBlank()) return nic.friendly();
         if (nic.description() != null && !nic.description().isBlank()) return nic.description();
         return "interfaz " + nic.ifIndex();
@@ -284,7 +286,7 @@ public final class Tcpip4199 {
         }
     }
 
-    private record Local(int ifIndex, String adapter, String mac, int dadState) {}
+    private record Local(int ifIndex, String adapter, Mac mac, int dadState) {}
 
     private static final class NativeFailure extends RuntimeException {
         private final int code;

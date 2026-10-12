@@ -18,7 +18,9 @@ import static java.lang.foreign.ValueLayout.*;
 @SuppressWarnings("restricted")
 public final class InterfaceDatagram implements AutoCloseable {
     private static final int AF_INET = 2, AF_INET6 = 23, SOCK_DGRAM = 2, IPPROTO_UDP = 17;
-    private static final int IPPROTO_IP = 0, IPPROTO_IPV6 = 41, UNICAST_IF = 31;
+    // IP_UNICAST_IF E IPV6_UNICAST_IF (31) FIJAN LA INTERFAZ DE SALIDA; IP_TTL E IPV6_UNICAST_HOPS COMPARTEN EL VALOR 4:
+    // SALTOS QUE EL PAQUETE PUEDE DAR ANTES DE QUE UN ROUTER LO DESCARTE Y RESPONDA CON ICMP TIME EXCEEDED
+    private static final int IPPROTO_IP = 0, IPPROTO_IPV6 = 41, UNICAST_IF = 31, HOP_LIMIT = 4;
     private static final int SOL_SOCKET = 0xFFFF, SO_BROADCAST = 0x20;
     private static final int FIONBIO = (int) 0x8004667EL, WSAEWOULDBLOCK = 10035;
     public static final class Desc {
@@ -79,7 +81,7 @@ public final class InterfaceDatagram implements AutoCloseable {
             if (hopLimit < 0 || hopLimit > 255) throw new IOException("Invalid hop limit");
             if (hopLimit > 0) {
                 option.set(JAVA_INT, 0, hopLimit);
-                if ((int) SET_OPT.invokeExact(state, socket, v6 ? IPPROTO_IPV6 : IPPROTO_IP, 4, option, 4) != 0)
+                if ((int) SET_OPT.invokeExact(state, socket, v6 ? IPPROTO_IPV6 : IPPROTO_IP, HOP_LIMIT, option, 4) != 0)
                     throw error("HOP_LIMIT");
             }
             if (broadcast) {
@@ -143,12 +145,14 @@ public final class InterfaceDatagram implements AutoCloseable {
         try {
             MemorySegment option = arena.allocate(JAVA_INT);
             option.set(JAVA_INT, 0, value);
-            if ((int) SET_OPT.invokeExact(state, socket, ipv6 ? IPPROTO_IPV6 : IPPROTO_IP, 4, option, 4) != 0)
+            if ((int) SET_OPT.invokeExact(state, socket, ipv6 ? IPPROTO_IPV6 : IPPROTO_IP, HOP_LIMIT, option, 4) != 0)
                 throw error("HOP_LIMIT");
         } catch (IOException failure) { throw failure; }
         catch (Throwable failure) { throw new IOException("Unable to set UDP hop limit", failure); }
     }
 
+    // SOCKADDR_IN (16 B: FAMILIA @0, PUERTO EN ORDEN DE RED @2, IPV4 @4) O SOCKADDR_IN6 (28 B: IPV6 @8 Y EL INDICE DE
+    // INTERFAZ DE UNA LINK-LOCAL @24)
     private MemorySegment address(InetAddress ip, int port) {
         boolean v6 = ip instanceof Inet6Address;
         MemorySegment value = arena.allocate(v6 ? 28 : 16, 4);

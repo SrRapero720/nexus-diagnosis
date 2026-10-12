@@ -1,10 +1,10 @@
 package mx.nexus.diagnosis.ui;
 
-import mx.nexus.diagnosis.backend.HelperProtocol;
-import mx.nexus.diagnosis.backend.HelperProtocol.Channel;
-import mx.nexus.diagnosis.backend.HelperProtocol.Request;
-import mx.nexus.diagnosis.backend.HelperProtocol.Status;
-import mx.nexus.diagnosis.backend.NetConfig;
+import mx.nexus.diagnosis.helper.HelperProtocol.Channel;
+import mx.nexus.diagnosis.helper.HelperProtocol.Request;
+import mx.nexus.diagnosis.helper.HelperProtocol.Status;
+import mx.nexus.diagnosis.data.Adapter;
+import mx.nexus.diagnosis.helper.HelperProtocol;
 import mx.nexus.diagnosis.nativebridge.AdapterDriver;
 import org.junit.jupiter.api.Test;
 
@@ -14,10 +14,10 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
 
-import static mx.nexus.diagnosis.backend.HelperProtocol.Op.SET_ADAPTER_SETTINGS;
-import static mx.nexus.diagnosis.backend.HelperProtocol.Status.BAD_REQUEST;
-import static mx.nexus.diagnosis.backend.HelperProtocol.Status.ERROR;
-import static mx.nexus.diagnosis.backend.HelperProtocol.Status.OK;
+import static mx.nexus.diagnosis.helper.HelperProtocol.Op.SET_ADAPTER_SETTINGS;
+import static mx.nexus.diagnosis.helper.HelperProtocol.Status.BAD_REQUEST;
+import static mx.nexus.diagnosis.helper.HelperProtocol.Status.ERROR;
+import static mx.nexus.diagnosis.helper.HelperProtocol.Status.OK;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -29,7 +29,7 @@ class DiagnosisControllerAdapterTest {
     @Test
     void sendsOneAdapterSettingsRequestWithTheOriginalEditAndAcceptsConfirmedApplication() throws Exception {
         AdapterDriver.Edit edit = new AdapterDriver.Edit(
-                new NetConfig.Target(7, "{12345678-1234-1234-1234-123456789ABC}"),
+                new Adapter.Target(7, "{12345678-1234-1234-1234-123456789ABC}"),
                 "PCI\\VEN_1234&DEV_5678", List.of(new AdapterDriver.Change("*SpeedDuplex", List.of("0"), List.of("6"))), true);
         byte[] payload = AdapterDriver.encode(edit);
         AdapterDriver.Result confirmed = new AdapterDriver.Result(true, false, false, "Ajustes aplicados.");

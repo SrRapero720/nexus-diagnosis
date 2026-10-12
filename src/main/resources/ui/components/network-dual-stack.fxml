@@ -1,21 +1,14 @@
 <?xml version="1.0" encoding="utf-8"?>
 <?import javafx.scene.control.*?>
 <?import javafx.scene.layout.*?>
-<VBox xmlns:fx="http://javafx.com/fxml/1" spacing="12" styleClass="nx-card" minWidth="0">
+<VBox xmlns:fx="http://javafx.com/fxml/1" spacing="12" minWidth="0">
     <!-- CUERPO: DISPONIBILIDAD IPV6 Y CONEXION POR FAMILIA. -->
     <VBox fx:id="body" spacing="8">
         <FlowPane fx:id="signals" hgap="6" vgap="6" alignment="CENTER_LEFT">
             <Label text="IPv6:" styleClass="nx-sub" />
         </FlowPane>
         <HBox fx:id="eyeballs" spacing="8" alignment="CENTER_LEFT">
-            <Label text="Happy Eyeballs" minWidth="92" styleClass="nx-sub" />
+            <Label text="Happy Eyeballs" styleClass="nx-key" />
         </HBox>
-        <ScrollPane fitToWidth="true" fitToHeight="true" vbarPolicy="NEVER" hbarPolicy="NEVER" styleClass="nx-inline-scroll">
-            <content>
-                <VBox fx:id="table">
-                    <VBox fx:id="rows" />
-                </VBox>
-            </content>
-        </ScrollPane>
     </VBox>
 </VBox>

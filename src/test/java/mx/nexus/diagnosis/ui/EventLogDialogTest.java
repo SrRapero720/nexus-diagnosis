@@ -1,12 +1,12 @@
 package mx.nexus.diagnosis.ui;
 
+import mx.nexus.diagnosis.data.EventLog.Kind;
+import mx.nexus.diagnosis.data.EventLog;
 import mx.nexus.diagnosis.ui.dialogs.EventLogDialog;
 
 import mx.nexus.diagnosis.ui.components.Components;
 
-import mx.nexus.diagnosis.backend.result.EventLog;
-import mx.nexus.diagnosis.backend.result.EventLog.Kind;
-import mx.nexus.diagnosis.report.State;
+import mx.nexus.diagnosis.data.State;
 import javafx.application.Platform;
 import javafx.scene.Scene;
 import javafx.scene.control.Button;

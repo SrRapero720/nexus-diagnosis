@@ -1,14 +1,14 @@
 package mx.nexus.diagnosis.report;
 
-import mx.nexus.diagnosis.backend.result.TopologyUpstream;
-import mx.nexus.diagnosis.backend.AdapterFacts;
-import mx.nexus.diagnosis.backend.DualStack;
-import mx.nexus.diagnosis.backend.Eyeballs;
-import mx.nexus.diagnosis.backend.Pmtu;
 
+import mx.nexus.diagnosis.data.State;
+import mx.nexus.diagnosis.component.DualStack;
+import mx.nexus.diagnosis.component.Eyeballs;
+import mx.nexus.diagnosis.component.Pmtu;
+import mx.nexus.diagnosis.data.TopologyUpstream;
+import mx.nexus.diagnosis.data.Adapter;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
-import java.util.List;
 
 // MAPEO PURO DE BUFFERBLOAT, DOBLE PILA, PMTU, NIC, WI-FI, RUTAS Y TÚNELES A ESTADOS Y TEXTO EN ESPAÑOL.
 // COMPARTE LOS VEREDICTOS DE LA INTERFAZ Y EL REPORTE SIN DEPENDER DE JAVAFX.
@@ -189,17 +189,9 @@ public final class PathVerdict {
 
     // ===================== TUNEL / VPN EN LA RUTA POR DEFECTO =====================
 
-    // ADAPTADOR DE LA RUTA POR DEFECTO ACTIVA v4: MENOR METRICA ENTRE LAS RUTAS /0 v4; SU ifIndex MAPEA AL NIC
-    public static AdapterFacts.Nic defaultPathNic(AdapterFacts.Snapshot snap) {
-        if (snap == null) return null;
-        int index = AdapterFacts.effectiveDefaultIfIndex(snap, List.of(), false);
-        for (AdapterFacts.Nic n: snap.nics()) if (n.ifIndex() == index) return n;
-        return snap.primary();
-    }
-
     // ¿HAY TUNEL/VIRTUAL EN LA RUTA POR DEFECTO? CATEGORIA TUNNEL/OTHER (PPP, WinTun) O BUS ROOT (VSWITCH, TAP)
-    public static boolean tunnelInDefaultPath(AdapterFacts.Category cat, String busType) {
-        boolean virtualCat = cat == AdapterFacts.Category.TUNNEL || cat == AdapterFacts.Category.OTHER;
+    public static boolean tunnelInDefaultPath(Adapter.Category cat, String busType) {
+        boolean virtualCat = cat == Adapter.Category.TUNNEL || cat == Adapter.Category.OTHER;
         boolean rootBus = busType != null && busType.equalsIgnoreCase("ROOT");
         return virtualCat || rootBus;
     }

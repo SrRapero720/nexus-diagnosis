@@ -19,7 +19,7 @@ public final class Privilege {
     // ACCESOS DEL TOKEN: QUERY PARA LEER ELEVACION, DUPLICATE PARA CheckTokenMembership (NECESITA IMPERSONACION)
     private static final int TOKEN_QUERY = 0x0008, TOKEN_DUPLICATE = 0x0002;
     // TOKEN_INFORMATION_CLASS: TokenElevationType 18, TokenElevation 20. SecurityImpersonation = 2
-    private static final int TOKEN_ELEVATION_TYPE = 18, TOKEN_ELEVATION = 20, SECURITY_IMPERSONATION = 2;
+    private static final int TOKEN_USER = 1, TOKEN_ELEVATION_TYPE = 18, TOKEN_ELEVATION = 20, SECURITY_IMPERSONATION = 2;
 
     // DESCRIPTORES FFM PUROS — SEPARADOS PARA QUE ForeignFeature LOS LEA SIN DISPARAR CARGA DE DLL
     public static final class Desc {
@@ -37,14 +37,14 @@ public final class Privilege {
 
     private static final Linker LINKER = Linker.nativeLinker();
     private static final MethodHandle CUR_PROC, OPEN_TOKEN, GET_TOKEN_INFO, DUP_TOKEN, CHECK_MEMBER,
-            CONVERT_SID, CLOSE_HANDLE, LOCAL_FREE;
-    // ELEVACION CALCULADA UNA VEZ EN EL ARRANQUE: [0]=elevado(0/1), [1]=TOKEN_ELEVATION_TYPE(1/2/3, 0 SI FALLA)
+            CONVERT_SID, SID_TEXT, CLOSE_HANDLE, LOCAL_FREE;
+    // ELEVACION CALCULADA UNA VEZ EN EL ARRANQUE: [0]=ELEVADO(0/1), [1]=TOKEN_ELEVATION_TYPE(1/2/3, 0 SI FALLA)
     private static final boolean ELEVATED;
     private static final int ELEV_TYPE;
 
     static {
         MethodHandle cur = null, open = null, info = null, dup = null, check = null,
-                conv = null, close = null, lfree = null;
+                conv = null, text = null, close = null, lfree = null;
         try {
             SymbolLookup adv = SymbolLookup.libraryLookup("advapi32.dll", Arena.global());
             SymbolLookup k32 = SymbolLookup.libraryLookup("kernel32.dll", Arena.global());
@@ -56,6 +56,7 @@ public final class Privilege {
             dup = LINKER.downcallHandle(adv.findOrThrow("DuplicateToken"), Desc.TOKEN_OP);
             check = LINKER.downcallHandle(adv.findOrThrow("CheckTokenMembership"), Desc.CHECK);
             conv = LINKER.downcallHandle(adv.findOrThrow("ConvertStringSidToSidW"), Desc.CONV_SID);
+            text = LINKER.downcallHandle(adv.findOrThrow("ConvertSidToStringSidW"), Desc.CONV_SID);
             LOGGER.info(IT, "Native privilege bound (advapi32 token, kernel32 handle)");
         } catch (Throwable t) {
             LOGGER.warn(IT, "Native privilege unavailable: {}", t.toString());
@@ -66,6 +67,7 @@ public final class Privilege {
         DUP_TOKEN = dup;
         CHECK_MEMBER = check;
         CONVERT_SID = conv;
+        SID_TEXT = text;
         CLOSE_HANDLE = close;
         LOCAL_FREE = lfree;
 
@@ -145,9 +147,37 @@ public final class Privilege {
         }
     }
 
+    /** SID en texto (S-1-5-…) del usuario dueño del token del proceso, o null si Windows no lo entrega. */
+    public static String user() {
+        if (SID_TEXT == null || CUR_PROC == null) return null;
+        try (Arena ar = Arena.ofConfined()) {
+            MemorySegment tokenOut = ar.allocate(ADDRESS);
+            if ((int) OPEN_TOKEN.invokeExact((MemorySegment) CUR_PROC.invokeExact(), TOKEN_QUERY, tokenOut) == 0) return null;
+            MemorySegment token = tokenOut.get(ADDRESS, 0);
+            try {
+                // TOKEN_USER: SID_AND_ATTRIBUTES CON EL PUNTERO AL SID @0; 256 BYTES CUBREN EL SID MAXIMO (68)
+                MemorySegment info = ar.allocate(256, 8), size = ar.allocate(JAVA_INT);
+                if ((int) GET_TOKEN_INFO.invokeExact(token, TOKEN_USER, info, 256, size) == 0) return null;
+                MemorySegment textOut = ar.allocate(ADDRESS);
+                if ((int) SID_TEXT.invokeExact(info.get(ADDRESS, 0), textOut) == 0) return null;
+                MemorySegment text = textOut.get(ADDRESS, 0);
+                try {
+                    return WinTools.wstr(text);
+                } finally {
+                    localFree(text);
+                }
+            } finally {
+                closeHandle(token);
+            }
+        } catch (Throwable t) {
+            LOGGER.warn(IT, "Token user SID unavailable", t);
+            return null;
+        }
+    }
+
     // ===================== HELPERS NATIVOS =====================
 
-    // LEE TokenElevation (ELEVADO) Y TokenElevationType CON LOS HANDLES DADOS; DEVUELVE [elevado, type]
+    // LEE TokenElevation Y TokenElevationType CON LOS HANDLES DADOS; DEVUELVE [ELEVADO, TIPO]
     private static int[] readElevation(MethodHandle cur, MethodHandle open, MethodHandle info, MethodHandle close) {
         try (Arena ar = Arena.ofConfined()) {
             MemorySegment procHandle = (MemorySegment) cur.invokeExact();   // PSEUDO-HANDLE DE GetCurrentProcess

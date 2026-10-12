@@ -1,11 +1,12 @@
 package mx.nexus.diagnosis;
 
+import mx.nexus.diagnosis.component.NetConfig;
+import mx.nexus.diagnosis.helper.Helper;
 import mx.nexus.diagnosis.boot.CrashReporter;
 import mx.nexus.diagnosis.boot.Installation;
+import mx.nexus.diagnosis.config.NexusConfig;
 import mx.nexus.diagnosis.mcp.McpServer;
 import mx.nexus.diagnosis.boot.NativeLibs;
-import mx.nexus.diagnosis.backend.Helper;
-import mx.nexus.diagnosis.backend.NetConfig;
 import mx.nexus.diagnosis.ui.components.Components;
 import mx.nexus.diagnosis.ui.DiagnosisController;
 import mx.nexus.diagnosis.ui.SceneCapture;
@@ -14,6 +15,7 @@ import mx.nexus.diagnosis.nativebridge.DhcpRaw;
 import mx.nexus.diagnosis.nativebridge.WindowChrome;
 import mx.nexus.diagnosis.boot.InstanceGuard;
 import mx.nexus.diagnosis.nativebridge.Privilege;
+import mx.nexus.diagnosis.support.Threads;
 import java.lang.foreign.*;
 import java.lang.invoke.MethodHandle;
 import java.net.URL;
@@ -107,8 +109,8 @@ public final class NexusDiagnosis extends Application {
             LOGGER.fatal(IT, "Bundled UI theme is missing ({}); the artifact is incomplete", THEME);
             throw new IllegalStateException("Missing bundled UI resource");
         }
-        // LA PALETA -nx-* VIAJA COMO HOJA data: ANTES DEL TEMA, NO INLINE: UN LOOKED-UP COLOR INLINE NO CONVIERTE A Paint
-        // EN UNA REGLA DE HOJA (EL -fx-background-color DEL .root TIRABA ClassCastException). ASI SON COLORES TIPADOS
+        // LA PALETA -nx-* VIAJA COMO HOJA data: ANTES DEL TEMA Y NO EN LINEA: UN COLOR BUSCADO EN LINEA NO SE CONVIERTE A Paint
+        // EN UNA REGLA DE HOJA (EL -fx-background-color DEL .root LANZARIA ClassCastException). ASI SON COLORES TIPADOS
         String palette = ".root {" + Components.tokens() + "}";
         scene.getStylesheets().add("data:text/css;base64," + Base64.getEncoder().encodeToString(palette.getBytes(StandardCharsets.UTF_8)));
         scene.getStylesheets().add(theme.toExternalForm());
@@ -190,6 +192,8 @@ public final class NexusDiagnosis extends Application {
             return;
         }
 
+        // SOLO LA INTERFAZ CARGA Y GUARDA settings.toml; LA CAPTURA DE VERIFICACION USA LOS VALORES DE CODIGO
+        if (!SMOKE) NexusConfig.register(CrashReporter.configDir());
         controller = new DiagnosisController();
         StackPane root = controller.node();
         // 16:9 SOBRE EL AREA UTIL DEL MONITOR PRINCIPAL: EN RESOLUCIONES BAJAS NUNCA EXCEDE LA PANTALLA.
@@ -235,11 +239,14 @@ public final class NexusDiagnosis extends Application {
         maybeSnapshot(scene);
     }
 
+    // CIERRE DETERMINISTA EN UN SOLO CAMINO: ESCUCHA DE INSTANCIA, MCP, DIAGNOSTICO Y AL FINAL LOS HILOS COMPARTIDOS,
+    // CADA UNO CON SU ESPERA ACOTADA
     @Override
     public void stop() {
         InstanceGuard.close();
         if (mcp != null) mcp.close();
         if (controller != null) controller.close();
+        Threads.close(1_000);
     }
 
     // INTRO: EL BANNER CUBRE LA VENTANA MIENTRAS ARRANCA EL DIAGNOSTICO Y SE DESVANECE HACIA LA INTERFAZ
@@ -252,7 +259,7 @@ public final class NexusDiagnosis extends Application {
         banner.fitWidthProperty().bind(root.widthProperty());
         banner.fitHeightProperty().bind(root.heightProperty());
         StackPane cover = new StackPane(banner);
-        cover.setStyle("-fx-background-color: #1b1b1b;");
+        cover.getStyleClass().add("nx-banner-bg");
         root.getChildren().add(cover);
         FadeTransition fade = new FadeTransition(Duration.millis(700), cover);
         fade.setDelay(Duration.millis(1300));

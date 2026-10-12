@@ -1,14 +1,15 @@
 package mx.nexus.diagnosis.ui.screens;
 
-import mx.nexus.diagnosis.backend.LocalLoad;
-import mx.nexus.diagnosis.backend.NetworkDiagnosis;
-import mx.nexus.diagnosis.backend.PingProbe;
-import mx.nexus.diagnosis.backend.IpTools;
-import mx.nexus.diagnosis.backend.ThreadTool;
-import mx.nexus.diagnosis.config.Settings;
-import mx.nexus.diagnosis.model.Computer;
-import mx.nexus.diagnosis.model.IpAddress;
-import mx.nexus.diagnosis.model.NetworkDevice;
+import mx.nexus.diagnosis.component.LocalLoad;
+import mx.nexus.diagnosis.component.PingProbe;
+import mx.nexus.diagnosis.data.Computer;
+import mx.nexus.diagnosis.data.Ip;
+import mx.nexus.diagnosis.data.Device;
+import mx.nexus.diagnosis.nativebridge.IcmpEcho;
+import mx.nexus.diagnosis.component.Diagnostics;
+import mx.nexus.diagnosis.orchestrator.NetworkDiagnosis;
+import mx.nexus.diagnosis.orchestrator.Orchestrator;
+import mx.nexus.diagnosis.support.Threads;
 import mx.nexus.diagnosis.ui.components.DeviceTable;
 import mx.nexus.diagnosis.ui.components.FxmlView;
 import javafx.application.Platform;
@@ -17,7 +18,6 @@ import javafx.scene.control.Button;
 import javafx.scene.control.ComboBox;
 import javafx.scene.control.Label;
 import javafx.scene.control.Slider;
-import javafx.scene.layout.HBox;
 import javafx.scene.layout.StackPane;
 import javafx.scene.layout.VBox;
 import javafx.util.StringConverter;
@@ -29,59 +29,67 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.LinkedHashMap;
 import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.Executors;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Future;
-import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
 import java.util.function.BooleanSupplier;
-import static mx.nexus.diagnosis.config.Timing.ENRICH_BUDGET;
+import static mx.nexus.diagnosis.config.NexusConfig.LAN;
 import static mx.nexus.diagnosis.ui.components.Components.*;
 import static mx.nexus.diagnosis.NexusDiagnosis.SMOKE;
 
 public final class LoadTestScreen implements AutoCloseable {
     private final FxmlView view = new FxmlView("/ui/screens/load-test.fxml");
-    private final VBox root = view.root(), devices = view.node("devices"), events = view.node("events");
+    private final VBox root = view.root(), events = view.node("events");
+    private final Table devices = DeviceTable.table(true).vertical(340);
     private final Button saturate = view.node("saturate");
     private final Label status = view.node("status"), coverage = view.node("coverage"), intensity = view.node("intensity");
     private final ComboBox<LocalLoad.Plan> adapters = new ComboBox<>();
     private final Slider level = new Slider(0, 3, 0);
     private final LocalLoad load = new LocalLoad();
     private final NetworkDiagnosis diagnosis;
+    private final Orchestrator orchestrator;
     private final DeviceTable.Actions actions;
-    private final Consumer<Computer.Snapshot> listener = this::observed;
-    private final ScheduledExecutorService monitor = Executors.newSingleThreadScheduledExecutor(ThreadTool.daemon("nexus-load-monitor"));
-    private final ExecutorService probes = Executors.newFixedThreadPool(8, ThreadTool.daemon("nexus-load-probe"));
-    private final Map<String, PingProbe.Result> measurements = new ConcurrentHashMap<>();
-    private volatile List<NetworkDevice> known = List.of();
+    private final Consumer<Computer> listener = this::observed;
+    // TAREA PESADA ESENCIAL: SIGUE CORRIENDO MIENTRAS LA HERRAMIENTA SUSPENDE EL RESTO DEL DIAGNOSTICO
+    private final Orchestrator.Task monitor;
+    private final ExecutorService probes = Threads.fanout(8);
+    private final Map<Ip, PingProbe.Result> measurements = new ConcurrentHashMap<>();
+    private volatile List<Device> known = List.of();
     private volatile LocalLoad.Plan selected;
     private volatile long generation;
     private volatile boolean closed;
-    private Thread discovery;
+    private Future<?> discovery;
     private long discoveredAt, renderedRevision;
     private int pingOffset;
     private volatile LocalLoad.Progress lastProgress;
 
-    public LoadTestScreen(NetworkDiagnosis diagnosis, DeviceTable.Actions actions, Runnable onExit) {
-        this(diagnosis, actions, onExit, !SMOKE);
+    public LoadTestScreen(NetworkDiagnosis diagnosis, Orchestrator orchestrator, DeviceTable.Actions actions, Runnable onExit) {
+        this(diagnosis, orchestrator, actions, onExit, !SMOKE);
     }
 
-    LoadTestScreen(NetworkDiagnosis diagnosis, DeviceTable.Actions actions, Runnable onExit, boolean start) {
+    LoadTestScreen(NetworkDiagnosis diagnosis, Orchestrator orchestrator, DeviceTable.Actions actions, Runnable onExit, boolean start) {
         this.diagnosis = diagnosis;
+        this.orchestrator = orchestrator;
+        monitor = orchestrator.task("load monitor", Orchestrator.Impact.HEAVY, 0, () -> 2000, run -> refresh());
         this.actions = new DeviceTable.Actions() {
-            public void portal(String connection, DashboardScreen.DeviceRow device, String url) { if (actions != null) actions.portal(connection, device, url); }
-            public void wake(String connection, DashboardScreen.DeviceRow device) { if (actions != null) actions.wake(connection, device); }
-            public void scan(String connection, DashboardScreen.DeviceRow device) { if (actions != null) actions.scan(connection, device); }
-            public void ping(String connection, DashboardScreen.DeviceRow device, String address) {
+            public void portal(String connection, Device device, String url) { if (actions != null) actions.portal(connection, device, url); }
+            public void wake(String connection, Device device) { if (actions != null) actions.wake(connection, device); }
+            public void scan(String connection, Device device) { if (actions != null) actions.scan(connection, device); }
+            public void ping(String connection, Device device, Ip address) {
                 LocalLoad.Plan plan = selected;
                 long epoch = generation;
                 if (plan == null || closed) return;
-                known.stream().filter(item -> item.primaryIp().equals(device.ipv4())).findFirst().ifPresent(item ->
+                known.stream().filter(item -> item.ip().same(device.ip())).findFirst().ifPresent(item ->
                         probes.submit(() -> { measure(item, plan, epoch, address); Platform.runLater(() -> { if (!closed && epoch == generation) render(known); }); }));
             }
         };
-        view.<HBox>node("toolbar").getChildren().add(iconButton(I_BACK, "Volver al diagnóstico", () -> { close(); onExit.run(); }));
+        root.getChildren().addFirst(toolbar(styled("Herramientas NeXus · Saturador de red", "nx-toolbar-title"),
+                iconButton(I_BACK, "Volver al diagnóstico", () -> { close(); onExit.run(); })));
+        card(view.node("loadCard"), I_SPEED, "Saturador de red", null, null);
+        view.<VBox>node("devicesCard").getChildren().add(devices.node());
+        card(view.node("devicesCard"), I_DEVICES, "Dispositivos de la red local", coverage, null);
+        card(view.node("eventsCard"), I_STREAM, "Sucesos de la prueba · últimos 100", null, null);
         level.setMajorTickUnit(1);
         level.setMinorTickCount(0);
         level.setSnapToTicks(true);
@@ -111,7 +119,7 @@ public final class LoadTestScreen implements AutoCloseable {
         saturate.setOnAction(event -> toggle());
         diagnosis.listen(listener);
         render(List.of());
-        if (start) monitor.scheduleWithFixedDelay(this::refresh, 0, 2, TimeUnit.SECONDS);
+        if (start) monitor.restart();
     }
 
     public Node node() { return root; }
@@ -150,23 +158,23 @@ public final class LoadTestScreen implements AutoCloseable {
         generation++;
         measurements.clear();
         discoveredAt = 0;
-        if (discovery != null) discovery.interrupt();
+        if (discovery != null) discovery.cancel(true);
         accept(diagnosis.snapshot());
         status.setText("Lista para enviar al broadcast " + plan.broadcast() + " de " + plan.adapter());
         event("Enlace seleccionado: " + plan);
         saturate.setDisable(false);
     }
 
-    private void observed(Computer.Snapshot snapshot) {
+    private void observed(Computer snapshot) {
         Platform.runLater(() -> { if (!closed && snapshot.revision() >= renderedRevision) accept(snapshot); });
     }
 
-    private void accept(Computer.Snapshot snapshot) {
+    private void accept(Computer snapshot) {
         LocalLoad.Plan plan = selected;
         renderedRevision = snapshot.revision();
-        known = plan == null ? List.of() : snapshot.adapters().stream().filter(adapter -> adapter.index() == plan.interfaceIndex())
-                .flatMap(adapter -> adapter.networks().stream()).filter(network -> network.local())
-                .flatMap(network -> network.devices().stream()).filter(device -> plan.prefix().contains(device.primaryIp())).distinct().toList();
+        known = plan == null ? List.of() : snapshot.adapters().stream().filter(adapter -> adapter.adapter().ifIndex() == plan.interfaceIndex())
+                .flatMap(adapter -> adapter.networks().stream()).filter(network -> network.kind().local())
+                .flatMap(network -> network.devices().stream()).filter(device -> plan.prefix().contains(device.ip())).distinct().toList();
         render(known);
     }
 
@@ -224,7 +232,7 @@ public final class LoadTestScreen implements AutoCloseable {
                 if (removed && selected == plan) {
                     selected = null;
                     generation++;
-                    if (discovery != null) discovery.interrupt();
+                    if (discovery != null) discovery.cancel(true);
                     known = List.of();
                     measurements.clear();
                     render(known);
@@ -244,25 +252,25 @@ public final class LoadTestScreen implements AutoCloseable {
             });
             if (plan == null || !available.contains(plan)) return;
             long epoch = generation;
-            if ((discovery == null || !discovery.isAlive()) && System.nanoTime() - discoveredAt > TimeUnit.SECONDS.toNanos(15)) {
+            if ((discovery == null || discovery.isDone()) && System.nanoTime() - discoveredAt > TimeUnit.SECONDS.toNanos(15)) {
                 discoveredAt = System.nanoTime();
-                discovery = Thread.ofVirtual().name("nexus-load-discovery").start(() -> {
+                discovery = orchestrator.run("load discovery", () -> {
                     BooleanSupplier current = () -> !closed && epoch == generation && !Thread.currentThread().isInterrupted();
                     try {
-                        diagnosis.refreshLocal(plan.interfaceIndex(), Settings.get(), current);
+                        diagnosis.refreshLocal(plan.interfaceIndex(), current);
                         var facts = LocalLoad.capture();
                         for (var subnet: diagnosis.frame().nodes()) if (subnet.interfaceIndex() == plan.interfaceIndex() && subnet.kind().local())
-                            diagnosis.enrich(subnet, Settings.get(), facts, probes, monitor, Settings.get().millis(ENRICH_BUDGET), current, ignored -> {});
+                            diagnosis.enrich(subnet, facts, probes, Threads.light(), LAN.enrichBudgetSec * 1000L, current, ignored -> {});
                     } catch (RuntimeException failure) {
                         Platform.runLater(() -> { if (!closed && epoch == generation) event("Inventario parcial; se conservan las observaciones previas."); });
                     }
                 });
             }
-            List<NetworkDevice> batch = known;
+            List<Device> batch = known;
             List<Future<?>> tasks = new ArrayList<>();
             for (int i = 0; i < Math.min(64, batch.size()); i++) {
-                NetworkDevice device = batch.get((pingOffset + i) % batch.size());
-                tasks.add(probes.submit(() -> measure(device, plan, epoch, device.primaryIp())));
+                Device device = batch.get((pingOffset + i) % batch.size());
+                tasks.add(probes.submit(() -> measure(device, plan, epoch, device.ip())));
             }
             pingOffset = batch.isEmpty() ? 0 : (pingOffset + Math.min(64, batch.size())) % batch.size();
             try {
@@ -275,27 +283,31 @@ public final class LoadTestScreen implements AutoCloseable {
         }
     }
 
-    private void measure(NetworkDevice device, LocalLoad.Plan plan, long epoch, String address) {
-        if (closed || generation != epoch || !plan.prefix().contains(device.primaryIp())) return;
-        PingProbe.Result result = IpTools.isV6Literal(address) ? PingProbe.measure(address, plan.interfaceIndex(), 400)
-                : device.ping(plan.interfaceIndex(), IpAddress.observed(plan.source()), 400);
+    private void measure(Device device, LocalLoad.Plan plan, long epoch, Ip address) {
+        if (closed || generation != epoch || address == null || !plan.prefix().contains(device.ip())) return;
+        PingProbe.Result result;
+        if (address.v6()) result = PingProbe.measure(address.text(), plan.interfaceIndex(), 400);
+        else {
+            // EL ECO IPV4 SALE DEL MISMO ORIGEN E INTERFAZ QUE LA CARGA, NO DE LA RUTA PREFERIDA DE WINDOWS
+            IcmpEcho.Reply reply = Diagnostics.echo(plan.interfaceIndex(), plan.source().inet(), address.inet(), 128, 400);
+            result = new PingProbe.Result(address, reply.reached() ? reply.ms() : -1, reply.sent(), IcmpEcho.available());
+        }
         if (closed || generation != epoch) return;
-        PingProbe.Result previous = measurements.put(device.primaryIp(), result);
+        PingProbe.Result previous = measurements.put(device.ip(), result);
         if (previous != null && (previous.rtt() < 0) != (result.rtt() < 0))
-            Platform.runLater(() -> { if (!closed && generation == epoch) event(device.primaryIp() + (result.rtt() < 0 ? " dejó de responder al ping" : " vuelve a responder al ping")); });
+            Platform.runLater(() -> { if (!closed && generation == epoch) event(device.ip() + (result.rtt() < 0 ? " dejó de responder al ping" : " vuelve a responder al ping")); });
     }
 
-    void render(List<NetworkDevice> rows) {
+    void render(List<Device> rows) {
         List<Node> content = new ArrayList<>();
-        content.add(DeviceTable.header(true));
-        for (NetworkDevice device: rows) {
-            PingProbe.Result ping = measurements.get(device.primaryIp());
+        for (Device device: rows) {
+            PingProbe.Result ping = measurements.get(device.ip());
             String latency = ping == null ? "Pendiente" : ping.rtt() < 0 ? "Sin eco" : String.format(Locale.ROOT, "%.1f ms", ping.rtt());
             String connection = selected == null ? "" : "lan:" + selected.interfaceIndex() + ':' + selected.prefix();
-            content.add(DeviceTable.compact(DeviceTable.present(device), connection, latency, actions));
+            content.add(DeviceTable.compact(device, connection, latency, actions));
         }
-        if (rows.isEmpty()) content.add(styled("Buscando dispositivos en el enlace seleccionado…", "nx-sub"));
-        devices.getChildren().setAll(content);
+        if (rows.isEmpty()) content.add(hint("Buscando dispositivos en el enlace seleccionado…"));
+        devices.rows().getChildren().setAll(content);
         coverage.setText(rows.size() + (rows.size() == 1 ? " dispositivo" : " dispositivos")
                 + " · inventario compartido con Inicio · ping rotativo de hasta 64 dispositivos por ronda");
     }
@@ -313,8 +325,8 @@ public final class LoadTestScreen implements AutoCloseable {
         generation++;
         diagnosis.unlisten(listener);
         load.close();
-        if (discovery != null) discovery.interrupt();
-        monitor.shutdownNow();
+        if (discovery != null) discovery.cancel(true);
+        monitor.close();
         probes.shutdownNow();
     }
 }

@@ -1,20 +1,16 @@
 package mx.nexus.diagnosis.ui.components;
 
-import mx.nexus.diagnosis.config.DnsPreset;
-import mx.nexus.diagnosis.backend.result.IphlpUnicast;
-import mx.nexus.diagnosis.backend.AdapterFacts;
-import mx.nexus.diagnosis.backend.IpTools;
-import mx.nexus.diagnosis.backend.NetConfig;
-import mx.nexus.diagnosis.backend.PingProbe;
-import mx.nexus.diagnosis.backend.Diagnostics;
-import mx.nexus.diagnosis.backend.ThreadTool;
-import mx.nexus.diagnosis.report.State;
+import mx.nexus.diagnosis.component.NetConfig;
+import mx.nexus.diagnosis.component.PingProbe;
+import mx.nexus.diagnosis.data.AssignedIp;
+import mx.nexus.diagnosis.data.Dns;
+import mx.nexus.diagnosis.data.Ip;
+import mx.nexus.diagnosis.component.Diagnostics;
+import mx.nexus.diagnosis.support.Threads;
+import mx.nexus.diagnosis.data.State;
 import mx.nexus.diagnosis.nativebridge.IcmpEcho;
-import java.net.Inet4Address;
-import java.net.Inet6Address;
-import java.net.InetAddress;
+import mx.nexus.diagnosis.data.Adapter;
 import java.util.ArrayList;
-import java.util.concurrent.Executors;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Future;
 import java.util.function.Function;
@@ -44,13 +40,14 @@ public final class DnsEditor implements AutoCloseable {
     private final List<DnsRow> fields = new ArrayList<>();
     private final List<Label> latencies = new ArrayList<>();
     private final List<Future<?>> measurements = new ArrayList<>();
-    private final ExecutorService probes = Executors.newFixedThreadPool(3, ThreadTool.daemon("nexus-dns-presets"));
+    // CUPO DE TRES ECOS SOBRE EL ABANICO COMPARTIDO; CERRAR EL EDITOR CANCELA LOS PENDIENTES
+    private final ExecutorService probes = Threads.fanout(3);
     private volatile boolean closed;
     private volatile long measurementGeneration;
     private ProbeSource measuredSource;
     private Runnable onChange = () -> {};
 
-    public DnsEditor(List<String> ipv4, List<String> ipv6) {
+    public DnsEditor(List<Ip> ipv4, List<Ip> ipv6) {
         // CUERPO: UN BORRADOR POR FAMILIA; LOS PRESETS NUNCA APLICAN LA CONFIGURACIÓN.
         rows.disableProperty().bind(automatic.selectedProperty());
         add.setId("ip-config-dns-add");
@@ -64,14 +61,13 @@ public final class DnsEditor implements AutoCloseable {
             add.setDisable(after || fields.size() >= NetConfig.MAX_DNS);
             onChange.run();
         });
-        // CABECERA: LOS SEIS PROVEEDORES COMPARTEN DISEÑO Y MEDICIÓN.
-        rebuildPresetColumns(3);
-        presets.widthProperty().addListener((observable, before, after) -> {
-            int columns = Math.max(1, Math.min(3, (int) ((after.doubleValue() + 8) / 208)));
-            if (presets.getColumnConstraints().size() != columns) rebuildPresetColumns(columns);
-        });
-        for (DnsPreset preset: DnsPreset.values()) addPreset(preset);
-        setValues(ipv4, ipv6);
+        // CABECERA: LOS SEIS PROVEEDORES COMPARTEN DISEÑO Y MEDICIÓN; CADA BOTÓN NECESITA UNOS 208 px
+        for (Dns preset: Dns.PRESETS) addPreset(preset);
+        ResponsiveGrid grid = new ResponsiveGrid(presets, presets.getChildren().toArray(Node[]::new))
+                .layout(616, 3).layout(408, 2).layout(0, 1);
+        grid.reflow(616);
+        presets.widthProperty().addListener((observable, before, after) -> grid.reflow(after.doubleValue()));
+        values(ipv4, ipv6);
     }
 
     public VBox node() { return node; }
@@ -84,26 +80,15 @@ public final class DnsEditor implements AutoCloseable {
         onChange = Objects.requireNonNull(action);
     }
 
-    public List<String> servers() {
-        List<String> values = new ArrayList<>();
-        for (DnsRow row: fields) if (!row.ipv4().getText().isBlank()) values.add(row.ipv4().getText().trim());
-        for (DnsRow row: fields) if (!row.ipv6().getText().isBlank()) values.add(row.ipv6().getText().trim());
+    // SERVIDORES ESCRITOS, IPV4 ANTES QUE IPV6; UN TEXTO QUE NO ES IP LO REPORTA problem() Y AQUI SE OMITE
+    public List<Ip> servers() {
+        List<Ip> values = new ArrayList<>();
+        for (DnsRow row: fields) if (Ip.parse(row.ipv4().getText()) instanceof Ip ip) values.add(ip);
+        for (DnsRow row: fields) if (Ip.parse(row.ipv6().getText()) instanceof Ip ip) values.add(ip);
         return List.copyOf(values);
     }
 
-    public List<String> ipv4() {
-        List<String> values = new ArrayList<>();
-        for (DnsRow row: fields) if (!row.ipv4().getText().isBlank()) values.add(row.ipv4().getText().trim());
-        return List.copyOf(values);
-    }
-
-    public List<String> ipv6() {
-        List<String> values = new ArrayList<>();
-        for (DnsRow row: fields) if (!row.ipv6().getText().isBlank()) values.add(row.ipv6().getText().trim());
-        return List.copyOf(values);
-    }
-
-    public void setValues(List<String> ipv4, List<String> ipv6) {
+    public void values(List<Ip> ipv4, List<Ip> ipv6) {
         fields.clear();
         int count = Math.max(1, Math.max(ipv4 == null ? 0 : ipv4.size(), ipv6 == null ? 0 : ipv6.size()));
         for (int row = 0; row < count; row++) addRow(value(ipv4, row), value(ipv6, row));
@@ -113,57 +98,59 @@ public final class DnsEditor implements AutoCloseable {
 
     public String problem() {
         if (automatic.isSelected()) return "";
-        if (servers().isEmpty()) return "Agrega al menos un servidor DNS o selecciona DNS automático.";
-        if (servers().size() > NetConfig.MAX_DNS)
+        int written = 0;
+        for (DnsRow row: fields) written += (row.ipv4().getText().isBlank() ? 0 : 1) + (row.ipv6().getText().isBlank() ? 0 : 1);
+        if (written == 0) return "Agrega al menos un servidor DNS o selecciona DNS automático.";
+        if (written > NetConfig.MAX_DNS)
             return "Puedes configurar hasta " + NetConfig.MAX_DNS + " servidores DNS en total.";
-        Set<InetAddress> seen = new HashSet<>();
-        for (DnsRow row: fields) for (TextField field : List.of(row.ipv4(), row.ipv6())) {
+        Set<Ip> seen = new HashSet<>();
+        for (DnsRow row: fields) for (TextField field: List.of(row.ipv4(), row.ipv6())) {
             String value = field.getText().trim();
             if (value.isEmpty()) continue;
             boolean v6 = field == row.ipv6();
-            InetAddress ip = v6 || IpTools.isV4Literal(value) ? IpTools.parseIp(value) : null;
-            if (ip == null || ip instanceof Inet6Address != v6)
+            Ip ip = Ip.parse(value);
+            if (ip == null || ip.v6() != v6)
                 return "DNS IPv" + (v6 ? "6" : "4") + " inválido: " + value;
-            if (ip.isAnyLocalAddress() || ip.isMulticastAddress() || "255.255.255.255".equals(value))
+            if (ip.scope() == Ip.Scope.UNSPECIFIED || ip.scope() == Ip.Scope.MULTICAST || ip.equals(Ip.BROADCAST))
                 return "El servidor DNS debe ser una dirección unicast: " + value;
-            if (!seen.add(ip)) return "El servidor DNS está repetido: " + value;
+            if (!seen.add(ip.identity())) return "El servidor DNS está repetido: " + value;
         }
         return "";
     }
 
     // MIDE CONTRA EL PRIMER SERVIDOR DE CADA FAMILIA SEGÚN LA FUENTE SELECCIONADA POR EL LLAMADOR.
-    public void measure(AdapterFacts.Nic nic, int timeout) {
+    public void measure(Adapter nic, int timeout) {
         if (nic == null) {
             stopMeasurement();
             return;
         }
         ProbeSource source = new ProbeSource(nic.guid(), nic.up(), timeout, nic.gatewayV4(), nic.gatewayV6(),
-                nic.unicastV4().stream().filter(address -> !address.duplicate()).map(IphlpUnicast::ip).toList(),
-                nic.unicastV6().stream().filter(address -> !address.duplicate() && IpTools.isGlobalV6(address.ip()))
-                        .map(IphlpUnicast::ip).toList());
+                nic.unicastV4().stream().filter(address -> !address.duplicate()).map(AssignedIp::ip).toList(),
+                nic.unicastV6().stream().filter(address -> !address.duplicate() && address.ip().global())
+                        .map(AssignedIp::ip).toList());
         if (source.equals(measuredSource)) return;
         measure(preset -> measurePreset(preset, nic, timeout));
         measuredSource = source;
     }
 
-    public synchronized void measure(Function<DnsPreset, PingProbe.Result> probe) {
+    public synchronized void measure(Function<Dns, PingProbe.Result> probe) {
         if (closed) return;
         stopMeasurement();
         long generation = measurementGeneration;
         for (Label latency: latencies) latency.setText("Midiendo…");
-        for (DnsPreset preset: DnsPreset.values()) measurements.add(probes.submit(() -> {
+        for (Dns preset: Dns.PRESETS) measurements.add(probes.submit(() -> {
             if (closed || generation != measurementGeneration) return;
             PingProbe.Result measured;
             try {
                 measured = probe.apply(preset);
             } catch (RuntimeException | LinkageError error) {
-                measured = new PingProbe.Result("", -1, false, false);
+                measured = new PingProbe.Result(null, -1, false, false);
             }
             PingProbe.Result result = measured;
             if (closed || generation != measurementGeneration || Thread.currentThread().isInterrupted()) return;
             Platform.runLater(() -> {
                 if (closed || generation != measurementGeneration) return;
-                Label latency = latencies.get(preset.ordinal());
+                Label latency = latencies.get(Dns.PRESETS.indexOf(preset));
                 boolean available = result != null && result.icmp() && result.sent();
                 double millis = available && Double.isFinite(result.rtt()) ? result.rtt() : -1;
                 State state = millis < 0 ? State.NEUTRAL : millis <= 50 ? State.GOOD : millis <= 150 ? State.AMBER : State.BAD;
@@ -175,8 +162,8 @@ public final class DnsEditor implements AutoCloseable {
         }));
     }
 
-    public void select(DnsPreset preset) {
-        setValues(preset.ipv4(), preset.ipv6());
+    public void select(Dns preset) {
+        values(preset.v4(), preset.v6());
     }
 
     public synchronized void stopMeasurement() {
@@ -201,14 +188,14 @@ public final class DnsEditor implements AutoCloseable {
         probes.shutdownNow();
     }
 
-    private void addPreset(DnsPreset preset) {
+    private void addPreset(Dns preset) {
         String id = "ip-config-dns-" + preset.name().toLowerCase(Locale.ROOT);
         Label latency = styled("Sin medir", "nx-state-badge");
         latency.setId(id + "-ping");
         latency.setTooltip(tooltip("Ping ICMP sin medir; no mide la resolución DNS."));
         badgeState(latency, State.NEUTRAL);
         latencies.add(latency);
-        Button choice = button(preset.label(), null, latency, false);
+        Button choice = button(preset.name(), null, latency, false);
         HBox line = (HBox) choice.getGraphic();
         Label name = (Label) line.getChildren().getFirst();
         name.getStyleClass().add("nx-dns-preset-name");
@@ -219,16 +206,16 @@ public final class DnsEditor implements AutoCloseable {
         line.setMinWidth(0);
         choice.getStyleClass().add("nx-dns-preset");
         choice.setId(id);
-        choice.setAccessibleText(preset.label());
+        choice.setAccessibleText(preset.name());
         choice.setMinWidth(0);
         choice.setMaxSize(Double.MAX_VALUE, Double.MAX_VALUE);
         line.prefWidthProperty().bind(Bindings.createDoubleBinding(() -> Math.max(0,
                 choice.getWidth() - choice.getInsets().getLeft() - choice.getInsets().getRight()),
                 choice.widthProperty(), choice.insetsProperty()));
-        choice.setTooltip(Components.tooltip(preset.description() + "\nIPv4: " + String.join(", ", preset.ipv4())
-                + "\nIPv6: " + String.join(", ", preset.ipv6()) + "\nUsa este preajuste para rellenar las filas DNS."));
+        choice.setTooltip(Components.tooltip(preset.description() + "\nIPv4: " + String.join(", ", preset.v4().stream().map(Ip::text).toList())
+                + "\nIPv6: " + String.join(", ", preset.v6().stream().map(Ip::text).toList()) + "\nUsa este preajuste para rellenar las filas DNS."));
         choice.setOnAction(event -> select(preset));
-        presets.add(choice, preset.ordinal() % 3, preset.ordinal() / 3);
+        presets.getChildren().add(choice);
     }
 
     private void addRow(String ipv4, String ipv6) {
@@ -270,49 +257,24 @@ public final class DnsEditor implements AutoCloseable {
         onChange.run();
     }
 
-    private void rebuildPresetColumns(int columns) {
-        presets.getColumnConstraints().clear();
-        for (int column = 0; column < columns; column++) {
-            ColumnConstraints size = new ColumnConstraints();
-            size.setPercentWidth(100.0 / columns);
-            size.setFillWidth(true);
-            presets.getColumnConstraints().add(size);
-        }
-        for (int index = 0; index < presets.getChildren().size(); index++) {
-            GridPane.setColumnIndex(presets.getChildren().get(index), index % columns);
-            GridPane.setRowIndex(presets.getChildren().get(index), index / columns);
-        }
+    private static String value(List<Ip> values, int index) {
+        return values != null && index < values.size() ? values.get(index).text() : "";
     }
 
-    private static String value(List<String> values, int index) {
-        return values != null && index < values.size() ? values.get(index) : "";
-    }
-
-    private static PingProbe.Result measurePreset(DnsPreset preset, AdapterFacts.Nic nic, int timeout) {
-        if (!nic.up() || !IcmpEcho.available()) return new PingProbe.Result("", -1, false, false);
-        InetAddress source = null;
-        String destination = "";
-        for (IphlpUnicast address: nic.unicastV4()) {
-            if (address.duplicate()) continue;
-            source = IpTools.parseIp(address.ip());
-            if (source instanceof Inet4Address) {
-                destination = preset.ipv4().getFirst();
-                break;
-            }
-        }
-        if (destination.isEmpty()) for (IphlpUnicast address: nic.unicastV6()) {
-            if (address.duplicate() || !IpTools.isGlobalV6(address.ip())) continue;
-            source = IpTools.parseIp(address.ip());
-            destination = preset.ipv6().getFirst();
-            break;
-        }
-        if (destination.isEmpty()) return new PingProbe.Result("", -1, false, false);
-        IcmpEcho.Reply reply = Diagnostics.echo(nic.ifIndex(), source, IpTools.parseIp(destination), 128, timeout);
+    private static PingProbe.Result measurePreset(Dns preset, Adapter nic, int timeout) {
+        if (!nic.up() || !IcmpEcho.available()) return new PingProbe.Result(null, -1, false, false);
+        // IPV4 PRIMERO; SIN ELLA SOLO SIRVE UNA IPV6 GLOBAL, PORQUE EL DNS PUBLICO NO ES ALCANZABLE DESDE UNA DE ENLACE
+        AssignedIp source = nic.source(preset.primary(false));
+        if (source == null) source = nic.source(preset.primary(true));
+        if (source != null && source.ip().v6() && !source.ip().global()) source = null;
+        Ip destination = source == null ? null : preset.primary(source.ip().v6());
+        if (destination == null) return new PingProbe.Result(null, -1, false, false);
+        IcmpEcho.Reply reply = Diagnostics.echo(nic.ifIndex(), source.ip().inet(), destination.inet(), 128, timeout);
         return new PingProbe.Result(destination, reply.reached() ? reply.ms() : -1, true, true);
     }
 
     // TIPOS DE FILAS Y FUENTE DE MEDICIÓN
     private record DnsRow(HBox node, TextField ipv4, TextField ipv6) {}
-    private record ProbeSource(String guid, boolean up, int timeout, String gatewayV4, String gatewayV6,
-                               List<String> ipv4, List<String> ipv6) {}
+    private record ProbeSource(String guid, boolean up, int timeout, Ip gatewayV4, Ip gatewayV6,
+                               List<Ip> ipv4, List<Ip> ipv6) {}
 }

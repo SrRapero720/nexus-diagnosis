@@ -8,14 +8,6 @@
             <VBox fx:id="rightColumn" id="config-column-right" spacing="14" minWidth="0" HBox.hgrow="ALWAYS" />
         </HBox>
         <VBox fx:id="pingCard" spacing="11.2" minWidth="0" styleClass="nx-card">
-            <!-- CABECERA -->
-            <HBox spacing="10" styleClass="nx-card-header">
-                <StackPane fx:id="pingIcon" styleClass="nx-icon-chip" />
-                <VBox minWidth="0" HBox.hgrow="ALWAYS">
-                    <Label text="Ping" styleClass="nx-card-title" />
-                    <Label text="Latencia y pérdida hacia un destino" styleClass="nx-sub" />
-                </VBox>
-            </HBox>
             <!-- BLOQUE DE CONTENIDO -->
             <HBox spacing="12" minWidth="0" alignment="BOTTOM_LEFT">
                 <VBox spacing="5" minWidth="0" HBox.hgrow="ALWAYS">
@@ -43,14 +35,6 @@
             </HBox>
         </VBox>
         <VBox fx:id="traceCard" spacing="11.2" minWidth="0" styleClass="nx-card">
-            <!-- CABECERA -->
-            <HBox spacing="10" styleClass="nx-card-header">
-                <StackPane fx:id="traceIcon" styleClass="nx-icon-chip" />
-                <VBox minWidth="0" HBox.hgrow="ALWAYS">
-                    <Label text="Traceroute" styleClass="nx-card-title" />
-                    <Label text="Ruta y saltos hasta el destino" styleClass="nx-sub" />
-                </VBox>
-            </HBox>
             <!-- BLOQUE DE CONTENIDO -->
             <HBox spacing="12" minWidth="0" alignment="BOTTOM_LEFT">
                 <VBox spacing="5" minWidth="0" HBox.hgrow="ALWAYS">
@@ -74,14 +58,6 @@
             </VBox>
         </VBox>
         <VBox fx:id="bandwidthCard" spacing="11.2" minWidth="0" styleClass="nx-card">
-            <!-- CABECERA -->
-            <HBox spacing="10" styleClass="nx-card-header">
-                <StackPane fx:id="bandwidthIcon" styleClass="nx-icon-chip" />
-                <VBox minWidth="0" HBox.hgrow="ALWAYS">
-                    <Label text="Prueba de ancho de banda" styleClass="nx-card-title" />
-                    <Label text="Capacidad bajo carga · requiere consentimiento" styleClass="nx-sub" />
-                </VBox>
-            </HBox>
             <!-- BLOQUE DE CONTENIDO -->
             <HBox spacing="12" minWidth="0" alignment="BOTTOM_LEFT">
                 <VBox spacing="5" minWidth="0" HBox.hgrow="ALWAYS">
@@ -93,15 +69,19 @@
                     <StackPane fx:id="bandwidthFamily" />
                 </VBox>
             </HBox>
-            <VBox fx:id="bandwidthCustom" spacing="10">
+            <HBox spacing="12" minWidth="0" alignment="BOTTOM_LEFT">
                 <VBox spacing="5" minWidth="0" HBox.hgrow="ALWAYS">
-                    <Label text="Host personalizado (IP / URL)" styleClass="nx-field-label" />
-                    <TextField fx:id="bandwidth_custom_host" id="bandwidth-custom-host" styleClass="nx-input" promptText="IP o URL del servidor" />
+                    <Label text="Host (IP, nombre o URL HTTP)" styleClass="nx-field-label" />
+                    <TextField fx:id="bandwidth_host" id="bandwidth-host" styleClass="nx-input" promptText="IP, nombre o URL del servidor" />
                 </VBox>
-                <VBox spacing="5" minWidth="0" HBox.hgrow="ALWAYS">
-                    <Label text="Protocolo" styleClass="nx-field-label" />
-                    <StackPane fx:id="bandwidthProtocol" />
+                <VBox spacing="5" minWidth="110" maxWidth="110">
+                    <Label text="Puerto iPerf" styleClass="nx-field-label" />
+                    <TextField fx:id="bandwidth_port" id="bandwidth-port" styleClass="nx-input" />
                 </VBox>
+            </HBox>
+            <VBox spacing="5" minWidth="0">
+                <Label text="Protocolo" styleClass="nx-field-label" />
+                <StackPane fx:id="bandwidthProtocol" />
             </VBox>
             <VBox spacing="5" minWidth="0" HBox.hgrow="ALWAYS">
                 <Label text="Duración total (s; iPerf usa valores pares)" styleClass="nx-field-label" />
@@ -112,17 +92,8 @@
                 <TextField fx:id="bandwidth_retries" id="bandwidth-retries" styleClass="nx-input" promptText="" />
             </VBox>
             <Label text="0 desactiva; adicionales al intento inicial." styleClass="nx-sub" wrapText="true" />
-            <CheckBox fx:id="bandwidth_consent" id="bandwidth-consent" text="Permitir pruebas automáticas después del intervalo configurado" wrapText="true" />
         </VBox>
         <VBox fx:id="dnsCard" spacing="11.2" minWidth="0" styleClass="nx-card">
-            <!-- CABECERA -->
-            <HBox spacing="10" styleClass="nx-card-header">
-                <StackPane fx:id="dnsIcon" styleClass="nx-icon-chip" />
-                <VBox minWidth="0" HBox.hgrow="ALWAYS">
-                    <Label text="Comprobación DNS" styleClass="nx-card-title" />
-                    <Label text="Resolución, cifrado y DNSSEC" styleClass="nx-sub" />
-                </VBox>
-            </HBox>
             <!-- BLOQUE DE CONTENIDO -->
             <VBox spacing="5" minWidth="0" HBox.hgrow="ALWAYS">
                 <Label text="Nombre de host a comprobar" styleClass="nx-field-label" />
@@ -136,14 +107,6 @@
             </VBox>
         </VBox>
         <VBox fx:id="ipv6Card" spacing="11.2" minWidth="0" styleClass="nx-card">
-            <!-- CABECERA -->
-            <HBox spacing="10" styleClass="nx-card-header">
-                <StackPane fx:id="ipv6Icon" styleClass="nx-icon-chip" />
-                <VBox minWidth="0" HBox.hgrow="ALWAYS">
-                    <Label text="Doble pila / IPv6" styleClass="nx-card-title" />
-                    <Label text="Conexiones TCP y TLS por IPv4 e IPv6" styleClass="nx-sub" />
-                </VBox>
-            </HBox>
             <!-- BLOQUE DE CONTENIDO -->
             <VBox spacing="5" minWidth="0" HBox.hgrow="ALWAYS">
                 <Label text="Destinos predeterminados" styleClass="nx-field-label" />
@@ -154,14 +117,6 @@
             <Label fx:id="ipv6Note" styleClass="nx-sub" wrapText="true" />
         </VBox>
         <VBox fx:id="wifiCard" spacing="11.2" minWidth="0" styleClass="nx-card">
-            <!-- CABECERA -->
-            <HBox spacing="10" styleClass="nx-card-header">
-                <StackPane fx:id="wifiIcon" styleClass="nx-icon-chip" />
-                <VBox minWidth="0" HBox.hgrow="ALWAYS">
-                    <Label text="Wi-Fi" styleClass="nx-card-title" />
-                    <Label text="Radio, puntos de acceso y señal en vivo" styleClass="nx-sub" />
-                </VBox>
-            </HBox>
             <!-- BLOQUE DE CONTENIDO -->
             <VBox spacing="5" minWidth="0" HBox.hgrow="ALWAYS">
                 <Label text="Intervalo de actualización" styleClass="nx-field-label" />
@@ -170,14 +125,6 @@
             <Label text="Consulta la caché WLAN de Windows; no fuerza un escaneo del espectro." styleClass="nx-sub" wrapText="true" />
         </VBox>
         <VBox fx:id="networkCard" spacing="11.2" minWidth="0" styleClass="nx-card">
-            <!-- CABECERA -->
-            <HBox spacing="10" styleClass="nx-card-header">
-                <StackPane fx:id="networkIcon" styleClass="nx-icon-chip" />
-                <VBox minWidth="0" HBox.hgrow="ALWAYS">
-                    <Label text="Red local" styleClass="nx-card-title" />
-                    <Label text="IPv4, IPv6 estable, puerta de enlace, DNS y privacidad" styleClass="nx-sub" />
-                </VBox>
-            </HBox>
             <!-- BLOQUE DE CONTENIDO -->
             <Label text="Los cambios usan UAC, validación DAD y reversión automática si el enlace no reaparece." styleClass="nx-sub" wrapText="true" />
             <HBox fx:id="networkActions" />

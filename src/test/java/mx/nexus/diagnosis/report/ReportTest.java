@@ -1,6 +1,12 @@
 package mx.nexus.diagnosis.report;
 
+import mx.nexus.diagnosis.orchestrator.ReportInput;
+import mx.nexus.diagnosis.data.State;
+import mx.nexus.diagnosis.data.Endpoint;
+import mx.nexus.diagnosis.data.Ip;
+import mx.nexus.diagnosis.data.LanAnomalies;
 import mx.nexus.diagnosis.report.DiagnosisReport.SettingGroup;
+import mx.nexus.diagnosis.report.DiagnosisReport.SettingValue;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -48,59 +54,62 @@ class ReportTest {
     void dnsVerdictReachesTheModel() {
         DiagnosisReport r = ReportCollector.collect(ReportFixtures.fullInput());
         assertTrue(r.dns().manipulation(), "no se detecto la manipulacion DNS del fixture");
-        assertTrue(r.dns().resolvers().stream().anyMatch(x -> "BAD".equals(x.leaksState())),
+        assertTrue(r.dns().resolvers().stream().anyMatch(x -> x.leaksState() == State.BAD),
                 "DnsVerdict.leaks no clasifico el secuestro como BAD");
     }
 
     @Test
-    void effectiveSettingsIncludeDefaultAndAdditionalDualStackDestinations() {
+    void effectiveSettingsIncludeDefaultAndAdditionalDualStackDestinationsAsAFrozenSnapshot() {
         ReportInput input = ReportFixtures.fullInput();
-        input.settings().ipv6Hosts.clear();
-        input.settings().ipv6Hosts.add("extra.example");
+        input.settings().ipv6().hosts = List.of("extra.example");
         DiagnosisReport report = ReportCollector.collect(input);
         SettingGroup group = report.settings().groups().stream()
                 .filter(value -> value.name().equals("Doble pila / IPv6")).findFirst().orElseThrow();
-        assertEquals("google.com, cloudflare.com, wikipedia.org, extra.example", group.values().getFirst().value());
         assertEquals("ipv6.targets", group.values().getFirst().key());
-        assertEquals("extra.example", group.values().getLast().value());
+        assertEquals("google.com, cloudflare.com, wikipedia.org, extra.example", group.values().getFirst().value());
         assertEquals("ipv6.hosts", group.values().getLast().key());
-        input.settings().ipv6Hosts.clear();
+        assertEquals("extra.example", group.values().getLast().value());
+        input.settings().ipv6().hosts = List.of();
         assertTrue(group.values().getFirst().value().contains("extra.example"));
     }
 
     @Test
-    void effectiveSettingsRetainTheBandwidthRetryLimit() {
+    void effectiveSettingsRetainTheBandwidthRetryLimitAndServerLabel() {
         ReportInput input = ReportFixtures.fullInput();
-        input.settings().bwRetries = 5;
+        input.settings().bandwidth().retries = 5;
         DiagnosisReport report = ReportCollector.collect(input);
         SettingGroup group = report.settings().groups().stream()
                 .filter(value -> value.name().equals("Ancho de banda")).findFirst().orElseThrow();
-        assertEquals("5", group.values().stream().filter(value -> value.key().equals("bandwidth.retries"))
-                .findFirst().orElseThrow().value());
-        input.settings().bwRetries = 0;
-        assertEquals("5", group.values().stream().filter(value -> value.key().equals("bandwidth.retries"))
-                .findFirst().orElseThrow().value());
+        SettingValue retries = group.values().stream().filter(value -> value.key().equals("bandwidth.retries")).findFirst().orElseThrow();
+        assertEquals("5", retries.value());
+        assertEquals("reintentos", retries.unit());
+        assertEquals(Endpoint.IPERF_QRO.name(), group.values().stream()
+                .filter(value -> value.key().equals("bandwidth.server")).findFirst().orElseThrow().value());
+        assertTrue(group.values().stream().noneMatch(value -> value.key().contains("consent") || value.key().contains("lastrun")));
+        input.settings().bandwidth().retries = 0;
+        assertEquals("5", retries.value());
     }
 
     @Test
     void lanAnomaliesReachTheCanonicalModel() {
         DiagnosisReport.Lan lan = ReportCollector.collect(ReportFixtures.fullInput()).lan();
 
-        assertEquals("DANGER", lan.level());
-        assertEquals(1, lan.access().size());
-        assertEquals("GOOD", lan.access().getFirst().dhcpLevel());
-        assertEquals("GOOD", lan.access().getFirst().gatewayLevel());
-        assertEquals("DANGER", lan.dhcp().level());
-        assertTrue(lan.dhcp().configurationsDiffer());
-        assertTrue(lan.dhcp().at() > 0);
-        assertEquals(2, lan.dhcp().responders().size());
-        assertFalse(lan.dhcp().responders().getLast().wpad().isBlank());
-        assertEquals("DANGER", lan.traffic().getFirst().level());
-        assertTrue(lan.traffic().getFirst().reason().contains("Tormenta broadcast entrante"));
-        assertEquals("DANGER", lan.conflictLevel());
-        assertEquals("192.168.1.50", lan.conflicts().getFirst().ip());
-        assertEquals("DANGER", lan.conflicts().getFirst().level());
-        assertEquals(2, lan.conflicts().getFirst().macs().size());
+        LanAnomalies measured = lan.anomalies();
+        assertEquals(LanAnomalies.Level.DANGER, lan.level());
+        assertEquals(1, measured.access().size());
+        assertEquals(LanAnomalies.Level.GOOD, measured.access().getFirst().dhcpLevel());
+        assertEquals(LanAnomalies.Level.GOOD, measured.access().getFirst().gatewayLevel());
+        assertEquals(LanAnomalies.Level.DANGER, lan.dhcpLevel());
+        assertTrue(lan.dhcpConfigurationsDiffer());
+        assertTrue(measured.dhcp().at() > 0);
+        assertEquals(2, measured.dhcp().servers().size());
+        assertFalse(measured.dhcp().servers().getLast().wpad().isBlank());
+        assertEquals(LanAnomalies.Level.DANGER, measured.traffic().getFirst().level());
+        assertTrue(measured.traffic().getFirst().reason().contains("Tormenta broadcast entrante"));
+        assertEquals(LanAnomalies.Level.DANGER, measured.conflictLevel());
+        assertEquals(Ip.parse("192.168.1.50"), measured.conflicts().getFirst().ip());
+        assertEquals(LanAnomalies.Level.DANGER, measured.conflicts().getFirst().level());
+        assertEquals(2, measured.conflicts().getFirst().macs().size());
     }
 
     @Test

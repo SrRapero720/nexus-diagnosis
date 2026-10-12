@@ -2,7 +2,7 @@ package mx.nexus.diagnosis.ui;
 
 import mx.nexus.diagnosis.ui.components.Components;
 
-import mx.nexus.diagnosis.report.State;
+import mx.nexus.diagnosis.data.State;
 import javafx.application.Platform;
 import javafx.geometry.Bounds;
 import javafx.scene.Scene;

@@ -1,6 +1,6 @@
 package mx.nexus.diagnosis.nativebridge;
 
-import mx.nexus.diagnosis.backend.ThreadTool;
+import mx.nexus.diagnosis.support.Threads;
 import org.apache.logging.log4j.Marker;
 import org.apache.logging.log4j.MarkerManager;
 
@@ -13,8 +13,8 @@ import java.util.ArrayList;
 import java.util.List;
 
 import static mx.nexus.diagnosis.NexusDiagnosis.LOGGER;
-import static mx.nexus.diagnosis.config.Timing.ETW_EVENTS;
-import static mx.nexus.diagnosis.config.Timing.ETW_SAMPLE;
+import static mx.nexus.diagnosis.config.NexusConfig.Deep.ETW_MAX;
+import static mx.nexus.diagnosis.config.NexusConfig.Deep.ETW_MIN;
 import static java.lang.foreign.ValueLayout.*;
 
 // COMPRUEBA CAPACIDAD ETW Y MUESTREA MICROSOFT-WINDOWS-TCPIP MEDIANTE CONTADORES DE SESIÓN O EVENTOS.
@@ -184,7 +184,7 @@ public final class Etw {
     // MUESTREA CONTADORES TCPIP DURANTE EL PLAZO EN MILISEGUNDOS; REQUIERE PERMISOS ETW.
     // REPORTA EL ERROR DE APERTURA E INTENTA DETENER LA SESIÓN INCLUSO ANTE FALLOS.
     public static Sample sample(int durationMs) {
-        if (durationMs != ETW_SAMPLE.clamp(durationMs))
+        if (durationMs < ETW_MIN || durationMs > ETW_MAX)
             throw new IllegalArgumentException("invalid ETW sample duration");
         if (!available()) return new Sample(false, false, -1, 0, 0, 0, 0, 0);
         armReaper();
@@ -257,7 +257,7 @@ public final class Etw {
     // CONSUME EVENTOS TCPIP EN UN HILO CON HISTOGRAMA POR ID Y FRENO POR VOLUMEN; REQUIERE PERMISOS ETW.
     // ESPERA AL HILO CON LÍMITE TRAS EL PLAZO EN MILISEGUNDOS E INTENTA DETENER LA SESIÓN TAMBIÉN SI FALLA.
     public static Events events(int durationMs) {
-        if (durationMs != ETW_EVENTS.clamp(durationMs))
+        if (durationMs < ETW_MIN || durationMs > ETW_MAX)
             throw new IllegalArgumentException("invalid ETW event duration");
         if (!eventsAvailable()) return new Events(false, -1, 0, 0, List.of(), false, 0, 0, 0, 0);
         armReaper();
@@ -292,8 +292,7 @@ public final class Etw {
 
                 // EL CONSUMIDOR CORRE EN SU PROPIO HILO: ProcessTrace BLOQUEA HASTA EL STOP O EL FRENO POR BUFFER
                 Consumer consumer = new Consumer();
-                Thread ct = ThreadTool.daemon("nexus-etw-consumer").newThread(consumer);
-                ct.start();
+                Thread ct = Threads.start("nexus-etw-consumer", consumer);
 
                 sleepBounded(durationMs);
 
@@ -321,7 +320,12 @@ public final class Etw {
                     LOGGER.info(IT, "ETW consumer did not attach: OpenTraceW err={}", consumer.openErr);
                     return new Events(false, consumer.openErr, elapsed, 0, List.of(), false, 0, 0, 0, 0);
                 }
-                List<IdCount> hist = consumer.topHistogram();
+                // TOP-N DEL HISTOGRAMA POR CUENTA DESCENDENTE, ACOTADO; EL HILO CONSUMIDOR YA TERMINO (join)
+                List<IdCount> hist = new ArrayList<>();
+                for (int id = 0; id < consumer.histogram.length; id++)
+                    if (consumer.histogram[id] != 0) hist.add(new IdCount(id, consumer.histogram[id] & 0xFFFFFFFFL));
+                hist.sort((a, b) -> Long.compare(b.count(), a.count()));
+                if (hist.size() > MAX_HISTOGRAM_IDS) hist = new ArrayList<>(hist.subList(0, MAX_HISTOGRAM_IDS));
                 // APLICA LA TABLA LOCAL DE IDS SOBRE EL HISTOGRAMA COMPLETO; mapped=true = TABLA APLICADA
                 Mapped m = mapCounters(consumer.histogram);
                 LOGGER.info(IT, "ETW events: consumed eventsSeen={} distinctIds={} top={} retrans={} rstIn={} rstOut={} connFail={} elapsed={}ms",
@@ -453,15 +457,6 @@ public final class Etw {
             }
         }
 
-        // TOP-N DEL HISTOGRAMA POR CUENTA DESCENDENTE, ACOTADO A MAX_HISTOGRAM_IDS. CORRE EN EL PRINCIPAL TRAS join()
-        List<IdCount> topHistogram() {
-            List<IdCount> all = new ArrayList<>();
-            for (int id = 0; id < histogram.length; id++) {
-                if (histogram[id] != 0) all.add(new IdCount(id, histogram[id] & 0xFFFFFFFFL));
-            }
-            all.sort((a, b) -> Long.compare(b.count(), a.count()));
-            return all.size() > MAX_HISTOGRAM_IDS ? new ArrayList<>(all.subList(0, MAX_HISTOGRAM_IDS)) : all;
-        }
     }
 
     // ===================== INTERNO =====================
@@ -474,7 +469,7 @@ public final class Etw {
         if (reaperArmed) return;
         reaperArmed = true;
         try {
-            Runtime.getRuntime().addShutdownHook(ThreadTool.daemon("nexus-etw-reaper").newThread(() -> {
+            Runtime.getRuntime().addShutdownHook(Threads.factory("nexus-etw-reaper").newThread(() -> {
                 if (!sessionUp) return;
                 try (Arena ar = Arena.ofConfined()) {
                     controlByName(ar, WinTools.wide(ar, SESSION), CTRL_STOP);

@@ -1,6 +1,6 @@
 package mx.nexus.diagnosis.nativebridge;
 
-import mx.nexus.diagnosis.backend.Hex;
+import mx.nexus.diagnosis.support.Hex;
 import org.apache.logging.log4j.Marker;
 import org.apache.logging.log4j.MarkerManager;
 
@@ -129,7 +129,9 @@ public final class RootStore {
             // BASELINE-DIFF: RAIZ AUTOFIRMADA CUYA HUELLA Y SPKI NO ESTAN EN cacerts (NO ES ALARMA POR SI SOLA)
             if (c.selfSigned() && !baseline.contains(c.thumbprint()) && !baseline.contains(c.spki())) {
                 outside.add(c);
-                if (suspiciousSignal(c, userInstalled)) suspicious.add(c);
+                // SENAL DE APOYO: EL ORIGEN DE USUARIO SE RESUELVE POR HUELLA Y DECIDE LA REGLA PURA
+                boolean userAdded = userInstalled.stream().anyMatch(u -> u.thumbprint().equals(c.thumbprint()));
+                if (suspicious(c.subject(), c.issuer(), c.notBefore(), c.notAfter(), userAdded)) suspicious.add(c);
             }
         }
         LOGGER.info(IT, "Root store audit: LM={} CU={} userInstalled={} outsideBaseline={} suspicious={} expired={}",
@@ -147,7 +149,7 @@ public final class RootStore {
             MemorySegment store;
             try {
                 store = (MemorySegment) OPEN_STORE.invokeExact(MemorySegment.ofAddress(PROV_SYSTEM_W), 0,
-                        MemorySegment.NULL, locationFlag | CERT_STORE_READONLY_FLAG, rootName(ar));
+                        MemorySegment.NULL, locationFlag | CERT_STORE_READONLY_FLAG, WinTools.wide(ar, "ROOT"));
             } catch (Throwable t) {
                 throw new IllegalStateException("CertOpenStore failed", t);
             }
@@ -175,7 +177,11 @@ public final class RootStore {
             } catch (RuntimeException | GeneralSecurityException e) {
                 LOGGER.warn(IT, "enumerate({}) failed", storeName, e);
             } finally {
-                closeStore(store);
+                try {
+                    int ignored = (int) CLOSE_STORE.invokeExact(store, 0);
+                } catch (Throwable t) {
+                    LOGGER.debug(IT, "CertCloseStore failed", t);
+                }
             }
         }
         return out;
@@ -234,17 +240,6 @@ public final class RootStore {
         return keys;
     }
 
-    // SENAL DE APOYO QUE ELEVA UNA RAIZ FUERA-DE-BASELINE A SOSPECHOSA (RESUELVE EL ORIGEN Y DELEGA EN LA REGLA PURA)
-    private static boolean suspiciousSignal(RootCert c, List<RootCert> userInstalled) {
-        boolean ui = false;
-        for (RootCert u: userInstalled)
-            if (u.thumbprint().equals(c.thumbprint())) {
-                ui = true;
-                break;
-            }
-        return suspicious(c.subject(), c.issuer(), c.notBefore(), c.notAfter(), ui);
-    }
-
     // REGLA PURA: FUERTES (FABRICANTE, ORIGEN DE USUARIO) BASTAN SOLAS; LAS DEBILES SOLO CUENTAN JUNTAS
     static boolean suspicious(String subject, String issuer, Instant notBefore, Instant notAfter, boolean userInstalled) {
         if (matchesInspector(subject) || matchesInspector(issuer)) return true;
@@ -296,23 +291,6 @@ public final class RootStore {
             if (eq > 0 && t.substring(0, eq).trim().equalsIgnoreCase(key)) return t.substring(eq + 1).trim();
         }
         return "";
-    }
-
-    // L"ROOT" NATIVO PARA pvPara DE CertOpenStore (EL PROVEEDOR ES _W, ASI QUE EL NOMBRE ES WIDE)
-    private static MemorySegment rootName(Arena ar) {
-        String s = "ROOT";
-        MemorySegment seg = ar.allocate((s.length() + 1L) * 2);
-        for (int i = 0; i < s.length(); i++) seg.set(JAVA_SHORT, (long) i * 2, (short) s.charAt(i));
-        seg.set(JAVA_SHORT, (long) s.length() * 2, (short) 0);
-        return seg;
-    }
-
-    private static void closeStore(MemorySegment store) {
-        try {
-            int ignored = (int) CLOSE_STORE.invokeExact(store, 0);
-        } catch (Throwable t) {
-            LOGGER.debug(IT, "CertCloseStore failed", t);
-        }
     }
 
     // HUELLAS Y SPKI EN MAYUSCULAS (CONVENCION DE certmgr): SOLO ADAPTA EL CASE, EL HEX ES EL COMPARTIDO

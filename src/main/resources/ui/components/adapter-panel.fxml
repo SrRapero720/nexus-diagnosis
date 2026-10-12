@@ -11,22 +11,22 @@
         </HBox>
         <VBox fx:id="identity" spacing="6">
             <HBox fx:id="isp" spacing="8" alignment="CENTER_RIGHT">
-                <Label text="ISP" styleClass="nx-field-label" minWidth="128" />
+                <Label text="ISP" styleClass="nx-key" />
             </HBox>
             <HBox fx:id="mtu" spacing="8" alignment="CENTER_RIGHT">
-                <Label text="MTU" styleClass="nx-field-label" minWidth="128" />
+                <Label text="MTU" styleClass="nx-key" />
             </HBox>
             <HBox fx:id="errors" spacing="8" alignment="CENTER_RIGHT">
-                <Label text="Errores" styleClass="nx-field-label" minWidth="128" />
+                <Label text="Errores" styleClass="nx-key" />
             </HBox>
             <HBox fx:id="discards" spacing="8" alignment="CENTER_RIGHT">
-                <Label text="Descartes" styleClass="nx-field-label" minWidth="128" />
+                <Label text="Descartes" styleClass="nx-key" />
             </HBox>
             <HBox fx:id="gateways" spacing="8" alignment="CENTER_RIGHT">
-                <Label text="Puerta de enlace" styleClass="nx-field-label" minWidth="128" />
+                <Label text="Puerta de enlace" styleClass="nx-key" />
             </HBox>
             <HBox fx:id="routes" spacing="8" alignment="CENTER_RIGHT">
-                <Label text="Rutas por defecto" styleClass="nx-field-label" minWidth="128" />
+                <Label text="Rutas por defecto" styleClass="nx-key" />
             </HBox>
         </VBox>
     </VBox>

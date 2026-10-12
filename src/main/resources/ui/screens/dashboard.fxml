@@ -1,15 +1,19 @@
 <?xml version="1.0" encoding="utf-8"?>
-<?import javafx.geometry.Insets?>
-<?import javafx.scene.control.*?>
-<?import javafx.scene.layout.*?>
-<!-- CUERPO: EL ORDEN DEL DIAGNOSTICO ES ADAPTADORES, PRUEBAS, RUTA, INTERFERENCIA Y DISPOSITIVOS. -->
-<ScrollPane xmlns:fx="http://javafx.com/fxml/1" fitToWidth="true" styleClass="nx-edge-scroll">
-    <content>
-        <VBox fx:id="content" spacing="18">
-            <padding>
-                <Insets top="20" right="20" bottom="20" left="20" />
-            </padding>
-            <GridPane fx:id="tests" hgap="14" vgap="14" />
-        </VBox>
-    </content>
-</ScrollPane>
+<?import javafx.scene.control.ScrollPane?>
+<?import javafx.scene.layout.StackPane?>
+<?import javafx.scene.layout.VBox?>
+<!-- CUERPO: DOS VISTAS CON SU PROPIO DESPLAZAMIENTO; EL SELECTOR DE LA CABECERA ELIGE CUÁL SE MUESTRA. -->
+<StackPane xmlns:fx="http://javafx.com/fxml/1" minWidth="0" minHeight="0">
+    <!-- VISTA RED: ADAPTADORES, PRUEBAS, RUTA Y DISPOSITIVOS. -->
+    <ScrollPane fx:id="networkView" fitToWidth="true" styleClass="nx-edge-scroll">
+        <content>
+            <VBox fx:id="networkContent" styleClass="nx-view" />
+        </content>
+    </ScrollPane>
+    <!-- VISTA SEGURIDAD: DIAGNÓSTICO PROFUNDO, TLS, DNS, RAÍCES, PROXY Y SERVICIOS. -->
+    <ScrollPane fx:id="securityView" fitToWidth="true" styleClass="nx-edge-scroll" visible="false" managed="false">
+        <content>
+            <VBox fx:id="securityContent" styleClass="nx-view" />
+        </content>
+    </ScrollPane>
+</StackPane>

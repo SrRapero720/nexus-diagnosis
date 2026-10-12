@@ -1,8 +1,13 @@
 package mx.nexus.diagnosis.ui;
 
-import mx.nexus.diagnosis.backend.ProbeLoop;
-import mx.nexus.diagnosis.backend.Traceroute;
-import mx.nexus.diagnosis.config.Settings;
+import mx.nexus.diagnosis.component.Traceroute;
+import mx.nexus.diagnosis.data.Hop;
+import mx.nexus.diagnosis.orchestrator.Monitoring;
+import mx.nexus.diagnosis.orchestrator.Orchestrator;
+import mx.nexus.diagnosis.orchestrator.Orchestrator.Exclusive;
+import mx.nexus.diagnosis.config.NexusConfig.Draft;
+import mx.nexus.diagnosis.data.Dns;
+import mx.nexus.diagnosis.data.Ip;
 import mx.nexus.diagnosis.ui.screens.DashboardScreen;
 import javafx.application.Platform;
 import javafx.scene.Node;
@@ -12,6 +17,7 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
+import java.lang.reflect.Constructor;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.io.IOException;
@@ -19,7 +25,6 @@ import java.util.List;
 import java.util.concurrent.Callable;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.CopyOnWriteArrayList;
-import java.util.concurrent.ExecutorService;
 import java.util.concurrent.FutureTask;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -27,31 +32,32 @@ import java.util.concurrent.atomic.AtomicInteger;
 import static org.junit.jupiter.api.Assertions.*;
 
 class DiagnosisControllerStartupTraceTest {
-    private Settings previous;
+    // TOPE DEL POOL PESADO DEL ORQUESTADOR
+    private static final int HEAVY_THREADS = 12;
+    private Draft previous;
     private DiagnosisController controller;
+    private Monitoring monitoring;
 
     @BeforeEach
     void prepare() {
         try { Platform.startup(() -> {}); } catch (IllegalStateException ignored) {}
-        previous = Settings.get();
-        Settings config = previous.copy();
-        config.bwConsent = false;
-        config.traceHost = "127.0.0.1";
-        config.traceResolve = false;
-        config.resolvers.clear();
-        config.resolvers.add(new Settings.Resolver("Local test", "127.0.0.1"));
-        assertTrue(Settings.install(config));
+        previous = Draft.current();
+        Draft config = previous.copy();
+        config.trace().host = "127.0.0.1";
+        config.trace().resolve = false;
+        config.dns().resolvers = List.of(Dns.of("Local test", List.of(Ip.LOOPBACK)));
+        config.apply(false);
     }
 
     @AfterEach
     void close() throws Exception {
         try { if (controller != null) fx(() -> { controller.close(); return null; }); }
-        finally { Settings.install(previous); }
+        finally { previous.apply(false); }
     }
 
     @Test
     void startupTracesWithoutClickDespiteBusyInventoryAndItsInitialPublication() throws Exception {
-        CountDownLatch measured = new CountDownLatch(1), release = new CountDownLatch(1), occupied = new CountDownLatch(4);
+        CountDownLatch measured = new CountDownLatch(1), release = new CountDownLatch(1), occupied = new CountDownLatch(HEAVY_THREADS);
         AtomicInteger calls = new AtomicInteger();
         create((config, ipv6, progress) -> {
             calls.incrementAndGet();
@@ -62,24 +68,28 @@ class DiagnosisControllerStartupTraceTest {
             return result;
         });
         assertEquals(0, calls.get(), "construction must not start traffic before the window is shown");
-        ExecutorService pool = (ExecutorService) field("pool").get(controller);
-        for (int i = 0; i < 4; i++) pool.submit(() -> {
+        // RONDAS PESADAS BLOQUEADAS OCUPAN TODO EL POOL, COMO UN INVENTARIO LENTO; LA TRAZA TIENE SU PROPIO HILO
+        Orchestrator orchestrator = monitoring.orchestrator();
+        for (int i = 0; i < HEAVY_THREADS; i++) orchestrator.task("busy inventory " + i, Orchestrator.Impact.HEAVY, 0, () -> 60_000, run -> {
             occupied.countDown();
-            try { release.await(); } catch (InterruptedException interrupted) { Thread.currentThread().interrupt(); }
-        });
-        assertTrue(occupied.await(2, TimeUnit.SECONDS));
+            release.await();
+        }).restart();
+        assertTrue(occupied.await(2, TimeUnit.SECONDS), "every heavy worker must be busy");
         try {
             fx(() -> { controller.start(); controller.start(); return null; });
             assertTrue(measured.await(2, TimeUnit.SECONDS), "the initial traceroute must not wait behind device scans");
             fx(() -> {
-                field("topologySource").set(controller, new DiagnosisController.TopologySource("initial inventory publication", 1));
+                Class<?> type = Class.forName(Monitoring.class.getName() + "$TopologySource");
+                Constructor<?> source = type.getDeclaredConstructor(String.class, long.class);
+                source.setAccessible(true);
+                field("topologySource").set(monitoring, source.newInstance("initial inventory publication", 1L));
                 return null;
             });
         } finally { release.countDown(); }
         awaitTrace();
         fx(() -> {
             assertEquals(1, calls.get());
-            assertEquals(result(), field("lastTraceLegs").get(controller));
+            assertEquals(result(), field("lastTraceLegs").get(monitoring));
             assertTrue(traceStatus().contains("traza completada"));
             return null;
         });
@@ -97,8 +107,8 @@ class DiagnosisControllerStartupTraceTest {
         awaitTrace();
         fx(() -> {
             assertTrue(traceStatus().contains("error: ICMP test unavailable"));
-            assertFalse(((DashboardScreen) field("dashboard").get(controller)).traceRefresh.isDisabled());
-            invoke("runTrace");
+            assertFalse(((DashboardScreen) controllerField("dashboard").get(controller)).traceRefresh.isDisabled());
+            monitoring.runTrace();
             return null;
         });
         awaitTrace();
@@ -112,10 +122,11 @@ class DiagnosisControllerStartupTraceTest {
             calls.incrementAndGet(); progress.accept(result()); return result();
         });
         fx(() -> {
-            field("started").setBoolean(controller, true);
-            field("bandwidthRunning").setBoolean(controller, true);
-            invoke("runTrace");
-            assertTrue(field("tracePending").getBoolean(controller));
+            // ARRANCADO SIN TRAZA INICIAL: SOLO INTERESA LA TRAZA QUE EL ANCHO DE BANDA DIFIERE
+            field("started").setBoolean(monitoring, true);
+            monitoring.exclusive(Exclusive.BANDWIDTH, true);
+            monitoring.runTrace();
+            assertTrue(field("tracePending").getBoolean(monitoring));
             assertEquals(0, calls.get());
             invoke("onBandwidthDone");
             return null;
@@ -156,7 +167,7 @@ class DiagnosisControllerStartupTraceTest {
         CountDownLatch entered = new CountDownLatch(1);
         List<String> targets = new CopyOnWriteArrayList<>();
         create((config, ipv6, progress) -> {
-            targets.add(config.traceHost);
+            targets.add(config.host);
             if (targets.size() == 1) {
                 entered.countDown();
                 new CountDownLatch(1).await();
@@ -167,14 +178,14 @@ class DiagnosisControllerStartupTraceTest {
         fx(() -> { controller.start(); return null; });
         assertTrue(entered.await(2, TimeUnit.SECONDS));
         fx(() -> {
-            field("pingOverride").set(controller, "127.0.0.5");
-            field("pingInterface").setInt(controller, 9);
-            field("pingGuid").set(controller, "selected-device-interface");
-            Settings changed = Settings.get().copy();
-            changed.traceHost = "127.0.0.2";
+            field("pingOverride").set(monitoring, "127.0.0.5");
+            field("pingInterface").setInt(monitoring, 9);
+            field("pingGuid").set(monitoring, "selected-device-interface");
+            Draft changed = Draft.current();
+            changed.trace().host = "127.0.0.2";
             controller.configure(changed, false);
-            assertEquals(9, field("pingInterface").getInt(controller));
-            assertEquals("selected-device-interface", field("pingGuid").get(controller));
+            assertEquals(9, field("pingInterface").getInt(monitoring));
+            assertEquals("selected-device-interface", field("pingGuid").get(monitoring));
             return null;
         });
         awaitTrace();
@@ -194,9 +205,9 @@ class DiagnosisControllerStartupTraceTest {
         awaitTrace();
         assertEquals("127.0.0.1", controller.buildReport().trace().host());
         fx(() -> {
-            field("bandwidthRunning").setBoolean(controller, true);
-            Settings changed = Settings.get().copy();
-            changed.traceHost = "127.0.0.2";
+            monitoring.exclusive(Exclusive.BANDWIDTH, true);
+            Draft changed = Draft.current();
+            changed.trace().host = "127.0.0.2";
             controller.configure(changed, false);
             return null;
         });
@@ -204,7 +215,7 @@ class DiagnosisControllerStartupTraceTest {
         fx(() -> { invoke("onBandwidthDone"); return null; });
         awaitTrace();
         assertNull(controller.buildReport().trace(), "failure before the first callback is unmeasured");
-        fx(() -> { invoke("runTrace"); return null; });
+        fx(() -> { monitoring.runTrace(); return null; });
         awaitTrace();
         var completed = controller.buildReport().trace();
         assertNotNull(completed, "an empty successful return is a measured result even without callbacks");
@@ -214,30 +225,38 @@ class DiagnosisControllerStartupTraceTest {
         assertTrue(completed.at() > 0);
     }
 
-    private void create(DiagnosisController.Trace trace) throws Exception {
+    private void create(Monitoring.Trace trace) throws Exception {
         controller = fx(() -> {
             DiagnosisController created = new DiagnosisController(trace);
             // LAS DEMÁS SONDAS SE CIERRAN; LA TRAZA USA SU CICLO REAL Y UN TRANSPORTE DETERMINISTA.
-            for (Field field: DiagnosisController.class.getDeclaredFields()) if (field.getType() == ProbeLoop.class) {
+            Monitoring owned = (Monitoring) controllerField("monitoring").get(created);
+            for (Field field: Monitoring.class.getDeclaredFields()) if (field.getType() == Orchestrator.Task.class) {
                 field.setAccessible(true);
-                ((ProbeLoop) field.get(created)).close();
+                ((Orchestrator.Task) field.get(owned)).close();
             }
             return created;
         });
+        monitoring = (Monitoring) controllerField("monitoring").get(controller);
     }
 
     private void awaitTrace() throws Exception {
         long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
-        while (fx(() -> field("tracing").getBoolean(controller)) && System.nanoTime() < deadline) Thread.sleep(10);
-        assertFalse(fx(() -> field("tracing").getBoolean(controller)), "trace must reach a terminal state");
+        while (fx(() -> field("tracing").getBoolean(monitoring)) && System.nanoTime() < deadline) Thread.sleep(10);
+        assertFalse(fx(() -> field("tracing").getBoolean(monitoring)), "trace must reach a terminal state");
     }
 
     private static List<Traceroute.Leg> result() {
-        return List.of(new Traceroute.Leg("direct", "Origen → destino", "127.0.0.1", -1, "",
-                List.of(new Traceroute.Hop(1, "127.0.0.1", "", true, "1 ms")), ""));
+        return List.of(new Traceroute.Leg("direct", "Origen → destino", Ip.LOOPBACK, -1, null,
+                List.of(new Hop(1, Ip.LOOPBACK, "", "1 ms")), ""));
     }
 
     private static Field field(String name) throws Exception {
+        Field field = Monitoring.class.getDeclaredField(name);
+        field.setAccessible(true);
+        return field;
+    }
+
+    private static Field controllerField(String name) throws Exception {
         Field field = DiagnosisController.class.getDeclaredField(name);
         field.setAccessible(true);
         return field;
@@ -252,7 +271,7 @@ class DiagnosisControllerStartupTraceTest {
     private String traceStatus() throws Exception {
         Field subtitle = DashboardScreen.class.getDeclaredField("traceSub");
         subtitle.setAccessible(true);
-        return ((Labeled) subtitle.get(field("dashboard").get(controller))).getText();
+        return ((Labeled) subtitle.get(controllerField("dashboard").get(controller))).getText();
     }
 
     private static <T> T fx(Callable<T> action) throws Exception {

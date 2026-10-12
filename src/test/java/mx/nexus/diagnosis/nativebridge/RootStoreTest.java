@@ -15,7 +15,7 @@ import static org.junit.jupiter.api.Assumptions.assumeTrue;
 // PRUEBA CON DATOS SINTÉTICOS LAS DIFERENCIAS FRENTE A LA REFERENCIA Y LAS SEÑALES DE RAÍZ SOSPECHOSA.
 class RootStoreTest {
 
-    // GROUND TRUTH POR X509Store (.NET): LA MISMA TIENDA QUE crypt32, SIN DEPENDER DE LA PSDrive Cert: (AUSENTE EN powershell -NoProfile)
+    // REFERENCIA INDEPENDIENTE: X509Store DE .NET LEE LA MISMA TIENDA QUE crypt32, SIN LA PSDrive Cert: (AUSENTE EN powershell -NoProfile)
     private static long storeCount(String location) {
         return TestShell.firstLong(TestShell.ps("$s=New-Object System.Security.Cryptography.X509Certificates.X509Store('Root','"
                 + location + "');$s.Open('ReadOnly');$s.Certificates.Count;$s.Close()"));

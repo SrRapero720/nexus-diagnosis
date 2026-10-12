@@ -25,19 +25,19 @@ Configuration details: [Codex MCP](https://learn.chatgpt.com/docs/extend/mcp?sur
 | `nexus_status` | Compact window/process/network/job summary; `detail: true` includes full adapter and canonical inventory |
 | `nexus_network` | Paginated adapters, networks, devices, routes, neighbors, tunnels, public WAN exits, learned PMTU paths, interface flags and counters |
 | `nexus_results` | One UI/PDF report section (`meta` by default); `section: "all"` returns the full report |
-| `nexus_settings` | Current fields/timings with units/bounds; optional `section` and `keys` filters |
-| `nexus_configure` | Validated live settings changes; `persist: true` also saves `connection.properties` |
+| `nexus_settings` | Settings grouped like `settings.toml`: every id (`group.field`) with label, value, unit and limits; optional `section` (group) and `keys` (ids) filters |
+| `nexus_configure` | Validated live settings changes through `values` (id → value); `persist: true` also saves `settings.toml` and reports `persisted` |
 | `nexus_ping` | IPv4/IPv6 ICMP by optional adapter `guid`, samples, sent/received counts, loss, min/average/max and jitter |
 | `nexus_traceroute` | IPv4/IPv6 route by optional `guid`; VPN returns separate carrier/tunnel legs and partial hops |
 | `nexus_device` | Identify one device via `guid`/`address`, including announced MAC/IPv6 where available, or submit WoL with an observed/supplied `mac` |
-| `nexus_evaluate` | DNS, DNS security, dual stack, PMTU, hardware, Wi-Fi, identity/ASN, Multi-WAN, LAN, interference, TLS, root store, proxy, services, deep diagnosis, local/upstream topology, ports, service identification, bandwidth and bufferbloat |
+| `nexus_evaluate` | DNS, DNS security, dual stack, PMTU, hardware, Wi-Fi, identity/ASN, WAN validation (`wan`), LAN, interference, TLS, root store, proxy, services, deep diagnosis, local/upstream topology, ports, service identification, bandwidth and bufferbloat |
 | `nexus_job` | List, poll or cancel a diagnostic job |
 | `nexus_mode` | Read or change the actual window to diagnosis or the local load tool |
 | `nexus_load` | Eligible physical adapters, actual load-view status, start, intensity change and stop |
 | `nexus_adapter` | Addressing/DNS inventory, full advanced driver inventory, protected IP/DNS/IPv6 changes, expected-value driver edits, restart and signed-snapshot restoration |
-| `nexus_window` | Read window state, show/focus or minimize |
+| `nexus_window` | Read window state and view, show/focus or minimize, switch the diagnosis `view` (`network` or `security`) |
 
-Evaluations use the existing Nexus implementations. `deep` includes WFP, ETW, DHCP and Network Bridge/ICS/forwarding evidence, with the same Windows elevation requirements. `interference` combines TLS, root certificates, proxy, services and ETW availability. PMTU uses the existing configured trace target unless a host is supplied. IPv6 path evidence acquired by the normal monitor is also available in the shared network/report snapshot.
+Evaluations use the existing Nexus implementations. `deep` includes WFP, ETW, DHCP and Network Bridge/ICS/forwarding evidence; the window already runs elevated, so it never prompts. `interference` combines TLS, root certificates, proxy, services and ETW availability. PMTU uses the existing configured trace target unless a host is supplied. IPv6 path evidence acquired by the normal monitor is also available in the shared network/report snapshot.
 
 `nexus_evaluate` accepts `host` for DNS/DNS security/PMTU, `address` for ASN, `guid`/`address` for service identity, and `guid`/`address`/port bounds for port scans. Irrelevant parameters are rejected instead of silently ignored. Diagnostics without an explicit connection follow the adapter latch selected in the window; explicit device/adapter actions keep their own connection. See [diagnostic egress selection](ARCHITECTURE.md#diagnostic-egress-selection).
 
@@ -53,18 +53,18 @@ Responses include `revision`, `observedAt`, `available`, `total`, `offset`, `nex
 {"name":"nexus_network","arguments":{"view":"devices","guid":"<adapter-guid>","address":"192.168.0.60"}}
 {"name":"nexus_network","arguments":{"view":"wans","guid":"<adapter-guid>"}}
 {"name":"nexus_results","arguments":{"section":"trace"}}
-{"name":"nexus_settings","arguments":{"section":"fields","keys":["vpnNetworks","traceHost"]}}
+{"name":"nexus_settings","arguments":{"section":"vpn","keys":["vpn.networks"]}}
 {"name":"nexus_device","arguments":{"action":"identify","guid":"<adapter-guid>","address":"192.168.0.60"}}
 {"name":"nexus_ping","arguments":{"host":"192.168.0.60","guid":"<adapter-guid>","count":3}}
 ```
 
-`nexus_job` without an ID returns compact summaries; one ID returns that job's full progress/result. Available report sections follow the `nexus_results` schema, including identity, Multi-WAN, local configuration, ping/trace, throughput/bufferbloat/PMTU, dual stack, hardware/LAN, DNS, interference, topology, ports, settings, events and technical log. Empty or null evidence remains explicit. Refresh tool discovery in clients that cached schemas before these tools were added.
+`nexus_job` without an ID returns compact summaries; one ID returns that job's full progress/result. Available report sections follow the `nexus_results` schema, including identity, WAN validation (`wans`), local configuration, ping/trace, throughput/bufferbloat/PMTU, dual stack, hardware/LAN, DNS, interference, topology, ports, settings, events and technical log. Empty or null evidence remains explicit. Refresh tool discovery in clients that cached schemas before these tools were added.
 
-VPN MACs obtained from NBSTAT or SNMP are announced by the remote device, not inferred from the PC's ARP cache. SNMP IPv6 addresses identify the same remote interface but do not prove IPv6 reachability. A source-less family or vanished selected interface never silently falls back to Ethernet. `UNRESPONSIVE` means the available probes received no reply; it is not a power/disconnection verdict. WAN summaries distinguish public-exit counts from private-route branches; public IPs are not synthetic devices.
+VPN MACs obtained from NBSTAT or SNMP are announced by the remote device, not inferred from the PC's ARP cache. SNMP IPv6 addresses identify the same remote interface but do not prove IPv6 reachability. A source-less family or vanished selected interface never silently falls back to Ethernet. `UNRESPONSIVE` means the available probes received no reply; it is not a power/disconnection verdict. The `wans` view pairs each private route hop (null when unobserved) with the public IP the WAN validator confirmed on the same flow and its `validatedAt`; WAN paths expose `sufficient` and `multipleEgress`. Public IPs are not synthetic devices or physical port counts. Adapter addresses carry `scope`, `origin`, `duplicate`, `preferred` and `interfaceMtu`; IPs, MACs and prefixes travel as canonical strings (a route destination is `network/length`) and missing values are JSON null.
 
 `nexus_device` with `action: "wake"` submits a magic packet using the selected adapter and an observed or supplied MAC. IPv4 may add a directed broadcast only for a known prefix; IPv6 uses unicast. The response confirms submission only. A routed VPN/router, sleeping target's neighbor state and wake-capable NIC must support delivery. The automated VPN validation never wakes real devices.
 
-Bandwidth and bufferbloat run the actual dashboard test, using its selected server, duration, protocol, retries, cancellation and consent behavior. Starting one grants the same persisted bandwidth consent as pressing the dashboard's Start button, including its existing automatic rerun interval. Other explicit evaluation jobs retain their results in the MCP job history; they do not replace unrelated dashboard results.
+Bandwidth and bufferbloat run the actual dashboard test once, using its saved server, port, protocol, duration, retries and cancellation. There are no automatic or periodic bandwidth tests. Other explicit evaluation jobs retain their results in the MCP job history; they do not replace unrelated dashboard results.
 
 ## Working with jobs and settings
 
@@ -74,10 +74,10 @@ Long evaluations return a job ID immediately. Poll `nexus_job` with that ID unti
 {"name":"nexus_ping","arguments":{"host":"1.1.1.1","count":4,"intervalMs":500,"timeoutMs":1000}}
 {"name":"nexus_job","arguments":{"id":"<returned ID>"}}
 {"name":"nexus_job","arguments":{"id":"<returned ID>","cancel":true}}
-{"name":"nexus_configure","arguments":{"fields":{"pingHost":"1.1.1.1","pingCount":80},"persist":true}}
+{"name":"nexus_configure","arguments":{"values":{"ping.host":"1.1.1.1","ping.count":80},"persist":true}}
 ```
 
-Use `nexus_settings` to discover field names and timing keys. A patch is applied to a copy and the complete configuration is validated before installation. Invalid types, unknown keys, duplicate resolvers, incompatible timings, odd iPerf durations and other existing Nexus constraints are rejected. `bwLastRunAt` is observation state and cannot be patched. Diagnostic resolver settings do not change Windows adapter DNS.
+Use `nexus_settings` to discover ids, units and limits. A patch is applied to a copy of each affected group and validated before it is installed; invalid types, unknown ids, duplicate resolver addresses, incompatible timings, odd iPerf durations and other Nexus constraints are rejected. `dns.resolvers` takes `[{name, servers: [IP literal, ...]}]`. With `persist: true` the result waits for the file write and reports `persisted`. Diagnostic resolver settings do not change Windows adapter DNS.
 
 ## Adapter changes and tool mode
 
@@ -92,7 +92,7 @@ Read the adapter GUID from `nexus_status` before changing it. `nexus_adapter` wi
 
 The addresses above are examples, not recommended settings. Empty DNS restores automatic DNS. IPv6 may also provide `gateway` and `metric`. `temporaryAddresses` controls the existing **system-wide Windows temporary IPv6 policy**, even though a target adapter identifies the transaction.
 
-IP/DNS changes use the same request plan, authenticated elevated helper, network revalidation and rollback watchdog as the UI. Driver edits require `deviceId` and `changes: [{key, expected: [...], values: [...]}]` from a fresh `action: "driver"` inventory, plus optional `restart`. They retain the existing GUID/index/PnP and current-value checks, read-only metadata restrictions, verification and rollback. The installed GUI already runs elevated, so the helper starts without a UAC prompt. A driver restart may disconnect the network. Once an adapter transaction begins it must finish or roll back; cancelling its job is rejected to avoid an ambiguous write outcome. Inspect `committed`, `applied`, `reverted` and elevation outcome fields in the returned result.
+IP/DNS changes use the same request plan, authenticated elevated helper, network revalidation and rollback watchdog as the UI. Driver edits require `deviceId` and `changes: [{key, expected: [...], values: [...]}]` from a fresh `action: "driver"` inventory, plus optional `restart`. They retain the existing GUID/index/PnP and current-value checks, read-only metadata restrictions, verification and rollback. The installed GUI already runs elevated, so the helper starts without a UAC prompt; driver writes run inside that helper, so an interrupted window still finishes or rolls back the transaction, and the window stops waiting after 90 s. A driver restart may disconnect the network. Once an adapter transaction begins it must finish or roll back; cancelling its job is rejected to avoid an ambiguous write outcome. Inspect `committed`, `applied`, `reverted` and elevation outcome fields in the returned result.
 
 Mode changes operate on the actual window and reuse its transport/screens. Return to diagnosis and finish active work before changing adapters.
 

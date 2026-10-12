@@ -49,6 +49,16 @@ public final class UserFolders {
         return known(0x62AB5D82, 0xFDC1, 0x4DC3, new byte[]{(byte) 0xA9, (byte) 0xDD, 0x07, 0x0D, 0x1D, 0x49, 0x5D, (byte) 0x97});
     }
 
+    /** Menú Inicio\Programas común a todos los usuarios, o null si Windows no lo resuelve. */
+    public static File commonPrograms() {
+        return known(0x0139D44E, 0x6AFE, 0x49F2, new byte[]{(byte) 0x86, (byte) 0x90, 0x3D, (byte) 0xAF, (byte) 0xCA, (byte) 0xE6, (byte) 0xFF, (byte) 0xB8});
+    }
+
+    /** Escritorio del usuario del proceso (el elevado durante la instalación), o null si Windows no lo resuelve. */
+    public static File desktop() {
+        return known(0xB4BFCC3A, 0xDB2C, 0x424C, new byte[]{(byte) 0xB0, 0x29, 0x7F, (byte) 0xE9, (byte) 0x9A, (byte) 0x87, (byte) 0xC6, 0x41});
+    }
+
     private static File known(int data1, int data2, int data3, byte[] data4) {
         try (Arena arena = Arena.ofConfined()) {
             Linker linker = Linker.nativeLinker();

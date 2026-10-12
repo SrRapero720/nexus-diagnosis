@@ -1,8 +1,8 @@
 package mx.nexus.diagnosis.ui.dialogs;
 
-import mx.nexus.diagnosis.backend.result.EventLog;
-import mx.nexus.diagnosis.backend.result.EventLog.Entry;
-import mx.nexus.diagnosis.report.State;
+import mx.nexus.diagnosis.data.EventLog.Entry;
+import mx.nexus.diagnosis.data.EventLog;
+import mx.nexus.diagnosis.data.State;
 import mx.nexus.diagnosis.ui.components.FxmlView;
 import java.time.format.DateTimeFormatter;
 import java.time.Instant;
@@ -37,8 +37,8 @@ public final class EventLogDialog {
     public EventLogDialog(StackPane root, Consumer<Button> export) {
         // CABECERA Y ACCIONES DEL DIÁLOGO
         Button save = iconButton(I_SAVE, "Guardar reporte en PDF", () -> {});
-        save.setId("report-button");
         save.setOnAction(event -> export.accept(save));
+        save.setId("report-button");
         Button close = button("Cerrar", null, false);
         close.setId("event-log-close");
 
@@ -55,13 +55,12 @@ public final class EventLogDialog {
         badgeState(errors, State.BAD);
         badgeState(warnings, State.AMBER);
         badgeState(resolved, State.GOOD);
-        VBox panel = dialogPanel(I_STREAM, "Registro de eventos",
+        Dialog dialog = dialog(root, I_STREAM, "Registro de eventos",
                 "Cambios de conexión, incidencias y recuperaciones. Los síntomas relacionados se reúnen en un solo evento.",
-                view.root(), save, close);
-        panel.setId("event-log-dialog");
-        dismiss = popup(root, panel, 900, 660, () -> showing = false);
-        panel.getParent().setId("event-log-overlay");
-        close.setOnAction(event -> dismiss.run());
+                view.root(), 900, 660, () -> showing = false, save, close);
+        dialog.panel().setId("event-log-dialog");
+        dialog.panel().getParent().setId("event-log-overlay");
+        dismiss = dialog.dismiss();
         close.requestFocus();
     }
 
@@ -134,16 +133,14 @@ public final class EventLogDialog {
             badge.setText(kind);
             badgeState(badge, entry.state());
             stateIcon.setText(stateGlyph(entry.state()));
-            stateIcon.getStyleClass().removeAll("nx-good", "nx-warn", "nx-bad", "nx-neutral");
-            stateIcon.getStyleClass().add(stateClass(entry.state()));
+            tint(stateIcon, entry.state());
             date.setText("#" + entry.id() + " · " + DATE.format(Instant.ofEpochMilli(entry.at())));
             title.setText(entry.title());
             detail.setText(entry.detail());
             String grouped = entry.symptoms() > 1 ? entry.symptoms() + " señales agrupadas · " : "";
             state.setText(grouped + (entry.active() ? "En seguimiento · Última evidencia " + DATE.format(Instant.ofEpochMilli(entry.updatedAt()))
                     : entry.state() == State.GOOD ? "Recuperación confirmada" : "Observación finalizada"));
-            row.getStyleClass().removeAll("nx-state-good", "nx-state-warn", "nx-state-bad", "nx-state-neutral");
-            row.getStyleClass().add(stateSurfaceClass(entry.state()));
+            surface(row, entry.state());
             setGraphic(row);
         }
     }

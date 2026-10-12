@@ -1,10 +1,13 @@
 package mx.nexus.diagnosis.ui;
 
-import mx.nexus.diagnosis.backend.result.HostEvidence;
-import mx.nexus.diagnosis.backend.result.ServiceInfo;
-import mx.nexus.diagnosis.backend.Topology;
-import mx.nexus.diagnosis.ui.components.Components;
+import mx.nexus.diagnosis.data.Device;
+import mx.nexus.diagnosis.data.DeviceKind;
+import mx.nexus.diagnosis.data.HostEvidence;
+import mx.nexus.diagnosis.data.Ip;
+import mx.nexus.diagnosis.data.Mac;
+import mx.nexus.diagnosis.data.ServiceInfo;
 import mx.nexus.diagnosis.ui.screens.DashboardScreen;
+import mx.nexus.diagnosis.data.Segment;
 import javafx.application.Platform;
 import javafx.scene.Node;
 import javafx.scene.control.Button;
@@ -28,14 +31,14 @@ class NetworkMapLayoutTest {
         FutureTask<Void> task = new FutureTask<>(() -> {
             DashboardScreen view = new DashboardScreen();
             try {
-                var one = new DashboardScreen.DeviceRow(Components.I_NETWORK, Components.N300, "host-1", "Dispositivo", "—",
-                        "—", "2001:db8::1", "—", "—", "Conectado", Components.GREEN, "", HostEvidence.NONE);
-                var two = new DashboardScreen.DeviceRow(Components.I_NETWORK, Components.N300, "host-2", "Dispositivo", "—",
-                        "—", "2001:db8::2", "—", "—", "Conectado", Components.GREEN, "", HostEvidence.NONE);
-                view.setSubnets(List.of(node("vpn", "", "VPN", "fd00::/64", Topology.Kind.VPN, Topology.Layout.CHAIN, List.of(one, two))));
+                var one = new Device("", Ip.parse("2001:db8::1"), null, false, Ip.parse("2001:db8::1"), null, List.of(), "host-1", null,
+                        "", "", HostEvidence.NONE, Device.Presence.OBSERVED, 0, 0);
+                var two = new Device("", Ip.parse("2001:db8::2"), null, false, Ip.parse("2001:db8::2"), null, List.of(), "host-2", null,
+                        "", "", HostEvidence.NONE, Device.Presence.OBSERVED, 0, 0);
+                view.subnets(List.of(node("vpn", "", "VPN", "fd00::/64", Segment.Kind.VPN, Segment.Layout.CHAIN, List.of(one, two))));
                 view.selectSubnet("vpn");
                 Node first = view.deviceRows.getChildren().getFirst(), second = view.deviceRows.getChildren().getLast();
-                view.setSubnets(List.of(node("vpn", "", "VPN actualizada", "fd00::/64", Topology.Kind.VPN, Topology.Layout.CHAIN, List.of(one, two))));
+                view.subnets(List.of(node("vpn", "", "VPN actualizada", "fd00::/64", Segment.Kind.VPN, Segment.Layout.CHAIN, List.of(one, two))));
                 assertEquals(2, view.deviceRows.getChildren().size());
                 assertSame(first, view.deviceRows.getChildren().getFirst());
                 assertSame(second, view.deviceRows.getChildren().getLast());
@@ -53,27 +56,27 @@ class NetworkMapLayoutTest {
                 DashboardScreen view = new DashboardScreen();
                 try {
                     AtomicReference<String> opened = new AtomicReference<>(), waking = new AtomicReference<>(), pinging = new AtomicReference<>();
-                    view.setDeviceActions(new DashboardScreen.DeviceActions() {
-                        @Override public void portal(String connection, DashboardScreen.DeviceRow device, String url) { opened.set(url); }
-                        @Override public void ping(String connection, DashboardScreen.DeviceRow device, String address) { pinging.set(connection + '|' + address); }
-                        @Override public void wake(String connection, DashboardScreen.DeviceRow device) { waking.set(connection + '|' + device.ipv4()); }
-                        @Override public void scan(String connection, DashboardScreen.DeviceRow device) {}
+                    view.deviceActions(new DashboardScreen.DeviceActions() {
+                        @Override public void portal(String connection, Device device, String url) { opened.set(url); }
+                        @Override public void ping(String connection, Device device, Ip address) { pinging.set(connection + '|' + address); }
+                        @Override public void wake(String connection, Device device) { waking.set(connection + '|' + device.ip()); }
+                        @Override public void scan(String connection, Device device) {}
                     });
-                    List<DashboardScreen.Subnet> nodes = new ArrayList<>();
-                    nodes.add(node("ont", "", localMultiwan ? "ER605" : "HUAWEI", "192.168.0.1", Topology.Kind.PRIMARY_DHCP, Topology.Layout.CHAIN, List.of()));
+                    List<Segment> nodes = new ArrayList<>();
+                    nodes.add(node("ont", "", localMultiwan ? "ER605" : "HUAWEI", "192.168.0.1", Segment.Kind.PRIMARY_DHCP, Segment.Layout.CHAIN, List.of()));
                     if (localMultiwan) for (int i = 0; i < 3; i++) nodes.add(node("wan" + i, "ont", "WAN" + i, "192.168." + (i + 1) + ".1",
-                            Topology.Kind.WAN, i == 0 ? Topology.Layout.CHAIN : Topology.Layout.BRANCH, List.of()));
-                    nodes.add(node("gap", localMultiwan ? "wan1" : "ont", "[6]", "", Topology.Kind.TRANSIT, Topology.Layout.CHAIN, List.of()));
+                            Segment.Kind.WAN, i == 0 ? Segment.Layout.CHAIN : Segment.Layout.BRANCH, List.of()));
+                    nodes.add(node("gap", localMultiwan ? "wan1" : "ont", "[6]", "", Segment.Kind.TRANSIT, Segment.Layout.CHAIN, List.of()));
                     ServiceInfo printer = new ServiceInfo("ImpresoraAbyy", "NPI123.local", "HP LaserJet Professional P1102w", "HP", true,
                             List.of("http://192.168.0.67/"), "IPP+mDNS");
-                    var row = new DashboardScreen.DeviceRow(Components.I_PRINT, Components.N300, printer.name(), "Impresora", "HP",
-                            "192.168.0.67", "—", "—", "7C:57:58:B4:5B:12", "Conectado", Components.GREEN, printer.hostname(), HostEvidence.NONE.withServices(printer));
-                    nodes.add(node("vpn", "gap", "VPN", "192.168.0.1\nAlias PPP: 172.31.1.1", Topology.Kind.VPN, Topology.Layout.CHAIN, List.of(row)));
+                    var row = new Device("", Ip.parse("192.168.0.67"), Mac.parse("7C:57:58:B4:5B:12"), false, null, null, List.of(), printer.name(),
+                            DeviceKind.PRINTER, printer.hostname(), "HP", HostEvidence.NONE.withServices(printer), Device.Presence.OBSERVED, 0, 0);
+                    nodes.add(node("vpn", "gap", "VPN", "192.168.0.1\nAlias PPP: 172.31.1.1", Segment.Kind.VPN, Segment.Layout.CHAIN, List.of(row)));
                     for (int i = 0; i < 3; i++) nodes.add(node("remote" + i, "vpn", "VPN-WAN" + i, "192.168." + (i + 1) + ".1",
-                            Topology.Kind.WAN, i == 0 ? Topology.Layout.CHAIN : Topology.Layout.BRANCH, List.of()));
-                    nodes.add(node("wifi", "", "Wi-Fi", "10.0.0.1", Topology.Kind.PRIMARY_DHCP, Topology.Layout.CHAIN, List.of()));
-                    Set<String> ids = nodes.stream().map(DashboardScreen.Subnet::id).collect(Collectors.toSet());
-                    view.setSubnets(nodes);
+                            Segment.Kind.WAN, i == 0 ? Segment.Layout.CHAIN : Segment.Layout.BRANCH, List.of()));
+                    nodes.add(node("wifi", "", "Wi-Fi", "10.0.0.1", Segment.Kind.PRIMARY_DHCP, Segment.Layout.CHAIN, List.of()));
+                    Set<String> ids = nodes.stream().map(Segment::id).collect(Collectors.toSet());
+                    view.subnets(nodes);
                     view.selectSubnet("vpn");
                     StackPane root = new StackPane(view.node());
                     ThemeTest.scene(root, width, 1000);
@@ -103,8 +106,8 @@ class NetworkMapLayoutTest {
                     ThemeTest.snapshot(card, (localMultiwan ? "routed-vpn-" : "direct-ont-vpn-") + width);
                     int gapIndex = nodes.indexOf(nodes.stream().filter(node -> node.id().equals("gap")).findFirst().orElseThrow());
                     var old = nodes.get(gapIndex);
-                    nodes.set(gapIndex, node("gap", old.parentId(), "[7]", "", Topology.Kind.TRANSIT, Topology.Layout.CHAIN, List.of()));
-                    view.setSubnets(nodes);
+                    nodes.set(gapIndex, node("gap", old.parentId(), "[7]", "", Segment.Kind.TRANSIT, Segment.Layout.CHAIN, List.of()));
+                    view.subnets(nodes);
                     assertEquals("[7]", ((Label) root.lookup(".nx-topology-transit")).getText());
                 } finally { view.close(); }
             }
@@ -115,9 +118,9 @@ class NetworkMapLayoutTest {
     }
     private static double x(Node node) { return node.localToScene(node.getBoundsInLocal()).getMinX(); }
     private static double y(Node node) { return node.localToScene(node.getBoundsInLocal()).getMinY(); }
-    private static DashboardScreen.Subnet node(String id, String parent, String label, String detail,
-                                                Topology.Kind kind, Topology.Layout layout, List<DashboardScreen.DeviceRow> rows) {
-        return new DashboardScreen.Subnet(id, parent, "", label, Components.I_NETWORK, kind, layout, 0, rows,
+    private static Segment node(String id, String parent, String label, String detail,
+                                Segment.Kind kind, Segment.Layout layout, List<Device> rows) {
+        return new Segment(id, parent, null, label, kind, layout, 0, rows,
                 "Red operable por la conexión seleccionada. El alias PPP no representa otra LAN.", detail);
     }
     private static Node tab(Node root, String id) {

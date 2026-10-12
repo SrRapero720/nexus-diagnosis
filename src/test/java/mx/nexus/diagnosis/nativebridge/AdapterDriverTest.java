@@ -1,25 +1,28 @@
 package mx.nexus.diagnosis.nativebridge;
 
-import mx.nexus.diagnosis.backend.Json;
-import mx.nexus.diagnosis.backend.NetConfig;
+import mx.nexus.diagnosis.TestShell;
+import mx.nexus.diagnosis.component.AdapterFacts;
+import mx.nexus.diagnosis.data.Adapter;
+import mx.nexus.diagnosis.data.Device;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 
-import java.io.InputStream;
+import java.io.IOException;
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
-import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.concurrent.TimeUnit;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
+// VALIDACION, METADATOS DEL CONTROLADOR Y TRANSACCION CON UN BACKEND EN MEMORIA; LA CAPTURA REAL ES SOLO LECTURA.
 class AdapterDriverTest {
-    private static final NetConfig.Target TARGET = new NetConfig.Target(22, "{e4cb9e34-ee81-4156-98f5-4eb1d809224c}");
+    private static final Adapter.Target TARGET = new Adapter.Target(22, "{e4cb9e34-ee81-4156-98f5-4eb1d809224c}");
     private static final String DEVICE = "PCI\\VEN_TEST&DEV_0001\\123";
 
     private static final AdapterDriver.Setting CHOICE = new AdapterDriver.Setting("*SpeedDuplex", "Speed & Duplex", List.of("0"),
@@ -28,15 +31,12 @@ class AdapterDriverTest {
             AdapterDriver.Kind.NUMBER, List.of(), 256L, 8184L, 8L, null, "", false, false);
 
     @Test
-    void codecPreservesQuotedDriverDataWithoutCodeInterpolation() throws Exception {
+    void codecPreservesQuotedDriverData() {
         AdapterDriver.Edit edit = new AdapterDriver.Edit(TARGET, DEVICE,
                 List.of(new AdapterDriver.Change("vendor'\"`$(Stop-Process)", List.of("before"), List.of("'\"`$(); \\ Español"))), true);
         byte[] payload = AdapterDriver.encode(edit);
         assertEquals(edit, AdapterDriver.decodeEdit(payload));
         assertTrue(new String(payload, StandardCharsets.UTF_8).contains("Español"));
-        String command = AdapterDriver.encodedScript();
-        assertFalse(command.contains(DEVICE));
-        assertTrue(command.length() < 30000);
     }
 
     @Test
@@ -54,7 +54,7 @@ class AdapterDriverTest {
         AdapterDriver.Edit edit = new AdapterDriver.Edit(TARGET, DEVICE, List.of(new AdapterDriver.Change("x", List.of(""), List.of("x".repeat(40000)))), false);
         assertThrows(IllegalArgumentException.class, () -> AdapterDriver.encode(edit));
         assertThrows(IllegalArgumentException.class, () -> AdapterDriver.encode(new AdapterDriver.Edit(
-                new NetConfig.Target(TARGET.ifIndex(), "{" + TARGET.ifGuid() + "}"), DEVICE, List.of(), false)));
+                new Adapter.Target(TARGET.ifIndex(), "{" + TARGET.ifGuid() + "}"), DEVICE, List.of(), false)));
     }
 
     @Test
@@ -72,7 +72,7 @@ class AdapterDriverTest {
         assertEquals("", AdapterDriver.validate(edit, snapshot(CHOICE)));
         assertFalse(AdapterDriver.validate(edit(CHOICE, "1000"), snapshot(CHOICE)).isBlank());
         assertFalse(AdapterDriver.validate(new AdapterDriver.Edit(TARGET, "OTHER", edit.changes(), false), snapshot(CHOICE)).isBlank());
-        NetConfig.Target stale = new NetConfig.Target(33, TARGET.ifGuid());
+        Adapter.Target stale = new Adapter.Target(33, TARGET.ifGuid());
         assertFalse(AdapterDriver.validate(new AdapterDriver.Edit(stale, DEVICE, edit.changes(), false), snapshot(CHOICE)).isBlank());
         assertFalse(AdapterDriver.validate(new AdapterDriver.Edit(TARGET, DEVICE,
                 List.of(new AdapterDriver.Change(CHOICE.key(), List.of("6"), List.of("0"))), false), snapshot(CHOICE)).isBlank());
@@ -127,129 +127,252 @@ class AdapterDriverTest {
 
     @Test
     void failedCaptureProvidesExplicitNotes() {
-        AdapterDriver.Snapshot failed = AdapterDriver.capture(new NetConfig.Target(0, "invalid"));
+        AdapterDriver.Snapshot failed = AdapterDriver.capture(new Adapter.Target(0, "invalid"));
         assertTrue(failed.values().isEmpty());
         assertFalse(failed.notes().isEmpty());
     }
 
     @Test
-    void snapshotRetainsRawPropertiesAndUnsupportedSources() {
-        String json = """
-                {"ifIndex":22,"ifGuid":"{E4CB9E34-EE81-4156-98F5-4EB1D809224C}","deviceId":"test","name":"Ethernet",
-                 "settings":[{"key":"*Buffers","label":"Buffers","values":["256"],"kind":"NUMBER","choices":[],"min":128,"max":1024,"step":8,"maxLength":null,"note":"driver"}],
-                 "values":[{"section":"PnP","name":"ProblemCode","type":"UInt32","value":"0"},{"section":"Statistics","name":"RxError","type":"UInt64","value":"18446744073709551615"},
-                    {"section":"PnP","name":"NullProperty","type":"String","value":null},{"section":"PnP","name":"LiteralProperty","type":"String","value":"(null)"}],
-                 "notes":["Power management unavailable"]}
-                """;
-        AdapterDriver.Snapshot result = AdapterDriver.snapshot(json, TARGET);
-        assertEquals(128L, result.settings().getFirst().min());
-        assertEquals("18446744073709551615", result.values().get(1).value());
-        assertNull(result.values().get(2).value());
-        assertEquals("(null)", result.values().get(3).value());
-        assertEquals(List.of("Power management unavailable"), result.notes());
-        assertThrows(IllegalArgumentException.class, () -> AdapterDriver.snapshot(json, new NetConfig.Target(23, TARGET.ifGuid())));
+    void driverMetadataDefinesTextRulesWithoutInventedOptions() {
+        // LAS CLAVES DE Ndi\Params NO DISTINGUEN MAYUSCULAS (Realtek PUBLICA type Y default EN MINUSCULAS)
+        Map<String, String> meta = new LinkedHashMap<>(Map.of("ParamDesc", "Vendor", "type", "edit", "LimitText", "8", "Optional", "0", "UpperCase", "1"));
+        AdapterDriver.Setting setting = AdapterDriver.describe(property("Vendor", List.of("VALUE"), Registry.REG_SZ, meta, List.of()));
+        assertEquals(AdapterDriver.Kind.TEXT, setting.kind());
+        assertTrue(setting.uppercase());
+        assertFalse(setting.optional());
+        assertEquals(8, setting.maxLength());
+        for (String invalid: List.of("", "value", "TOOLONGVALUE")) assertFalse(AdapterDriver.validate(edit(setting, invalid), snapshot(setting)).isBlank());
+        assertEquals("", AdapterDriver.validate(edit(setting, "VALID"), snapshot(setting)));
+        meta.put("unknownConstraint", "x");
+        assertEquals(AdapterDriver.Kind.READ_ONLY, AdapterDriver.describe(property("Vendor", List.of("VALUE"), Registry.REG_SZ, meta, List.of())).kind());
+        meta.remove("unknownConstraint");
+        AdapterDriver.Setting unrestorable = AdapterDriver.describe(property("Vendor", List.of("invalid current"), Registry.REG_SZ, meta, List.of()));
+        assertEquals(AdapterDriver.Kind.READ_ONLY, unrestorable.kind());
+        assertTrue(unrestorable.note().contains("restauración"));
     }
 
     @Test
-    void powershellHonorsDriverMetadataWithoutInventedOptions() throws Exception {
-        Map<String, Object> output = mockedPowerShell("""
-                $property = [pscustomobject]@{ RegistryKeyword = 'Vendor'; DisplayName = 'Vendor'; RegistryValue = @('VALUE'); RegistryDataType = 1 }
-                $parameters = @{ Vendor = @{ type = 'edit'; limittext = '8'; optional = '0'; uppercase = '1' } }
-                $setting = Describe-Setting $property $parameters
-                $errors = @()
-                foreach ($value in @('', 'value', 'TOOLONGVALUE')) {
-                    try { Validate-Change ([pscustomobject]@{ expected = @('VALUE'); values = @($value) }) $setting; $errors += '' }
-                    catch { $errors += $_.Exception.Message }
-                }
-                Validate-Change ([pscustomobject]@{ expected = @('VALUE'); values = @('VALID') }) $setting
-                $parameters.Vendor['unknownConstraint'] = 'x'
-                $readonly = Describe-Setting $property $parameters
-                $parameters.Vendor.Remove('unknownConstraint')
-                $property.RegistryValue = @('invalid current')
-                $unrestorable = Describe-Setting $property $parameters
-                @{ kind = $setting.kind; uppercase = $setting.uppercase; optional = $setting.optional; errors = $errors; readonly = $readonly.kind;
-                   unrestorable = $unrestorable.kind } | ConvertTo-Json -Depth 5 -Compress
-                """);
-        assertEquals("TEXT", output.get("kind"));
-        assertEquals(true, output.get("uppercase"));
-        assertEquals(false, output.get("optional"));
-        assertEquals("READ_ONLY", output.get("readonly"));
-        assertEquals("READ_ONLY", output.get("unrestorable"));
-        assertTrue(((List<?>) output.get("errors")).stream().allMatch(error -> !error.toString().isBlank()));
+    void numericMetadataUsesProviderDefaultsAndRejectsOtherBases() {
+        // EL PROVEEDOR CIM PUBLICA Base 10 Y Step 1 SI Ndi\Params LOS OMITE (TP-Link PreferBandRSSIThreshold)
+        AdapterDriver.Setting defaults = AdapterDriver.describe(property("Threshold", List.of("25"), Registry.REG_SZ,
+                Map.of("ParamDesc", "Threshold", "Type", "int", "Min", "0", "Max", "100"), List.of()));
+        assertEquals(AdapterDriver.Kind.NUMBER, defaults.kind());
+        assertEquals(1L, defaults.step());
+        assertEquals(AdapterDriver.Kind.READ_ONLY, AdapterDriver.describe(property("Hex", List.of("10"), Registry.REG_SZ,
+                Map.of("ParamDesc", "Hex", "Type", "dword", "Min", "0", "Max", "255", "Base", "16"), List.of())).kind());
+        assertEquals(AdapterDriver.Kind.READ_ONLY, AdapterDriver.describe(property("Unbounded", List.of("10"), Registry.REG_SZ,
+                Map.of("ParamDesc", "Unbounded", "Type", "long"), List.of())).kind());
+        // UN VALOR FUERA DE PASO NO PUEDE RESTAURARSE CON GARANTIA
+        assertEquals(AdapterDriver.Kind.READ_ONLY, AdapterDriver.describe(property("Buffers", List.of("9"), Registry.REG_SZ,
+                Map.of("ParamDesc", "Buffers", "Type", "int", "Min", "8", "Max", "64", "Step", "8"), List.of())).kind());
     }
 
-    @ParameterizedTest
-    @ValueSource(strings = {"success", "partial", "rollbackFailure", "restartFailure", "concurrent"})
-    void powershellTransactionUsesMocksOnly(String scenario) throws Exception {
-        String harness = """
-                $script:state = @{ A = 'old-a'; B = 'old-b' }
-                $script:writes = 0; $script:restarts = 0; $script:reads = 0
-                function Find-Adapter($request) { return [pscustomobject]@{ Name = 'mock' } }
-                function Read-Properties($adapter) {
-                    $script:reads++
-                    if ($scenario -eq 'concurrent' -and $script:reads -eq 2) { $script:state.B = 'external' }
-                    return @([pscustomobject]@{ RegistryKeyword = 'A'; RegistryValue = @($script:state.A) },
-                             [pscustomobject]@{ RegistryKeyword = 'B'; RegistryValue = @($script:state.B) })
-                }
-                function Set-NetAdapterAdvancedProperty {
-                    param($InputObject, $RegistryValue, [switch]$NoRestart, $Confirm, $ErrorAction)
-                    $script:writes++
-                    if ($scenario -eq 'rollbackFailure' -and $InputObject.RegistryKeyword -eq 'A' -and $RegistryValue[0] -eq 'old-a') { throw 'rollback rejected' }
-                    $script:state[$InputObject.RegistryKeyword] = $RegistryValue[0]
-                    if ($scenario -in @('partial', 'rollbackFailure') -and $RegistryValue[0] -eq 'new-b') { throw 'failed after writing' }
-                }
-                function Restart-NetAdapter {
-                    param($InputObject, $Confirm, $ErrorAction)
-                    $script:restarts++
-                    if ($scenario -eq 'restartFailure' -and $script:restarts -eq 1) { throw 'restart rejected' }
-                }
-                $plan = @(@{ key = 'A'; before = @('old-a'); after = @('new-a') }, @{ key = 'B'; before = @('old-b'); after = @('new-b') })
-                $result = Commit-Changes ([pscustomobject]@{ restart = ($scenario -in @('success','restartFailure')) }) $plan
-                @{ result = $result; state = $script:state; writes = $script:writes; restarts = $script:restarts } | ConvertTo-Json -Depth 5 -Compress
-                """;
-        Map<String, Object> output = mockedPowerShell("$scenario = '" + scenario + "'\n" + harness);
-        @SuppressWarnings("unchecked") Map<String, Object> result = (Map<String, Object>) output.get("result");
-        @SuppressWarnings("unchecked") Map<String, Object> state = (Map<String, Object>) output.get("state");
-        if (scenario.equals("success")) {
-            assertEquals(true, result.get("applied"));
-            assertEquals("new-a", state.get("A"));
-            assertEquals("new-b", state.get("B"));
-            assertEquals(1L, output.get("restarts"));
-        } else {
-            assertEquals(false, result.get("applied"));
-            assertEquals(!scenario.equals("rollbackFailure"), result.get("reverted"));
-            assertEquals(scenario.equals("rollbackFailure"), result.get("restartRequired"));
-            assertEquals(scenario.equals("rollbackFailure") ? "new-a" : "old-a", state.get("A"));
-            assertEquals(scenario.equals("concurrent") ? "external" : "old-b", state.get("B"));
-            if (scenario.equals("partial")) assertEquals(4L, output.get("writes"));
+    @Test
+    void choicesNeedLabelSingleValueAndEditableType() {
+        List<AdapterDriver.Choice> choices = List.of(new AdapterDriver.Choice("0", "Off"), new AdapterDriver.Choice("1", "On"));
+        assertEquals(AdapterDriver.Kind.CHOICE, AdapterDriver.describe(property("*EEE", List.of("1"), Registry.REG_SZ,
+                Map.of("ParamDesc", "EEE", "Type", "enum"), choices)).kind());
+        assertEquals(AdapterDriver.Kind.READ_ONLY, AdapterDriver.describe(property("*EEE", List.of("2"), Registry.REG_SZ,
+                Map.of("ParamDesc", "EEE", "Type", "enum"), choices)).kind());
+        AdapterDriver.Setting internal = AdapterDriver.describe(property("*IfType", List.of("6"), Registry.REG_DWORD, Map.of(), List.of()));
+        assertEquals("*IfType", internal.label());
+        assertEquals("Valor interno del controlador.", internal.note());
+        // UNA PALABRA CLAVE SIN VALOR GUARDADO SE PUBLICA COMO UNA CADENA VACIA Y NUNCA ES EDITABLE
+        AdapterDriver.Setting missing = AdapterDriver.describe(property("NetworkAddress", null, 0,
+                Map.of("ParamDesc", "Locally Administered Address", "Type", "edit", "LimitText", "12", "Optional", "1"), List.of()));
+        assertEquals(List.of(""), missing.values());
+        assertEquals(AdapterDriver.Kind.READ_ONLY, missing.kind());
+    }
+
+    @Test
+    void registryPropertiesFollowProviderOrderAndFormats() {
+        List<Registry.Value> stored = List.of(sz("DriverDesc", "NIC"), binary("DriverDateData"), dword("*IfType", -1),
+                new Registry.Value("Timestamp", Registry.REG_QWORD, ByteBuffer.allocate(8).order(ByteOrder.LITTLE_ENDIAN).putLong(-2).array()),
+                new Registry.Value("Empty", Registry.REG_MULTI_SZ, "\0".getBytes(StandardCharsets.UTF_16LE)),
+                new Registry.Value("Pair", Registry.REG_MULTI_SZ, "a\0b\0\0".getBytes(StandardCharsets.UTF_16LE)), sz("*eee", "1"));
+        List<AdapterDriver.Parameter> parameters = List.of(
+                new AdapterDriver.Parameter("*EEE", List.of(sz("ParamDesc", "EEE"), sz("type", "enum")), List.of(new AdapterDriver.Choice("1", "On"))),
+                new AdapterDriver.Parameter("NetworkAddress", List.of(sz("ParamDesc", "Address")), List.of()));
+        List<AdapterDriver.Property> properties = AdapterDriver.properties(stored, parameters);
+        // REG_BINARY QUEDA FUERA; LAS PALABRAS CLAVE SIN VALOR VAN AL FINAL
+        assertEquals(List.of("DriverDesc", "*IfType", "Timestamp", "Empty", "Pair", "*eee", "NetworkAddress"),
+                properties.stream().map(AdapterDriver.Property::key).toList());
+        assertEquals(List.of("4294967295"), properties.get(1).values());
+        assertEquals(List.of("18446744073709551614"), properties.get(2).values());
+        assertEquals(List.of(""), properties.get(3).values());
+        assertEquals(List.of("a", "b"), properties.get(4).values());
+        assertEquals("EEE", properties.get(5).meta().get("paramdesc"));
+        assertEquals(1, properties.get(5).choices().size());
+        assertNull(properties.get(6).values());
+    }
+
+    @Test
+    void numericRegistryWritesStayInTheUnsignedRangeTheyAreReadBack() {
+        // EL RANGO SE RECHAZA ANTES DE ABRIR EL REGISTRO; LA CLAVE DEL DISPOSITIVO FICTICIO NUNCA SE TOCA
+        AdapterDriver.Device device = new AdapterDriver.Device(TARGET, DEVICE, "Ethernet", "{4d36e972-e325-11ce-bfc1-08002be10318}\\9999");
+        AdapterDriver.Property dword = property("Value", List.of("1"), Registry.REG_DWORD, Map.of(), List.of());
+        AdapterDriver.Property qword = property("Value", List.of("1"), Registry.REG_QWORD, Map.of(), List.of());
+        for (String invalid: List.of("-1", "4294967296", "x"))
+            assertTrue(assertThrows(IOException.class, () -> AdapterDriver.NATIVE.write(device, dword, invalid)).getMessage().contains("no cabe"));
+        for (String invalid: List.of("-1", "18446744073709551616"))
+            assertTrue(assertThrows(IOException.class, () -> AdapterDriver.NATIVE.write(device, qword, invalid)).getMessage().contains("no cabe"));
+    }
+
+    @Test
+    void transactionCommitsVerifiesAndRestarts() {
+        Mock mock = new Mock("success");
+        AdapterDriver.Result result = AdapterDriver.apply(mock, mock.edit(true));
+        assertTrue(result.applied());
+        assertFalse(result.restartRequired());
+        assertEquals(Map.of("A", "new-a", "B", "new-b"), mock.state);
+        assertEquals(1, mock.restarts);
+    }
+
+    @Test
+    void partialWriteIsRolledBackInReverseOrder() {
+        Mock mock = new Mock("partial");
+        AdapterDriver.Result result = AdapterDriver.apply(mock, mock.edit(false));
+        assertFalse(result.applied());
+        assertTrue(result.reverted());
+        assertFalse(result.restartRequired());
+        assertEquals(Map.of("A", "old-a", "B", "old-b"), mock.state);
+        // A Y B NUEVOS, Y SU REVERSION EN ORDEN INVERSO: LA ESCRITURA FALLIDA DE B TAMBIEN SE REVIERTE
+        assertEquals(List.of("A=new-a", "B=new-b", "B=old-b", "A=old-a"), mock.writes);
+        assertTrue(result.reason().contains("Se restauraron los valores anteriores."));
+    }
+
+    @Test
+    void failedRollbackDemandsRestartAndReportsIt() {
+        Mock mock = new Mock("rollbackFailure");
+        AdapterDriver.Result result = AdapterDriver.apply(mock, mock.edit(false));
+        assertFalse(result.applied());
+        assertFalse(result.reverted());
+        assertTrue(result.restartRequired());
+        assertEquals(Map.of("A", "new-a", "B", "old-b"), mock.state);
+        assertTrue(result.reason().contains("Reversión incompleta"));
+    }
+
+    @Test
+    void restartFailureRevertsAndRestartsAgain() {
+        Mock mock = new Mock("restartFailure");
+        AdapterDriver.Result result = AdapterDriver.apply(mock, mock.edit(true));
+        assertFalse(result.applied());
+        assertTrue(result.reverted());
+        assertFalse(result.restartRequired());
+        assertEquals(Map.of("A", "old-a", "B", "old-b"), mock.state);
+        assertEquals(2, mock.restarts);
+    }
+
+    @Test
+    void concurrentChangeStopsTheTransaction() {
+        Mock mock = new Mock("concurrent");
+        AdapterDriver.Result result = AdapterDriver.apply(mock, mock.edit(false));
+        assertFalse(result.applied());
+        assertTrue(result.reverted());
+        assertEquals(Map.of("A", "old-a", "B", "external"), mock.state);
+        assertTrue(result.reason().startsWith("El ajuste cambió durante la aplicación: B"));
+    }
+
+    @Test
+    void pendingRebootKeepsTheChangesAndSaysSo() {
+        Mock mock = new Mock("reboot");
+        AdapterDriver.Result result = AdapterDriver.apply(mock, mock.edit(true));
+        assertTrue(result.applied());
+        assertTrue(result.restartRequired());
+        assertEquals(Map.of("A", "new-a", "B", "new-b"), mock.state);
+    }
+
+    @Test
+    void staleValidationNeverWrites() {
+        Mock mock = new Mock("success");
+        AdapterDriver.Edit stale = new AdapterDriver.Edit(TARGET, DEVICE, List.of(new AdapterDriver.Change("A", List.of("other"), List.of("new-a"))), false);
+        AdapterDriver.Result result = AdapterDriver.apply(mock, stale);
+        assertFalse(result.applied());
+        assertFalse(result.reverted());
+        assertTrue(mock.writes.isEmpty());
+    }
+
+    @Test
+    void liveCaptureMatchesAdvancedPropertiesOfTheActiveAdapter() {
+        assumeTrue(Iphlp.available() && NicHardware.available(), "native bindings unavailable");
+        Adapter nic = AdapterFacts.capture().primary();
+        assumeTrue(nic != null, "no active adapter");
+        AdapterDriver.Snapshot snapshot = AdapterDriver.capture(new Adapter.Target(nic.ifIndex(), nic.guid()));
+        assumeTrue(!snapshot.deviceId().isBlank(), "active adapter without PnP device");
+        // MISMA LISTA, ORDEN Y VALORES QUE PUBLICA Get-NetAdapterAdvancedProperty -AllProperties
+        String expected = TestShell.ps("Get-NetAdapterAdvancedProperty -InterfaceDescription '" + nic.description().replace("'", "''")
+                + "' -IncludeHidden -AllProperties | ForEach-Object { $_.RegistryKeyword + '=' + (@($_.RegistryValue | ForEach-Object { [string]$_ }) -join ',') }");
+        assumeTrue(!expected.isBlank(), "PowerShell reported no advanced properties");
+        String actual = String.join("\n", snapshot.settings().stream().map(s -> s.key() + '=' + String.join(",", s.values())).toList());
+        assertEquals(expected.strip(), actual.strip());
+        assertTrue(snapshot.values().stream().anyMatch(v -> v.section().equals("MSFT_NetAdapter") && v.name().equals("InterfaceIndex")
+                && v.value().equals(Integer.toString(nic.ifIndex()))), "the WMI adapter section must belong to the captured interface");
+        assertTrue(snapshot.values().stream().anyMatch(v -> v.section().equals("Propiedades PnP")), "PnP properties must be captured");
+    }
+
+    // ESTADO EN MEMORIA CON ESCENARIOS DE EXITO, ESCRITURA PARCIAL, REVERSION FALLIDA, REINICIO FALLIDO Y CONCURRENCIA
+    private static final class Mock implements AdapterDriver.Backend {
+        final Map<String, String> state = new LinkedHashMap<>(Map.of("A", "old-a", "B", "old-b"));
+        final List<String> writes = new ArrayList<>();
+        final String scenario;
+        int restarts, reads;
+
+        Mock(String scenario) {
+            this.scenario = scenario;
+        }
+
+        AdapterDriver.Edit edit(boolean restart) {
+            return new AdapterDriver.Edit(TARGET, DEVICE, List.of(new AdapterDriver.Change("A", List.of("old-a"), List.of("new-a")),
+                    new AdapterDriver.Change("B", List.of("old-b"), List.of("new-b"))), restart);
+        }
+
+        @Override
+        public AdapterDriver.Device device(Adapter.Target target, String deviceId) {
+            return new AdapterDriver.Device(TARGET, DEVICE, "Ethernet", "{4d36e972-e325-11ce-bfc1-08002be10318}\\0001");
+        }
+
+        @Override
+        public List<AdapterDriver.Property> properties(AdapterDriver.Device device) {
+            // LA TERCERA LECTURA ES LA GUARDIA DE B: OTRO PROCESO LO CAMBIO DESPUES DE VALIDAR
+            if (scenario.equals("concurrent") && ++reads == 3) state.put("B", "external");
+            List<AdapterDriver.Property> out = new ArrayList<>();
+            for (var entry: state.entrySet())
+                out.add(property(entry.getKey(), List.of(entry.getValue()), Registry.REG_SZ, Map.of("ParamDesc", entry.getKey(), "Type", "enum"),
+                        List.of(new AdapterDriver.Choice("old-" + entry.getKey().toLowerCase(), "Old"),
+                                new AdapterDriver.Choice("new-" + entry.getKey().toLowerCase(), "New"))));
+            return out;
+        }
+
+        @Override
+        public void write(AdapterDriver.Device device, AdapterDriver.Property property, String value) throws IOException {
+            writes.add(property.key() + '=' + value);
+            if (scenario.equals("rollbackFailure") && property.key().equals("A") && value.equals("old-a")) throw new IOException("rollback rejected");
+            state.put(property.key(), value);
+            if ((scenario.equals("partial") || scenario.equals("rollbackFailure")) && value.equals("new-b")) throw new IOException("failed after writing");
+        }
+
+        @Override
+        public boolean restart(AdapterDriver.Device device) throws IOException {
+            restarts++;
+            if (scenario.equals("restartFailure") && restarts == 1) throw new IOException("restart rejected");
+            return !scenario.equals("reboot");
         }
     }
 
-    private static Map<String, Object> mockedPowerShell(String harness) throws Exception {
-        String root = System.getenv("SystemRoot");
-        assumeTrue(root != null);
-        Path powershell = Path.of(root, "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
-        assumeTrue(Files.isRegularFile(powershell));
-        String script;
-        try (InputStream input = AdapterDriverTest.class.getResourceAsStream("/windows/adapter-driver.ps1")) {
-            assertNotNull(input);
-            script = new String(input.readAllBytes(), StandardCharsets.UTF_8);
-        }
-        int entry = script.lastIndexOf("\ntry {\n    $inputJson");
-        assertTrue(entry > 0);
-        script = script.substring(0, entry) + "\n" + harness;
-        Process process = new ProcessBuilder(powershell.toString(), "-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-EncodedCommand",
-                AdapterDriver.encodedScript(script.getBytes(StandardCharsets.UTF_8))).start();
-        try {
-            assertTrue(process.waitFor(20, TimeUnit.SECONDS), "Mock transaction timed out");
-            String output = new String(process.getInputStream().readAllBytes(), StandardCharsets.UTF_8).strip();
-            String errors = new String(process.getErrorStream().readAllBytes(), StandardCharsets.UTF_8).strip();
-            Map<String, Object> result = Json.object(output);
-            assertNotNull(result, output + errors);
-            return result;
-        } finally {
-            if (process.isAlive()) process.destroyForcibly();
-        }
+    private static AdapterDriver.Property property(String key, List<String> values, int type, Map<String, String> meta, List<AdapterDriver.Choice> choices) {
+        return new AdapterDriver.Property(key, values, type, meta, choices);
+    }
+
+    private static Registry.Value sz(String name, String value) {
+        return new Registry.Value(name, Registry.REG_SZ, (value + '\0').getBytes(StandardCharsets.UTF_16LE));
+    }
+
+    private static Registry.Value dword(String name, int value) {
+        return new Registry.Value(name, Registry.REG_DWORD, ByteBuffer.allocate(4).order(ByteOrder.LITTLE_ENDIAN).putInt(value).array());
+    }
+
+    private static Registry.Value binary(String name) {
+        return new Registry.Value(name, Registry.REG_BINARY, new byte[]{1, 2, 3});
     }
 
     private static AdapterDriver.Snapshot snapshot(AdapterDriver.Setting setting) {

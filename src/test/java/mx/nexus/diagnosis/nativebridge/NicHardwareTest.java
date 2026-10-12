@@ -1,9 +1,9 @@
 package mx.nexus.diagnosis.nativebridge;
 
+import mx.nexus.diagnosis.data.Adapter;
 import mx.nexus.diagnosis.TestShell;
 import java.util.List;
 
-import mx.nexus.diagnosis.backend.result.IphlpAdapter;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -25,9 +25,9 @@ class NicHardwareTest {
     @Test
     void activeNicDriverVersionMatchesNetAdapter() {
         assumeTrue(NicHardware.available(), "SetupAPI binding unavailable");
-        IphlpAdapter act = activeAdapter();
+        Adapter act = activeAdapter();
         assumeTrue(act != null, "no active adapter with an IPv4 gateway");
-        NicHardware.NicDevice d = NicHardware.forName(act.description());
+        NicHardware.NicDevice d = NicHardware.forName(act.description(), NicHardware.devices());
         assumeTrue(d != null, "no SetupAPI device correlates to " + act.description());
         String psVer = TestShell.ps("(Get-NetAdapter -InterfaceIndex " + act.ifIndex() + ").DriverVersion").trim();
         assumeTrue(!psVer.isBlank(), "PowerShell reported no driver version");
@@ -58,9 +58,9 @@ class NicHardwareTest {
         assertTrue(NicHardware.problemText(99).contains("99"), "unknown codes keep the numeric code");
     }
 
-    private static IphlpAdapter activeAdapter() {
-        for (IphlpAdapter a: Iphlp.adapters()) {
-            if (a.up() && a.gatewayV4() != null && !a.gatewayV4().isBlank() && !a.unicastV4().isEmpty()) return a;
+    private static Adapter activeAdapter() {
+        for (Adapter a: Iphlp.adapters()) {
+            if (a.up() && a.gatewayV4() != null && !a.unicastV4().isEmpty()) return a;
         }
         return null;
     }

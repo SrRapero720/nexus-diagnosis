@@ -1,14 +1,16 @@
 package mx.nexus.diagnosis.ui;
 
+import mx.nexus.diagnosis.component.NetConfig;
+import mx.nexus.diagnosis.component.PingProbe;
+import mx.nexus.diagnosis.data.Dns;
+import mx.nexus.diagnosis.data.Mac;
+import mx.nexus.diagnosis.data.AssignedIp;
+import mx.nexus.diagnosis.data.Ip;
 import mx.nexus.diagnosis.ui.dialogs.IpConfigDialog;
 
 import mx.nexus.diagnosis.ui.components.Components;
+import mx.nexus.diagnosis.data.Adapter;
 
-import mx.nexus.diagnosis.config.DnsPreset;
-import mx.nexus.diagnosis.backend.result.IphlpUnicast;
-import mx.nexus.diagnosis.backend.AdapterFacts;
-import mx.nexus.diagnosis.backend.NetConfig;
-import mx.nexus.diagnosis.backend.PingProbe;
 import javafx.application.Platform;
 import javafx.geometry.Bounds;
 import javafx.scene.Node;
@@ -26,7 +28,6 @@ import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 
 import java.util.ArrayList;
-import java.util.Collections;
 import java.util.List;
 import java.util.Locale;
 import java.util.concurrent.Callable;
@@ -82,7 +83,7 @@ class IpConfigDialogTest {
     void addressAndMaskShareOneRowAndDnsRowsFitWideAndNarrowDialogs() throws Exception {
         fx(() -> {
             for (int width: new int[]{740, 560}) {
-                popup = open(width, preset -> new PingProbe.Result("1.1.1.1", 12, true, true));
+                popup = open(width, preset -> new PingProbe.Result(Ip.parse("1.1.1.1"), 12, true, true));
                 TextField address = popup.field("ip-config-ipv4");
                 TextField mask = popup.field("ip-config-mask");
                 TextField gateway = popup.field("ip-config-gateway-v4");
@@ -135,7 +136,7 @@ class IpConfigDialogTest {
     @Test
     void everyPresetFillsBothFamiliesWithoutApplyingNetworkChanges() throws Exception {
         fx(() -> {
-            popup = open(740, preset -> new PingProbe.Result("1.1.1.1", 12, true, true));
+            popup = open(740, preset -> new PingProbe.Result(Ip.parse("1.1.1.1"), 12, true, true));
             String[][] presets = {
                     {"cloudflare", "1.1.1.1", "1.0.0.1", "2606:4700:4700::1111", "2606:4700:4700::1001"},
                     {"google", "8.8.8.8", "8.8.4.4", "2001:4860:4860::8888", "2001:4860:4860::8844"},
@@ -164,12 +165,12 @@ class IpConfigDialogTest {
     @Test
     void selectedDnsRetainPriorityWithinEachFamily() throws Exception {
         fx(() -> {
-            popup = open(740, preset -> new PingProbe.Result("", -1, false, false));
+            popup = open(740, preset -> new PingProbe.Result(null, -1, false, false));
             popup.button("ip-config-dns-cloudflare").fire();
             popup.button("ip-config-apply").fire();
             assertEquals(1, popup.applied().size());
             IpConfigDialog.Request request = popup.applied().getFirst();
-            assertEquals(List.of("1.1.1.1", "1.0.0.1", "2606:4700:4700::1111", "2606:4700:4700::1001"), request.dns());
+            assertEquals(Dns.CLOUDFLARE.servers(), request.dns());
             assertTrue(request.dnsChanged());
             assertFalse(request.dnsAutomatic());
             assertFalse(request.ipv4Changed());
@@ -181,7 +182,7 @@ class IpConfigDialogTest {
     @Test
     void manualDnsRequireAtLeastOneValidAddressInTheCorrectFamily() throws Exception {
         fx(() -> {
-            popup = open(740, preset -> new PingProbe.Result("", -1, false, false));
+            popup = open(740, preset -> new PingProbe.Result(null, -1, false, false));
             TextField v4 = popup.field("ip-config-dns-v4-0");
             TextField v6 = popup.field("ip-config-dns-v6-0");
             for (String[] invalid: List.of(new String[]{"", ""}, new String[]{"2606:4700:4700::1111", ""},
@@ -196,7 +197,7 @@ class IpConfigDialogTest {
             v4.setText("9.9.9.9");
             v6.clear();
             popup.button("ip-config-apply").fire();
-            assertEquals(List.of("9.9.9.9"), popup.applied().getFirst().dns());
+            assertEquals(List.of(Ip.parse("9.9.9.9")), popup.applied().getFirst().dns());
             return null;
         });
     }
@@ -204,7 +205,7 @@ class IpConfigDialogTest {
     @Test
     void automaticDnsIgnoreDisabledDraftFields() throws Exception {
         fx(() -> {
-            popup = open(740, preset -> new PingProbe.Result("", -1, false, false));
+            popup = open(740, preset -> new PingProbe.Result(null, -1, false, false));
             popup.field("ip-config-dns-v4-0").setText("not-an-ip");
             popup.check("ip-config-dns-auto").setSelected(true);
             assertTrue(popup.field("ip-config-dns-v4-0").isDisabled());
@@ -220,7 +221,7 @@ class IpConfigDialogTest {
     @Test
     void duplicateIpv6DnsAreRejectedEvenWhenWrittenDifferently() throws Exception {
         fx(() -> {
-            popup = open(740, preset -> new PingProbe.Result("", -1, false, false));
+            popup = open(740, preset -> new PingProbe.Result(null, -1, false, false));
             popup.button("ip-config-dns-add").fire();
             popup.field("ip-config-dns-v6-0").setText("2606:4700:4700::1111");
             popup.field("ip-config-dns-v6-1").setText("2606:4700:4700:0000:0000:0000:0000:1111");
@@ -234,7 +235,7 @@ class IpConfigDialogTest {
     @Test
     void theDnsLimitCountsBothFamiliesWhileAllowingSingleFamilyConfigurations() throws Exception {
         fx(() -> {
-            popup = open(740, preset -> new PingProbe.Result("", -1, false, false));
+            popup = open(740, preset -> new PingProbe.Result(null, -1, false, false));
             for (int row = 1; row < NetConfig.MAX_DNS; row++) popup.button("ip-config-dns-add").fire();
             assertEquals(NetConfig.MAX_DNS, popup.root().lookupAll(".nx-dns-row").size());
             assertTrue(popup.button("ip-config-dns-add").isDisabled());
@@ -256,7 +257,7 @@ class IpConfigDialogTest {
     @Test
     void invalidMaskAndOffLinkGatewayCannotReachTheApplyCallback() throws Exception {
         fx(() -> {
-            popup = open(740, preset -> new PingProbe.Result("", -1, false, false));
+            popup = open(740, preset -> new PingProbe.Result(null, -1, false, false));
             popup.check("ip-config-dhcp").setSelected(false);
             for (String mask: List.of("255.0.255.0", "0", "31", "33", "-1")) {
                 popup.field("ip-config-mask").setText(mask);
@@ -270,7 +271,7 @@ class IpConfigDialogTest {
             assertTrue(popup.applied().isEmpty());
             popup.field("ip-config-gateway-v4").setText("192.168.1.1");
             popup.button("ip-config-apply").fire();
-            assertEquals(24, popup.applied().getFirst().ipv4Prefix());
+            assertEquals(AssignedIp.of(Ip.parse("192.168.1.20"), 24), popup.applied().getFirst().ipv4());
             assertTrue(popup.applied().getFirst().ipv4Changed());
             return null;
         });
@@ -279,15 +280,15 @@ class IpConfigDialogTest {
     @Test
     void compressedSuffixExpandsOnlyTheHostAndIsPassedToTheTransaction() throws Exception {
         fx(() -> {
-            popup = open(740, preset -> new PingProbe.Result("", -1, false, false));
+            popup = open(740, preset -> new PingProbe.Result(null, -1, false, false));
             popup.check("ip-config-ipv6-stable").setSelected(true);
             popup.field("ip-config-ipv6-suffix").setText("::ffff");
-            assertEquals("2001:0db8:1234:5678:0000:0000:0000:ffff/64", popup.label("ip-config-ipv6-preview").getText());
+            assertEquals("2806:02f0:1234:5678:0000:0000:0000:ffff/64", popup.label("ip-config-ipv6-preview").getText());
             popup.button("ip-config-apply").fire();
             assertEquals(1, popup.applied().size());
             IpConfigDialog.Request request = popup.applied().getFirst();
             assertTrue(request.addStableV6());
-            assertEquals(64, request.ipv6Prefix());
+            assertEquals(64, request.observedV6().prefixLength());
             assertEquals("::ffff", request.ipv6Suffix());
             return null;
         });
@@ -297,7 +298,7 @@ class IpConfigDialogTest {
     void expandedIpv6PreviewIsVisibleAndUntruncatedAtBothWidths() throws Exception {
         fx(() -> {
             for (int width: new int[]{740, 560}) {
-                popup = open(width, preset -> new PingProbe.Result("", -1, false, false));
+                popup = open(width, preset -> new PingProbe.Result(null, -1, false, false));
                 popup.check("ip-config-ipv6-stable").setSelected(true);
                 popup.field("ip-config-ipv6-suffix").setText("::ffff");
                 ScrollPane scroll = (ScrollPane) popup.root().lookup(".scroll-pane");
@@ -306,7 +307,7 @@ class IpConfigDialogTest {
                 scroll.setVvalue(scroll.getVmax());
                 popup.root().layout();
                 Label preview = popup.label("ip-config-ipv6-preview");
-                String expanded = "2001:0db8:1234:5678:0000:0000:0000:ffff/64";
+                String expanded = "2806:02f0:1234:5678:0000:0000:0000:ffff/64";
                 assertEquals(expanded, preview.getText());
                 Text previewText = preview.lookupAll(".text").stream().filter(Text.class::isInstance)
                         .map(Text.class::cast).filter(text -> expanded.equals(text.getText())).findFirst()
@@ -328,7 +329,7 @@ class IpConfigDialogTest {
     @Test
     void malformedSuffixKeepsTheDialogOpenWithoutApplying() throws Exception {
         fx(() -> {
-            popup = open(740, preset -> new PingProbe.Result("", -1, false, false));
+            popup = open(740, preset -> new PingProbe.Result(null, -1, false, false));
             popup.check("ip-config-ipv6-stable").setSelected(true);
             for (String suffix: List.of("1::2::3", "::xyz", "1:2:3:4:5")) {
                 popup.field("ip-config-ipv6-suffix").setText(suffix);
@@ -352,16 +353,16 @@ class IpConfigDialogTest {
                     assertFalse(Platform.isFxApplicationThread());
                     try { assertTrue(release.await(5, TimeUnit.SECONDS)); }
                     catch (InterruptedException interrupted) { Thread.currentThread().interrupt(); }
-                    return switch (preset) {
-                        case CLOUDFLARE -> new PingProbe.Result("1.1.1.1", 12, true, true);
-                        case GOOGLE -> new PingProbe.Result("8.8.8.8", 100, true, true);
-                        case QUAD9 -> new PingProbe.Result("9.9.9.9", 500, true, true);
-                        case ADGUARD -> new PingProbe.Result("94.140.14.14", -1, true, true);
-                        case OPENDNS -> new PingProbe.Result("208.67.222.222", -1, false, false);
-                        case VERISIGN -> throw new IllegalStateException("simulated probe failure");
+                    return switch (preset.name()) {
+                        case "Cloudflare" -> new PingProbe.Result(Ip.parse("1.1.1.1"), 12, true, true);
+                        case "Google" -> new PingProbe.Result(Ip.parse("8.8.8.8"), 100, true, true);
+                        case "Quad9" -> new PingProbe.Result(Ip.parse("9.9.9.9"), 500, true, true);
+                        case "AdGuard" -> new PingProbe.Result(Ip.parse("94.140.14.14"), -1, true, true);
+                        case "OpenDNS" -> new PingProbe.Result(Ip.parse("208.67.222.222"), -1, false, false);
+                        default -> throw new IllegalStateException("simulated probe failure");
                     };
                 });
-                for (DnsPreset preset: DnsPreset.values()) {
+                for (Dns preset: Dns.PRESETS) {
                     Label latency = popup.label("ip-config-dns-" + preset.name().toLowerCase(Locale.ROOT) + "-ping");
                     latency.textProperty().addListener((value, before, after) -> {
                         fxUpdates.add(Platform.isFxApplicationThread());
@@ -377,10 +378,10 @@ class IpConfigDialogTest {
                 popup.root().layout();
                 String[] labels = {"12 ms", "100 ms", "500 ms", "Sin respuesta", "No disponible", "No disponible"};
                 String[] colors = {Components.GREEN, Components.AMBER, Components.RED, Components.N400, Components.N400, Components.N400};
-                for (DnsPreset preset: DnsPreset.values()) {
+                for (Dns preset: Dns.PRESETS) {
                     Label latency = popup.label("ip-config-dns-" + preset.name().toLowerCase(Locale.ROOT) + "-ping");
-                    assertEquals(labels[preset.ordinal()], latency.getText(), preset.label());
-                    assertEquals(Color.web(colors[preset.ordinal()]), latency.getTextFill(), preset.label());
+                    assertEquals(labels[Dns.PRESETS.indexOf(preset)], latency.getText(), preset.name());
+                    assertEquals(Color.web(colors[Dns.PRESETS.indexOf(preset)]), latency.getTextFill(), preset.name());
                 }
                 assertPresetLabels(popup);
                 assertEquals(List.of(true, true, true, true, true, true), fxUpdates);
@@ -395,26 +396,25 @@ class IpConfigDialogTest {
     @Test
     void closingTheDialogDiscardsLateProbeResults() throws Exception {
         CountDownLatch started = new CountDownLatch(3);
-        CountDownLatch release = new CountDownLatch(1);
-        List<Thread> workers = Collections.synchronizedList(new ArrayList<>());
+        CountDownLatch release = new CountDownLatch(1), finished = new CountDownLatch(3);
         List<String> lateChanges = new ArrayList<>();
         try {
             fx(() -> {
                 popup = open(740, preset -> {
-                    workers.add(Thread.currentThread());
                     started.countDown();
                     // SIMULA UNA LLAMADA NATIVA QUE TERMINA DESPUÉS DE RECIBIR LA INTERRUPCIÓN.
                     while (release.getCount() > 0) {
                         try { release.await(); }
                         catch (InterruptedException ignored) {}
                     }
-                    return new PingProbe.Result("1.1.1.1", 12, true, true);
+                    finished.countDown();
+                    return new PingProbe.Result(Ip.parse("1.1.1.1"), 12, true, true);
                 });
                 return null;
             });
             assertTrue(started.await(5, TimeUnit.SECONDS));
             fx(() -> {
-                for (DnsPreset preset: DnsPreset.values()) {
+                for (Dns preset: Dns.PRESETS) {
                     String id = "ip-config-dns-" + preset.name().toLowerCase(Locale.ROOT) + "-ping";
                     popup.label(id).textProperty().addListener((property, before, after) -> lateChanges.add(after));
                 }
@@ -425,10 +425,8 @@ class IpConfigDialogTest {
             });
         } finally {
             release.countDown();
-            for (Thread worker: List.copyOf(workers)) {
-                worker.join(5000);
-                assertFalse(worker.isAlive(), "closing must terminate preset workers");
-            }
+            // LOS ECOS CORREN EN EL ABANICO COMPARTIDO: SUS HILOS SIGUEN VIVOS, PERO CADA SONDA DEBE TERMINAR
+            assertTrue(finished.await(5, TimeUnit.SECONDS), "closing must let every preset probe end");
         }
         fx(() -> {
             assertTrue(lateChanges.isEmpty());
@@ -437,17 +435,17 @@ class IpConfigDialogTest {
         });
     }
 
-    private static Popup open(int width, Function<DnsPreset, PingProbe.Result> probe) {
+    private static Popup open(int width, Function<Dns, PingProbe.Result> probe) {
         StackPane root = new StackPane(new StackPane());
         Scene scene = ThemeTest.scene(root, width, 860);
         List<IpConfigDialog.Request> applied = new ArrayList<>();
         List<Boolean> closed = new ArrayList<>();
-        AdapterFacts.Nic nic = new AdapterFacts.Nic("Ethernet", "Test adapter", "00:11:22:33:44:55", "test-adapter",
-                AdapterFacts.Category.ETHERNET, true, 6, 7, 7, 1_000_000_000L, 1_000_000_000L,
-                1500, 1500, 10, 10, true, "192.168.1.1", "",
-                List.of(new IphlpUnicast("192.168.1.20", 24, 4, 3, 3)),
-                List.of(new IphlpUnicast("2001:db8:1234:5678::1234", 64, 4, 3, 3)),
-                List.of("192.168.1.1"), List.of("fe80::1"), "192.168.1.1", "fe80::1", false, false);
+        Adapter nic = new Adapter("Ethernet", "Test adapter", Mac.parse("00:11:22:33:44:55"), "test-adapter",
+                Adapter.Category.ETHERNET, true, 6, 7, 7, 1_000_000_000L, 1_000_000_000L,
+                1500, 1500, 10, 10, true, Ip.parse("192.168.1.1"), "",
+                List.of(new AssignedIp(Ip.parse("192.168.1.20"), 24, 4, 3, 3)),
+                List.of(new AssignedIp(Ip.parse("2806:2f0:1234:5678::1234"), 64, 4, 3, 3)),
+                List.of(Ip.parse("192.168.1.1")), List.of(Ip.parse("fe80::1")), Ip.parse("192.168.1.1"), Ip.parse("fe80::1"), false, false);
         IpConfigDialog.show(root, nic, new NetConfig.TemporaryAddressState(true, true, true, true),
                 applied::add, () -> closed.add(true), probe);
         root.applyCss();
@@ -456,29 +454,29 @@ class IpConfigDialogTest {
     }
 
     private static void assertPresetLabels(Popup popup) {
-        for (DnsPreset preset: DnsPreset.values()) {
+        for (Dns preset: Dns.PRESETS) {
             String id = "ip-config-dns-" + preset.name().toLowerCase(Locale.ROOT);
             Button button = popup.button(id);
             Label latency = popup.label(id + "-ping");
             Text name = button.lookupAll(".text").stream().filter(Text.class::isInstance).map(Text.class::cast)
-                    .filter(text -> preset.label().equals(text.getText())).findFirst()
-                    .orElseThrow(() -> new AssertionError(preset.label() + " name is truncated at " + popup.scene().getWidth()));
+                    .filter(text -> preset.name().equals(text.getText())).findFirst()
+                    .orElseThrow(() -> new AssertionError(preset.name() + " name is truncated at " + popup.scene().getWidth()));
             Bounds buttonBounds = button.localToScene(button.getLayoutBounds());
             assertEquals(42, button.getHeight(), 1, "preset must use the ordinary single-line button height");
             Bounds nameBounds = name.localToScene(name.getBoundsInLocal());
             Bounds latencyBounds = latency.localToScene(latency.getLayoutBounds());
-            assertTrue(buttonBounds.contains(nameBounds), preset.label() + " name must fit inside the button");
-            assertTrue(nameBounds.getMaxX() < latencyBounds.getMinX(), preset.label() + " name must be left of its latency");
+            assertTrue(buttonBounds.contains(nameBounds), preset.name() + " name must fit inside the button");
+            assertTrue(nameBounds.getMaxX() < latencyBounds.getMinX(), preset.name() + " name must be left of its latency");
             assertEquals((nameBounds.getMinY() + nameBounds.getMaxY()) / 2,
                     (latencyBounds.getMinY() + latencyBounds.getMaxY()) / 2, 2, "name and badge must share one line");
             assertEquals(buttonBounds.getMaxX() - button.getInsets().getRight(), latencyBounds.getMaxX(), 1,
                     "the badge must align with the right inner edge");
-            assertTrue(buttonBounds.contains(latencyBounds), preset.label() + " latency must fit inside the button");
+            assertTrue(buttonBounds.contains(latencyBounds), preset.name() + " latency must fit inside the button");
             Text latencyText = latency.lookupAll(".text").stream().filter(Text.class::isInstance).map(Text.class::cast)
                     .filter(text -> latency.getText().equals(text.getText())).findFirst()
-                    .orElseThrow(() -> new AssertionError(preset.label() + " latency is truncated at " + popup.scene().getWidth()));
+                    .orElseThrow(() -> new AssertionError(preset.name() + " latency is truncated at " + popup.scene().getWidth()));
             assertTrue(latencyBounds.contains(latencyText.localToScene(latencyText.getBoundsInLocal())),
-                    preset.label() + " latency text must fit inside its badge");
+                    preset.name() + " latency text must fit inside its badge");
         }
     }
 

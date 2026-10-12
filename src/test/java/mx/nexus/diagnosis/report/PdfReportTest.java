@@ -1,5 +1,10 @@
 package mx.nexus.diagnosis.report;
 
+import mx.nexus.diagnosis.data.HostEvidence;
+import mx.nexus.diagnosis.data.State;
+import mx.nexus.diagnosis.data.EventLog;
+import mx.nexus.diagnosis.data.Ip;
+import mx.nexus.diagnosis.data.WanPath;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -11,8 +16,9 @@ import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
 import mx.nexus.diagnosis.NexusDiagnosis;
-import mx.nexus.diagnosis.config.Timing;
-import mx.nexus.diagnosis.backend.Topology;
+import mx.nexus.diagnosis.config.NexusConfig;
+import mx.nexus.diagnosis.config.NexusConfig.Entry;
+import mx.nexus.diagnosis.config.NexusConfig.Group;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -44,7 +50,7 @@ class PdfReportTest {
     @Test
     void fullReportIsValidPdfWithVerbatimWording() {
         DiagnosisReport r = ReportCollector.collect(ReportFixtures.fullInput());
-        assertEquals(mx.nexus.diagnosis.backend.result.HostEvidence.Ipv6Source.EUI64_ICMP,
+        assertEquals(HostEvidence.Ipv6Source.EUI64_ICMP,
                 r.topology().subnets().getFirst().devices().get(1).evidence().ipv6Source());
         byte[] out = new PdfReportRenderer(false).render(r);
         String pdf = latin1(out);
@@ -105,9 +111,9 @@ class PdfReportTest {
 
         assertEquals(NexusDiagnosis.VERSION, report.meta().version());
         assertEquals(2, report.events().entries().size());
-        DiagnosisReport.EventEntry event = report.events().entries().getFirst();
+        EventLog.Entry event = report.events().entries().getFirst();
         assertEquals(77, event.id());
-        assertEquals(State.BAD.name(), event.state());
+        assertEquals(State.BAD, event.state());
         assertTrue(event.active());
         assertEquals(4_000, event.durationMs());
         assertEquals(3, event.symptoms());
@@ -141,16 +147,17 @@ class PdfReportTest {
         DiagnosisReport report = ReportCollector.collect(ReportFixtures.fullInput());
         String pdf = latin1(new PdfReportRenderer(false).render(report));
 
-        assertEquals(1, report.multiWan().paths().size());
-        DiagnosisReport.WanPath path = report.multiWan().paths().getFirst();
-        assertEquals("{846EE342-7039-11DE-9D20-806E6F6E6963}", path.guid());
+        assertEquals(1, report.wans().paths().size());
+        WanPath path = report.wans().paths().getFirst();
+        assertEquals("{846EE342-7039-11DE-9D20-806E6F6E6963}", path.connection().adapterId());
         assertEquals(24, path.attempted());
         assertEquals(22, path.answered());
         assertEquals(3, path.destinations());
-        assertEquals(2, path.confirmed());
+        assertEquals(2, path.publics().size());
         assertTrue(path.sufficient());
         assertTrue(path.multipleEgress());
-        assertEquals(14, path.exits().getFirst().flows());
+        assertEquals(14, path.wans().getLast().flows());
+        assertEquals(Ip.parse("192.168.0.1"), path.wans().getLast().hop());
 
         assertEquals(2, report.dnsChecks().resolvers().size());
         DiagnosisReport.DnsMeasurement cloudflare = report.dnsChecks().resolvers().getFirst();
@@ -162,25 +169,23 @@ class PdfReportTest {
         assertTrue(cloudflare.ad());
         assertFalse(cloudflare.dnssecFail());
 
-        assertEquals("192.168.1.10", report.portScan().address());
+        assertEquals(Ip.parse("192.168.1.10"), report.portScan().address());
         assertEquals(65_535, report.portScan().tested());
         assertEquals(List.of(22, 443), report.portScan().openPorts());
 
         Set<String> settingKeys = report.settings().groups().stream()
                 .flatMap(group -> group.values().stream())
                 .map(DiagnosisReport.SettingValue::key).collect(Collectors.toSet());
-        for (Timing timing: Timing.values())
-            assertTrue(settingKeys.contains(timing.key()), "falta el ajuste " + timing.key());
-        assertTrue(settingKeys.contains("ping.host"));
-        assertTrue(settingKeys.contains("traceroute.maxhops"));
-        assertTrue(settingKeys.contains("bandwidth.server"));
-        assertTrue(settingKeys.contains("bandwidth.custom.host"));
-        assertTrue(settingKeys.contains("wifi.refresh.interval.s"));
-        assertTrue(settingKeys.contains("dns.resolver.1"));
-        assertTrue(settingKeys.contains("dns.records"));
+        for (Group group: NexusConfig.GROUPS)
+            for (Entry entry: group.entries()) assertTrue(settingKeys.contains(entry.id()), "falta el ajuste " + entry.id());
+        assertTrue(settingKeys.contains("dns.resolvers"));
 
         assertTrue(pdf.contains("Detección Multi-WAN"));
         assertTrue(pdf.contains("198.51.100.40"));
+        assertTrue(pdf.contains("203.0.113.20"));
+        assertTrue(pdf.contains("WAN validadas"));
+        assertTrue(pdf.contains("validada"));
+        assertFalse(pdf.contains("provisional") || pdf.contains("historical") || pdf.contains("confirmada"));
         assertTrue(pdf.contains("Intentos/respuestas: 24/22"));
         assertTrue(pdf.contains("Comprobación DNS"));
         assertTrue(pdf.contains("Respuestas: 3/3"));
@@ -189,7 +194,9 @@ class PdfReportTest {
         assertTrue(pdf.contains("Último escaneo de puertos"));
         assertTrue(pdf.contains("22, 443"));
         assertTrue(pdf.contains("Ajustes efectivos"));
-        assertTrue(pdf.contains("deep.dhcp.retry.ms"));
+        assertTrue(pdf.contains("deep.dhcpRetryMs"));
+        assertTrue(report.settings().groups().stream().flatMap(group -> group.values().stream()).anyMatch(value ->
+                value.key().equals("dns.resolvers") && value.value().equals("Cloudflare (1.1.1.1), Google (8.8.8.8)")));
     }
 
     @Test
@@ -201,7 +208,7 @@ class PdfReportTest {
         if (parent != null) Files.createDirectories(parent);
 
         DiagnosisReport report = ReportCollector.collect(ReportFixtures.fullInput());
-        assertTrue(report.multiWan() != null && report.dnsChecks() != null && report.portScan() != null
+        assertTrue(report.wans() != null && report.dnsChecks() != null && report.portScan() != null
                 && report.settings() != null && report.events() != null, "el fixture debe llenar las secciones de depuración");
         Files.write(target, new PdfReportRenderer().render(report));
         assertTrue(Files.size(target) > 0);
@@ -214,8 +221,8 @@ class PdfReportTest {
 
         DiagnosisReport base = ReportCollector.collect(ReportFixtures.fullInput());
         String detail = String.join(" ", Collections.nCopies(2_000, "detalle-extenso"));
-        DiagnosisReport.EventEntry event = new DiagnosisReport.EventEntry(900, ReportFixtures.NOW,
-                ReportFixtures.NOW + 1, State.AMBER.name(), "Evento alto", detail, true, 77, 1, 9);
+        EventLog.Entry event = new EventLog.Entry(900, ReportFixtures.NOW,
+                ReportFixtures.NOW + 1, State.AMBER, "Evento alto", detail, true, 77, 1, 9);
         StringBuilder log = new StringBuilder();
         for (int i = 0; i < 140; i++) log.append(String.format("línea-técnica-%03d%n", i));
         DiagnosisReport report = replaceDiagnostics(base,
@@ -254,12 +261,12 @@ class PdfReportTest {
         assertTrue(pdf.contains("%%EOF"));
         assertTrue(pdf.contains("/Filter /FlateDecode"), "el flujo debe ir comprimido con Flate");
         assertTrue(count(pdf, "/MediaBox") >= 1);
-        // COMPRIMIDO: EL TEXTO YA NO APARECE EN CRUDO
+        // COMPRIMIDO: EL TEXTO NO APARECE EN CRUDO
         assertFalse(pdf.contains("Sin interceptación TLS"), "comprimido no debe llevar el texto en crudo");
         assertFalse(pdf.contains("router.lan"), "comprimido no debe llevar el texto en crudo");
     }
 
-    // ===================== (c) MINIMO: AUSENTE != VACIO (SECCION OMITIDA vs NOTA MEDIDA-PERO-VACIA) =====================
+    // ===================== (c) MINIMO: AUSENTE != VACIO (SECCION OMITIDA VS NOTA MEDIDA-PERO-VACIA) =====================
 
     @Test
     void minimalReportOmitsAbsentAndNotesEmptyMeasured() {
@@ -304,7 +311,7 @@ class PdfReportTest {
     private static DiagnosisReport replaceDiagnostics(DiagnosisReport report,
                                                        DiagnosisReport.EventHistory events,
                                                        DiagnosisReport.LogExcerpt log) {
-        return new DiagnosisReport(report.meta(), report.identity(), report.multiWan(), report.localConfig(),
+        return new DiagnosisReport(report.meta(), report.identity(), report.wans(), report.localConfig(),
                 report.ping(), report.trace(), report.bufferbloat(), report.bandwidth(), report.pmtu(),
                 report.dualStack(), report.hardware(), report.lan(), report.dnsChecks(), report.dns(),
                 report.interference(), report.topology(), report.portScan(), report.settings(), events, log);

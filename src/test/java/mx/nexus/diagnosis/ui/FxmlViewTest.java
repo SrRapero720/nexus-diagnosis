@@ -1,7 +1,7 @@
 package mx.nexus.diagnosis.ui;
 
-import mx.nexus.diagnosis.backend.Json;
-import mx.nexus.diagnosis.report.State;
+import mx.nexus.diagnosis.support.Json;
+import mx.nexus.diagnosis.data.State;
 import mx.nexus.diagnosis.ui.components.Components;
 import mx.nexus.diagnosis.ui.components.FxmlView;
 import javafx.application.Platform;

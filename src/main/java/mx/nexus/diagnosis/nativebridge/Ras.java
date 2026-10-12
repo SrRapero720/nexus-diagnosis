@@ -6,7 +6,7 @@ import java.lang.foreign.Linker;
 import java.lang.foreign.MemorySegment;
 import java.lang.foreign.SymbolLookup;
 import java.lang.invoke.MethodHandle;
-import java.net.InetAddress;
+import mx.nexus.diagnosis.data.Ip;
 import java.util.ArrayList;
 import java.util.List;
 import static java.lang.foreign.ValueLayout.*;
@@ -38,7 +38,8 @@ public final class Ras {
     }
     private Ras() {}
 
-    public record Connection(String name, String localEndpoint, String remoteEndpoint, String localIp, String peerIp) {}
+    // TUNEL RAS ACTIVO: EXTREMOS EXTERIORES (EQUIPO Y SERVIDOR VPN) E IPS NEGOCIADAS POR IPCP; NULL SI WINDOWS NO LAS DA
+    public record Connection(String name, Ip localEndpoint, Ip remoteEndpoint, Ip localIp, Ip peerIp) {}
 
     public static List<Connection> connections() {
         if (ENUM == null || STATUS == null) return List.of();
@@ -65,7 +66,7 @@ public final class Ras {
                 state.set(JAVA_INT, 0, STATUS_SIZE);
                 result = (int) STATUS.invokeExact(MemorySegment.ofAddress(row.get(JAVA_LONG_UNALIGNED, 4)), state);
                 if (result != 0 || state.get(JAVA_INT, 4) != CONNECTED) continue;
-                String localIp = "", peerIp = "";
+                Ip localIp = null, peerIp = null;
                 if (PROJECTION != null) {
                     // RASPPPIPW CONTIENE LAS IP NEGOCIADAS POR IPCP, DISTINTAS DE LOS EXTREMOS EXTERIORES DEL TUNEL.
                     MemorySegment ip = arena.allocate(80, 4), ipSize = arena.allocate(JAVA_INT);
@@ -73,8 +74,8 @@ public final class Ras {
                     ipSize.set(JAVA_INT, 0, 80);
                     int projected = (int) PROJECTION.invokeExact(MemorySegment.ofAddress(row.get(JAVA_LONG_UNALIGNED, 4)), 0x8021, ip, ipSize);
                     if (projected == 0 && ip.get(JAVA_INT, 4) == 0) {
-                        localIp = WinTools.wstr(ip.asSlice(8, 32));
-                        peerIp = WinTools.wstr(ip.asSlice(40, 32));
+                        localIp = Ip.parse(WinTools.wstr(ip.asSlice(8, 32)));
+                        peerIp = Ip.parse(WinTools.wstr(ip.asSlice(40, 32)));
                     }
                 }
                 connections.add(new Connection(WinTools.wstr(row.asSlice(12)), endpoint(state, 564), endpoint(state, 584), localIp, peerIp));
@@ -83,9 +84,9 @@ public final class Ras {
         return List.copyOf(connections);
     }
 
-    private static String endpoint(MemorySegment state, long offset) throws Exception {
+    private static Ip endpoint(MemorySegment state, long offset) {
         int type = state.get(JAVA_INT, offset);
-        if (type != 1 && type != 2) return "";
-        return InetAddress.getByAddress(state.asSlice(offset + 4, type == 1 ? 4 : 16).toArray(JAVA_BYTE)).getHostAddress();
+        if (type != 1 && type != 2) return null;
+        return Ip.of(state.asSlice(offset + 4, type == 1 ? 4 : 16).toArray(JAVA_BYTE));
     }
 }

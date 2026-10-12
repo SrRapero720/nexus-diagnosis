@@ -1,12 +1,15 @@
 package mx.nexus.diagnosis.ui;
 
-import mx.nexus.diagnosis.ui.components.Components;
-import mx.nexus.diagnosis.ui.screens.DashboardScreen;
+import mx.nexus.diagnosis.data.Device;
+import mx.nexus.diagnosis.data.DeviceKind;
+import mx.nexus.diagnosis.data.HostEvidence;
+import mx.nexus.diagnosis.data.Ip;
 import javafx.application.Platform;
 import javafx.scene.control.Button;
 import javafx.scene.control.TextField;
 import javafx.scene.layout.StackPane;
 import java.lang.reflect.Method;
+import java.util.List;
 import java.util.concurrent.FutureTask;
 import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.Test;
@@ -21,9 +24,9 @@ class DiagnosisControllerWakeTest {
             try {
                 StackPane root = controller.node();
                 ThemeTest.scene(root, 1100, 800);
-                var device = new DashboardScreen.DeviceRow(Components.I_NETWORK, Components.N300, "Remote PC", "PC", "—",
-                        "192.168.0.67", "—", "—", "—", "Desconectado", Components.N600, "");
-                Method wake = DiagnosisController.class.getDeclaredMethod("wakeDevice", String.class, DashboardScreen.DeviceRow.class);
+                var device = new Device("", Ip.parse("192.168.0.67"), null, false, null, null, List.of(), "Remote PC", DeviceKind.DESKTOP,
+                        "", "", HostEvidence.NONE, Device.Presence.UNRESPONSIVE, 0, 0);
+                Method wake = DiagnosisController.class.getDeclaredMethod("wakeDevice", String.class, Device.class);
                 wake.setAccessible(true);
                 wake.invoke(controller, "vpn:59:test:net:192.168.0.0/24", device);
                 var panel = root.lookup("#wake-mac-dialog");

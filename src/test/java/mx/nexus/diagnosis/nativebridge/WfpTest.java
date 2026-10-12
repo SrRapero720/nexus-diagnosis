@@ -44,7 +44,7 @@ class WfpTest {
         assertNotNull(f.providers());
         LOGGER.info("WFP filter summary: opened={} code={} total={} blocking={} capped={} providers={} (elevated={})",
                 f.opened(), f.code(), f.total(), f.blocking(), f.capped(), f.providers().size(), Privilege.elevated());
-        // LA APERTURA DEBE COINCIDIR CON LA SONDA DEL MOTOR (MISMO camino de FwpmEngineOpen0)
+        // LA APERTURA DEBE COINCIDIR CON LA SONDA DEL MOTOR (MISMO CAMINO DE FwpmEngineOpen0)
         assertEquals(Wfp.probeEngine().opened(), f.opened(), "filter summary and engine probe must agree on open state");
         if (!f.opened()) {
             assertNotEquals(0, f.code(), "a failed open must carry a real Win32 code");

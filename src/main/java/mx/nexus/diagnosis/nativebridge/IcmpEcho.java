@@ -191,7 +191,7 @@ public final class IcmpEcho {
             long t0 = System.nanoTime();
             int n;
             int lastErr = 0;
-            // LA SONDA DF NECESITA GetLastError: SI n==0, EL MOTIVO (TOO_BIG vs TIMEOUT) SOLO VIVE AHI
+            // LA SONDA DF NECESITA GetLastError: SI n==0, EL MOTIVO (TOO_BIG VS TIMEOUT) SOLO VIVE AHI
             if (source != null) {
                 MemorySegment capSeg = ar.allocate(CAP_LAYOUT);
                 n = (int) SEND4_EX.invokeExact(capSeg, h, MemorySegment.NULL, MemorySegment.NULL, MemorySegment.NULL,

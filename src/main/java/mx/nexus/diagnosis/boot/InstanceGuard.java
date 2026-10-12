@@ -2,6 +2,7 @@ package mx.nexus.diagnosis.boot;
 
 import mx.nexus.diagnosis.nativebridge.Elevate;
 import mx.nexus.diagnosis.nativebridge.Privilege;
+import mx.nexus.diagnosis.support.Threads;
 import java.lang.foreign.Arena;
 import java.lang.foreign.FunctionDescriptor;
 import java.lang.foreign.Linker;
@@ -36,6 +37,7 @@ public final class InstanceGuard {
         public static final FunctionDescriptor OPEN = FunctionDescriptor.of(ADDRESS, JAVA_INT, JAVA_INT, ADDRESS);
         public static final FunctionDescriptor HANDLE = FunctionDescriptor.of(JAVA_INT, ADDRESS);
         public static final FunctionDescriptor WAIT = FunctionDescriptor.of(JAVA_INT, ADDRESS, JAVA_INT);
+        public static final FunctionDescriptor WAIT_MANY = FunctionDescriptor.of(JAVA_INT, JAVA_INT, ADDRESS, JAVA_INT, JAVA_INT);
         public static final FunctionDescriptor SECURITY = FunctionDescriptor.of(JAVA_INT, ADDRESS, JAVA_INT, ADDRESS, ADDRESS);
         public static final FunctionDescriptor FREE = FunctionDescriptor.of(ADDRESS, ADDRESS);
         public static final FunctionDescriptor FIND_WINDOW = FunctionDescriptor.of(ADDRESS, ADDRESS, ADDRESS);
@@ -188,36 +190,36 @@ public final class InstanceGuard {
         if (gui.address() == 0 || listening) return;
         listening = true;
         MemorySegment handle = gui, stop = quit;
-        if (stop.address() != 0) Thread.ofPlatform().daemon().name("nexus-quit").start(() -> {
-            try {
+        // UN SOLO HILO DEDICADO ESPERA AMBOS EVENTOS DEL KERNEL CON WaitForMultipleObjects (EL DE SALIDA PRIMERO, ASI GANA
+        // SI LOS DOS LLEGAN JUNTOS); EL PLAZO DE 1 s DEJA QUE close() LO DETENGA Y QUE ESTE HILO CIERRE SUS HANDLES
+        Threads.start("nexus-instance", () -> {
+            int count = stop.address() != 0 ? 2 : 1, activation = count - 1;
+            try (Arena arena = Arena.ofConfined()) {
+                MemorySegment handles = arena.allocate(ADDRESS, count);
+                if (count == 2) handles.setAtIndex(ADDRESS, 0, stop);
+                handles.setAtIndex(ADDRESS, activation, handle);
                 while (listening) {
-                    int waited = (int) Native.INSTANCE.wait.invokeExact(stop, 1000);
-                    if (waited == 0 && listening) { exit.run(); break; }
-                    else if (waited != 0 && waited != 258) break;
+                    int waited = (int) Native.INSTANCE.waitMany.invokeExact(count, handles, 0, 1000);
+                    if (waited == 258) continue;
+                    if (!listening) break;
+                    if (waited == activation) activate.run();
+                    else {
+                        if (waited == 0) exit.run();
+                        break;
+                    }
                 }
-            } catch (Throwable failure) { System.err.println("Nexus quit listener: " + failure); }
-            finally {
-                try { Native.INSTANCE.close.invoke(stop); } catch (Throwable ignored) {}
-                quit = MemorySegment.NULL;
-            }
-        });
-        Thread.ofPlatform().daemon().name("nexus-activation").start(() -> {
-            try {
-                while (listening) {
-                    int waited = (int) Native.INSTANCE.wait.invokeExact(handle, 1000);
-                    if (waited == 0 && listening) activate.run();
-                    else if (waited != 0 && waited != 258) break;
-                }
-            } catch (Throwable failure) { System.err.println("Nexus activation listener: " + failure); }
+            } catch (Throwable failure) { System.err.println("Nexus instance listener: " + failure); }
             finally {
                 try { Native.INSTANCE.close.invoke(handle); } catch (Throwable ignored) {}
+                try { if (count == 2) Native.INSTANCE.close.invoke(stop); } catch (Throwable ignored) {}
                 gui = MemorySegment.NULL;
+                quit = MemorySegment.NULL;
             }
         });
     }
 
     public static void close() {
-        // CON ESCUCHA ACTIVA CADA HILO CIERRA SU PROPIO HANDLE AL VENCER SU ESPERA DE 1 s; TOCARLO DESDE AQUI
+        // CON ESCUCHA ACTIVA SU HILO CIERRA LOS HANDLES AL VENCER SU ESPERA DE 1 s; TOCARLOS DESDE AQUI
         // CORRERIA CONTRA ESE CIERRE Y PODRIA SEÑALAR UN HANDLE YA REUTILIZADO
         if (!listening) {
             try {
@@ -276,7 +278,7 @@ public final class InstanceGuard {
 
     private static final class Native {
         static final Native INSTANCE = new Native();
-        final MethodHandle createMutex, createEvent, openEvent, setEvent, close, wait, security, free,
+        final MethodHandle createMutex, createEvent, openEvent, setEvent, close, wait, waitMany, security, free,
                 findWindow, windowPid, allowForeground, showWindow, foreground;
         Native() {
             Linker linker = Linker.nativeLinker();
@@ -289,6 +291,7 @@ public final class InstanceGuard {
             setEvent = linker.downcallHandle(kernel.findOrThrow("SetEvent"), Desc.HANDLE);
             close = linker.downcallHandle(kernel.findOrThrow("CloseHandle"), Desc.HANDLE);
             wait = linker.downcallHandle(kernel.findOrThrow("WaitForSingleObject"), Desc.WAIT);
+            waitMany = linker.downcallHandle(kernel.findOrThrow("WaitForMultipleObjects"), Desc.WAIT_MANY);
             security = linker.downcallHandle(advapi.findOrThrow("ConvertStringSecurityDescriptorToSecurityDescriptorW"), Desc.SECURITY);
             free = linker.downcallHandle(kernel.findOrThrow("LocalFree"), Desc.FREE);
             findWindow = linker.downcallHandle(user.findOrThrow("FindWindowW"), Desc.FIND_WINDOW);

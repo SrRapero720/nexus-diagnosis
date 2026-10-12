@@ -1,5 +1,6 @@
 package mx.nexus.diagnosis.ui;
 
+import mx.nexus.diagnosis.data.DnsHealth;
 import mx.nexus.diagnosis.ui.screens.DashboardScreen;
 
 import java.util.List;
@@ -14,8 +15,8 @@ import javafx.scene.layout.VBox;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 
-import mx.nexus.diagnosis.config.Settings;
-import mx.nexus.diagnosis.backend.result.DnsHealth;
+import mx.nexus.diagnosis.data.Dns;
+import mx.nexus.diagnosis.data.Ip;
 
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -37,8 +38,8 @@ class DashboardDnsNeutralTest {
             StackPane root = new StackPane(view.node());
             new Scene(root, 1200, 800);
             root.applyCss();
-            String ip = "1.1.1.1";
-            view.setResolvers(List.of(new Settings.Resolver("Cloudflare", ip)));
+            Ip ip = Ip.parse("1.1.1.1");
+            view.resolvers(List.of(Dns.of("Cloudflare", List.of(ip))));
             view.updateResolver(ip, "10 ms", "12 ms", DashboardScreen.DnsStatus.OK);
             DnsHealth redirected = new DnsHealth("Cloudflare", ip, false, false, true, true,
                     true, true, true, DnsHealth.Probe.SUPPORTED, DnsHealth.Probe.SUPPORTED, false, 1);

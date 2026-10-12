@@ -1,9 +1,8 @@
 package mx.nexus.diagnosis.boot;
 
-import mx.nexus.diagnosis.NexusDiagnosis;
 import mx.nexus.diagnosis.nativebridge.UserFolders;
 import mx.nexus.diagnosis.nativebridge.WinTools;
-import org.apache.logging.log4j.LogManager;
+import org.apache.logging.log4j.Marker;
 import org.apache.logging.log4j.MarkerManager;
 
 import java.io.File;
@@ -23,6 +22,9 @@ import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
 import java.nio.file.attribute.BasicFileAttributes;
 import java.time.Instant;
+
+import static mx.nexus.diagnosis.NexusDiagnosis.LOGGER;
+import static mx.nexus.diagnosis.NexusDiagnosis.VERSION;
 
 // PERSISTE EXCEPCIONES NO CAPTURADAS Y STDERR FUERA DEL DIRECTORIO DE TRABAJO, INCLUSO EN LA IMAGEN NATIVA SIN CONSOLA.
 @SuppressWarnings("restricted")
@@ -45,6 +47,8 @@ public final class CrashReporter {
         private Desc() {}
     }
 
+    // LOGGER SOLO SE TOCA TRAS install(): INICIALIZAR NexusDiagnosis ES LO QUE CONFIGURA LOG4J
+    private static final Marker IT = MarkerManager.getMarker(CrashReporter.class.getSimpleName());
     private static final Path DIR = own(dataDir(), "crash");
     private static final Path CRASH_FILE = DIR.resolve("crash.log");
     private static final Path STDERR_FILE = DIR.resolve("stderr.log");
@@ -62,7 +66,7 @@ public final class CrashReporter {
         return own(profile().resolve("AppData\\Local"), "NexusDiagnosis");
     }
 
-    // CARPETA ITINERANTE DE CONFIGURACIÓN (connection.properties Y TOKEN MCP); LOGS Y CACHÉS QUEDAN EN dataDir.
+    // CARPETA ITINERANTE DE CONFIGURACIÓN (settings.toml DE waterconfig Y TOKEN MCP); LOGS Y CACHÉS QUEDAN EN dataDir.
     public static Path configDir() {
         return own(profile().resolve("AppData\\Roaming"), "nexus-diagnosis");
     }
@@ -130,8 +134,7 @@ public final class CrashReporter {
     public static synchronized void install() {
         prepare();
         loggingReady = true;
-        LogManager.getLogger("NexusDiagnosis").info(MarkerManager.getMarker(CrashReporter.class.getSimpleName()),
-                "Crash diagnostics active at {}", DIR);
+        LOGGER.info(IT, "Crash diagnostics active at {}", DIR);
     }
 
     // ASOCIA EL HILO ACTUAL AL MISMO REPORTER GLOBAL; JAVAFX INSTALA POLITICAS PROPIAS DURANTE SU ARRANQUE.
@@ -150,9 +153,7 @@ public final class CrashReporter {
         try {
             write("UNCAUGHT", thread, error, "Unhandled exception");
             try {
-                if (loggingReady) LogManager.getLogger("NexusDiagnosis").fatal(
-                        MarkerManager.getMarker(CrashReporter.class.getSimpleName()), "Unhandled exception in {}",
-                        thread == null ? "unknown" : thread.getName(), error);
+                if (loggingReady) LOGGER.fatal(IT, "Unhandled exception in {}", thread == null ? "unknown" : thread.getName(), error);
             } catch (Throwable ignored) {
                 // EL ARCHIVO DE EMERGENCIA YA QUEDO FORZADO; EL LOGGER ES SOLO UNA SEGUNDA RUTA
             }
@@ -166,7 +167,7 @@ public final class CrashReporter {
             Files.createDirectories(DIR);
             StringBuilder text = new StringBuilder(512)
                     .append('\n').append(Instant.now()).append(" [").append(kind).append("] pid=")
-                    .append(ProcessHandle.current().pid()).append(" version=").append(NexusDiagnosis.VERSION)
+                    .append(ProcessHandle.current().pid()).append(" version=").append(VERSION)
                     .append(" thread=").append(thread == null ? "unknown" : thread.getName()).append('\n')
                     .append(detail == null ? "" : detail).append('\n');
             if (error != null) {

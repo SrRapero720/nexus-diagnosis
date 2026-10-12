@@ -1,19 +1,18 @@
 package mx.nexus.diagnosis.ui.components;
 
-/** Modos de la tarjeta Traceroute; el orden define las posiciones del selector. */
+/** Modos de la tarjeta Traceroute con su icono; el orden define el de los botones del selector segmentado. */
 public enum TraceMode {
-    ROUTE("Ruta"),
-    HOT_VISOR("Hot visor");
+    ROUTE("Ruta", Components.I_HOPS),
+    HOT_VISOR("Hot visor", Components.I_HOT);
 
-    private final String label;
+    private final String label, glyph;
 
-    TraceMode(String label) { this.label = label; }
+    TraceMode(String label, String glyph) {
+        this.label = label;
+        this.glyph = glyph;
+    }
 
     public String label() { return label; }
 
-    /** Modo de una posición del selector, acotada al rango válido. */
-    public static TraceMode at(int index) {
-        TraceMode[] modes = values();
-        return modes[Math.max(0, Math.min(modes.length - 1, index))];
-    }
+    public String glyph() { return glyph; }
 }

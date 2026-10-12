@@ -1,18 +1,48 @@
 package mx.nexus.diagnosis.mcp;
 
+import mx.nexus.diagnosis.component.AdapterFacts;
+import mx.nexus.diagnosis.component.DeepDiagnosis;
+import mx.nexus.diagnosis.component.DnsCheck;
+import mx.nexus.diagnosis.component.DnsGuard;
+import mx.nexus.diagnosis.component.DualStack;
+import mx.nexus.diagnosis.component.Eyeballs;
+import mx.nexus.diagnosis.component.IdentityProbe;
+import mx.nexus.diagnosis.component.LanActions;
+import mx.nexus.diagnosis.component.LanMonitor;
+import mx.nexus.diagnosis.component.LocalLoad;
+import mx.nexus.diagnosis.component.NetConfig;
+import mx.nexus.diagnosis.component.PingProbe;
+import mx.nexus.diagnosis.component.Pmtu;
+import mx.nexus.diagnosis.component.PortScanner;
+import mx.nexus.diagnosis.component.ProxyConfig;
+import mx.nexus.diagnosis.component.ServiceProbe;
+import mx.nexus.diagnosis.component.SystemInfo;
+import mx.nexus.diagnosis.component.TlsInspect;
+import mx.nexus.diagnosis.component.Traceroute;
+import mx.nexus.diagnosis.component.Interference;
+import mx.nexus.diagnosis.data.AssignedIp;
+import mx.nexus.diagnosis.data.Dns;
+import mx.nexus.diagnosis.data.Ip;
+import mx.nexus.diagnosis.data.Mac;
+import mx.nexus.diagnosis.data.Prefix;
+import mx.nexus.diagnosis.data.Device;
+import mx.nexus.diagnosis.data.Segment;
+import mx.nexus.diagnosis.component.Diagnostics;
+import mx.nexus.diagnosis.orchestrator.NetworkDiagnosis;
 import javafx.application.Platform;
 import javafx.stage.Stage;
-import mx.nexus.diagnosis.backend.*;
-import mx.nexus.diagnosis.backend.result.Interference;
-import mx.nexus.diagnosis.backend.result.TopologyHost;
-import mx.nexus.diagnosis.config.Settings;
-import mx.nexus.diagnosis.config.Timing;
+import mx.nexus.diagnosis.config.NexusConfig;
+import mx.nexus.diagnosis.config.NexusConfig.Draft;
+import mx.nexus.diagnosis.config.NexusConfig.Entry;
+import mx.nexus.diagnosis.config.NexusConfig.Group;
+import mx.nexus.diagnosis.config.NexusConfig.Holder;
+import mx.nexus.diagnosis.config.NexusConfig.Ping;
 import mx.nexus.diagnosis.nativebridge.*;
 import mx.nexus.diagnosis.ui.DiagnosisController;
 import mx.nexus.diagnosis.ui.dialogs.IpConfigDialog;
 import mx.nexus.diagnosis.ui.screens.LoadTestScreen;
-import java.lang.reflect.Field;
-import java.lang.reflect.Modifier;
+import mx.nexus.diagnosis.data.Adapter;
+import java.lang.reflect.ParameterizedType;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -25,8 +55,11 @@ import java.util.concurrent.Callable;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.FutureTask;
 import java.util.concurrent.TimeUnit;
+import java.util.stream.Stream;
 
-import static mx.nexus.diagnosis.config.Timing.*;
+import static mx.nexus.diagnosis.config.NexusConfig.GROUPS;
+import static mx.nexus.diagnosis.config.NexusConfig.LAN;
+import static mx.nexus.diagnosis.config.NexusConfig.TIMEOUTS;
 import static mx.nexus.diagnosis.mcp.McpServer.object;
 
 public final class McpTools implements McpServer.Toolset {
@@ -40,25 +73,26 @@ public final class McpTools implements McpServer.Toolset {
         this.controller = controller;
         define("nexus_status", "Read compact window/network/job status. detail=true includes the full adapter and canonical inventory. Prefer nexus_network for filtered evidence.", true,
                 Map.of("detail", bool()), List.of());
-        define("nexus_network", "Read network evidence without probing. Filter by adapter GUID, networkId, exact address or IP family. Defaults to 50 items; use nextOffset until null. detail includes adapter facts/device evidence. Wans are public exits, not physical port counts. Revisions can change between pages.", true,
+        define("nexus_network", "Read network evidence without probing. Filter by adapter GUID, networkId, exact address or IP family. Defaults to 50 items; use nextOffset until null. detail includes adapter facts/device evidence. Adapter addresses carry scope, origin, duplicate, preferred and interfaceMtu; IPs, MACs and prefixes are canonical strings (route destination is \"network/length\"). Wans pair a private route hop (null when unobserved) with the public IP the WAN validator confirmed on the same flow and its validatedAt; public IPs are not physical port counts. Revisions can change between pages.", true,
                 Map.of("view", choice("summary", "adapters", "routes", "neighbors", "tunnels", "networks", "devices", "wans", "paths", "interfaces", "counters"),
                         "guid", text(), "networkId", text(), "address", text(), "family", choice("any", "ipv4", "ipv6"),
                         "upOnly", bool(), "detail", bool(), "offset", integer(0, 1000000), "limit", integer(1, 200)), List.of());
         define("nexus_results", "Read one diagnostic report section (default meta). section=all returns the full report. Network inventory is available through nexus_network; jobs through nexus_job.", true,
-                Map.of("section", choice("all", "meta", "identity", "multiWan", "localConfig", "ping", "trace", "bufferbloat", "bandwidth", "pmtu",
+                Map.of("section", choice("all", "meta", "identity", "wans", "localConfig", "ping", "trace", "bufferbloat", "bandwidth", "pmtu",
                         "dualStack", "hardware", "lan", "dnsChecks", "dns", "interference", "topology", "portScan", "settings", "events", "log")), List.of());
-        define("nexus_settings", "Read Nexus fields/timings with limits. Filter section and optional keys for compact responses. Diagnostic resolvers are distinct from adapter DNS.", true,
-                Map.of("section", choice("all", "fields", "timings"), "keys", Map.of("type", "array", "items", text(), "maxItems", 64)), List.of());
-        define("nexus_configure", "Validate and change Nexus settings in the running window. Use fields/timings returned by nexus_settings. persist defaults to false.", false,
-                Map.of("fields", Map.of("type", "object"), "timings", Map.of("type", "object"), "persist", bool()), List.of());
+        define("nexus_settings", "Read Nexus settings grouped like settings.toml. Each id (group.field) has label, value, unit and limits (min/max for integers, minItems/maxItems for lists, choices for enums). Filter by section (group) and optional ids. Diagnostic resolvers are distinct from adapter DNS.", true,
+                Map.of("section", choice(Stream.concat(Stream.of("all"), GROUPS.stream().map(Group::name)).toArray(String[]::new)),
+                        "keys", Map.of("type", "array", "items", text(), "maxItems", 128)), List.of());
+        define("nexus_configure", "Validate and change Nexus settings in the running window. values maps ids returned by nexus_settings (group.field) to new values of the same JSON type; dns.resolvers takes [{name, servers: [IP literal, ...]}] (tls and description are derived and ignored). persist=true saves settings.toml and waits for the write; the result reports persisted. Defaults to false.", false,
+                Map.of("values", Map.of("type", "object"), "persist", bool()), List.of("values"));
         define("nexus_ping", "Start IPv4/IPv6 ICMP samples with latency/loss/jitter. Optional guid selects a stable source adapter; omitted uses Auto. A vanished/missing family never falls back to another adapter. Poll nexus_job.", true,
                 Map.of("host", text(), "guid", text(), "ipv6", bool(), "count", integer(1, 10000), "timeoutMs", integer(100, 60000), "intervalMs", integer(200, 3600000)), List.of("host"));
         define("nexus_traceroute", "Trace by optional adapter guid (omitted=Auto). VPN results contain separate carrier and tunnel legs, each with its own source/TTL; unknown outer endpoints remain explicit. Poll nexus_job.", true,
                 Map.of("host", text(), "guid", text(), "ipv6", bool(), "maxHops", integer(1, 255), "resolveNames", bool()), List.of("host"));
         define("nexus_device", "Identify one device via its adapter (PTR/NBNS, reported MAC, vendor, IPP/SNMP/HTTP), or send Wake-on-LAN. Wake requires an observed or supplied unicast MAC and confirms submission only. Poll nexus_job.", false,
                 Map.of("action", choice("identify", "wake"), "guid", text(), "address", text(), "mac", text()), List.of("action", "guid", "address"));
-        define("nexus_evaluate", "Run a diagnostic job. host applies to DNS/PMTU; guid applies to ports/service. Other kinds use saved settings; irrelevant parameters are rejected. ports requires an observed/private on-link address; service requires guid/address; asn requires address. deep can request UAC. bandwidth/bufferbloat runs the UI test and grants its bandwidth consent.", false,
-                Map.of("kind", choice("dns", "dns_security", "dual_stack", "pmtu", "hardware", "wifi", "identity", "multiwan", "lan", "interference", "tls", "roots", "proxy", "services", "deep", "topology_local", "topology_upstream", "ports", "service", "asn", "bandwidth", "bufferbloat"),
+        define("nexus_evaluate", "Run a diagnostic job. host applies to DNS/PMTU; guid applies to ports/service. Other kinds use saved settings; irrelevant parameters are rejected. ports requires an observed/private on-link address; service requires guid/address; asn requires address. bandwidth/bufferbloat runs the dashboard test once with the saved server settings.", false,
+                Map.of("kind", choice("dns", "dns_security", "dual_stack", "pmtu", "hardware", "wifi", "identity", "wan", "lan", "interference", "tls", "roots", "proxy", "services", "deep", "topology_local", "topology_upstream", "ports", "service", "asn", "bandwidth", "bufferbloat"),
                         "host", text(), "address", text(), "guid", text(), "firstPort", integer(1, 65535), "lastPort", integer(1, 65535)), List.of("kind"));
         define("nexus_job", "Read retained jobs or poll/cancel one. Cancellation is complete only when state becomes cancelled. Failed jobs include the real error.", false,
                 Map.of("id", text(), "cancel", bool()), List.of());
@@ -66,10 +100,10 @@ public final class McpTools implements McpServer.Toolset {
                 Map.of("mode", choice("diagnosis", "load")), List.of());
         define("nexus_load", "List eligible local adapters, start/stop or change the actual window's bounded broadcast load. Levels LOW/MEDIUM/HIGH/MAX. Continuous until stop/window close/link loss. Not a maximum bandwidth test.", false,
                 Map.of("action", choice("status", "plans", "start", "level", "stop"), "guid", text(), "level", choice("LOW", "MEDIUM", "HIGH", "MAX")), List.of("action"));
-        define("nexus_adapter", "Inspect an adapter, read driver properties, apply validated IP/DNS changes, edit advanced driver settings with expected values, or revert the last signed IP snapshot. Writes require Windows UAC and can interrupt connectivity. configure accepts ipv4={dhcp,address,prefix,gateway}, dns=[IP...] (empty means automatic), ipv6={observed,prefix,suffix,gateway,metric}, temporaryAddresses=boolean. driver_set accepts deviceId, changes=[{key,expected:[text],values:[text]}], restart.", false,
+        define("nexus_adapter", "Inspect an adapter, read driver properties, apply validated IP/DNS changes, edit advanced driver settings with expected values, or revert the last signed IP snapshot. Writes run in the elevated helper and can interrupt connectivity. configure accepts ipv4={dhcp,address,prefix,gateway}, dns=[IP...] (empty means automatic), ipv6={observed,prefix,suffix,gateway,metric}, temporaryAddresses=boolean. driver_set accepts deviceId, changes=[{key,expected:[text],values:[text]}], restart.", false,
                 Map.of("action", choice("inspect", "driver", "configure", "driver_set", "revert"), "guid", text(), "changes", Map.of("type", "object")), List.of("action", "guid"));
-        define("nexus_window", "Show, focus or minimize the Nexus window, or read its title and dimensions.", false,
-                Map.of("action", choice("status", "show", "minimize")), List.of());
+        define("nexus_window", "Show, focus or minimize the Nexus window, switch the diagnosis view (network or security), or read its title, view and dimensions.", false,
+                Map.of("action", choice("status", "show", "minimize"), "view", choice("network", "security")), List.of());
     }
 
     private void define(String name, String description, boolean readOnly, Map<String, Object> properties, List<String> required) {
@@ -107,7 +141,7 @@ public final class McpTools implements McpServer.Toolset {
                 yield result;
             }
             case "nexus_settings" -> {
-                Map<String, Object> settings = settings(Settings.get().copy());
+                Map<String, Object> settings = settings(Draft.current());
                 String section = string(args, "section", "all");
                 List<?> keys = (List<?>) args.getOrDefault("keys", List.of());
                 Map<String, Object> out = new LinkedHashMap<>();
@@ -124,7 +158,7 @@ public final class McpTools implements McpServer.Toolset {
             case "nexus_job" -> args.containsKey("id") ? jobs.inspect(string(args, "id", ""), flag(args, "cancel", false)) : jobs.summaries();
             case "nexus_ping", "nexus_traceroute", "nexus_evaluate", "nexus_device" -> {
                 if (mutation || fx(controller::busy)) throw new IllegalStateException("A configuration or bandwidth operation is active");
-                Settings config = Settings.get().copy();
+                Draft config = Draft.current();
                 yield jobs.start(name.equals("nexus_evaluate") ? string(args, "kind", "") : name,
                         job -> evaluate(name, args, config, job));
             }
@@ -133,7 +167,8 @@ public final class McpTools implements McpServer.Toolset {
                     if (mutation || jobs.active()) throw new IllegalStateException("Finish/cancel active MCP jobs before switching mode");
                     fx(() -> { controller.mode(string(args, "mode", "diagnosis")); return true; });
                 }
-                yield fx(this::modeState);
+                yield fx(() -> Map.of("mode", controller.mode(),
+                        "state", controller.modeController() instanceof LoadTestScreen load ? load.state() : Map.of()));
             }
             case "nexus_load" -> load(args);
             case "nexus_adapter" -> adapter(args);
@@ -144,8 +179,9 @@ public final class McpTools implements McpServer.Toolset {
                     case "minimize" -> window.setIconified(true);
                     default -> {}
                 }
+                if (args.containsKey("view")) controller.view(string(args, "view", "network"));
                 return Map.of("title", window.getTitle(), "showing", window.isShowing(), "minimized", window.isIconified(),
-                        "width", window.getWidth(), "height", window.getHeight());
+                        "view", controller.view(), "width", window.getWidth(), "height", window.getHeight());
             });
             default -> throw new IllegalArgumentException("Unknown tool");
         };
@@ -176,92 +212,114 @@ public final class McpTools implements McpServer.Toolset {
         }
     }
 
-    static Map<String, Object> settings(Settings config) throws IllegalAccessException {
-        Map<String, Object> fields = new LinkedHashMap<>(), timings = new LinkedHashMap<>();
-        for (Field field: Settings.class.getFields()) if (!Modifier.isStatic(field.getModifiers())) fields.put(field.getName(), field.get(config));
-        for (Timing timing: Timing.values()) timings.put(timing.key(), Map.of("value", config.timing(timing), "min", timing.min(), "max", timing.max(), "unit", timing.unit()));
-        return Map.of("fields", fields, "timings", timings);
-    }
-
-    private Map<String, Object> modeState() {
-        Object screen = controller.modeController();
-        Object state = screen instanceof LoadTestScreen load ? load.state() : Map.of();
-        return Map.of("mode", controller.mode(), "state", state);
+    // DESCRIBE CADA CAMPO DECLARADO CON SU VALOR, ETIQUETA, UNIDAD Y LIMITES, AGRUPADO COMO EN settings.toml
+    static Map<String, Object> settings(Draft draft) {
+        Map<String, Object> groups = new LinkedHashMap<>();
+        for (Group group: GROUPS) {
+            Holder holder = draft.holder(group);
+            Map<String, Object> values = new LinkedHashMap<>();
+            for (Entry entry: group.entries()) {
+                Map<String, Object> field = new LinkedHashMap<>();
+                field.put("label", entry.label());
+                field.put("value", entry.value(holder));
+                if (!entry.unit().isEmpty()) field.put("unit", entry.unit());
+                Class<?> type = entry.field().getType();
+                if (type == int.class) { field.put("min", entry.min()); field.put("max", entry.max()); }
+                if (type == List.class) { field.put("minItems", entry.min()); field.put("maxItems", entry.max()); }
+                if (type.isEnum()) field.put("choices", Arrays.stream(type.getEnumConstants()).map(String::valueOf).toList());
+                values.put(entry.id(), field);
+            }
+            groups.put(group.name(), values);
+        }
+        return groups;
     }
 
     private Object configure(Map<String, Object> args) throws Exception {
         if (mutation || jobs.active() || fx(controller::busy)) throw new IllegalStateException("Finish active work before changing settings");
-        Settings previous = Settings.get();
-        Settings draft = patch(previous, object(args.getOrDefault("fields", Map.of())), object(args.getOrDefault("timings", Map.of())));
-        return fx(() -> {
-            if (previous != Settings.get()) throw new IllegalStateException("Settings changed; read and retry");
-            controller.configure(draft, flag(args, "persist", false));
-            return settings(draft);
+        Draft previous = Draft.current();
+        Draft draft = patch(previous, object(args.get("values")));
+        boolean persist = flag(args, "persist", false);
+        Map<String, Object> applied = fx(() -> {
+            if (!previous.equals(Draft.current())) throw new IllegalStateException("Settings changed; read and retry");
+            controller.configure(draft, persist);
+            return settings(Draft.current());
         });
+        // waterconfig ESCRIBE EN SU HILO: SE ESPERA SU VENTANA PARA INFORMAR SI settings.toml QUEDO GUARDADO
+        long deadline = System.nanoTime() + NexusConfig.SAVE_WINDOW_MS * 1_000_000L;
+        while (persist && !NexusConfig.saved() && System.nanoTime() < deadline) Thread.sleep(250);
+        return Map.of("settings", applied, "persisted", persist && NexusConfig.saved());
     }
 
-    static Settings patch(Settings previous, Map<String, Object> fields, Map<String, Object> timings) throws ReflectiveOperationException {
-        Settings draft = previous.copy();
-        for (var entry: fields.entrySet()) {
-            Field field;
-            try { field = Settings.class.getField(entry.getKey()); }
-            catch (NoSuchFieldException missing) { throw new IllegalArgumentException("Unknown setting: " + entry.getKey()); }
-            if (Modifier.isStatic(field.getModifiers()) || entry.getKey().equals("bwLastRunAt")) throw new IllegalArgumentException("Read-only setting: " + entry.getKey());
-            Object value = entry.getValue();
-            if (field.getType() == int.class) field.setInt(draft, number(fields, entry.getKey(), 0, Integer.MIN_VALUE, Integer.MAX_VALUE));
-            else if (field.getType() == boolean.class && value instanceof Boolean) field.set(draft, value);
-            else if (field.getType() == String.class && value instanceof String) field.set(draft, value);
-            else if (field.getType() == List.class && value instanceof List<?> values) {
-                if (entry.getKey().equals("resolvers")) {
-                    draft.resolvers.clear();
-                    for (Object item: values) {
-                        if (!(item instanceof Map<?, ?> map) || !map.keySet().equals(Set.of("name", "ip"))
-                                || !(map.get("name") instanceof String name) || !(map.get("ip") instanceof String ip))
-                            throw new IllegalArgumentException("Resolvers require name and ip strings");
-                        draft.resolvers.add(new Settings.Resolver(name, ip));
-                    }
-                } else {
-                    List<String> target = entry.getKey().equals("dnsRecords") ? draft.dnsRecords : draft.ipv6Hosts;
-                    target.clear();
-                    for (Object item: values) {
-                        if (!(item instanceof String text)) throw new IllegalArgumentException("List items must be text");
-                        target.add(text);
-                    }
+    // COPIA EL BORRADOR Y APLICA CADA ID CON SU TIPO JSON EXACTO; NUNCA CONVIERTE TIPOS NI PUBLICA UN BORRADOR INVALIDO
+    static Draft patch(Draft previous, Map<String, Object> values) {
+        Draft draft = previous.copy();
+        for (var change: values.entrySet()) {
+            String id = change.getKey();
+            Group group = GROUPS.stream().filter(candidate -> id.startsWith(candidate.name() + ".")).findFirst()
+                    .orElseThrow(() -> new IllegalArgumentException("Unknown setting: " + id));
+            Entry entry = group.entries().stream().filter(candidate -> candidate.id().equals(id)).findFirst()
+                    .orElseThrow(() -> new IllegalArgumentException("Unknown setting: " + id));
+            Object value = change.getValue();
+            Class<?> type = entry.field().getType();
+            Object converted;
+            if (type == int.class) converted = number(values, id, 0, Integer.MIN_VALUE, Integer.MAX_VALUE);
+            else if (type == boolean.class && value instanceof Boolean) converted = value;
+            else if (type == String.class && value instanceof String) converted = value;
+            else if (type.isEnum() && value instanceof String text) converted = Arrays.stream(type.getEnumConstants())
+                    .filter(constant -> ((Enum<?>) constant).name().equals(text)).findFirst()
+                    .orElseThrow(() -> new IllegalArgumentException("Invalid value for " + id + ": " + text));
+            else if (type == List.class && value instanceof List<?> items) {
+                boolean resolvers = ((ParameterizedType) entry.field().getGenericType()).getActualTypeArguments()[0] == Dns.class;
+                List<Object> list = new ArrayList<>();
+                for (Object item: items) {
+                    if (resolvers) {
+                        // MISMA FORMA QUE LA LECTURA; tls Y description SE DERIVAN DE LOS SERVIDORES Y SE IGNORAN
+                        if (!(item instanceof Map<?, ?> map) || !Set.of("name", "servers", "tls", "description").containsAll(map.keySet())
+                                || !(map.get("name") instanceof String name) || !(map.get("servers") instanceof List<?> texts))
+                            throw new IllegalArgumentException("Resolvers require a name and a servers list");
+                        List<Ip> servers = new ArrayList<>();
+                        for (Object text: texts) {
+                            Ip server = text instanceof String literal ? Ip.parse(literal) : null;
+                            if (server == null) throw new IllegalArgumentException("Resolver servers must be IP literals");
+                            servers.add(server);
+                        }
+                        if (name.isBlank() || servers.isEmpty()) throw new IllegalArgumentException("Resolvers require a name and a servers list");
+                        list.add(Dns.of(name, servers));
+                    } else if (item instanceof String text) list.add(text);
+                    else throw new IllegalArgumentException("List items must be text");
                 }
-            } else throw new IllegalArgumentException("Invalid setting type: " + entry.getKey());
+                converted = list;
+            } else throw new IllegalArgumentException("Invalid setting type: " + id);
+            entry.value(draft.holder(group), converted);
         }
-        for (var entry: timings.entrySet()) {
-            Timing timing = Arrays.stream(Timing.values()).filter(item -> item.key().equals(entry.getKey())).findFirst()
-                    .orElseThrow(() -> new IllegalArgumentException("Unknown timing: " + entry.getKey()));
-            draft.timing(timing, number(timings, entry.getKey(), timing.initial(), timing.min(), timing.max()));
-        }
-        String problem = draft.validationError();
+        String problem = draft.error();
         if (!problem.isEmpty()) throw new IllegalArgumentException(problem);
         return draft;
     }
 
-    private Object evaluate(String tool, Map<String, Object> args, Settings config, McpJobs.Job job) throws Exception {
+    private Object evaluate(String tool, Map<String, Object> args, Draft config, McpJobs.Job job) throws Exception {
         if (tool.equals("nexus_ping")) {
-            config.pingHost = string(args, "host", config.pingHost);
-            String error = config.validationError();
+            Ping ping = config.ping();
+            ping.host = string(args, "host", ping.host);
+            String error = ping.error();
             if (!error.isEmpty()) throw new IllegalArgumentException(error);
             int count = number(args, "count", 4, 1, 10000), sent = 0;
             List<PingProbe.Result> samples = new ArrayList<>();
             List<Double> good = new ArrayList<>();
             String guid = string(args, "guid", "");
-            AdapterFacts.Nic selected = guid.isBlank() ? null : nic(guid);
+            Adapter selected = guid.isBlank() ? null : nic(guid);
             double jitter = 0, prior = -1;
             for (int i = 0; i < count; i++) {
                 if (!job.current()) throw new InterruptedException();
                 if (selected != null && nic(guid).ifIndex() != selected.ifIndex()) throw new IllegalStateException("Selected adapter changed; retry");
                 PingProbe.Result result = selected == null
-                        ? PingProbe.measure(config.pingHost, flag(args, "ipv6", false), number(args, "timeoutMs", config.pingTimeoutMs, 100, 60000), false)
-                        : PingProbe.measure(config.pingHost, flag(args, "ipv6", false), selected.ifIndex(), number(args, "timeoutMs", config.pingTimeoutMs, 100, 60000));
+                        ? PingProbe.measure(ping.host, flag(args, "ipv6", false), number(args, "timeoutMs", ping.timeoutMs, 100, 60000), false)
+                        : PingProbe.measure(ping.host, flag(args, "ipv6", false), selected.ifIndex(), number(args, "timeoutMs", ping.timeoutMs, 100, 60000));
                 samples.add(result);
                 if (result.sent()) sent++;
                 if (result.rtt() >= 0) { good.add(result.rtt()); if (prior >= 0) jitter += Math.abs(result.rtt() - prior); prior = result.rtt(); }
                 job.progress(Map.of("completed", i + 1, "total", count, "last", result));
-                if (i + 1 < count) Thread.sleep(number(args, "intervalMs", config.pingIntervalMs, 200, 3600000));
+                if (i + 1 < count) Thread.sleep(number(args, "intervalMs", ping.intervalMs, 200, 3600000));
             }
             Map<String, Object> result = new LinkedHashMap<>();
             result.put("guid", guid); result.put("interfaceIndex", selected == null ? null : selected.ifIndex());
@@ -274,30 +332,31 @@ public final class McpTools implements McpServer.Toolset {
             return result;
         }
         if (tool.equals("nexus_traceroute")) {
-            config.traceHost = string(args, "host", config.traceHost);
-            String error = config.validationError();
+            NexusConfig.Trace trace = config.trace();
+            trace.host = string(args, "host", trace.host);
+            String error = trace.error();
             if (!error.isEmpty()) throw new IllegalArgumentException(error);
             String guid = string(args, "guid", "");
-            List<Traceroute.Leg> legs = Traceroute.path(config.traceHost, number(args, "maxHops", config.traceMaxHops, 1, 255),
-                    flag(args, "resolveNames", config.traceResolve), flag(args, "ipv6", false), guid.isBlank() ? -1 : nic(guid).ifIndex(), config, job::progress);
-            return Map.of("host", config.traceHost, "legs", legs);
+            List<Traceroute.Leg> legs = Traceroute.path(trace.host, number(args, "maxHops", trace.maxHops, 1, 255),
+                    flag(args, "resolveNames", trace.resolve), flag(args, "ipv6", false), guid.isBlank() ? -1 : nic(guid).ifIndex(), job::progress);
+            return Map.of("host", trace.host, "legs", legs);
         }
         String kind = string(args, "kind", "");
-        AdapterFacts.Snapshot adapters = AdapterFacts.capture();
+        Adapter.Snapshot adapters = AdapterFacts.capture();
         if (tool.equals("nexus_device")) {
-            AdapterFacts.Nic owner = nic(string(args, "guid", ""));
-            String address = string(args, "address", "");
-            if (!IpTools.isPrivate(address) && !IpTools.isV6Literal(address)) throw new IllegalArgumentException("A private IPv4 or IPv6 device address is required");
-            var device = controller.computerSnapshot().adapters().stream().filter(adapter -> adapter.id().equalsIgnoreCase(owner.guid()))
-                    .flatMap(adapter -> adapter.networks().stream()).flatMap(network -> network.devices().stream())
-                    .filter(host -> host.addresses().stream().anyMatch(ip -> IpTools.sameIp(address, ip.value()))).findFirst().orElse(null);
-            String mac = string(args, "mac", device == null ? "" : device.mac());
+            Adapter owner = nic(string(args, "guid", ""));
+            Ip address = Ip.parse(string(args, "address", ""));
+            if (address == null || !address.v6() && !address.scope().internal()) throw new IllegalArgumentException("A private IPv4 or IPv6 device address is required");
+            var device = controller.computerSnapshot().adapters().stream().filter(link -> link.adapter().guid().equalsIgnoreCase(owner.guid()))
+                    .flatMap(link -> link.networks().stream()).flatMap(network -> network.devices().stream())
+                    .filter(host -> host.addresses().stream().anyMatch(address::same)).findFirst().orElse(null);
+            Mac mac = args.containsKey("mac") ? Mac.parse(string(args, "mac", "")) : device == null ? null : device.mac();
             if (string(args, "action", "identify").equals("wake"))
-                return LanActions.wakeOnLan(mac, LanActions.wakeRoute(adapters, owner.ifIndex(), address, config.vpnCidrs()));
+                return LanActions.wakeOnLan(mac, LanActions.wakeRoute(adapters, owner.ifIndex(), address, config.vpn().cidrs()));
             var scope = controller.diagnosis().frame().nodes().stream().filter(node -> node.interfaceIndex() == owner.ifIndex()
-                    && node.hosts().stream().anyMatch(host -> IpTools.sameIp(host.ip(), address))).findFirst().orElse(
-                    new TopologySubnet("vpn:" + owner.ifIndex() + ':' + owner.guid(), "", "", "", Topology.Kind.LAN, Topology.Layout.BRANCH, 0, List.of(), "", ""));
-            return controller.diagnosis().inspect(scope, new TopologyHost(address, mac, false, "", ""), config, adapters);
+                    && node.devices().stream().anyMatch(host -> address.same(host.ip()))).findFirst().orElse(
+                    new Segment("vpn:" + owner.ifIndex() + ':' + owner.guid(), "", null, "", Segment.Kind.LAN, Segment.Layout.BRANCH, 0, List.of(), "", ""));
+            return controller.diagnosis().inspect(scope, new Device(address, mac, false, null, null), adapters);
         }
         Set<String> inputs = switch (kind) {
             case "dns", "dns_security", "pmtu" -> Set.of("host");
@@ -309,81 +368,79 @@ public final class McpTools implements McpServer.Toolset {
         for (String key: args.keySet()) if (!key.equals("kind") && !inputs.contains(key))
             throw new IllegalArgumentException("Argument " + key + " does not apply to " + kind);
         if ((kind.equals("dns") || kind.equals("dns_security")) && args.containsKey("host")) {
-            config.dnsHostname = string(args, "host", "");
-            if (!config.validationError().isEmpty()) throw new IllegalArgumentException(config.validationError());
+            config.dns().hostname = string(args, "host", "");
+            String error = config.dns().error();
+            if (!error.isEmpty()) throw new IllegalArgumentException(error);
         }
         return switch (kind) {
             case "dns" -> {
                 Map<String, Object> results = new LinkedHashMap<>();
-                for (Settings.Resolver resolver: config.resolvers) {
+                for (Dns resolver: config.dns().resolvers) for (Ip server: resolver.servers()) {
                     if (!job.current()) throw new InterruptedException();
-                    results.put(resolver.ip(), DnsCheck.check(resolver.ip(), config.dnsHostname, config.dnsRecords, config.timing(DNS_TIMEOUT)));
+                    results.put(server.text(), DnsCheck.check(server, config.dns().hostname, config.dns().records, TIMEOUTS.dnsMs));
                     job.progress(new LinkedHashMap<>(results));
                 }
                 yield results;
             }
-            case "dns_security" -> DnsGuard.sweep(config.resolvers, config.dnsHostname, true, config.timing(DNS_TIMEOUT));
+            case "dns_security" -> DnsGuard.sweep(config.dns().resolvers, config.dns().hostname, true, TIMEOUTS.dnsMs);
             case "dual_stack" -> {
-                AdapterFacts.Nic selected = Diagnostics.selected(adapters);
-                Eyeballs.Report eyes = Eyeballs.run(selected != null && selected.hasGlobalV6(), config);
+                Adapter selected = Diagnostics.selected(adapters);
+                Eyeballs.Report eyes = Eyeballs.run(selected != null && selected.hasGlobalV6());
                 yield Map.of("eyeballs", eyes, "assessment", DualStack.assess(selected, eyes));
             }
             case "pmtu" -> {
-                String host = string(args, "host", config.traceHost);
-                config.traceHost = host;
-                if (!config.validationError().isEmpty()) throw new IllegalArgumentException(config.validationError());
-                yield Pmtu.discover(host, config);
+                config.trace().host = string(args, "host", config.trace().host);
+                String error = config.trace().error();
+                if (!error.isEmpty()) throw new IllegalArgumentException(error);
+                yield Pmtu.discover(config.trace().host);
             }
-            case "hardware" -> SystemInfo.hardware(config);
+            case "hardware" -> SystemInfo.hardware();
             case "wifi" -> Wifi.capture();
-            case "identity" -> IdentityProbe.identity(config);
+            case "identity" -> IdentityProbe.identity();
             case "asn" -> {
-                String address = string(args, "address", "");
-                if (IpTools.parseIp(address) == null) throw new IllegalArgumentException("A literal address is required");
-                var asn = IdentityProbe.asnOf(address, config);
+                Ip address = Ip.parse(string(args, "address", ""));
+                if (address == null) throw new IllegalArgumentException("A literal address is required");
+                var asn = IdentityProbe.asnOf(address);
                 yield asn == null ? Map.of("available", false) : asn;
             }
-            case "multiwan" -> controller.diagnosis().detectMultiWan(config, job::current);
+            case "wan" -> controller.diagnosis().validateWans(job::current);
             case "lan" -> {
                 lan.sample(adapters, Iphlp.ifStats(), Iphlp.interfaces(), Iphlp.neighbors(), System.nanoTime(), System.currentTimeMillis());
-                Thread.sleep(config.timing(NIC_SAMPLE));
+                Thread.sleep(LAN.nicSampleMs);
                 yield lan.sample(AdapterFacts.capture(), Iphlp.ifStats(), Iphlp.interfaces(), Iphlp.neighbors(), System.nanoTime(), System.currentTimeMillis());
             }
-            case "interference" -> {
-                RootStore.Audit roots = RootStore.audit();
-                yield new Interference(TlsInspect.inspect(roots), roots, ProxyConfig.capture(), NetServices.services(), Etw.probe());
-            }
+            case "interference" -> Interference.capture();
             case "tls" -> TlsInspect.inspect(RootStore.audit());
             case "roots" -> RootStore.audit();
             case "proxy" -> ProxyConfig.capture();
             case "services" -> NetServices.services();
-            case "deep" -> DeepDiagnosis.run(config);
+            case "deep" -> DeepDiagnosis.run(config.deep());
             case "topology_local", "topology_upstream" -> {
-                NetworkDiagnosis.Discovery discovery = controller.diagnosis().discover(kind.equals("topology_local"), config, job::current);
+                NetworkDiagnosis.Discovery discovery = controller.diagnosis().discover(kind.equals("topology_local"), job::current);
                 if (discovery == null || !job.current()) throw new IllegalStateException("Network context changed during discovery; retry");
-                yield controller.diagnosis().publish(discovery.subnets(), discovery.adapters(), Ras.connections());
+                yield controller.diagnosis().publish(discovery.subnets(), discovery.adapters(), Ras.connections(), SystemInfo.hostName());
             }
             case "ports" -> {
                 String guid = string(args, "guid", "");
                 int index = guid.isBlank() ? -1 : nic(guid).ifIndex();
-                List<String> observed = controller.computerSnapshot().adapters().stream().filter(adapter -> index < 0 || adapter.index() == index).flatMap(adapter -> adapter.networks().stream())
-                        .flatMap(network -> network.devices().stream()).map(device -> device.primaryIp()).distinct().toList();
-                List<PortScanner.Network> networks = adapters.nics().stream().filter(AdapterFacts.Nic::up).filter(adapter -> index < 0 || adapter.ifIndex() == index)
-                        .flatMap(nic -> nic.unicastV4().stream()).map(address -> new PortScanner.Network(address.ip(), address.prefix())).toList();
+                List<Ip> observed = controller.computerSnapshot().adapters().stream().filter(link -> index < 0 || link.adapter().ifIndex() == index).flatMap(link -> link.networks().stream())
+                        .flatMap(network -> network.devices().stream()).map(Device::ip).distinct().toList();
+                List<Prefix> networks = adapters.nics().stream().filter(Adapter::up).filter(adapter -> index < 0 || adapter.ifIndex() == index)
+                        .flatMap(nic -> nic.unicastV4().stream()).map(AssignedIp::network).toList();
                 List<PortScanner.Result> open = Collections.synchronizedList(new ArrayList<>());
-                try (PortScanner scanner = new PortScanner(); PortScanner.Handle handle = scanner.scan(string(args, "address", ""), new PortScanner.Scope(observed, networks, index),
-                        number(args, "firstPort", 1, 1, 65535), number(args, "lastPort", 1024, 1, 65535), config.timing(PORT_TIMEOUT),
+                try (PortScanner scanner = new PortScanner(); PortScanner.Handle handle = scanner.scan(Ip.parse(string(args, "address", "")), new PortScanner.Scope(observed, networks, index),
+                        number(args, "firstPort", 1, 1, 65535), number(args, "lastPort", 1024, 1, 65535), LAN.portMs,
                         result -> { if (result.status() == PortScanner.Status.OPEN) open.add(result); job.progress(result); })) {
                     var summary = handle.completion().get();
                     yield Map.of("summary", summary, "open", List.copyOf(open));
                 }
             }
             case "service" -> {
-                AdapterFacts.Nic nic = nic(string(args, "guid", ""));
-                String address = string(args, "address", "");
-                if (!IpTools.isPrivate(address) && !IpTools.isV6Literal(address)) throw new IllegalArgumentException("A private IPv4 or IPv6 device address is required");
-                Diagnostics.Source source = Diagnostics.source(adapters, IpTools.parseIp(address), nic.ifIndex());
-                yield ServiceProbe.inspect(address, source.address().getHostAddress(), source.interfaceIndex(), config);
+                Adapter nic = nic(string(args, "guid", ""));
+                Ip address = Ip.parse(string(args, "address", ""));
+                if (address == null || !address.v6() && !address.scope().internal()) throw new IllegalArgumentException("A private IPv4 or IPv6 device address is required");
+                Diagnostics.Source source = Diagnostics.source(adapters, address.inet(), nic.ifIndex());
+                yield ServiceProbe.inspect(address, Ip.of(source.address()), source.interfaceIndex());
             }
             case "bandwidth", "bufferbloat" -> {
                 fx(() -> {
@@ -432,8 +489,8 @@ public final class McpTools implements McpServer.Toolset {
     }
 
     private Object adapter(Map<String, Object> args) throws Exception {
-        AdapterFacts.Nic nic = nic(string(args, "guid", ""));
-        NetConfig.Target target = new NetConfig.Target(nic.ifIndex(), nic.guid());
+        Adapter nic = nic(string(args, "guid", ""));
+        Adapter.Target target = new Adapter.Target(nic.ifIndex(), nic.guid());
         String action = string(args, "action", "inspect");
         if (action.equals("inspect")) return Map.of("adapter", nic, "temporaryAddresses", NetConfig.temporaryAddressState());
         if (action.equals("driver")) return jobs.start("adapter_driver", job -> AdapterDriver.capture(target));
@@ -458,10 +515,7 @@ public final class McpTools implements McpServer.Toolset {
                         AdapterDriver.Snapshot current = AdapterDriver.capture(target);
                         String invalid = AdapterDriver.validate(edit, current);
                         if (!invalid.isEmpty()) throw new IllegalArgumentException(invalid);
-                        if (Privilege.elevated()) return AdapterDriver.apply(edit);
-                        Elevated.Session<AdapterDriver.Result> session = Elevated.run(true,
-                                peer -> DiagnosisController.exchangeAdapterSettings(peer, AdapterDriver.encode(edit)));
-                        return session;
+                        return DiagnosisController.applyAdapterSettings(edit);
                     }
                     return configureAdapter(target, changes);
                 } finally {
@@ -477,7 +531,7 @@ public final class McpTools implements McpServer.Toolset {
         }
     }
 
-    static NetConfig.BatchResult configureAdapter(NetConfig.Target target, Map<String, Object> changes) throws Exception {
+    static NetConfig.BatchResult configureAdapter(Adapter.Target target, Map<String, Object> changes) throws Exception {
         if (!Set.of("ipv4", "dns", "ipv6", "temporaryAddresses").containsAll(changes.keySet()) || changes.isEmpty())
             throw new IllegalArgumentException("Unknown or empty adapter changes");
         Map<String, Object> v4 = nested(changes, "ipv4"), v6 = nested(changes, "ipv6");
@@ -489,22 +543,28 @@ public final class McpTools implements McpServer.Toolset {
                 || v6.containsKey("suffix") && !v6.keySet().containsAll(Set.of("observed", "prefix", "suffix"))
                 || !v6.containsKey("suffix") && (v6.containsKey("observed") || v6.containsKey("prefix"))
                 || v6.containsKey("metric") && !v6.containsKey("gateway"))) throw new IllegalArgumentException("IPv6 needs observed/prefix/suffix and/or gateway/metric");
-        List<String> dns = new ArrayList<>();
+        List<Ip> dns = new ArrayList<>();
         if (changes.containsKey("dns")) {
             if (!(changes.get("dns") instanceof List<?> list)) throw new IllegalArgumentException("dns must be an array");
-            for (Object value: list) { if (!(value instanceof String text)) throw new IllegalArgumentException("DNS address must be text"); dns.add(text); }
+            for (Object value: list) {
+                Ip server = value instanceof String text ? Ip.parse(text) : null;
+                if (server == null) throw new IllegalArgumentException("DNS servers must be IP literals");
+                dns.add(server);
+            }
         }
-        IpConfigDialog.Request request = new IpConfigDialog.Request(changes.containsKey("ipv4"), flag(v4, "dhcp", false), string(v4, "address", ""),
-                number(v4, "prefix", 24, 1, 32), string(v4, "gateway", ""), changes.containsKey("dns"), dns.isEmpty(), dns,
-                v6.containsKey("gateway"), string(v6, "gateway", ""), number(v6, "metric", 0, 0, 9999),
-                v6.containsKey("suffix"), string(v6, "observed", ""), number(v6, "prefix", 64, 1, 128), string(v6, "suffix", ""),
-                changes.containsKey("temporaryAddresses"), flag(changes, "temporaryAddresses", false));
+        // UN LITERAL INVALIDO QUEDA null Y LA VALIDACION DEL PLAN RECHAZA LA PETICION ANTES DE PEDIR ELEVACION
+        Ip address = Ip.parse(string(v4, "address", "")), observed = Ip.parse(string(v6, "observed", ""));
+        int prefix = number(v4, "prefix", 24, 1, 32), prefixV6 = number(v6, "prefix", 64, 1, 128);
+        IpConfigDialog.Request request = new IpConfigDialog.Request(changes.containsKey("ipv4"), flag(v4, "dhcp", false),
+                address == null || prefix > address.bits() ? null : AssignedIp.of(address, prefix), Ip.parse(string(v4, "gateway", "")),
+                changes.containsKey("dns"), dns.isEmpty(), dns,
+                v6.containsKey("gateway"), Ip.parse(string(v6, "gateway", "")), number(v6, "metric", 0, 0, 9999),
+                v6.containsKey("suffix"), observed == null || prefixV6 > observed.bits() ? null : AssignedIp.of(observed, prefixV6),
+                string(v6, "suffix", ""), changes.containsKey("temporaryAddresses"), flag(changes, "temporaryAddresses", false));
         List<NetConfig.Apply> plan = request.plan(target);
         if (plan.isEmpty() || plan.stream().anyMatch(item -> item == null || NetConfig.validate(item) != null)) throw new IllegalArgumentException("Invalid adapter configuration");
         CountDownLatch rehomed = new CountDownLatch(1);
-        return NetConfig.applyViaHelper(plan, () -> Thread.ofVirtual().name("mcp-rehome").start(() -> {
-            if (DiagnosisController.waitForNetwork(target, request)) rehomed.countDown();
-        }), rehomed);
+        return NetConfig.applyViaHelper(plan, DiagnosisController.rehome(target, request, rehomed), rehomed);
     }
 
     private static Map<String, Object> nested(Map<String, Object> map, String key) {
@@ -513,7 +573,7 @@ public final class McpTools implements McpServer.Toolset {
         return object(map.get(key));
     }
 
-    private static AdapterFacts.Nic nic(String guid) {
+    private static Adapter nic(String guid) {
         return AdapterFacts.capture().nics().stream().filter(nic -> nic.guid().equalsIgnoreCase(guid)).findFirst()
                 .orElseThrow(() -> new IllegalArgumentException("Unknown adapter GUID; read nexus_status first"));
     }

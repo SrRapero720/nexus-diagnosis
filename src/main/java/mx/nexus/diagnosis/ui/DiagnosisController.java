@@ -1,36 +1,72 @@
 package mx.nexus.diagnosis.ui;
 
+import mx.nexus.diagnosis.component.AdapterFacts;
+import mx.nexus.diagnosis.data.State;
+import mx.nexus.diagnosis.data.PublicIdentity;
+import mx.nexus.diagnosis.data.Hop;
+import mx.nexus.diagnosis.component.Bandwidth;
+import mx.nexus.diagnosis.component.Bufferbloat;
+import mx.nexus.diagnosis.component.DeepDiagnosis;
+import mx.nexus.diagnosis.component.DualStack;
+import mx.nexus.diagnosis.component.Eyeballs;
+import mx.nexus.diagnosis.component.HotVisor;
+import mx.nexus.diagnosis.component.LanActions;
+import mx.nexus.diagnosis.component.NetConfig;
+import mx.nexus.diagnosis.component.Pmtu;
+import mx.nexus.diagnosis.component.PortScanner;
+import mx.nexus.diagnosis.component.ServiceProbe;
+import mx.nexus.diagnosis.component.SystemInfo;
+import mx.nexus.diagnosis.component.Traceroute;
+import mx.nexus.diagnosis.data.Asn;
+import mx.nexus.diagnosis.data.BandwidthResult;
+import mx.nexus.diagnosis.data.BufferbloatResult;
+import mx.nexus.diagnosis.data.Computer;
+import mx.nexus.diagnosis.data.DnsAggregate;
+import mx.nexus.diagnosis.data.DnsHealth;
+import mx.nexus.diagnosis.component.Interference;
+import mx.nexus.diagnosis.data.Adapter;
+import mx.nexus.diagnosis.data.Ip;
+import mx.nexus.diagnosis.data.Mac;
+import mx.nexus.diagnosis.data.LanAnomalies;
+import mx.nexus.diagnosis.data.PingStats;
+import mx.nexus.diagnosis.data.Segment;
+import mx.nexus.diagnosis.data.TopologyUpstream;
+import mx.nexus.diagnosis.data.WifiState;
+import mx.nexus.diagnosis.helper.Elevated;
+import mx.nexus.diagnosis.helper.HelperProtocol;
+import mx.nexus.diagnosis.component.Diagnostics;
+import mx.nexus.diagnosis.orchestrator.Monitoring;
+import mx.nexus.diagnosis.orchestrator.NetworkDiagnosis;
+import mx.nexus.diagnosis.orchestrator.Orchestrator;
+import mx.nexus.diagnosis.orchestrator.Orchestrator.Exclusive;
+import mx.nexus.diagnosis.support.Threads;
+import mx.nexus.diagnosis.support.Text;
 import mx.nexus.diagnosis.boot.Installation;
-import mx.nexus.diagnosis.config.Settings;
-import mx.nexus.diagnosis.backend.result.*;
-import mx.nexus.diagnosis.backend.*;
+import mx.nexus.diagnosis.config.NexusConfig;
+import mx.nexus.diagnosis.config.NexusConfig.Draft;
 import mx.nexus.diagnosis.report.*;
-import mx.nexus.diagnosis.ui.components.AdapterHeaderModel;
 import mx.nexus.diagnosis.ui.components.Components;
 import mx.nexus.diagnosis.ui.components.FxmlView;
 import mx.nexus.diagnosis.ui.components.TraceMode;
-import mx.nexus.diagnosis.ui.components.InterferencePane;
+import mx.nexus.diagnosis.ui.components.SecurityPane;
 import mx.nexus.diagnosis.ui.dialogs.AdapterDriverDialog;
 import mx.nexus.diagnosis.ui.dialogs.EventLogDialog;
 import mx.nexus.diagnosis.ui.dialogs.IpConfigDialog;
 import mx.nexus.diagnosis.ui.dialogs.SettingsDialog;
 import mx.nexus.diagnosis.ui.screens.DashboardScreen;
+import mx.nexus.diagnosis.ui.screens.DashboardScreen.TraceRow;
 import mx.nexus.diagnosis.ui.screens.LoadTestScreen;
 import mx.nexus.diagnosis.ui.components.DeviceTable;
-import mx.nexus.diagnosis.model.Computer;
 import mx.nexus.diagnosis.nativebridge.*;
+import mx.nexus.diagnosis.data.Device;
 import java.io.File;
 import java.io.IOException;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
-import java.time.Year;
 import java.util.*;
-import java.util.stream.Collectors;
 import java.util.concurrent.*;
 import java.util.concurrent.atomic.AtomicInteger;
-import java.util.function.BooleanSupplier;
-import java.util.function.Consumer;
 import javafx.application.Platform;
 import javafx.scene.control.Button;
 import javafx.scene.control.Label;
@@ -43,142 +79,57 @@ import javafx.stage.FileChooser;
 import org.apache.logging.log4j.Marker;
 import org.apache.logging.log4j.MarkerManager;
 
-import static mx.nexus.diagnosis.config.Timing.*;
+import static mx.nexus.diagnosis.config.NexusConfig.BANDWIDTH;
+import static mx.nexus.diagnosis.config.NexusConfig.BANDWIDTH_TIMING;
+import static mx.nexus.diagnosis.config.NexusConfig.DNS;
+import static mx.nexus.diagnosis.config.NexusConfig.LAN;
+import static mx.nexus.diagnosis.config.NexusConfig.PING;
+import static mx.nexus.diagnosis.config.NexusConfig.TRACE;
+import static mx.nexus.diagnosis.config.NexusConfig.VPN;
 import static mx.nexus.diagnosis.NexusDiagnosis.LOGGER;
 import static mx.nexus.diagnosis.NexusDiagnosis.SMOKE;
 import static mx.nexus.diagnosis.ui.components.Components.*;
 
-// CONTROLADOR RAIZ: ARMA EL MARCO DE VENTANA, ALTERNA DASHBOARD/CONFIGURACION Y ORQUESTA LAS SONDAS DE RED EN HILOS DE
-// FONDO SEGUN LOS AJUSTES EDITABLES, VOLCANDO CADA RESULTADO AL HILO DE JAVAFX.
+// CONTROLADOR RAIZ: ARMA EL MARCO DE VENTANA, ALTERNA DASHBOARD/CONFIGURACION Y ATIENDE LAS ACCIONES DEL USUARIO. EL
+// DIAGNOSTICO CONTINUO VIVE EN Monitoring Y ENTREGA CADA RESULTADO A ESTA VISTA EN EL HILO DE JAVAFX.
 public final class DiagnosisController {
     private static final Marker IT = MarkerManager.getMarker(DiagnosisController.class.getSimpleName());
-    // OUI/PTR/NBNS SON MAS CAROS Y SOLO SE REPITEN CUANDO CADUCA SU IDENTIDAD.
     private static final long GAUGE_SETTLE_TIMEOUT_MS = 2_000L;
+    // UNA SOLA TRANSACCION DEL CONTROLADOR A LA VEZ ENTRE GUI Y MCP, CON LA ESPERA DE CONFIRMACION ACOTADA
+    private static final Semaphore ADAPTER_APPLY = new Semaphore(1);
+    private static final long ADAPTER_APPLY_MS = 90_000;
 
     private final FxmlView window = new FxmlView("/ui/screens/application.fxml");
     private final StackPane root = window.root();
-    private final ConnectionEvents events = new ConnectionEvents();
     private EventLogDialog eventView;
     private Button eventsBtn;
 
-    private volatile Settings settings = Settings.get();
-    private volatile Settings pingSettings = settings;
-    private String pingOverride;
-    private int pingInterface = -1;
-    private String pingGuid = "";
     private final StackPane views = window.node("screenHost");
     private final Region bar;
     private final DashboardScreen dashboard;
     private final Node dashNode;
+    private final Monitoring monitoring;
+    private final Orchestrator orchestrator;
     private Runnable configClose;
     private Node toolNode;
     private Runnable toolStop;
     private Object modeController;
     private String activeMode = "diagnosis";
-    // GATE DE PAUSA: MIENTRAS UNA HERRAMIENTA ESTA ACTIVA, LAS SONDAS PROGRAMADAS SE SALTAN
-    private volatile boolean toolMode;
-    // CONTROL DEL DIAGNOSTICO PROFUNDO: BOTON CON ESCUDO UAC Y LINEA DE RESULTADO HONESTA
-    private boolean deepStarted;
     private Label deepResult;
-
-    // SONDAS: POOL PUNTUAL, POOL DE ENRIQUECIMIENTO Y UN PROGRAMADOR (HILOS DAEMON DE ThreadTool)
-    private final ExecutorService pool = ThreadTool.pool("nexus-probe", 4);
-    private final ExecutorService tracePool = ThreadTool.pool("nexus-trace", 1);
-    private final Trace trace;
-    // LAS COMPROBACIONES CORTAS NO ESPERAN DETRAS DEL INVENTARIO NI DE LA INSPECCION DNS/TLS.
-    private final ExecutorService monitor = ThreadTool.pool("nexus-monitor", 6);
-    private final ExecutorService dnsPool = ThreadTool.pool("nexus-dns", 4);
-    // ENRIQUECIMIENTO DE DISPOSITIVOS (OUI + DNS INVERSO): APARTE PORQUE EL PTR PUEDE BLOQUEAR SEGUNDOS
-    private final ExecutorService enrich = ThreadTool.pool("nexus-enrich", 6);
-    // DIAGNOSTICO PROFUNDO APARTE: RETIENE SU HILO HASTA ~68 s (PROMPT DEL UAC + reap) Y AHOGARIA EL POOL DE SONDAS
-    private final ExecutorService deepPool = ThreadTool.pool("nexus-deep", 1);
-    private final ExecutorService driverPool = ThreadTool.pool("nexus-driver", 1);
-    // HOT VISOR: SALTOS EN PARALELO ACOTADOS POR ESTE POOL Y UNA RONDA CADA SEGUNDO EN SU PROPIO BUCLE
-    private final ExecutorService hotPool = ThreadTool.pool("nexus-hot", 12);
     private Future<?> driverInventory;
     private long driverGeneration;
-    private final ScheduledThreadPoolExecutor scheduler = new ScheduledThreadPoolExecutor(1, ThreadTool.daemon("nexus-ping"));
-    private final ProbeLoop pingLoop = new ProbeLoop("ping", scheduler, monitor);
-    private final ProbeLoop hotLoop = new ProbeLoop("hot visor", scheduler, monitor);
-    private final ProbeLoop eyeLoop = new ProbeLoop("IPv4/IPv6", scheduler, monitor);
-    private final ProbeLoop multiWanLoop = new ProbeLoop("Multi-WAN", scheduler, pool);
-    private final ProbeLoop lanLoop = new ProbeLoop("LAN", scheduler, monitor);
-    private final ProbeLoop gatewayLoop = new ProbeLoop("gateway", scheduler, monitor);
-    private final ProbeLoop adapterLoop = new ProbeLoop("adapters", scheduler, monitor);
-    private final ProbeLoop wifiLoop = new ProbeLoop("Wi-Fi", scheduler, monitor);
-    private final ProbeLoop discoveryLoop = new ProbeLoop("local inventory", scheduler, pool);
-    private final ProbeLoop upstreamLoop = new ProbeLoop("upstream topology", scheduler, pool);
-    private Set<String> upstreamScopes = Set.of();
-    private final ProbeLoop identityLoop = new ProbeLoop("public identity", scheduler, pool);
-    private final ProbeLoop hardwareLoop = new ProbeLoop("NIC hardware", scheduler, pool);
-    private final ProbeLoop interferenceLoop = new ProbeLoop("interference", scheduler, pool);
-    private final ProbeLoop pmtuLoop = new ProbeLoop("path MTU", scheduler, pool);
-    private final ProbeLoop dnsGuardLoop = new ProbeLoop("DNS security", scheduler, pool);
-    private final Map<String, ProbeLoop> resolverLoops = new ConcurrentHashMap<>();
-    private volatile ScheduledFuture<?> bandwidthTask;
+    // HILO VIRTUAL DEDICADO: INTERRUMPIRLO CIERRA AL INSTANTE EL SOCKET DE CONTROL iperf3 BLOQUEADO; SUS FLUJOS Y EL
+    // MUESTREADOR DE BUFFERBLOAT SI SON HILOS DE PLATAFORMA PROPIOS
     private Thread bandwidthWorker;
-    private volatile long traceGeneration;
-    private volatile boolean tracePending;
-    private volatile String observedPath = "";
-    private volatile boolean tracing;
-    private volatile Thread traceWorker;
-    private volatile boolean measuring;
-    // GATE DE EXCLUSIVIDAD: MIENTRAS MIDE EL ANCHO DE BANDA, LAS DEMAS SONDAS SE SALTAN
-    private volatile boolean bandwidthRunning;
-    private volatile boolean started;
+    // CADA GUARDADO PROGRAMA SU COMPROBACION; SOLO LA DEL ULTIMO CAMBIO PUEDE AVISAR
+    private volatile long saveGeneration;
     private boolean activated;
     private volatile boolean closed;
-    private final Object topologyLock = new Object();
-    private int topologyIfIndex = -1;
-    // HECHOS PARA EL RESCAN Y LA DETECCION CGNAT (c): IP LOCAL, GATEWAY, ASN DE LA IP PUBLICA Y DEL PRIMER PUBLICO
-    private volatile String factsLocalV4, factsLocalV6, factsGatewayV4;
-    private volatile Asn publicAsn, egressAsn;
-    // IDENTIDAD PUBLICA COMPLETA: LA IP PUBLICA Y EL ISP DE RDAP SON LO QUE PIDE UNA MESA DE SOPORTE
-    private volatile IdentityProbe.Identity lastIdentity;
-    private volatile int privateLevels;
-    // ULTIMOS RESULTADOS DE PING, DNS Y ANCHO DE BANDA PARA LOS CONSUMIDORES SECUNDARIOS
+    // RESULTADOS DE LAS ACCIONES DEL USUARIO PARA EL REPORTE: ANCHO DE BANDA, BUFFERBLOAT Y PUERTOS
     private volatile BufferbloatResult lastBloat;
-    private volatile Eyeballs.Report lastEyeballs;
-    private volatile Assessment lastDualStack;
-    private volatile MultiWan.Result lastMultiWan;
-    // ULTIMA FOTO DE HARDWARE; wifiTask REFRESCA LA RADIO INDEPENDIENTEMENTE DE LA RUTA PRIMARIA
-    private volatile SystemInfo.Hardware lastHardware;
-    // PATH MTU Y FOTO DE ADAPTADORES/RUTAS QUE CONSUME LA VISTA DE RUTA
-    private volatile Pmtu.PathMtu lastPmtu;
-    private String lastPmtuLogKey = "";
-    private volatile AdapterFacts.Snapshot lastAdapters;
-    // MONITOR RODANTE DE LA LAN: CINCO INTERVALOS POR NIC + DAD/ARP; DHCP SE ACTUALIZA DESDE EL HELPER ELEVADO
-    private volatile LanMonitor lanMonitor = new LanMonitor();
-    // EVENTO SYSTEM/TCPIP 4199: LA INSTANCIA CONSERVA LA MARCA DE AGUA Y NUNCA IMPORTA HISTORIAL.
-    private final Tcpip4199 tcpip4199 = new Tcpip4199();
-    private volatile LanAnomalies lastLan;
-    private volatile List<LanMonitor.GatewayCheck> lastGatewayChecks = List.of();
-    // SELLOS DE MEDICION (epoch-ms) PARA EL REPORTE Y LA FRESCURA INTERNA DE CADA SONDA
-    private volatile long lastBloatAt, lastEyeAt, lastMultiWanAt, lastPmtuAt, lastHardwareAt, lastAdaptersAt;
-    // ULTIMA FOTO DE INTERFERENCIA: TLS, PROXY, SERVICIOS Y ETW SE LEEN DE UNA VEZ
-    private volatile Interference lastInterference;
-    // SELLO DE MEDICION DE LA INTERFERENCIA PARA EL REPORTE
-    private volatile long lastInterferenceAt;
-    // ULTIMO DIAGNOSTICO PROFUNDO: DATOS ELEVADOS O UN ESTADO HONESTO CUANDO NO SE MIDIO
-    private volatile DeepDiagnosis.DeepResult lastDeepDiagnosis;
-    // ULTIMA SALUD DNS POR RESOLVER Y CONTADOR DE CICLO DE LAS SONDAS CARAS
-    private final Map<String, DnsHealth> health = new ConcurrentHashMap<>();
-    private final Map<String, DnsAggregate> lastDnsAggregates = new ConcurrentHashMap<>();
-    private final Map<String, Long> lastDnsAt = new ConcurrentHashMap<>();
-    // HANDOFFS DEL REPORTE: LAS SERIES VIVAS SE PUBLICAN COMO RECORDS INMUTABLES Y LA TOPOLOGIA SE RETIENE
-    // EN EL MODELO; EL REPORTE LOS LEE SIN RASPAR LA UI NI TOCAR SERIES MUTABLES DESDE OTRO HILO
-    private volatile PingStats lastPing;
-    private volatile List<Traceroute.Hop> lastTrace;
-    private volatile List<Traceroute.Leg> lastTraceLegs = List.of();
-    // HOT VISOR: MODO ELEGIDO, ULTIMA TRAZA COMPLETA (SOLO HILO FX), TRAZA QUE SIRVE EL BUCLE Y COMPUERTA DEL PING
-    private volatile TraceMode traceMode = TraceMode.ROUTE;
-    private List<Traceroute.Leg> hotLegs = List.of(), hotServed;
-    private volatile boolean hotActive;
     private volatile BandwidthResult lastBandwidth;
-    private volatile long lastPingAt, lastTraceAt, lastBandwidthAt, lastIdentityAt, lastDeepDiagnosisAt;
-    private final NetworkDiagnosis networkDiagnosis = new NetworkDiagnosis();
+    private volatile long lastBloatAt, lastBandwidthAt;
     private final DashboardScreen.DeviceActions deviceActions;
-    private long renderedNetworkRevision;
     private final PortScanner portScanner = new PortScanner();
     private volatile PortScanner.Handle activePortScan;
     private volatile PortScanner.Summary lastPortScan;
@@ -186,47 +137,36 @@ public final class DiagnosisController {
     private volatile long lastPortScanAt;
     private volatile boolean configInFlight;
     private boolean testAdapterPending;
-    private AdapterFacts.Nic pendingTestAdapter;
-    private volatile TopologySource topologySource = new TopologySource("", 0);
-    private volatile boolean upstreamMeasured;
-    private volatile String factsHost;
-
-    @FunctionalInterface
-    interface Trace {
-        List<Traceroute.Leg> measure(Settings config, boolean ipv6, Consumer<List<Traceroute.Leg>> progress)
-                throws IOException, InterruptedException;
-    }
+    private Adapter pendingTestAdapter;
 
     public DiagnosisController() {
-        this((config, ipv6, progress) -> Traceroute.path(config.traceHost, config.traceMaxHops,
-                config.traceResolve, ipv6, -1, config, progress));
+        this((config, ipv6, progress) -> Traceroute.path(config.host, config.maxHops, config.resolve, ipv6, -1, progress));
     }
 
-    DiagnosisController(Trace trace) {
-        this.trace = Objects.requireNonNull(trace);
-        scheduler.setRemoveOnCancelPolicy(true);
+    DiagnosisController(Monitoring.Trace trace) {
         // CUERPO: PANTALLA DE DIAGNÓSTICO Y SUS ACCIONES
-        events.configure(settings, false);
         dashboard = new DashboardScreen();
-        Diagnostics.select("");
-        dashboard.setTestAdapterAction(this::selectTestAdapter);
-        dashboard.setIpEditAction(this::openIpEditor);
-        dashboard.setAdapterActions(nic -> openAdapterDriver(nic, true), nic -> openAdapterDriver(nic, false));
-        dashboard.itf().setRootsAction(audit -> InterferencePane.showRoots(root, audit));
+        monitoring = new Monitoring(new MonitorView(), Objects.requireNonNull(trace));
+        orchestrator = monitoring.orchestrator();
+        dashboard.testAdapterAction(this::selectTestAdapter);
+        dashboard.ipEditAction(this::openIpEditor);
+        dashboard.adapterActions(nic -> openAdapterDriver(nic, true), nic -> openAdapterDriver(nic, false));
+        dashboard.security().rootsAction(audit -> SecurityPane.showRoots(root, audit));
+        deepResult = dashboard.security().deepProgress();
         deviceActions = new DashboardScreen.DeviceActions() {
             @Override
-            public void portal(String connection, DashboardScreen.DeviceRow device, String url) {
+            public void portal(String connection, Device device, String url) {
                 URI target = URI.create(url);
                 int port = target.getPort() > 0 ? target.getPort() : "https".equals(target.getScheme()) ? 443 : 80;
-                String address = DeviceTable.address(device);
+                Ip address = device.ip();
                 if (!url.equals(ServiceProbe.portal(address, port))) return;
-                AdapterFacts.Snapshot adapters = AdapterFacts.capture();
-                int scope = TopologySubnet.interfaceIndex(connection);
+                Adapter.Snapshot adapters = AdapterFacts.capture();
+                int scope = Segment.interfaceIndex(connection);
                 int expected = adapters.nics().stream().filter(nic -> nic.ifIndex() == scope)
-                        .mapToInt(nic -> IpTools.isV6Literal(address) ? nic.ipv6IfIndex() : nic.ifIndex()).findFirst().orElse(-1);
+                        .mapToInt(nic -> address.v6() ? nic.ipv6IfIndex() : nic.ifIndex()).findFirst().orElse(-1);
                 int actual = AdapterFacts.routeIfIndex(adapters, address, -1);
                 if (expected >= 0 && actual >= 0 && expected != actual) {
-                    String route = adapters.nics().stream().filter(nic -> nic.ifIndex() == actual || nic.ipv6IfIndex() == actual).map(AdapterFacts.Nic::friendly).findFirst().orElse("otra interfaz");
+                    String route = adapters.nics().stream().filter(nic -> nic.ifIndex() == actual || nic.ipv6IfIndex() == actual).map(Adapter::friendly).findFirst().orElse("otra interfaz");
                     Components.message(root, I_GLOBE, State.AMBER, "Ruta del portal",
                             "Windows dirige " + address + " por " + route + ". Usa una dirección del dispositivo alcanzable por la conexión seleccionada.");
                     return;
@@ -243,33 +183,21 @@ public final class DiagnosisController {
             }
 
             @Override
-            public void ping(String connection, DashboardScreen.DeviceRow device, String address) {
+            public void ping(String connection, Device device, Ip address) {
                 pingDevice(connection, address);
             }
 
             @Override
-            public void wake(String connection, DashboardScreen.DeviceRow device) {
+            public void wake(String connection, Device device) {
                 wakeDevice(connection, device);
             }
 
             @Override
-            public void scan(String connection, DashboardScreen.DeviceRow device) {
+            public void scan(String connection, Device device) {
                 scanDevice(connection, device);
             }
         };
-        dashboard.setDeviceActions(deviceActions);
-        networkDiagnosis.listen(snapshot -> Platform.runLater(() -> {
-            if (!closed && snapshot.revision() > renderedNetworkRevision) {
-                renderedNetworkRevision = snapshot.revision();
-                dashboard.applyNetwork(snapshot);
-                Set<String> scopes = snapshot.adapters().stream().flatMap(adapter -> adapter.networks().stream())
-                        .filter(network -> network.kind() == Topology.Kind.WAN || network.kind() == Topology.Kind.ONT
-                                || network.kind() == Topology.Kind.UPSTREAM_ROUTER).map(network -> network.id()).collect(Collectors.toSet());
-                boolean added = !upstreamScopes.containsAll(scopes);
-                upstreamScopes = scopes;
-                if (added) upstreamLoop.requestAfterCurrent();
-            }
-        }));
+        dashboard.deviceActions(deviceActions);
         dashNode = dashboard.node();
         views.getChildren().add(dashNode);
 
@@ -279,21 +207,18 @@ public final class DiagnosisController {
         frame.getChildren().addFirst(bar);
 
         // ACTUALIZACIÓN: EVENTOS Y SONDAS COMPARTEN EL CICLO DE VIDA DE LA VENTANA
-        // UNA Timeline INFINITA MANTENDRÍA LOS PULSOS DE JAVAFX A 60 Hz; EL PROGRAMADOR SOLO DESPIERTA CADA 500 ms
-        scheduler.scheduleWithFixedDelay(() -> Platform.runLater(() -> {
+        // UNA Timeline INFINITA MANTENDRÍA LOS PULSOS DE JAVAFX A 60 Hz; EL HILO LIGERO SOLO DESPIERTA CADA 500 ms
+        orchestrator.every(500, () -> Platform.runLater(() -> {
             if (closed) return;
-            if (!bandwidthRunning && !toolMode) events.log().settle(System.currentTimeMillis());
-            if (eventView != null && eventView.showing())
-                eventView.refresh(events.log(), bandwidthRunning || toolMode);
-        }), 500, 500, TimeUnit.MILLISECONDS);
+            boolean paused = orchestrator.exclusive();
+            if (!paused) monitoring.events().log().settle(System.currentTimeMillis());
+            if (eventView != null && eventView.showing()) eventView.refresh(monitoring.events().log(), paused);
+        }));
 
-        // EL PROGRESO PERMANECE JUNTO A LOS RESULTADOS DEL DIAGNOSTICO PROFUNDO.
-        dashboard.itf().setDeepResult(deepResult);
-
-        dashboard.setPingTarget(settings.pingHost);
-        dashboard.setTraceTarget(settings.traceHost);
-        dashboard.traceRefresh.setOnAction(e -> runTrace());
-        dashboard.setTraceModeAction(this::traceMode);
+        dashboard.pingTarget(PING.host);
+        dashboard.traceTarget(TRACE.host);
+        dashboard.traceRefresh.setOnAction(e -> monitoring.runTrace());
+        dashboard.traceModeAction(mode -> monitoring.hotVisor(mode == TraceMode.HOT_VISOR));
         dashboard.bwRefresh.setOnAction(e -> runBandwidth());
         dashboard.bwCancel.setOnAction(e -> cancelBandwidth());
 
@@ -305,82 +230,47 @@ public final class DiagnosisController {
         if (closed || activated) return;
         activated = true;
 
-        // LA PRUEBA SATURA EL ENLACE CONTRA UN SERVIDOR PUBLICO AJENO: SOLO ARRANCA SOLA CON CONSENTIMIENTO Y FUERA
-        // DEL INTERVALO MINIMO. SIN ELLO EL RESTO DEL DIAGNOSTICO EMPIEZA YA Y LA MEDICION ESPERA AL BOTON
-        if (!SMOKE && settings.bwAutoAllowed()) {
-            runBandwidth();
-        } else {
-            dashboard.updateBandwidth(0, false, "EN ESPERA", "", bwWaitingSub());
-            if (!SMOKE) onBandwidthDone();
-        }
+        // LA PRUEBA SATURA EL ENLACE CONTRA UN SERVIDOR PUBLICO AJENO: SOLO CORRE CUANDO EL USUARIO O MCP LA PIDEN
+        dashboard.updateBandwidth(0, false, "SIN MEDIR", "", "Pulsa ↻ para medir (usa un servidor de terceros)");
+        if (!SMOKE) monitoring.start();
 
         // ATAJO DE VERIFICACION / SOPORTE
         String requestedView = Installation.env("NEXUS_VIEW");
         if ("config".equalsIgnoreCase(requestedView)) openConfig();
         else if ("events".equalsIgnoreCase(requestedView)) openEvents();
         else if ("load-test".equalsIgnoreCase(requestedView)) openLoadTest();
-
+        else if ("security".equalsIgnoreCase(requestedView)) dashboard.view(DashboardScreen.View.SECURITY);
     }
 
     public StackPane node() {
         return root;
     }
 
+    // CIERRE DETERMINISTA: POPUPS Y HERRAMIENTA, ESCANEO DE PUERTOS Y DESPUES EL DIAGNOSTICO CONTINUO CON SU ESPERA ACOTADA
     public void close() {
-        if (bandwidthWorker != null) bandwidthWorker.interrupt();
+        Thread worker = bandwidthWorker;
+        if (worker != null) worker.interrupt();
         if (closed) return;
         closed = true;
-        hotActive = false;
         dismissPopups(root);
         dashboard.close();
         Runnable stop = toolStop;
         toolStop = null;
         if (stop != null) stop.run();
-        for (ProbeLoop loop: List.of(pingLoop, hotLoop, eyeLoop, multiWanLoop, lanLoop, gatewayLoop, adapterLoop, wifiLoop,
-                discoveryLoop, upstreamLoop, identityLoop, hardwareLoop, interferenceLoop, pmtuLoop, dnsGuardLoop))
-            loop.close();
-        resolverLoops.values().forEach(ProbeLoop::close);
-        scheduler.shutdownNow();
         PortScanner.Handle scan = activePortScan;
         if (scan != null) scan.cancel();
         portScanner.close();
-        pool.shutdownNow();
-        tracePool.shutdownNow();
-        hotPool.shutdownNow();
-        networkDiagnosis.close();
-        monitor.shutdownNow();
-        dnsPool.shutdownNow();
-        enrich.shutdownNow();
-        deepPool.shutdownNow();
         driverGeneration++;
-        driverPool.shutdownNow();
+        monitoring.close();
     }
 
-    // REUNE LOS HANDOFFS Y DELEGA EN EL COLECTOR; NO SONDEA NI TOCA NODOS FX.
-    // LA EXPORTACION DEBE INVOCARLO FUERA DEL HILO FX
+    /** Arranca el diagnóstico profundo, que corre periódicamente en el proceso elevado. */
+    public void startDeepDiagnosis() {
+        monitoring.startDeep();
+    }
+
+    // REUNE LOS RESULTADOS Y DELEGA EN EL COLECTOR; NO SONDEA NI TOCA NODOS FX. LA EXPORTACION LO INVOCA FUERA DEL HILO FX
     public DiagnosisReport buildReport() {
-        Settings reportSettings;
-        PingStats ping;
-        long pingAt;
-        synchronized (pingLoop) {
-            reportSettings = settings.copy();
-            reportSettings.pingHost = pingSettings.pingHost;
-            reportSettings.pingFamily = pingSettings.pingFamily;
-            ping = lastPing;
-            pingAt = lastPingAt;
-        }
-        Map<String, DnsAggregate> dnsAggregates;
-        Map<String, Long> dnsAt;
-        synchronized (lastDnsAggregates) {
-            dnsAggregates = Map.copyOf(lastDnsAggregates);
-            dnsAt = Map.copyOf(lastDnsAt);
-        }
-        MultiWan.Result multiWan;
-        long multiWanAt;
-        synchronized (multiWanLoop) {
-            multiWan = lastMultiWan;
-            multiWanAt = lastMultiWanAt;
-        }
         PortScanner.Summary portScan;
         List<Integer> openPorts;
         long portScanAt;
@@ -389,18 +279,11 @@ public final class DiagnosisController {
             openPorts = List.copyOf(lastOpenPorts);
             portScanAt = lastPortScanAt;
         }
-        ReportInput in = new ReportInput(System.currentTimeMillis(), factsHost, lastIdentity, publicAsn, egressAsn,
-                privateLevels, factsLocalV4, factsGatewayV4, lastIdentityAt, multiWan, multiWanAt,
-                lastAdapters, lastAdaptersAt,
-                lastPmtu, lastPmtuAt, lastBloat, lastBloatAt, lastEyeballs, lastDualStack, lastEyeAt, ping,
-                pingAt, lastTrace, lastTraceLegs, lastTraceAt, lastBandwidth, lastBandwidthAt, lastHardware, lastHardwareAt,
-                lastLan, dnsAggregates, dnsAt, List.copyOf(health.values()), lastInterference, lastInterferenceAt,
-                lastDeepDiagnosis, lastDeepDiagnosisAt, portScan, openPorts, portScanAt,
-                events.log().entries(), networkDiagnosis.snapshot(), reportSettings);
-        return ReportCollector.collect(in);
+        return ReportCollector.collect(monitoring.report(lastBandwidth, lastBandwidthAt, lastBloat, lastBloatAt,
+                portScan, openPorts, portScanAt));
     }
 
-    // EXPORTA EL REPORTE A PDF: EL DIALOGO DE GUARDADO VA EN EL HILO FX Y LA GENERACION/ESCRITURA EN EL POOL DE SONDAS
+    // EXPORTA EL REPORTE A PDF: EL DIALOGO DE GUARDADO VA EN EL HILO FX Y LA GENERACION/ESCRITURA EN UN TRABAJO PESADO
     private void exportReport(Button btn) {
         FileChooser fc = new FileChooser();
         fc.setTitle("Guardar reporte en PDF");
@@ -413,13 +296,12 @@ public final class DiagnosisController {
         // MISMO CUIDADO QUE EN runBandwidth: FOCO FUERA DEL BOTON ANTES DE DESHABILITARLO
         root.requestFocus();
         btn.setDisable(true);
-        pool.submit(() -> {
+        orchestrator.run("PDF report", () -> {
             try {
                 byte[] pdf = new PdfReportRenderer().render(buildReport());
                 Files.write(target.toPath(), pdf);
                 LOGGER.info(IT, "PDF report written to {} ({} bytes)", target, pdf.length);
-            } catch (Throwable e) {
-                // Throwable Y NO SOLO EXCEPTION: submit(Runnable) TRAGA LO QUE ESCAPE Y EL FALLO SERIA INVISIBLE
+            } catch (IOException e) {
                 LOGGER.warn(IT, "PDF report export failed", e);
             } finally {
                 Platform.runLater(() -> btn.setDisable(false));
@@ -427,61 +309,70 @@ public final class DiagnosisController {
         });
     }
 
+    // BARRA DE TITULO: SELECTOR RED | SEGURIDAD Y ESTADO GENERAL A LA IZQUIERDA, HERRAMIENTAS A LA DERECHA
     private Region titleBar() {
-        deepResult = styled("", "nx-sub");
-
         Button nexusBtn = iconButton(nexusLogo(), "Herramientas NeXus", this::chooseTool);
         nexusBtn.setId("nexus-tools-button");
         eventsBtn = iconButton(I_STREAM, "Registro de eventos", this::openEvents);
         eventsBtn.setId("event-log-button");
         Button configBtn = iconButton(I_SETTING, "Configuración", this::openConfig);
         configBtn.setId("config-button");
-        Node generalState = dashboard.overviewNode();
-        HBox header = toolbar(generalState, nexusBtn, eventsBtn, configBtn);
+        HBox header = toolbar(dashboard.header(), nexusBtn, eventsBtn, configBtn);
         header.widthProperty().addListener((observable, oldWidth, newWidth) ->
-                dashboard.setOverviewCompact(newWidth.doubleValue() < 800));
+                dashboard.overviewCompact(newWidth.doubleValue() < 800));
         return header;
+    }
+
+    /** Vista visible del diagnóstico: network o security. */
+    public String view() {
+        return dashboard.view().name().toLowerCase(Locale.ROOT);
+    }
+
+    /** Cambia la vista del diagnóstico; acepta network o security. */
+    public void view(String name) {
+        dashboard.view(DashboardScreen.View.valueOf(name.toUpperCase(Locale.ROOT)));
     }
 
     private void openEvents() {
         if (eventView != null && eventView.showing()) return;
         eventView = new EventLogDialog(root, this::exportReport);
-        eventView.refresh(events.log(), bandwidthRunning || toolMode);
+        eventView.refresh(monitoring.events().log(), orchestrator.exclusive());
     }
 
     // CONFIG SE CONSTRUYE FRESCA EN CADA APERTURA PARA QUE CANCELAR DESCARTE LOS CAMBIOS SIN GUARDAR
     private void openConfig() {
         if (configClose != null) return;
-        SettingsDialog config = new SettingsDialog(settings, this::closeConfig, this::saveConfig, this::openIpEditor);
-        configClose = popup(root, config.node(), 1100, 780, () -> configClose = null);
-        config.node().getParent().setId("config-overlay");
-    }
-
-    private void closeConfig() {
-        if (configClose != null) configClose.run();
+        // SettingsDialog ENTREGA UN BORRADOR COMPLETO; AQUI SE PERSISTE Y SE APLICA EN CALIENTE
+        var dialog = dialog(root, new SettingsDialog(Draft.current(), draft -> {
+            try {
+                configure(draft, true);
+            } catch (IllegalArgumentException | IllegalStateException failure) {
+                message(root, I_SETTING, State.BAD, "Configuración", failure.getMessage());
+            }
+        }, this::openIpEditor).node(),
+                1100, 780, () -> configClose = null);
+        dialog.panel().getParent().setId("config-overlay");
+        configClose = dialog.dismiss();
     }
 
     // POPUP DE HERRAMIENTAS DE RED LOCAL SOBRE LA RAIZ
     private void chooseTool() {
-        if (toolMode) return;
+        if (orchestrator.exclusive(Exclusive.TOOL)) return;
         FxmlView tools = new FxmlView("/ui/dialogs/tools.fxml");
         Button loadTest = tools.node("loadTest");
-        loadTest.setGraphic(icon(I_NETWORK, 18, TEXT));
-        Button cancel = button("Cancelar", null, false);
-        VBox cardBox = dialogPanel(I_NETWORK, "Herramientas NeXus", "Utilidades para probar y estresar la red local",
-                tools.root(), cancel);
-        Runnable dismiss = popup(root, cardBox, 460, 240, () -> {});
+        loadTest.setGraphic(icon(I_NETWORK, 18, Tone.TEXT));
+        Runnable dismiss = dialog(root, I_NETWORK, "Herramientas NeXus", "Utilidades para probar y estresar la red local",
+                tools.root(), 460, 240, () -> {}, button("Cancelar", null, false)).dismiss();
         loadTest.setOnAction(e -> { dismiss.run(); openLoadTest(); });
-        cancel.setOnAction(e -> dismiss.run());
         loadTest.requestFocus();
     }
 
     private void openLoadTest() {
-        LoadTestScreen screen = new LoadTestScreen(networkDiagnosis, new DeviceTable.Actions() {
-            public void portal(String connection, DashboardScreen.DeviceRow device, String url) { deviceActions.portal(connection, device, url); }
-            public void wake(String connection, DashboardScreen.DeviceRow device) { deviceActions.wake(connection, device); }
-            public void scan(String connection, DashboardScreen.DeviceRow device) { deviceActions.scan(connection, device); }
-            public void ping(String connection, DashboardScreen.DeviceRow device, String address) {}
+        LoadTestScreen screen = new LoadTestScreen(monitoring.diagnosis(), orchestrator, new DeviceTable.Actions() {
+            public void portal(String connection, Device device, String url) { deviceActions.portal(connection, device, url); }
+            public void wake(String connection, Device device) { deviceActions.wake(connection, device); }
+            public void scan(String connection, Device device) { deviceActions.scan(connection, device); }
+            public void ping(String connection, Device device, Ip address) {}
         }, this::closeTool);
         showTool(screen.node(), screen::close);
         modeController = screen;
@@ -490,21 +381,16 @@ public final class DiagnosisController {
 
     // PAUSA EL DIAGNOSTICO Y OCULTA EL DASHBOARD Y LA BARRA DE TITULO MIENTRAS DURA LA HERRAMIENTA
     private void showTool(Node created, Runnable stop) {
-        closeConfig();
-        toolMode = true;
-        syncHotVisor();
-        if (tracing) invalidateTrace();
-        if (bandwidthRunning) cancelBandwidth();
-        Diagnostics.invalidate();
+        if (configClose != null) configClose.run();
+        if (orchestrator.exclusive(Exclusive.BANDWIDTH)) cancelBandwidth();
+        monitoring.exclusive(Exclusive.TOOL, true);
         if (toolStop != null) toolStop.run();
         if (toolNode != null) views.getChildren().remove(toolNode);
         toolStop = stop;
         toolNode = created;
         views.getChildren().add(toolNode);
-        dashNode.setVisible(false);
-        dashNode.setManaged(false);
-        bar.setVisible(false);
-        bar.setManaged(false);
+        show(dashNode, false);
+        show(bar, false);
     }
 
     // LIBERA LA HERRAMIENTA, REANUDA EL DIAGNOSTICO Y VUELVE AL DASHBOARD
@@ -516,61 +402,32 @@ public final class DiagnosisController {
             views.getChildren().remove(toolNode);
             toolNode = null;
         }
-        toolMode = false;
-        syncHotVisor();
         activeMode = "diagnosis";
         modeController = null;
-        AdapterFacts.invalidate();
-        dashNode.setVisible(true);
-        dashNode.setManaged(true);
-        bar.setVisible(true);
-        bar.setManaged(true);
-        if (tracePending) runTrace();
+        show(dashNode, true);
+        show(bar, true);
+        monitoring.exclusive(Exclusive.TOOL, false);
     }
 
-    // SettingsDialog YA VOLCO LOS CAMPOS A settings; AQUI SE PERSISTE Y SE APLICA EN CALIENTE
-    private void saveConfig(Settings draft) {
-        try { configure(draft, true); }
-        catch (IllegalArgumentException | IllegalStateException failure) {
-            message(root, I_SETTING, State.BAD, "Configuración", failure.getMessage());
+    /**
+     * Valida y aplica un borrador completo; con persist waterconfig lo guarda en settings.toml y, si tras su ventana de
+     * escritura sigue pendiente, la interfaz avisa que el cambio solo dura esta sesión.
+     */
+    public void configure(Draft draft, boolean persist) {
+        monitoring.configure(draft, persist);
+        if (persist && !closed) {
+            long generation = ++saveGeneration;
+            // waterconfig ESCRIBE EN SU HILO; SI EL CAMBIO SIGUE PENDIENTE TRAS SU TICK, settings.toml NO SE PUDO GUARDAR
+            orchestrator.after(NexusConfig.SAVE_WINDOW_MS, () -> {
+                if (generation == saveGeneration && !NexusConfig.saved()) Platform.runLater(() -> {
+                    if (!closed) message(root, I_SETTING, State.BAD, "Configuración",
+                            "No se pudo guardar settings.toml; los cambios se aplicaron solo en esta sesión.");
+                });
+            });
         }
-    }
-
-    public void configure(Settings draft, boolean persist) {
-        Settings previous = settings;
-        String invalid = draft.validationError();
-        if (!invalid.isEmpty()) throw new IllegalArgumentException(invalid);
-        if (!(persist ? Settings.persistAndInstall(draft) : Settings.install(draft)))
-            throw new IllegalStateException("No se pudo guardar o aplicar la configuración de Nexus.");
-        settings = draft;
-        if (!previous.pingHost.equals(draft.pingHost) || !previous.pingFamily.equals(draft.pingFamily)) {
-            pingOverride = null;
-            pingInterface = -1;
-            pingGuid = "";
-        }
-        events.configure(draft, true);
-        networkDiagnosis.clearMetadata();
-        SystemInfo.invalidateNames();
-        Topology.invalidateNames();
-        if (previous.timing(LAN_INTERVAL) != draft.timing(LAN_INTERVAL)
-                || previous.timing(CONFLICT_RETENTION) != draft.timing(CONFLICT_RETENTION)) {
-            lanMonitor = new LanMonitor();
-            if (lastDeepDiagnosis != null) lanMonitor.updateDhcp(lastDeepDiagnosis.dhcp());
-        }
-        invalidateTrace();
-        lastPmtu = null;
-        lastPmtuLogKey = "";
-        dashboard.path().updatePathMtus(null);
-        dashboard.path().updatePmtu(null, 0, 0, "", 0);
-        dashboard.setTraceTarget(settings.traceHost);
-        dashboard.setResolvers(settings.resolvers);
-        // UN RESOLVER BORRADO DEBE DESAPARECER TAMBIEN DEL MODELO: SI NO, SEGUIA SALIENDO EN EL REPORTE PARA SIEMPRE
-        Set<String> live = new HashSet<>();
-        for (Settings.Resolver r: settings.resolvers) live.add(r.ip());
-        health.keySet().retainAll(live);
-        if (started) restartProbes();
-        runTrace();
-        closeConfig();
+        dashboard.traceTarget(TRACE.host);
+        dashboard.resolvers(DNS.resolvers);
+        if (configClose != null) configClose.run();
     }
 
     // EL POPUP SOLO RECOLECTA DATOS; CAPTURA Y PRIVACIDAD SE LEEN FUERA DE FX ANTES DE MOSTRARLO.
@@ -579,38 +436,34 @@ public final class DiagnosisController {
     }
 
     // EL INVENTARIO DEL DRIVER ES INDEPENDIENTE DE LAS SONDAS; CANCELAR DESCARTA SU RESPUESTA TARDIA.
-    private void openAdapterDriver(AdapterFacts.Nic nic, boolean edit) {
+    private void openAdapterDriver(Adapter nic, boolean edit) {
         if (closed) return;
-        if (configInFlight || edit && bandwidthRunning) {
+        if (configInFlight || edit && orchestrator.exclusive(Exclusive.BANDWIDTH)) {
             message(root, edit ? I_SETTING : I_STREAM, State.AMBER, "Adaptador",
                     configInFlight ? "Ya existe una edición o consulta de red en curso."
                             : "Espera a que termine la medición de ancho de banda.");
             return;
         }
-        NetConfig.Target target = new NetConfig.Target(nic.ifIndex() > 0 ? nic.ifIndex() : nic.ipv6IfIndex(), nic.guid());
+        Adapter.Target target = new Adapter.Target(nic.ifIndex() > 0 ? nic.ifIndex() : nic.ipv6IfIndex(), nic.guid());
         if (!NetConfig.validTarget(target)) {
             message(root, edit ? I_SETTING : I_STREAM, State.NEUTRAL, "Adaptador", "Windows no proporcionó una identidad válida para consultar este adaptador.");
             return;
         }
         configInFlight = true;
         long generation = ++driverGeneration;
-        Button cancel = button("Cancelar", null, false);
         FxmlView loading = new FxmlView("/ui/dialogs/task-progress.fxml");
-        Label pending = loading.node("message");
-        pending.setText("Leyendo las propiedades y los valores publicados por Windows…");
-        VBox body = loading.root();
-        VBox panel = dialogPanel(edit ? I_SETTING : I_STREAM, edit ? "Ajustes del adaptador" : "Informe del adaptador",
-                nic.friendly(), body, cancel);
-        panel.setId("adapter-driver-loading");
-        Runnable dismiss = popup(root, panel, 560, 240, () -> {
-            if (driverGeneration != generation) return;
-            driverGeneration++;
-            configInFlight = false;
-            Future<?> inventory = driverInventory;
-            if (inventory != null) inventory.cancel(true);
-        });
-        cancel.setOnAction(event -> dismiss.run());
-        driverInventory = driverPool.submit(() -> {
+        loading.<Label>node("message").setText("Leyendo las propiedades y los valores publicados por Windows…");
+        var dialog = dialog(root, edit ? I_SETTING : I_STREAM, edit ? "Ajustes del adaptador" : "Informe del adaptador",
+                nic.friendly(), loading.root(), 560, 240, () -> {
+                    if (driverGeneration != generation) return;
+                    driverGeneration++;
+                    configInFlight = false;
+                    Future<?> inventory = driverInventory;
+                    if (inventory != null) inventory.cancel(true);
+                }, button("Cancelar", null, false));
+        dialog.panel().setId("adapter-driver-loading");
+        Runnable dismiss = dialog.dismiss();
+        driverInventory = orchestrator.run("adapter driver capture", () -> {
             AdapterDriver.Snapshot captured = AdapterDriver.capture(target);
             AdapterDriver.Snapshot snapshot = captured.name().isBlank()
                     ? new AdapterDriver.Snapshot(captured.target(), captured.deviceId(), nic.friendly(), captured.capturedAt(),
@@ -618,7 +471,7 @@ public final class DiagnosisController {
             Platform.runLater(() -> {
                 if (closed || generation != driverGeneration) return;
                 dismiss.run();
-                if (toolMode) return;
+                if (orchestrator.exclusive(Exclusive.TOOL)) return;
                 configInFlight = true;
                 if (edit) AdapterDriverDialog.settings(root, snapshot, selected -> {
                     configInFlight = true;
@@ -637,50 +490,64 @@ public final class DiagnosisController {
             message(root, I_SETTING, State.BAD, "Ajustes del adaptador", problem);
             return;
         }
-        byte[] request;
-        try {
-            request = AdapterDriver.encode(edit);
-        } catch (IllegalArgumentException e) {
-            configInFlight = false;
-            message(root, I_SETTING, State.BAD, "Ajustes del adaptador", "El lote de ajustes no es válido: " + e.getMessage());
-            return;
-        }
         Runnable progress = message(root, I_SETTING, State.NEUTRAL, "Ajustes del adaptador",
                 edit.restart() ? "Aplicando ajustes y reiniciando el adaptador. La conexión se interrumpirá temporalmente."
                         : "Guardando ajustes. Los cambios que lo necesiten quedarán pendientes de reiniciar el adaptador.");
-        driverPool.submit(() -> {
-            AdapterDriver.Result result;
-            try {
-                if (Privilege.elevated()) result = AdapterDriver.apply(edit);
-                else {
-                    Elevated.Session<AdapterDriver.Result> session = Elevated.run(true,
-                            peer -> exchangeAdapterSettings(peer, request));
-                    result = switch (session.outcome()) {
-                        case OK -> session.value();
-                        case DECLINED -> new AdapterDriver.Result(false, false, false, "Se canceló la solicitud de permisos; no se aplicaron cambios.");
-                        case UNAVAILABLE_IN_DEV -> new AdapterDriver.Result(false, false, false, "La elevación no está disponible.");
-                        case FAILED -> new AdapterDriver.Result(false, false, false, "No se pudo iniciar el proceso con permisos de administrador (" + session.code() + ").");
-                    };
-                }
-            } catch (RuntimeException | LinkageError e) {
-                LOGGER.error(IT, "adapter settings failed", e);
-                result = new AdapterDriver.Result(false, false, true,
-                        "No se pudo confirmar el resultado. Consulta el informe del adaptador. " + Text.dash(e.getMessage()));
-            }
-            AdapterDriver.Result finished = result;
+        // LA ESPERA DE LA TRANSACCION (HASTA 90 s) ES UN TRABAJO PESADO PUNTUAL; LA SESION ELEVADA TIENE SU PROPIO HILO
+        orchestrator.run("adapter settings", () -> {
+            AdapterDriver.Result finished = applyAdapterSettings(edit);
             Platform.runLater(() -> {
                 configInFlight = false;
                 if (closed) return;
                 progress.run();
                 message(root, I_SETTING, finished.applied() ? State.GOOD : finished.reverted() ? State.AMBER : State.BAD,
                         "Ajustes del adaptador", finished.reason());
-                adapterLoop.request();
-                hardwareLoop.request();
-                identityLoop.request();
-                multiWanLoop.request();
-                wifiLoop.request();
+                monitoring.adapterChanged();
             });
         });
+    }
+
+    /**
+     * Aplica el lote en el helper elevado, donde la transacción y su reversión terminan aunque la GUI se cierre. Solo
+     * corre una aplicación a la vez (GUI y MCP); sin confirmación en 90 s el estado se informa como no confirmado.
+     */
+    public static AdapterDriver.Result applyAdapterSettings(AdapterDriver.Edit edit) {
+        byte[] request;
+        try {
+            request = AdapterDriver.encode(edit);
+        } catch (IllegalArgumentException e) {
+            return new AdapterDriver.Result(false, false, false, "El lote de ajustes no es válido: " + e.getMessage());
+        }
+        if (!ADAPTER_APPLY.tryAcquire())
+            return new AdapterDriver.Result(false, false, false, "Ya se están aplicando ajustes del adaptador; espera a que terminen.");
+        // EL PERMISO SE LIBERA CUANDO EL HELPER RESPONDE, AUNQUE ESTE LLAMADOR HAYA DEJADO DE ESPERAR
+        FutureTask<AdapterDriver.Result> session = new FutureTask<>(() -> {
+            try {
+                Elevated.Session<AdapterDriver.Result> s = Elevated.run(true, peer -> exchangeAdapterSettings(peer, request));
+                return switch (s.outcome()) {
+                    case OK -> s.value();
+                    case DECLINED -> new AdapterDriver.Result(false, false, false, "Se canceló la solicitud de permisos; no se aplicaron cambios.");
+                    case UNAVAILABLE_IN_DEV -> new AdapterDriver.Result(false, false, false, "La elevación no está disponible.");
+                    case FAILED -> new AdapterDriver.Result(false, false, false, "No se pudo iniciar el proceso con permisos de administrador (" + s.code() + ").");
+                };
+            } finally {
+                ADAPTER_APPLY.release();
+            }
+        });
+        // HILO DEDICADO: LA TRANSACCION DEL HELPER DEBE TERMINAR Y LIBERAR EL PERMISO AUNQUE EL LLAMADOR DEJE DE ESPERAR
+        Threads.start("nexus-adapter-apply", session);
+        try {
+            return session.get(ADAPTER_APPLY_MS, TimeUnit.MILLISECONDS);
+        } catch (TimeoutException e) {
+            return new AdapterDriver.Result(false, false, true, "El controlador no confirmó el resultado a tiempo; actualiza el informe.");
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return new AdapterDriver.Result(false, false, true, "Se dejó de esperar la confirmación del controlador; actualiza el informe.");
+        } catch (ExecutionException e) {
+            LOGGER.error(IT, "adapter settings failed", e.getCause());
+            return new AdapterDriver.Result(false, false, true,
+                    "No se pudo confirmar el resultado. Consulta el informe del adaptador. " + Text.dash(e.getCause().getMessage()));
+        }
     }
 
     public static AdapterDriver.Result exchangeAdapterSettings(HelperProtocol.Channel peer, byte[] request) {
@@ -699,31 +566,32 @@ public final class DiagnosisController {
         }
     }
 
-    private void openIpEditor(AdapterFacts.Nic requested) {
-        if (bandwidthRunning || configInFlight) {
+    private void openIpEditor(Adapter requested) {
+        boolean bandwidth = orchestrator.exclusive(Exclusive.BANDWIDTH);
+        if (bandwidth || configInFlight) {
             message(root, I_EDIT, State.AMBER, "Configuración de red",
-                    bandwidthRunning ? "Espera a que termine la medición de ancho de banda."
+                    bandwidth ? "Espera a que termine la medición de ancho de banda."
                             : "Ya existe una edición o transacción de red en curso.");
             return;
         }
         configInFlight = true;
         Runnable configOwner = configClose;
-        pool.submit(() -> {
-            AdapterFacts.Snapshot snapshot = AdapterFacts.capture();
-            AdapterFacts.Nic selected = snapshot == null || requested != null ? null : snapshot.primary();
+        orchestrator.run("IP editor capture", () -> {
+            Adapter.Snapshot snapshot = AdapterFacts.capture();
+            Adapter selected = snapshot == null || requested != null ? null : snapshot.primary();
             if (snapshot != null && requested != null) {
-                for (AdapterFacts.Nic nic: snapshot.nics()) {
+                for (Adapter nic: snapshot.nics()) {
                     if (nic.ifIndex() == requested.ifIndex() && nic.guid().equalsIgnoreCase(requested.guid())) {
                         selected = nic;
                         break;
                     }
                 }
             }
-            AdapterFacts.Nic target = selected;
+            Adapter target = selected;
             NetConfig.TemporaryAddressState privacy = NetConfig.temporaryAddressState();
             Platform.runLater(() -> {
                 // UNA CAPTURA TARDIA NO REABRE EL EDITOR TRAS CERRAR O SUSTITUIR SU DIALOGO.
-                if (closed || configClose != configOwner || toolMode) {
+                if (closed || configClose != configOwner || orchestrator.exclusive(Exclusive.TOOL)) {
                     configInFlight = false;
                     return;
                 }
@@ -741,8 +609,8 @@ public final class DiagnosisController {
         });
     }
 
-    private void applyIpConfiguration(AdapterFacts.Nic nic, IpConfigDialog.Request request) {
-        NetConfig.Target target = new NetConfig.Target(nic.ifIndex(), nic.guid());
+    private void applyIpConfiguration(Adapter nic, IpConfigDialog.Request request) {
+        Adapter.Target target = new Adapter.Target(nic.ifIndex(), nic.guid());
         List<NetConfig.Apply> plan = request.plan(target);
         if (plan.isEmpty()) {
             configInFlight = false;
@@ -757,23 +625,14 @@ public final class DiagnosisController {
         }
         Runnable progressDialog = message(root, I_EDIT, State.AMBER, "Configuración de red",
                 "Windows solicitará elevación. Nexus revertirá los cambios si la dirección, puerta de enlace o DNS no reaparecen en 20 segundos.");
-        pool.submit(() -> {
+        // LA TRANSACCION ESPERA A UAC Y A LA REVALIDACION (HASTA ~30 s): TRABAJO PESADO PUNTUAL; EL SONDEO DEL RETORNO
+        // DE LA RED CORRE EN EL ABANICO MIENTRAS EL HELPER ESPERA SU CONFIRMACION
+        orchestrator.run("IP configuration", () -> {
             try {
                 CountDownLatch rehomed = new CountDownLatch(1);
-                NetConfig.BatchResult result = NetConfig.applyViaHelper(plan,
-                        () -> ThreadTool.sweep().submit(() -> {
-                            if (waitForNetwork(target, request)) rehomed.countDown();
-                        }), rehomed);
-                SystemInfo.Facts facts = SystemInfo.facts();
-                synchronized (topologyLock) {
-                    refreshTopologyFacts(facts);
-                }
-                AdapterFacts.Snapshot adapters = AdapterFacts.capture();
-                lastAdapters = adapters;
-                long adaptersAt = System.currentTimeMillis();
-                lastAdaptersAt = adaptersAt;
+                NetConfig.BatchResult result = NetConfig.applyViaHelper(plan, rehome(target, request, rehomed), rehomed);
+                monitoring.networkChanged();
                 Platform.runLater(() -> {
-                    if (adapters != null) dashboard.path().updateRoutes(adapters, Iphlp.ifStats(), adaptersAt);
                     progressDialog.run();
                     message(root, I_EDIT, result.committed() ? State.NEUTRAL : State.BAD,
                             "Configuración de red", result.committed()
@@ -787,120 +646,132 @@ public final class DiagnosisController {
         });
     }
 
-    // RE-HOME: DIRECCIONES PREFERRED, GATEWAY ARP Y DNS VISIBLES; SIN ESTO EL HELPER EJECUTA ROLLBACK.
-    public static boolean waitForNetwork(NetConfig.Target target, IpConfigDialog.Request request) {
+    /**
+     * Acción que el helper ejecuta tras aplicar la configuración: comprueba cada medio segundo, hasta 16 s, que las
+     * direcciones, las puertas de enlace (ARP/ND) y el DNS pedidos reaparecen y entonces libera {@code rehomed}; sin
+     * esa señal el helper revierte.
+     */
+    public static Runnable rehome(Adapter.Target target, IpConfigDialog.Request request, CountDownLatch rehomed) {
         long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(16);
-        String stableV6 = request.addStableV6()
-                ? NetConfig.combineIpv6Suffix(request.observedV6(), request.ipv6Prefix(), request.ipv6Suffix()) : "";
-        while (System.nanoTime() < deadline && !Thread.currentThread().isInterrupted()) {
-            AdapterFacts.Nic current = null;
-            AdapterFacts.Snapshot snapshot = AdapterFacts.capture();
-            if (snapshot != null) for (AdapterFacts.Nic nic : snapshot.nics())
-                if (target.ifGuid().equalsIgnoreCase(nic.guid())) {
-                    current = nic;
-                    break;
+        Ip stableV6 = request.addStableV6() && request.observedV6() != null
+                ? NetConfig.combineIpv6Suffix(request.observedV6(), request.ipv6Suffix()) : null;
+        // CADA COMPROBACION ES E/S NATIVA (UN ARP PUEDE TARDAR ~3 s): CORRE EN EL ABANICO Y LA SIGUIENTE LA PROGRAMA EL
+        // HILO LIGERO, ASI NINGUN HILO DUERME ESPERANDO A QUE LA RED VUELVA
+        Runnable check = new Runnable() {
+            @Override
+            public void run() {
+                if (rehomed(target, request, stableV6)) rehomed.countDown();
+                else if (System.nanoTime() < deadline) {
+                    try {
+                        Threads.light().schedule(() -> Threads.fanout().execute(this), 500, TimeUnit.MILLISECONDS);
+                    } catch (RejectedExecutionException closing) {
+                        // LA APLICACION SE CIERRA: EL HELPER REVIERTE AL NO RECIBIR LA SEÑAL
+                    }
                 }
-            if (current != null && networkMatches(current, request, stableV6)) {
-                String gatewayIp = !request.ipv4Changed() ? ""
-                        : request.dhcpV4() ? current.gatewayV4() : request.gatewayV4();
-                Iphlp.NeighborResolution gateway = gatewayIp == null || gatewayIp.isBlank() ? null
-                        : Iphlp.resolveNeighbor(current.ifIndex(), gatewayIp);
-                boolean gatewayReady = gateway == null || gateway.mac() != null && !gateway.mac().isBlank();
-                Iphlp.NeighborResolution gatewayV6 = !request.gatewayV6Changed() ? null
-                        : Iphlp.resolveNeighbor(ipv6IfIndex(target.ifGuid(), current.ifIndex()), request.gatewayV6());
-                boolean gatewayV6Ready = gatewayV6 == null
-                        || gatewayV6.mac() != null && !gatewayV6.mac().isBlank();
-                if (gatewayReady && gatewayV6Ready) return true;
             }
-            try {
-                Thread.sleep(500);
-            } catch (InterruptedException e) {
-                Thread.currentThread().interrupt();
-                return false;
-            }
-        }
-        return false;
+        };
+        return () -> Threads.fanout().execute(check);
     }
 
-    private static boolean networkMatches(AdapterFacts.Nic nic, IpConfigDialog.Request request, String stableV6) {
+    private static boolean rehomed(Adapter.Target target, IpConfigDialog.Request request, Ip stableV6) {
+        Adapter current = null;
+        Adapter.Snapshot snapshot = AdapterFacts.capture();
+        if (snapshot != null) for (Adapter nic: snapshot.nics())
+            if (target.ifGuid().equalsIgnoreCase(nic.guid())) {
+                current = nic;
+                break;
+            }
+        if (current == null || !networkMatches(current, request, stableV6)) return false;
+        Ip gatewayIp = !request.ipv4Changed() ? null
+                : request.dhcpV4() ? current.gatewayV4() : request.gatewayV4();
+        Iphlp.NeighborResolution gateway = gatewayIp == null ? null : Iphlp.resolveNeighbor(current.ifIndex(), gatewayIp);
+        Ip gatewayV6Ip = request.gatewayV6Changed() ? request.gatewayV6() : null;
+        Iphlp.NeighborResolution gatewayV6 = gatewayV6Ip == null ? null
+                : Iphlp.resolveNeighbor(ipv6IfIndex(target.ifGuid(), current.ifIndex()), gatewayV6Ip);
+        return (gateway == null || gateway.mac() != null) && (gatewayV6 == null || gatewayV6.mac() != null);
+    }
+
+    private static boolean networkMatches(Adapter nic, IpConfigDialog.Request request, Ip stableV6) {
         if (request.ipv4Changed()) {
             if (request.dhcpV4()) {
-                if (!nic.dhcpV4Enabled() || nic.gatewayV4() == null || nic.gatewayV4().isBlank()
-                        || nic.unicastV4().stream().noneMatch(address -> address.dadState() == 4
-                        && !address.ip().startsWith("169.254."))) return false;
-            } else if (nic.unicastV4().stream().noneMatch(address -> request.ipv4().equals(address.ip())
-                    && address.prefix() == request.ipv4Prefix() && address.dadState() == 4)
-                    || !request.gatewayV4().equals(nic.gatewayV4())) return false;
+                // UN LEASE DHCP VALIDO NO ES APIPA (169.254/16): ESA LA ASIGNA WINDOWS CUANDO NINGUN SERVIDOR RESPONDE
+                if (!nic.dhcpV4Enabled() || nic.gatewayV4() == null
+                        || nic.unicastV4().stream().noneMatch(address -> address.preferred()
+                        && address.ip().scope() != Ip.Scope.LINK)) return false;
+            } else if (request.ipv4() == null || nic.unicastV4().stream().noneMatch(address -> address.ip().same(request.ipv4().ip())
+                    && address.prefixLength() == request.ipv4().prefixLength() && address.preferred())
+                    || nic.gatewayV4() == null || !nic.gatewayV4().same(request.gatewayV4())) return false;
         }
-        if (request.addStableV6() && nic.unicastV6().stream().noneMatch(address -> IpTools.sameIp(stableV6, address.ip())
-                && address.prefix() == request.ipv6Prefix() && address.dadState() == 4)) return false;
-        if (request.gatewayV6Changed() && !IpTools.sameIp(request.gatewayV6(), nic.gatewayV6())) return false;
+        if (request.addStableV6() && nic.unicastV6().stream().noneMatch(address -> address.ip().same(stableV6)
+                && address.prefixLength() == request.observedV6().prefixLength() && address.preferred())) return false;
+        if (request.gatewayV6Changed() && (nic.gatewayV6() == null || !nic.gatewayV6().same(request.gatewayV6()))) return false;
         if (request.dnsChanged()) {
-            List<String> active = new ArrayList<>(nic.dnsV4());
+            List<Ip> active = new ArrayList<>(nic.dnsV4());
             active.addAll(nic.dnsV6());
             if (request.dnsAutomatic()) {
                 return !active.isEmpty();
-            } else return request.dns().stream().allMatch(server ->
-                    active.stream().anyMatch(address -> IpTools.sameIp(server, address)));
+            } else return request.dns().stream().allMatch(server -> active.stream().anyMatch(address -> address.same(server)));
         }
         return true;
     }
 
     private static int ipv6IfIndex(String guid, int fallback) {
-        for (IphlpAdapter adapter: Iphlp.adapters())
+        for (Adapter adapter: Iphlp.adapters())
             if (guid.equalsIgnoreCase(adapter.guid()) && adapter.ipv6IfIndex() > 0) return adapter.ipv6IfIndex();
         return fallback;
     }
 
-    private void pingDevice(String connection, String target) {
-        if (target.isBlank()) return;
-        int index = TopologySubnet.interfaceIndex(connection);
-        if (index <= 0 || networkDiagnosis.snapshot().adapters().stream().flatMap(nic -> nic.networks().stream())
+    private void pingDevice(String connection, Ip target) {
+        if (target == null) return;
+        int index = Segment.interfaceIndex(connection);
+        if (index <= 0 || monitoring.diagnosis().snapshot().adapters().stream().flatMap(nic -> nic.networks().stream())
                 .noneMatch(network -> network.id().equals(connection))) {
             message(root, I_HEART, State.AMBER, "Ping", "La conexión del dispositivo ya no está disponible.");
             return;
         }
-        AdapterFacts.Snapshot adapters = AdapterFacts.capture();
-        try { Diagnostics.source(adapters, IpTools.parseIp(target), index); }
+        Adapter.Snapshot adapters = AdapterFacts.capture();
+        try { Diagnostics.source(adapters, target.inet(), index); }
         catch (IllegalArgumentException unavailable) {
             message(root, I_HEART, State.AMBER, "Ping", unavailable.getMessage());
             return;
         }
-        pingOverride = target;
-        pingInterface = index;
-        pingGuid = adapters.nics().stream().filter(nic -> nic.ifIndex() == index).map(AdapterFacts.Nic::guid).findFirst().orElse("");
-        restartPing(settings);
+        monitoring.pingDevice(target.text(), index,
+                adapters.nics().stream().filter(nic -> nic.ifIndex() == index).map(Adapter::guid).findFirst().orElse(""));
         dashboard.showPing();
     }
 
-    private void wakeDevice(String connection, DashboardScreen.DeviceRow device) {
-        String mac = LanActions.normalizeMac(device.mac());
-        if (mac != null) { sendWake(connection, device, mac); return; }
+    private void wakeDevice(String connection, Device device) {
+        // SOLO UNA MAC UNICAST IDENTIFICA LA TARJETA A DESPERTAR; SI LA FILA NO LA TIENE SE PIDE AL USUARIO
+        Mac mac = device.mac();
+        if (mac != null && mac.unicast()) { sendWake(connection, device, mac); return; }
         TextField address = new TextField();
         address.setId("wake-mac");
         address.setPromptText("AA:BB:CC:DD:EE:FF");
         Label hint = styled("MAC no disponible. Introduce la del dispositivo que quieres despertar.", "nx-sub");
         hint.setWrapText(true);
-        Button send = button("Enviar WoL", I_POWER, true), cancel = button("Cancelar", null, false);
+        Button send = button("Enviar WoL", I_POWER, true);
         send.setDisable(true);
-        address.textProperty().addListener((observable, old, value) -> send.setDisable(LanActions.normalizeMac(value) == null));
-        VBox panel = dialogPanel(I_POWER, "Wake-on-LAN · " + device.name(), DeviceTable.address(device), new VBox(10, hint, address), cancel, send);
-        panel.setId("wake-mac-dialog");
-        Runnable dismiss = popup(root, panel, 530, 230, () -> {});
-        cancel.setOnAction(event -> dismiss.run());
+        address.textProperty().addListener((observable, old, value) -> {
+            Mac typed = Mac.parse(value);
+            send.setDisable(typed == null || !typed.unicast());
+        });
+        var dialog = dialog(root, I_POWER, "Wake-on-LAN · " + device.name(), device.ip().text(),
+                new VBox(10, hint, address), 530, 230, () -> {}, button("Cancelar", null, false), send);
+        dialog.panel().setId("wake-mac-dialog");
+        Runnable dismiss = dialog.dismiss();
         send.setOnAction(event -> {
-            String entered = LanActions.normalizeMac(address.getText());
-            if (entered == null) return;
+            Mac entered = Mac.parse(address.getText());
+            if (entered == null || !entered.unicast()) return;
             dismiss.run();
             sendWake(connection, device, entered);
         });
         address.requestFocus();
     }
 
-    public Computer.Snapshot computerSnapshot() { return networkDiagnosis.snapshot(); }
+    public Computer computerSnapshot() { return monitoring.diagnosis().snapshot(); }
 
-    public NetworkDiagnosis diagnosis() { return networkDiagnosis; }
-    public boolean busy() { return configInFlight || bandwidthRunning; }
+    public NetworkDiagnosis diagnosis() { return monitoring.diagnosis(); }
+    public boolean busy() { return configInFlight || orchestrator.exclusive(Exclusive.BANDWIDTH); }
     public void configurationBusy(boolean value) { configInFlight = value; }
 
     public String mode() {
@@ -922,13 +793,12 @@ public final class DiagnosisController {
         if (!mode.equals("diagnosis") && toolNode == null) throw new IllegalStateException("Tool mode could not start");
     }
 
-    private void sendWake(String connection, DashboardScreen.DeviceRow device, String mac) {
-        Settings config = settings;
-        pool.submit(() -> {
+    private void sendWake(String connection, Device device, Mac mac) {
+        orchestrator.run("Wake-on-LAN", () -> {
             LanActions.WakeResult result;
             try {
-                LanActions.WakeRoute route = LanActions.wakeRoute(AdapterFacts.capture(), TopologySubnet.interfaceIndex(connection),
-                        DeviceTable.address(device), config.vpnCidrs());
+                LanActions.WakeRoute route = LanActions.wakeRoute(AdapterFacts.capture(), Segment.interfaceIndex(connection),
+                        device.ip(), VPN.cidrs());
                 result = LanActions.wakeOnLan(mac, route);
             } catch (IllegalArgumentException failure) { result = new LanActions.WakeResult(false, failure.getMessage()); }
             LanActions.WakeResult sent = result;
@@ -939,13 +809,13 @@ public final class DiagnosisController {
         });
     }
 
-    private void scanDevice(String connection, DashboardScreen.DeviceRow device) {
+    private void scanDevice(String connection, Device device) {
         if (activePortScan != null && !activePortScan.completion().isDone()) {
             message(root, I_PORTS, State.AMBER, "Escaneo de puertos", "Ya existe un escaneo activo.");
             return;
         }
         PortScanner.Scope scope = deviceScope(connection, device);
-        String invalid = PortScanner.validate(DeviceTable.address(device), scope, PortScanner.MIN_PORT, PortScanner.MAX_PORT);
+        String invalid = PortScanner.validate(device.ip(), scope, PortScanner.MIN_PORT, PortScanner.MAX_PORT);
         if (invalid != null) {
             message(root, I_PORTS, State.AMBER, "Escaneo de puertos", invalid);
             return;
@@ -954,11 +824,10 @@ public final class DiagnosisController {
         detail.setWrapText(true);
         Button scan = button("Escanear", I_PORTS, true);
         Button cancel = button("Cancelar", null, false);
-        VBox panel = dialogPanel(I_PORTS, "Escanear 65,535 puertos", device.name() + " · " + DeviceTable.address(device),
-                new VBox(detail), cancel, scan);
-        panel.setId("port-scan-confirmation");
-        Runnable dismiss = popup(root, panel, 600, 250, () -> {});
-        cancel.setOnAction(event -> dismiss.run());
+        var dialog = dialog(root, I_PORTS, "Escanear 65,535 puertos", device.name() + " · " + device.ip(),
+                new VBox(detail), 600, 250, () -> {}, cancel, scan);
+        dialog.panel().setId("port-scan-confirmation");
+        Runnable dismiss = dialog.dismiss();
         scan.setOnAction(event -> {
             dismiss.run();
             showPortScan(device, deviceScope(connection, device));
@@ -966,16 +835,17 @@ public final class DiagnosisController {
         cancel.requestFocus();
     }
 
-    private PortScanner.Scope deviceScope(String connection, DashboardScreen.DeviceRow device) {
-        boolean observed = networkDiagnosis.snapshot().adapters().stream().flatMap(adapter -> adapter.networks().stream())
+    private PortScanner.Scope deviceScope(String connection, Device device) {
+        Ip address = device.ip();
+        boolean observed = monitoring.diagnosis().snapshot().adapters().stream().flatMap(adapter -> adapter.networks().stream())
                 .filter(network -> network.id().equals(connection)).flatMap(network -> network.devices().stream())
-                .anyMatch(host -> host.addresses().stream().anyMatch(ip -> IpTools.sameIp(ip.value(), DeviceTable.address(device))));
-        int index = TopologySubnet.interfaceIndex(connection);
-        return new PortScanner.Scope(observed ? List.of(DeviceTable.address(device)) : List.of(), List.of(), index);
+                .anyMatch(host -> host.addresses().stream().anyMatch(address::same));
+        int index = Segment.interfaceIndex(connection);
+        return new PortScanner.Scope(observed ? List.of(address) : List.of(), List.of(), index);
     }
 
-    private void showPortScan(DashboardScreen.DeviceRow device, PortScanner.Scope scope) {
-        String invalid = PortScanner.validate(DeviceTable.address(device), scope, PortScanner.MIN_PORT, PortScanner.MAX_PORT);
+    private void showPortScan(Device device, PortScanner.Scope scope) {
+        String invalid = PortScanner.validate(device.ip(), scope, PortScanner.MIN_PORT, PortScanner.MAX_PORT);
         if (invalid != null) {
             message(root, I_PORTS, State.AMBER, "Escaneo de puertos", invalid);
             return;
@@ -984,10 +854,6 @@ public final class DiagnosisController {
         Label progressText = scanView.node("progressText");
         ProgressBar progress = scanView.node("progress");
         TextArea openPorts = scanView.node("openPorts");
-        VBox body = scanView.root();
-        Button cancel = button("Cancelar", null, false);
-        VBox panel = dialogPanel(I_PORTS, "Puertos · " + device.name(), DeviceTable.address(device) + " · TCP 1–65535", body, cancel);
-        panel.setId("port-scan-popup");
 
         synchronized (portScanner) {
             lastPortScan = null;
@@ -998,12 +864,12 @@ public final class DiagnosisController {
         List<Integer> found = Collections.synchronizedList(new ArrayList<>());
         PortScanner.Handle handle;
         try {
-            handle = portScanner.scan(DeviceTable.address(device), scope, PortScanner.MIN_PORT,
-                    PortScanner.MAX_PORT, settings.timing(PORT_TIMEOUT), result -> {
+            handle = portScanner.scan(device.ip(), scope, PortScanner.MIN_PORT,
+                    PortScanner.MAX_PORT, LAN.portMs, result -> {
                         int done = finished.incrementAndGet();
                         if (result.status() == PortScanner.Status.OPEN) found.add(result.port());
                         if (done % 256 == 0) Platform.runLater(() -> {
-                            if (panel.getScene() == null || progress.getProgress() >= 1) return;
+                            if (progress.getScene() == null || progress.getProgress() >= 1) return;
                             int tested = finished.get();
                             progress.setProgress(Math.min(1, tested / (double) PortScanner.MAX_PORT));
                             progressText.setText(tested + " / " + PortScanner.MAX_PORT + " puertos probados");
@@ -1020,10 +886,12 @@ public final class DiagnosisController {
             return;
         }
         activePortScan = handle;
-        Runnable dismiss = popup(root, panel, 640, 500, () -> {
-            if (!handle.completion().isDone()) handle.cancel();
-        });
-        cancel.setOnAction(event -> dismiss.run());
+        Button cancel = button("Cancelar", null, false);
+        var dialog = dialog(root, I_PORTS, "Puertos · " + device.name(), device.ip() + " · TCP 1–65535", scanView.root(),
+                640, 500, () -> {
+                    if (!handle.completion().isDone()) handle.cancel();
+                }, cancel);
+        dialog.panel().setId("port-scan-popup");
         cancel.requestFocus();
         handle.completion().whenComplete((summary, failure) -> {
             if (failure == null && summary != null) {
@@ -1039,7 +907,7 @@ public final class DiagnosisController {
             }
             Platform.runLater(() -> {
                 if (activePortScan == handle) activePortScan = null;
-                if (panel.getScene() == null) return;
+                if (dialog.panel().getScene() == null) return;
                 progress.setProgress(1);
                 if (failure != null) {
                     progressText.setText("Escaneo fallido: " + failure.getMessage());
@@ -1058,19 +926,15 @@ public final class DiagnosisController {
         });
     }
 
-    // ===================== ORQUESTACION DE SONDAS =====================
+    // ===================== INTERFAZ DE PRUEBAS Y ANCHO DE BANDA =====================
 
-    private void startProbes() {
-        restartProbes();
-    }
-
-    private void selectTestAdapter(AdapterFacts.Nic nic) {
+    private void selectTestAdapter(Adapter nic) {
         if (configInFlight) {
             dashboard.updateTestAdapter(Diagnostics.selectedGuid());
             message(root, I_SETTING, State.AMBER, "Interfaz de pruebas", "Espera a que termine la configuración del adaptador.");
             return;
         }
-        if (bandwidthRunning) {
+        if (orchestrator.exclusive(Exclusive.BANDWIDTH)) {
             // EL CAMBIO ESPERA AL CIERRE DE LOS SOCKETS Y DEL MUESTREO DE BUFFERBLOAT.
             pendingTestAdapter = nic;
             testAdapterPending = true;
@@ -1079,893 +943,31 @@ public final class DiagnosisController {
             return;
         }
         if (activePortScan != null) activePortScan.cancel();
-        invalidateTrace();
-        pingOverride = null;
-        pingInterface = -1;
-        pingGuid = "";
-        Diagnostics.select(nic == null ? "" : nic.guid());
-        dashboard.updateTestAdapter(Diagnostics.selectedGuid());
-        lastTrace = null;
-        lastTraceLegs = List.of();
-        lastTraceAt = lastBandwidthAt = lastBloatAt = lastEyeAt = lastPmtuAt = 0;
+        lastBandwidthAt = lastBloatAt = 0;
         lastBandwidth = null;
         lastBloat = null;
-        lastEyeballs = null;
-        lastPmtu = null;
-        lastDeepDiagnosis = null;
-        lastDeepDiagnosisAt = 0;
-        lanMonitor = new LanMonitor();
-        restartProbes();
-        runTrace();
-    }
-
-    private synchronized void restartProbes() {
-        if (closed) return;
-        Settings config = settings;
-        LanMonitor currentLan = lanMonitor;
-        LOGGER.info(IT, "Monitoring configured: ping={} {} every={}ms timeout={}ms; gateway={}ms; LAN={}ms; Internet={}ms",
-                config.pingFamily, config.pingHost, config.pingIntervalMs, config.pingTimeoutMs,
-                config.millis(GATEWAY_INTERVAL), config.millis(LAN_INTERVAL), config.millis(EYE_INTERVAL));
-        restartPing(config);
-        restartDns(config);
-        synchronized (multiWanLoop) {
-            lastMultiWan = null;
-            lastMultiWanAt = 0;
-        }
-        eyeLoop.restart(0, config.millis(EYE_INTERVAL), this::eyeballsTick);
-        multiWanLoop.restart(0, config.millis(MULTI_WAN_INTERVAL), this::multiWanTick);
-        lanLoop.restart(200, config.millis(LAN_INTERVAL), run -> lanTick(run, currentLan));
-        gatewayLoop.restart(0, config.millis(GATEWAY_INTERVAL), this::refreshGatewayChecks);
-        adapterLoop.restart(0, config.millis(ADAPTER_INTERVAL), this::adapterTick);
-        wifiLoop.restart(0, config.wifiRefreshSeconds * 1000L, this::wifiTick);
-        identityLoop.restart(0, config.millis(IDENTITY_INTERVAL), this::identityTick);
-        hardwareLoop.restart(0, config.millis(HARDWARE_INTERVAL), this::hardwareTick);
-        interferenceLoop.restart(0, config.millis(INTERFERENCE_INTERVAL), this::interferenceTick);
-        pmtuLoop.restart(200, config.millis(PMTU_INTERVAL), this::pmtuTick);
-        discoveryLoop.restart(0, config.millis(DEVICE_INTERVAL), run -> discoverTick(run, true));
-        upstreamLoop.restart(0, config.millis(UPSTREAM_INTERVAL), run -> discoverTick(run, false));
-        restartBandwidth();
-    }
-
-    private void eyeballsTick(ProbeLoop.Run run) {
-        if (bandwidthRunning || toolMode) return;
-        Settings config = settings;
-        long eventEpoch = events.epoch();
-        AdapterFacts.Snapshot before = AdapterFacts.capture();
-        String path = pathKey(before, Iphlp.ifStats());
-        AdapterFacts.Nic primary = Diagnostics.selected(before);
-        Eyeballs.Report eye = Eyeballs.run(primary != null && primary.hasGlobalV6(), config);
-        if (!path.equals(pathKey(AdapterFacts.capture(), Iphlp.ifStats()))) return;
-        if (eye.v4Ok() == 0 && eye.v6Ok() == 0) {
-            gatewayLoop.request();
-            lanLoop.request();
-        }
-        Assessment ds = DualStack.assess(primary, eye);
-        long at = System.currentTimeMillis();
-        run.publish(() -> {
-            lastEyeballs = eye;
-            lastDualStack = ds;
-            lastEyeAt = at;
-            if (!bandwidthRunning && !toolMode) events.internet(eventEpoch, eye, at);
-            Platform.runLater(() -> run.publish(() -> dashboard.path().updateDualStack(ds, eye, at)));
-        });
-    }
-
-    private void multiWanTick(ProbeLoop.Run run) {
-        if (bandwidthRunning || toolMode) return;
-        Settings config = settings;
-        MultiWan.Result result = networkDiagnosis.detectMultiWan(config, () -> run.current() && !bandwidthRunning && !toolMode);
-        long at = System.currentTimeMillis();
-        run.publish(() -> {
-            if (bandwidthRunning || toolMode) return;
-            synchronized (multiWanLoop) {
-                lastMultiWan = result;
-                lastMultiWanAt = at;
-            }
-            publishTopologyRound(List.of(), config, run::current);
-        });
-        Set<String> ips = new LinkedHashSet<>();
-        for (MultiWan.Path path: result.paths())
-            for (MultiWan.Exit exit: path.exits()) ips.add(exit.publicIp());
-        updatePublicProviders(ips, config, run);
-    }
-
-    private void lanTick(ProbeLoop.Run run, LanMonitor currentLan) {
-        if (bandwidthRunning || toolMode) return;
-        long eventEpoch = events.epoch();
-        AdapterFacts.Snapshot adapters = AdapterFacts.capture();
-        List<Iphlp.IfStats> stats = Iphlp.ifStats();
-        long now = System.currentTimeMillis();
-        Iphlp.NeighborSnapshot neighbors = Iphlp.neighborSnapshot();
-        Tcpip4199.Poll tcpEvents = tcpip4199.poll();
-        LanAnomalies result = currentLan.sample(adapters, stats, Iphlp.interfaces(),
-                neighbors.ok() ? neighbors.neighbors() : null, lastGatewayChecks,
-                Tcpip4199.relevant(tcpEvents.events(), adapters), System.nanoTime(), now);
-        run.publish(() -> {
-            lastLan = result;
-            if (!bandwidthRunning && !toolMode) events.lan(eventEpoch, result);
-            Platform.runLater(() -> run.publish(() -> dashboard.path().updateLan(result)));
-        });
-    }
-
-    private void pmtuTick(ProbeLoop.Run run) {
-        if (bandwidthRunning || toolMode) return;
-        Settings config = settings;
-        AdapterFacts.Snapshot adapters = AdapterFacts.capture();
-        List<Iphlp.IfStats> stats = Iphlp.ifStats();
-        String guid = AdapterHeaderModel.effectiveV4Guid(adapters, stats);
-        String ipv6Guid = AdapterHeaderModel.effectiveV6Guid(adapters, stats);
-        if (!Diagnostics.selectedGuid().isBlank()) guid = ipv6Guid = Diagnostics.selectedGuid();
-        String path = pathKey(adapters, stats);
-        AdapterFacts.Nic owner = null, ipv6Owner = null;
-        if (adapters != null) for (AdapterFacts.Nic nic: adapters.nics())
-            if (guid.equalsIgnoreCase(nic.guid())) {
-                owner = nic;
-            } else if (ipv6Guid.equalsIgnoreCase(nic.guid())) ipv6Owner = nic;
-        if (owner != null && owner.guid().equalsIgnoreCase(ipv6Guid)) ipv6Owner = owner;
-        if (owner == null && Diagnostics.selectedGuid().isBlank() && adapters != null && adapters.primary() != null) {
-            owner = adapters.primary();
-            guid = owner.guid();
-        }
-        if (owner == null || guid == null || guid.isBlank()) {
-            Pmtu.PathMtu unavailable = new Pmtu.PathMtu(0, Pmtu.UNKNOWN, "",
-                    "Windows no informó una interfaz IPv4 efectiva; UAC no interviene en esta prueba");
-            Pmtu.refreshIpv6Paths(ipv6Owner, config);
-            if (!path.equals(pathKey(AdapterFacts.capture(), Iphlp.ifStats()))) return;
-            Iphlp.PathSnapshot pathMtus = Iphlp.pathSnapshot();
-            long at = System.currentTimeMillis();
-            run.publish(() -> {
-                lastPmtu = unavailable;
-                lastPmtuAt = at;
-                logPmtu(unavailable, "");
-                Platform.runLater(() -> run.publish(() -> {
-                    dashboard.path().updatePathMtus(pathMtus);
-                    dashboard.path().updatePmtu(unavailable, 0, 0, "", at);
-                }));
-            });
-            return;
-        }
-        Pmtu.PathMtu measured = Pmtu.discover(config.traceHost, config);
-        Pmtu.refreshIpv6Paths(ipv6Owner, config);
-        if (!path.equals(pathKey(AdapterFacts.capture(), Iphlp.ifStats()))) {
-            LOGGER.debug(IT, "Discarded PMTU result because the active path changed during measurement");
-            return;
-        }
-        long at = System.currentTimeMillis();
-        Iphlp.PathSnapshot pathMtus = Iphlp.pathSnapshot();
-        String measuredGuid = guid;
-        AdapterFacts.Nic measuredOwner = owner;
-        run.publish(() -> {
-            lastPmtu = measured;
-            lastPmtuAt = at;
-            logPmtu(measured, measuredGuid);
-            Platform.runLater(() -> run.publish(() -> {
-                dashboard.path().updatePathMtus(pathMtus);
-                dashboard.path().updatePmtu(measured, measuredOwner.mtuV4(), measuredOwner.mtuV6(), measuredGuid, at);
-            }));
-        });
-    }
-
-    private void logPmtu(Pmtu.PathMtu measured, String guid) {
-        String key = guid + '|' + measured.target() + '|' + measured.mtu() + '|' + measured.verdict() + '|' + measured.reason();
-        if (key.equals(lastPmtuLogKey)) return;
-        lastPmtuLogKey = key;
-        if (Pmtu.UNKNOWN.equals(measured.verdict()) || Pmtu.BLACK_HOLE.equals(measured.verdict()))
-            LOGGER.warn(IT, "Link signature {}: target={} mtu={} adapter={} reason={}", measured.verdict(),
-                    measured.target(), measured.mtu(), guid, measured.reason());
-        else LOGGER.info(IT, "Link signature {}: target={} mtu={} adapter={} reason={}", measured.verdict(),
-                measured.target(), measured.mtu(), guid, measured.reason());
-    }
-
-    private void refreshGatewayChecks(ProbeLoop.Run run) {
-        if (bandwidthRunning || toolMode) return;
-        long eventEpoch = events.epoch();
-        AdapterFacts.Snapshot adapters = AdapterFacts.capture();
-        List<LanMonitor.GatewayCheck> checks = new ArrayList<>();
-        if (adapters != null) for (AdapterFacts.Nic nic : adapters.nics()) {
-            if (nic != null && !Diagnostics.selectedGuid().isBlank() && !nic.guid().equalsIgnoreCase(Diagnostics.selectedGuid())) continue;
-            if (nic == null || !nic.up() || nic.category() != AdapterFacts.Category.ETHERNET
-                    && nic.category() != AdapterFacts.Category.WIFI) continue;
-            String gateway = nic.gatewayV4() == null ? "" : nic.gatewayV4().trim();
-            if (!gateway.isBlank()) {
-                Iphlp.NeighborResolution resolution = Iphlp.resolveNeighbor(nic.ifIndex(), gateway);
-                checks.add(new LanMonitor.GatewayCheck(nic.ifIndex(), gateway, System.currentTimeMillis(), resolution));
-            }
-            String gatewayV6 = nic.gatewayV6() == null ? "" : nic.gatewayV6().trim();
-            if (!gatewayV6.isBlank()) {
-                int ifIndexV6 = nic.ipv6IfIndex() > 0 ? nic.ipv6IfIndex() : nic.ifIndex();
-                Iphlp.NeighborResolution resolution = Iphlp.resolveNeighbor(ifIndexV6, gatewayV6);
-                checks.add(new LanMonitor.GatewayCheck(ifIndexV6, gatewayV6, System.currentTimeMillis(), resolution));
-            }
-        }
-        run.publish(() -> {
-            lastGatewayChecks = List.copyOf(checks);
-            if (!bandwidthRunning && !toolMode) events.gateways(eventEpoch, checks);
-            if (checks.stream().anyMatch(check -> check.resolution() != null && check.resolution().checked()
-                    && (check.resolution().mac() == null || check.resolution().mac().isBlank()))) lanLoop.request();
-        });
-    }
-
-    private void wifiTick(ProbeLoop.Run run) {
-        if (toolMode) return;
-        WifiState wifi = Wifi.capture();
-        long at = System.currentTimeMillis();
-        run.publish(() -> {
-            SystemInfo.Hardware previous = lastHardware;
-            lastHardware = new SystemInfo.Hardware(previous == null ? null : previous.primary(), wifi);
-            lastHardwareAt = at;
-            Platform.runLater(() -> run.publish(() -> dashboard.path().updateWifi(wifi, at)));
-        });
-    }
-
-    private void adapterTick(ProbeLoop.Run run) {
-        if (bandwidthRunning || toolMode) return;
-        AdapterFacts.Snapshot adapters = AdapterFacts.capture();
-        List<Iphlp.IfStats> stats = Iphlp.ifStats();
-        String path = pathKey(adapters, stats);
-        long at = System.currentTimeMillis();
-        run.publish(() -> {
-            String topologyKey = topologyContext(adapters);
-            boolean changed;
-            synchronized (topologyLock) {
-                TopologySource next = topologySource.next(topologyKey);
-                changed = next != topologySource;
-                if (changed) {
-                    topologySource = next;
-                    upstreamMeasured = false;
-                }
-            }
-            if (changed) {
-                discoveryLoop.request();
-                upstreamLoop.request();
-            }
-            lastAdapters = adapters;
-            lastAdaptersAt = at;
-            if (!bandwidthRunning && !toolMode) events.network(adapters, stats, at);
-            AdapterFacts.Nic primary = adapters == null ? null : adapters.primary();
-            if (!path.equals(observedPath)) {
-                observedPath = path;
-                lastGatewayChecks = List.of();
-                lastPmtu = null;
-                lastPmtuLogKey = "";
-                lastIdentity = null;
-                publicAsn = null;
-                egressAsn = null;
-                Platform.runLater(() -> run.publish(() -> {
-                    dashboard.path().updatePathMtus(null);
-                    dashboard.path().updatePmtu(null, 0, 0, "", at);
-                    dashboard.updateIdentity("", "", "", "");
-                    dashboard.path().updatePublicProviders(null);
-                    dashboard.updateAsnDetail("");
-                }));
-                pmtuLoop.request();
-                identityLoop.request();
-                multiWanLoop.request();
-                eyeLoop.request();
-                gatewayLoop.request();
-            }
-            Platform.runLater(() -> run.publish(() -> dashboard.path().updateRoutes(adapters, stats, at)));
-            publishTopologyRound(List.of(), settings, run::current);
-        });
-    }
-
-    private static String pathKey(AdapterFacts.Snapshot adapters, List<Iphlp.IfStats> stats) {
-        if (!Diagnostics.selectedGuid().isBlank()) return adapterPathKey(adapters, Diagnostics.selectedGuid());
-        return adapterPathKey(adapters, AdapterHeaderModel.effectiveV4Guid(adapters, stats)) + "||"
-                + adapterPathKey(adapters, AdapterHeaderModel.effectiveV6Guid(adapters, stats));
-    }
-
-    private static String adapterPathKey(AdapterFacts.Snapshot adapters, String guid) {
-        if (adapters == null) return "";
-        for (AdapterFacts.Nic nic: adapters.nics())
-            if (guid.equalsIgnoreCase(nic.guid()))
-                return guid + "|" + nic.gatewayV4() + "|" + nic.gatewayV6() + "|" + nic.unicastV4() + "|" + nic.unicastV6();
-        return "";
-    }
-
-    private void identityTick(ProbeLoop.Run run) {
-        if (bandwidthRunning || toolMode) return;
-        Settings config = settings;
-        AdapterFacts.Snapshot before = AdapterFacts.capture();
-        List<Iphlp.IfStats> stats = Iphlp.ifStats();
-        String path = pathKey(before, stats);
-        String guid = AdapterHeaderModel.effectiveV4Guid(before, stats);
-        String guidV6 = AdapterHeaderModel.effectiveV6Guid(before, stats);
-        String pathV6 = adapterPathKey(before, guidV6);
-        IdentityProbe.Identity id = IdentityProbe.identity(config);
-        AdapterFacts.Snapshot after = AdapterFacts.capture();
-        List<Iphlp.IfStats> afterStats = Iphlp.ifStats();
-        if (!path.equals(pathKey(after, afterStats))
-                || !guidV6.equals(AdapterHeaderModel.effectiveV6Guid(after, afterStats))
-                || !pathV6.equals(adapterPathKey(after, guidV6))) return;
-        long at = System.currentTimeMillis();
-        run.publish(() -> {
-            publicAsn = id.asnV4();
-            for (AdapterFacts.Nic nic: before.nics()) if (nic.guid().equalsIgnoreCase(guid)) {
-                lastMultiWan = networkDiagnosis.observeExit(guid, MultiWan.preferredAddress(nic.unicastV4(), nic.gatewayV4()), id.publicV4(), at);
-                lastMultiWanAt = at;
-            }
-            lastIdentity = id;
-            lastIdentityAt = at;
-            Platform.runLater(() -> run.publish(() -> {
-                Map<String, Asn> providers = new LinkedHashMap<>();
-                if (id.asnV4() != null) providers.put(id.publicV4(), id.asnV4());
-                if (id.asnV6() != null) providers.put(id.publicV6(), id.asnV6());
-                dashboard.path().updatePublicProviders(providers);
-                dashboard.updateIdentity(id.publicV4(), id.publicV6(), guid, guidV6);
-                dashboard.updateAsnDetail(id.source());
-            }));
-            maybeCgnatByPublic(run::current);
-        });
-        Set<String> ips = new LinkedHashSet<>(List.of(id.publicV4(), id.publicV6()));
-        for (AdapterFacts.Nic nic: before.nics()) {
-            if (!nic.up()) continue;
-            for (IphlpUnicast address: nic.unicastV6())
-                if (IpTools.isGlobalV6(address.ip())) ips.add(address.ip());
-        }
-        updatePublicProviders(ips, config, run);
-    }
-
-    // CADA IP CONSERVA SU PROPIO ASN; UNA RESPUESTA FALLIDA SE REINTENTA EN LA SIGUIENTE RONDA.
-    private void updatePublicProviders(Set<String> ips, Settings config, ProbeLoop.Run run) {
-        Map<String, Asn> providers = new LinkedHashMap<>();
-        for (String ip: ips) {
-            if (!run.current() || closed || bandwidthRunning || toolMode) return;
-            Asn provider = IdentityProbe.asnOf(ip, config);
-            if (provider != null) providers.put(ip, provider);
-        }
-        Platform.runLater(() -> run.publish(() -> dashboard.path().updatePublicProviders(providers)));
-    }
-
-    private void hardwareTick(ProbeLoop.Run run) {
-        if (bandwidthRunning || toolMode) return;
-        SystemInfo.Hardware hardware = SystemInfo.hardware(settings);
-        List<NicHardware.NicDevice> devices = NicHardware.devices();
-        int year = Year.now().getValue();
-        long at = System.currentTimeMillis();
-        logHardware(hardware);
-        run.publish(() -> {
-            SystemInfo.Hardware previous = lastHardware;
-            lastHardware = new SystemInfo.Hardware(hardware.primary(), previous == null ? hardware.wifi() : previous.wifi());
-            lastHardwareAt = at;
-            Platform.runLater(() -> run.publish(() -> dashboard.path().updateNic(hardware.primary(), devices, year, at)));
-        });
-    }
-
-    private void interferenceTick(ProbeLoop.Run run) {
-        if (bandwidthRunning || toolMode) return;
-        RootStore.Audit roots = RootStore.audit();
-        Interference result = new Interference(TlsInspect.inspect(roots), roots, ProxyConfig.capture(), NetServices.services(), Etw.probe());
-        long at = System.currentTimeMillis();
-        boolean wifi = Wifi.capture().present();
-        logInterference(result);
-        run.publish(() -> {
-            lastInterference = result;
-            lastInterferenceAt = at;
-            Platform.runLater(() -> run.publish(() -> dashboard.itf().updateInterference(result, wifi, at)));
-        });
-    }
-
-    // VUELCA LA FOTO DE HARDWARE AL LOG (info): DRIVER, VELOCIDAD, ESTADO DE MEDIO Y ERRORES/DESCARTES DEL NIC, Y EL WIFI
-    private void logHardware(SystemInfo.Hardware hw) {
-        SystemInfo.NicHealth h = hw.primary();
-        if (h != null) {
-            NicHardware.NicDevice d = h.device();
-            Iphlp.IfStats s = h.stats();
-            LOGGER.info(IT, "NIC {} link={}bps mediaState={} driver={} {} ({}) problem={} err(in/out)={}/{} disc(in/out)={}/{} errRate={}/{}s discRate={}/{}s",
-                    h.nic().description(), s != null ? s.txSpeed() : -1, s != null ? s.mediaConnectState() : -1,
-                    d != null ? d.driverProvider() : "?", d != null ? d.driverVersion() : "?",
-                    d != null ? d.driverDate() : "?", d != null ? d.problemText() : "?",
-                    s != null ? s.inErrors() : -1, s != null ? s.outErrors() : -1,
-                    s != null ? s.inDiscards() : -1, s != null ? s.outDiscards() : -1,
-                    h.inErrorsPerSec(), h.outErrorsPerSec(), h.inDiscardsPerSec(), h.outDiscardsPerSec());
-        }
-        WifiState w = hw.wifi();
-        if (w.present() && w.connected() && w.link() != null) {
-            WifiLink l = w.link();
-            LOGGER.info(IT, "WiFi {} bssid={} {} sig={}% rx={}kbps tx={}kbps {}/{} ch={} {} coChannel={} contention={} bss={} aps={}",
-                    l.ssid(), l.bssid(), l.phy(), l.signalPct(), l.rxKbps(), l.txKbps(), l.auth(), l.cipher(),
-                    l.channel(), l.band(), w.coChannel(l.band(), l.channel()), w.currentContention(),
-                    w.scan().size(), w.accessPoints().size());
-        } else if (w.present()) {
-            LOGGER.info(IT, "WiFi present but not connected (visible APs={})", w.scan().size());
-        }
-    }
-
-    // VUELCA LA FOTO DE INTERFERENCIA AL LOG (info): VEREDICTO TLS, AUDITORIA DE RAICES, PROXY, SERVICIOS Y ETW
-    private void logInterference(Interference i) {
-        TlsInspect.Verdict tls = i.tls();
-        RootStore.Audit r = i.roots();
-        ProxyConfig.ProxyState p = i.proxy();
-        List<NetServices.Service> down = NetServices.stoppedButShouldRun(i.services(), Wifi.capture().present());
-        LOGGER.info(IT, "Interference: TLS={} flagged={} | roots LM={} CU={} userInstalled={} suspicious={} expired={} | wpad={} pac={} | servicesDown={} | etw={} ({})",
-                tls.overall(), tls.flaggedHosts(), r.lmTotal(), r.cuTotal(), r.userInstalled().size(),
-                r.suspicious().size(), r.expired(), p.wpadResolves(), p.pacProbe().isBlank() ? "none" : p.pacProbe(),
-                down.stream().map(NetServices.Service::name).toList(), i.etw().available(), i.etw().reason());
-    }
-
-    // EL ARRANQUE ABRE UNA SOLA SESION ELEVADA; SUS RONDAS RESPETAN LA EXCLUSION DEL ANCHO DE BANDA.
-    public void startDeepDiagnosis() {
-        if (SMOKE || closed || deepStarted) return;
-        deepStarted = true;
-        deepResult.setText("Solicitando permisos…");
-        deepPool.submit(() -> {
-            try {
-                DeepDiagnosis.monitor(() -> settings, () -> !closed && !bandwidthRunning && !toolMode,
-                        () -> Platform.runLater(() -> {
-                            if (!closed) deepResult.setText("Ejecutando…");
-                        }), this::publishDeepResult);
-            } catch (Throwable t) {
-                LOGGER.error(IT, "deep diagnosis failed unexpectedly", t);
-                publishDeepResult(new DeepDiagnosis.DeepResult(DeepDiagnosis.State.FAILED, false, -1));
-            }
-        });
-    }
-
-    private void publishDeepResult(DeepDiagnosis.DeepResult result) {
-        if (closed) return;
-        long selection = Diagnostics.selectionEpoch();
-        lastDeepDiagnosis = result;
-        lastDeepDiagnosisAt = System.currentTimeMillis();
-        if (result.dhcp() != null) lanMonitor.updateDhcp(result.dhcp());
-        LOGGER.info(IT, "Deep diagnosis: state={} wfpOpened={} code={} bridge={} evidence={}",
-                result.state(), result.wfpEngineOpened(), result.wfpCode(),
-                result.bridgeAudit() != null ? result.bridgeAudit().verdict() : "none",
-                result.bridgeAudit() != null ? result.bridgeAudit().reason() : "sin datos");
-        Platform.runLater(() -> {
-            if (!closed) Diagnostics.publish(selection, () -> showDeepResult(result));
-        });
-    }
-
-    // PINTA EL RESULTADO SIN INFERIR: ESTADO + CODIGO OBSERVADO. DECLINED/UNAVAILABLE NO SON ERRORES; FAILED SI LO ES
-    private void showDeepResult(DeepDiagnosis.DeepResult r) {
-        deepResult.setText("");   // LAS PILDORAS YA CUENTAN EL RESULTADO; LA ETIQUETA SOLO VIVE DURANTE LA CORRIDA
-        dashboard.itf().updateDeepDiagnosis(r);
-    }
-
-    // LAS SONDAS MIDEN FUERA DEL BLOQUE DE PUBLICACION: UNA WAN LENTA NO DETIENE EL INVENTARIO LOCAL.
-    private void discoverTick(ProbeLoop.Run run, boolean localRound) {
-        if (closed || bandwidthRunning || toolMode) return;
-        Settings config = settings;
-        refreshTopologyFacts(SystemInfo.facts());
-        String capturedSource = topologyContext(AdapterFacts.capture());
-        TopologySource source;
-        synchronized (topologyLock) {
-            source = topologySource.next(capturedSource);
-            if (source != topologySource) {
-                topologySource = source;
-                upstreamMeasured = false;
-            }
-        }
-        BooleanSupplier current = () -> run.current() && !closed && !bandwidthRunning && !toolMode
-                && source == topologySource && !Thread.currentThread().isInterrupted();
-        if (!current.getAsBoolean()) return;
-        NetworkDiagnosis.Discovery discovery = networkDiagnosis.discover(localRound, config, current);
-        if (discovery == null || !current.getAsBoolean() || !source.key().equals(discovery.context())) return;
-        TopologyUpstream evidence = discovery.upstream();
-        // ORDEN UNICO DE BLOQUEOS: GENERACION DEL LOOP Y DESPUES PUBLICACION DE TOPOLOGIA.
-        run.publish(() -> {
-            synchronized (topologyLock) {
-                if (!current.getAsBoolean()) return;
-                if (!localRound) {
-                    upstreamMeasured = true;
-                    recordUpstream(evidence, current);
-                }
-                publishTopologyRound(discovery.subnets(), config, current);
-            }
-        });
-        if (localRound && !upstreamMeasured) upstreamLoop.request();
-    }
-
-    static String topologyContext(AdapterFacts.Snapshot adapters) {
-        return NetworkDiagnosis.context(adapters);
-    }
-
-    // ACTUALIZA EL ORIGEN DEL RESCAN: LA IP/GATEWAY INICIAL QUEDABA CONGELADA Y SEGUIA BARRENDO LA RED ANTERIOR
-    private void refreshTopologyFacts(SystemInfo.Facts facts) {
-        TopologySource epoch = topologySource;
-        AdapterFacts.Snapshot adapters = AdapterFacts.capture();
-        AdapterFacts.Nic primary = adapters == null ? null : adapters.primary();
-        String local = primary == null ? facts.localV4() : primaryLocalV4(primary);
-        String gateway = primary == null ? facts.gatewayV4() : primary.gatewayV4();
-        if (local == null || local.isBlank()) local = facts.localV4();
-        if (gateway == null || gateway.isBlank()) gateway = facts.gatewayV4();
-        int ifIndex = primary == null ? -1 : primary.ifIndex();
-        topologyIfIndex = ifIndex;
-        factsLocalV4 = local;
-        factsLocalV6 = IpTools.isGlobalV6(facts.localV6()) ? facts.localV6() : "";
-        factsGatewayV4 = gateway;
-        factsHost = facts.hostName();
-        Platform.runLater(() -> {
-            if (!closed && epoch == topologySource && IpTools.isCgnat(facts.localV4()))
-                dashboard.setCgnat(TopologyUpstream.CgnatCriterion.SHARED_RANGE);
-        });
-    }
-
-    private static String primaryLocalV4(AdapterFacts.Nic nic) {
-        for (IphlpUnicast address: nic.unicastV4())
-            if (IpTools.isPrivate(address.ip()) && !IpTools.isCgnat(address.ip())) return address.ip();
-        return "";
-    }
-
-    // PUBLICA Y RECONCILIA LA MISMA FOTO COMPLETA: NO SE ELIMINA UNA RAMA ANTES DE HABER PUBLICADO TODA LA RONDA NUEVA
-    private void publishTopologyRound(List<TopologySubnet> round, Settings config, BooleanSupplier current) {
-        synchronized (topologyLock) {
-            if (!current.getAsBoolean()) return;
-            AdapterFacts.Snapshot adapters = AdapterFacts.capture();
-            networkDiagnosis.publish(round, adapters, Ras.connections());
-            NetworkMap.Frame frame = networkDiagnosis.frame();
-            for (TopologySubnet subnet: frame.nodes().stream().sorted(Comparator.comparingInt(node -> node.kind().local() ? 0 : 1)).toList())
-                if (frame.measured().contains(subnet.id())) enrichSubnet(subnet, config, current);
-        }
-    }
-
-    // REPROGRAMA DNS E INVALIDA LOS RESULTADOS DE LA CONFIGURACION ANTERIOR.
-    private void restartDns(Settings config) {
-        resolverLoops.values().forEach(ProbeLoop::close);
-        resolverLoops.clear();
-        health.clear();
-        synchronized (lastDnsAggregates) {
-            lastDnsAggregates.clear();
-            lastDnsAt.clear();
-        }
-        List<String> types = List.copyOf(config.dnsRecords);
-        for (Settings.Resolver resolver: config.resolvers) {
-            String ip = resolver.ip();
-            ProbeLoop loop = new ProbeLoop("DNS " + ip, scheduler, dnsPool);
-            ProbeLoop previous = resolverLoops.put(ip, loop);
-            if (previous != null) previous.close();
-            loop.restart(200, config.millis(DNS_INTERVAL), run -> {
-                if (bandwidthRunning || toolMode) return;
-                if (types.isEmpty()) {
-                    Platform.runLater(() -> run.publish(() -> dashboard.updateResolver(ip, "—", "—", DashboardScreen.DnsStatus.DISABLED)));
-                    return;
-                }
-                long eventEpoch = events.epoch();
-                long began = System.nanoTime();
-                DnsAggregate measured = DnsCheck.check(ip, config.dnsHostname, types, config.timing(DNS_TIMEOUT));
-                long elapsed = (System.nanoTime() - began) / 1_000_000;
-                long at = System.currentTimeMillis();
-                run.publish(() -> {
-                    if (bandwidthRunning || toolMode) return;
-                    synchronized (lastDnsAggregates) {
-                        lastDnsAggregates.put(ip, measured);
-                        lastDnsAt.put(ip, at);
-                    }
-                    events.dns(eventEpoch, resolver, config.dnsHostname, measured, config.timing(DNS_TIMEOUT), elapsed, at);
-                });
-                DashboardScreen.DnsStatus status = measured.ok() == 0 ? DashboardScreen.DnsStatus.ERROR
-                        : measured.ok() < measured.total() ? DashboardScreen.DnsStatus.DEGRADED : DashboardScreen.DnsStatus.OK;
-                String avg = Text.msOrDash(measured.ok() > 0 ? Math.round(measured.sumMs() / measured.ok()) : -1);
-                String dnssec = Text.msOrDash(Math.round(measured.dnssecMs()));
-                Platform.runLater(() -> run.publish(() -> dashboard.updateResolver(ip, avg, dnssec, status)));
-            });
-        }
-        dnsGuardLoop.restart(200, config.millis(DNS_SECURITY_INTERVAL), run -> {
-            if (bandwidthRunning || toolMode || config.resolvers.isEmpty()) return;
-            List<DnsHealth> measured = DnsGuard.sweep(List.copyOf(config.resolvers), config.dnsHostname, true, config.timing(DNS_TIMEOUT));
-            run.publish(() -> {
-                for (DnsHealth current: measured) {
-                    DnsHealth previous = health.put(current.ip(), current);
-                    if (guardChanged(previous, current))
-                        LOGGER.info(IT, "DNS guard {}: hijack={} divergent={} DoT={} DoH={}",
-                                current.name(), current.hijack(), current.divergent(), current.dot(), current.doh());
-                }
-                Platform.runLater(() -> run.publish(() -> dashboard.updateDnsHealth(measured)));
-            });
-        });
-    }
-
-    // ¿CAMBIO ALGUNA SEÑAL DE SALUD FRENTE AL CICLO ANTERIOR? (PRIMERA VEZ SIEMPRE ES CAMBIO)
-    private static boolean guardChanged(DnsHealth a, DnsHealth b) {
-        return a == null || a.hijack() != b.hijack() || a.divergent() != b.divergent()
-                || a.dns53Intercepted() != b.dns53Intercepted() || a.dns53Untrusted() != b.dns53Untrusted()
-                || a.dnssecValidates() != b.dnssecValidates() || a.dnssecEnforces() != b.dnssecEnforces()
-                || a.dnssecProbed() != b.dnssecProbed()
-                || a.dot() != b.dot() || a.doh() != b.doh() || a.hostsShadowed() != b.hostsShadowed();
-    }
-
-    // (RE)ARRANCA EL MUESTREO PERIODICO CON EL INTERVALO ACTUAL Y LA VENTANA LIMPIA
-    private void restartPing(Settings config) {
-        Settings selected = config.copy();
-        if (pingOverride != null) {
-            selected.pingHost = pingOverride;
-            selected.pingFamily = IpTools.isV6Literal(pingOverride) ? "IPv6" : "IPv4";
-        }
-        Deque<Double> samples = new ArrayDeque<>();
-        // LA GENERACION Y EL ESTADO SE REEMPLAZAN JUNTOS: NINGUN ECO ANTERIOR PUEDE REPUBLICARSE.
-        synchronized (pingLoop) {
-            int index = pingOverride == null ? -1 : pingInterface;
-            String guid = pingGuid;
-            pingLoop.restart(0, selected.pingIntervalMs, run -> samplePing(run, selected, samples, index, guid));
-            pingSettings = selected;
-            lastPing = null;
-            lastPingAt = 0;
-            events.resetPing(System.currentTimeMillis());
-            dashboard.setPingTarget(selected.pingHost + (index > 0 ? " · interfaz " + index : ""));
-        }
-    }
-
-    private void samplePing(ProbeLoop.Run run, Settings config, Deque<Double> samples, int interfaceIndex, String guid) {
-        if (bandwidthRunning || toolMode || hotActive) return;
-        long eventEpoch = events.epoch();
-        boolean available = interfaceIndex <= 0 || AdapterFacts.capture().nics().stream()
-                .anyMatch(nic -> nic.ifIndex() == interfaceIndex && nic.guid().equalsIgnoreCase(guid) && nic.up());
-        PingProbe.Result ping = !available ? new PingProbe.Result(config.pingHost, -1, false, false)
-                : interfaceIndex > 0 ? PingProbe.measure(config.pingHost, interfaceIndex, config.pingTimeoutMs)
-                : PingProbe.measure(config.pingHost, "IPv6".equalsIgnoreCase(config.pingFamily), config.pingTimeoutMs);
-        double rtt = ping.rtt();
-        if (!run.current()) return;
-        if (rtt < 0) {
-            gatewayLoop.request();
-            lanLoop.request();
-        }
-        while (samples.size() >= config.pingCount) samples.removeFirst();
-        samples.addLast(rtt);
-        int total = samples.size();
-        double sum = 0, min = Double.MAX_VALUE, max = 0;
-        int good = 0;
-        for (double value: samples) {
-            if (value < 0) continue;
-            good++;
-            sum += value;
-            min = Math.min(min, value);
-            max = Math.max(max, value);
-        }
-        double[] series = new double[good];
-        int index = 0;
-        for (double value: samples) if (value >= 0) series[index++] = value;
-        int avg = good == 0 ? 0 : (int) Math.round(sum / good);
-        int jitter = good < 2 ? 0 : (int) Math.round((max - min) / 2);
-        int loss = (int) Math.round(100.0 * (total - good) / total);
-        int lastMs = rtt < 0 ? 0 : (int) Math.round(rtt);
-        int minMs = good == 0 ? 0 : (int) Math.round(min);
-        int maxMs = good == 0 ? 0 : (int) Math.round(max);
-        long at = System.currentTimeMillis();
-        run.publish(() -> {
-            lastPing = new PingStats(lastMs, minMs, avg, maxMs, jitter, loss, series);
-            lastPingAt = at;
-            if (!bandwidthRunning && !toolMode)
-                events.ping(eventEpoch, config.pingHost, ping, config.pingTimeoutMs, at);
-            Platform.runLater(() -> run.publish(() -> dashboard.updatePing(lastMs, minMs, avg, maxMs, jitter, loss, series)));
-        });
-    }
-
-    private void invalidateTrace() {
-        traceGeneration++;
-        tracePending = true;
-        clearTrace();
-        Thread worker = traceWorker;
-        if (worker != null) worker.interrupt();
-    }
-
-    private void clearTrace() {
-        lastTrace = null;
-        lastTraceLegs = List.of();
-        lastTraceAt = 0;
-        hotLegs = List.of();
-        syncHotVisor();
-    }
-
-    // CAMBIO DE MODO DESDE EL SELECTOR DE LA TARJETA TRACEROUTE
-    private void traceMode(TraceMode mode) {
-        traceMode = mode;
-        syncHotVisor();
-    }
-
-    // UNICA PUERTA DE HOT VISOR: SONDEA SOLO CON LA ULTIMA TRAZA COMPLETA Y SIN ANCHO DE BANDA NI HERRAMIENTA.
-    // TODA TRANSICION ARRANCA O DETIENE EL BUCLE Y PAUSA O REANUDA EL PING; CORRE EN EL HILO FX
-    private void syncHotVisor() {
-        if (!Platform.isFxApplicationThread()) {
-            Platform.runLater(this::syncHotVisor);
-            return;
-        }
-        List<HotVisor.Target> targets = hotLegs.isEmpty() ? List.of() : HotVisor.targets(hotLegs);
-        boolean hot = traceMode == TraceMode.HOT_VISOR;
-        boolean want = hot && !closed && !bandwidthRunning && !toolMode && !targets.isEmpty();
-        if (want && hotServed != hotLegs) {
-            hotServed = hotLegs;
-            int timeout = settings.timing(TRACE_TIMEOUT);
-            hotLoop.restart(0, HotVisor.INTERVAL_MS, run -> sampleHot(run, targets, timeout));
-        } else if (!want && hotServed != null) {
-            hotServed = null;
-            hotLoop.stop();
-        }
-        if (hot && !want && !closed) dashboard.hotVisorHint(bandwidthRunning ? "En pausa: medición de ancho de banda en curso."
-                : DashboardScreen.HOT_WAITING);
-        if (want == hotActive) return;
-        hotActive = want;
-        if (!closed) dashboard.pingPaused(want);
-        if (!want) pingLoop.requestAfterCurrent();
-    }
-
-    private void sampleHot(ProbeLoop.Run run, List<HotVisor.Target> targets, int timeoutMs) throws InterruptedException {
-        if (bandwidthRunning || toolMode || closed) return;
-        List<HotVisor.Row> rows = HotVisor.rows(HotVisor.measure(targets, timeoutMs, hotPool, run::current));
-        if (!run.current()) return;
-        Platform.runLater(() -> run.publish(() -> { if (hotActive && !closed) dashboard.updateHotVisor(rows); }));
-    }
-
-    private void runTrace() {
-        // GATE DE EXCLUSIVIDAD: NO SE TRAZA MIENTRAS MIDE EL ANCHO DE BANDA (SU FIN LA DISPARA) NI CON UNA HERRAMIENTA ACTIVA
-        if (closed) return;
-        if (tracing || bandwidthRunning || toolMode) { tracePending = true; return; }
-        Settings config = settings.copy();
-        long generation = ++traceGeneration;
-        tracePending = false;
-        tracing = true;
-        clearTrace();
-        dashboard.updateTrace(List.of(), "→ " + settings.traceHost + " · analizando…");
-        String host = config.traceHost;
-        boolean ipv6 = "IPv6".equalsIgnoreCase(config.traceFamily);
-        boolean traceV4Mapped = ipv6 && IpTools.isV4Literal(host);
-        // v4-EN-v6: tracert -6 CONTRA UNA v4-MAPEADA NO RUTEA; SE HACE -4 REAL Y SE PINTA COMO ::ffff: EN mapHops
-        boolean flag6 = ipv6 && !traceV4Mapped;
-        // MISMO CUIDADO QUE EN runBandwidth: FOCO FUERA DEL BOTON ANTES DE DESHABILITARLO PARA NO SALTAR EL SCROLL
-        root.requestFocus();
-        dashboard.traceRefresh.setDisable(true);
-
-        // EL INVENTARIO PUEDE OCUPAR TODOS SUS HILOS; LA TRAZA CONSERVA SU PROPIO TURNO.
-        tracePool.submit(() -> {
-            traceWorker = Thread.currentThread();
-            try {
-                if (generation != traceGeneration) return;
-                AdapterFacts.Snapshot traceSource = AdapterFacts.capture();
-                String context = topologyContext(traceSource);
-                LOGGER.info(IT, "Traceroute started: target={} family={} generation={}", host, flag6 ? "IPv6" : "IPv4", generation);
-                List<Traceroute.Leg> completed = trace.measure(config, flag6, legs -> {
-                    if (generation != traceGeneration || closed || bandwidthRunning || toolMode) return;
-                    List<Traceroute.Hop> hops = legs.isEmpty() ? List.of() : List.copyOf(legs.getLast().hops());
-                    List<String[]> rows = displayLegs(legs, traceV4Mapped);
-                    Platform.runLater(() -> {
-                        if (closed || generation != traceGeneration || bandwidthRunning || toolMode) return;
-                        lastTraceLegs = List.copyOf(legs);
-                        lastTrace = hops;
-                        lastTraceAt = System.currentTimeMillis();
-                        dashboard.updateTrace(rows, "→ " + host + " · " + hops.size() + " saltos" + (legs.size() > 1 ? " · tramos físico y VPN independientes" : ""));
-                    });
-                });
-                boolean changed = !context.equals(topologyContext(AdapterFacts.capture()));
-                LOGGER.info(IT, "Traceroute finished: target={} legs={} networkChanged={} generation={}", host, completed.size(), changed, generation);
-                Platform.runLater(() -> {
-                    if (closed || generation != traceGeneration || bandwidthRunning || toolMode) return;
-                    if (changed) {
-                        tracePending = true;
-                        clearTrace();
-                        dashboard.updateTrace(List.of(), "→ " + host + " · la conexión cambió; reintentando…");
-                    } else {
-                        lastTraceLegs = List.copyOf(completed);
-                        lastTrace = completed.isEmpty() ? List.of() : List.copyOf(completed.getLast().hops());
-                        lastTraceAt = System.currentTimeMillis();
-                        hotLegs = lastTraceLegs;
-                        syncHotVisor();
-                        dashboard.updateTrace(displayLegs(completed, traceV4Mapped), "→ " + host + " · "
-                                + (completed.stream().allMatch(leg -> leg.hops().isEmpty()) ? "sin respuesta" : "traza completada"));
-                    }
-                });
-                // EL INVENTARIO INICIAL NO INVALIDA UNA MEDICIÓN DE LA MISMA RED.
-                TopologySource traceEpoch = topologySource;
-                if (!changed && generation == traceGeneration && traceEpoch.key().equals(context))
-                    feedTopology(completed.isEmpty() ? List.of() : completed.getLast().hops().stream()
-                            .filter(hop -> hop.ok() && hop.ip() != null && !hop.ip().isBlank()).map(Traceroute.Hop::ip).toList(),
-                            config, generation, traceSource, traceEpoch);
-            } catch (IOException | RuntimeException | LinkageError e) {
-                LOGGER.warn(IT, "traceroute failed", e);
-                Platform.runLater(() -> {
-                    if (!closed && generation == traceGeneration) {
-                        clearTrace();
-                        dashboard.updateTrace(List.of(), "→ " + host + " · error: " + Text.dash(e.getMessage()));
-                    }
-                });
-            } catch (InterruptedException e) {
-                Thread.currentThread().interrupt();
-                Platform.runLater(() -> {
-                    if (!closed && generation == traceGeneration) {
-                        clearTrace();
-                        dashboard.updateTrace(List.of(), "→ " + host + " · interrumpida");
-                    }
-                });
-            } finally {
-                traceWorker = null;
-                Platform.runLater(() -> {
-                    tracing = false;
-                    if (closed) return;
-                    dashboard.traceRefresh.setDisable(false);
-                    if (tracePending) runTrace();
-                });
-            }
-        });
-    }
-
-    // LA EVIDENCIA CGNAT DE LA TRAZA NO REEMPLAZA LAS RAMAS CONFIRMADAS POR VARIAS SONDAS.
-    private void feedTopology(List<String> ips, Settings config, long generation, AdapterFacts.Snapshot source, TopologySource epoch) {
-        BooleanSupplier current = () -> generation == traceGeneration && epoch == topologySource
-                && !closed && !bandwidthRunning && !toolMode && !Thread.currentThread().isInterrupted();
-        if (!current.getAsBoolean()) return;
-        upstreamLoop.request();
-        boolean ipv6 = "IPv6".equalsIgnoreCase(config.traceFamily);
-        boolean privateV4 = IpTools.isV4Literal(config.traceHost) && IpTools.isPrivate(config.traceHost);
-        if (ipv6 || IpTools.isV6Literal(config.traceHost) || privateV4 || ips.isEmpty() || source == null) return;
-        AdapterFacts.Nic primary = source.primary();
-        if (primary == null || !topologyContext(source).equals(topologyContext(AdapterFacts.capture()))) return;
-        TopologyUpstream evidence = Topology.emitUpstream(primaryLocalV4(primary), primary.gatewayV4(), ips,
-                ignored -> {}, config);
-        if (current.getAsBoolean() && topologyContext(source).equals(topologyContext(AdapterFacts.capture())))
-            recordUpstream(evidence, current);
-    }
-
-    // RESULTADO DE LA TRAZA, COMPARTIDO POR EL CLICK MANUAL Y EL REFRESCO PERIODICO DE LA TOPOLOGIA
-    private void recordUpstream(TopologyUpstream up, BooleanSupplier current) {
-        if (up == null) return;
-        synchronized (topologyLock) {
-            if (!current.getAsBoolean()) return;
-            egressAsn = up.egressAsn();
-            privateLevels = up.privateLevels();
-        }
-        // CADA CRITERIO CGNAT DE LA TRAZA (a/b) SE ENRUTA CON SU EVIDENCIA; NUNCA UN BOOLEANO SIN MOTIVO
-        for (TopologyUpstream.CgnatCriterion c: up.reasons()) Platform.runLater(() -> {
-            if (current.getAsBoolean()) dashboard.setCgnat(c);
-        });
-        if (up.egressAsn() != null) Platform.runLater(() -> {
-            if (current.getAsBoolean()) dashboard.updateEgressAsn(up.egressAsn().label());
-        });
-        maybeCgnatByPublic(current);
-    }
-
-    // CRITERIO CGNAT (c): EL PRIMER SALTO PUBLICO ESTA EN EL MISMO AS QUE LA IP PUBLICA, CON CAPA PRIVADA POR ENCIMA
-    private void maybeCgnatByPublic(BooleanSupplier current) {
-        if (Topology.cgnatByAsn(privateLevels, egressAsn, publicAsn)) {
-            Platform.runLater(() -> {
-                if (current.getAsBoolean()) dashboard.setCgnat(TopologyUpstream.CgnatCriterion.SAME_ASN);
-            });
-        }
-    }
-
-    // TEXTO DE ESPERA: DISTINGUE "NUNCA SE HA CONSENTIDO" DE "YA SE MIDIO HACE POCO"
-    private String bwWaitingSub() {
-        if (!settings.bwConsent) return "Pulsa ↻ para medir (usa un servidor de terceros)";
-        long mins = (settings.millis(BW_AUTO_INTERVAL) - (System.currentTimeMillis() - settings.bwLastRunAt)) / 60_000;
-        return "Medido hace poco · siguiente automática en " + Math.max(1, mins) + " min";
-    }
-
-    private void restartBandwidth() {
-        if (bandwidthTask != null) bandwidthTask.cancel(false);
-        if (!settings.bwConsent) return;
-        bandwidthTask = scheduler.scheduleWithFixedDelay(() -> {
-            if (settings.bwAutoAllowed() && !toolMode && !bandwidthRunning && !configInFlight)
-                Platform.runLater(() -> {
-                    if (settings.bwAutoAllowed() && !toolMode && !bandwidthRunning && !configInFlight) runBandwidth();
-                });
-        }, 1000, 1000, TimeUnit.MILLISECONDS);
+        monitoring.select(nic);
+        dashboard.updateTestAdapter(Diagnostics.selectedGuid());
     }
 
     public void runBandwidth() {
-        if (closed || measuring || toolMode || configInFlight) return;
-        if (tracing) invalidateTrace();
-        Settings config = settings.copy();
-        // PULSAR EL BOTON ES LA ACCION EXPLICITA QUE CONCEDE EL CONSENTIMIENTO; EL SELLO ACOTA LA CADENCIA AUTOMATICA
-        config.bwConsent = true;
-        config.bwLastRunAt = System.currentTimeMillis();
-        if (!Settings.persistAndInstall(config)) Settings.install(config);
-        settings = config;
-        restartBandwidth();
-        measuring = true;
-        bandwidthRunning = true;
-        syncHotVisor();
+        if (closed || orchestrator.exclusive() || configInFlight) return;
+        NexusConfig.Bandwidth config = BANDWIDTH.copy();
+        monitoring.exclusive(Exclusive.BANDWIDTH, true);
         // EL FOCO SALE DEL BOTON ANTES DE DESHABILITARLO: SI NO, JAVAFX LO TRAVERSA AL SIGUIENTE CAMPO ENFOCABLE
         // (BAJO EL PLIEGUE) Y EL SCROLLPANE LO REVELA, SALTANDO LA PAGINA
         root.requestFocus();
         dashboard.bandwidthRunning(true);
-        dashboard.setBandwidthResults("—", "—", "—");
+        dashboard.bandwidthResults("—", "—", "—");
         dashboard.updateBandwidth(0, false, "DESCARGA", "", "Preparando…");
 
-        Bandwidth.Target target = bandwidthTarget(config);
-        boolean ipv6 = "IPv6".equalsIgnoreCase(config.bwFamily);
-        bandwidthWorker = Thread.ofVirtual().name("nexus-bandwidth").unstarted(() -> {
+        // VIRTUAL A PROPOSITO: INTERRUMPIRLO CIERRA LOS SOCKETS iperf3/HTTP EN LOS QUE ESPERA (CANCELAR AL INSTANTE). SUS ECOS
+        // ICMP Y SU DNS CORREN EN EL ABANICO; AQUI SOLO QUEDAN LECTURAS NATIVAS CORTAS (ADAPTADORES, < 40 ms)
+        bandwidthWorker = Threads.virtual("nexus-bandwidth", () -> {
             try {
-                runBandwidth(target, ipv6, config);
+                runBandwidth(config);
             } catch (Throwable t) {
-                // SIN ESTA GUARDA UN THROWABLE DEJARIA bandwidthRunning=true PARA SIEMPRE (TODAS LAS SONDAS APAGADAS)
+                // SIN ESTA GUARDA UN THROWABLE DEJARIA LA EXCLUSIVIDAD ACTIVA PARA SIEMPRE (TODAS LAS SONDAS APAGADAS)
                 LOGGER.error(IT, "bandwidth run failed unexpectedly", t);
                 Platform.runLater(() -> {
                     if (closed) return;
@@ -1978,17 +980,17 @@ public final class DiagnosisController {
         bandwidthWorker.start();
     }
 
-    public boolean bandwidthRunning() { return bandwidthRunning; }
+    public boolean bandwidthRunning() { return orchestrator.exclusive(Exclusive.BANDWIDTH); }
 
     public void cancelBandwidth() {
-        if (!bandwidthRunning || bandwidthWorker == null) return;
+        if (!orchestrator.exclusive(Exclusive.BANDWIDTH) || bandwidthWorker == null) return;
         dashboard.bwCancel.setDisable(true);
         dashboard.updateBandwidth(0, false, "DETENIENDO", "", "Cerrando la prueba…");
         bandwidthWorker.interrupt();
     }
 
     // CUERPO DE LA MEDICION (FUERA DEL HILO FX): BUFFERBLOAT + CARGA; LOS CALLBACKS LIBERAN EL GATE VIA onBandwidthDone
-    private void runBandwidth(Bandwidth.Target target, boolean ipv6, Settings config) {
+    private void runBandwidth(NexusConfig.Bandwidth config) {
         var listener = new Bandwidth.Listener() {
             private Bufferbloat bloat;
             private double download = Double.NaN, uploadRate = Double.NaN;
@@ -1998,7 +1000,7 @@ public final class DiagnosisController {
                 if (closed) throw new InterruptedException();
                 boolean baseline = bloat == null;
                 if (baseline) {
-                    bloat = Bufferbloat.forAnchor(factsGatewayV4, config);
+                    bloat = Bufferbloat.forAnchor(monitoring.gatewayV4());
                     bloat.start();
                 }
                 Platform.runLater(() -> {
@@ -2007,7 +1009,7 @@ public final class DiagnosisController {
                             (upload ? "Subida" : "Descarga") + " · intento " + attempt + "/" + attempts
                                     + (baseline ? " · midiendo latencia en reposo…" : " · conectando…"));
                 });
-                if (baseline) Thread.sleep(config.millis(BLOAT_BASELINE));
+                if (baseline) Thread.sleep(BANDWIDTH_TIMING.bloatBaselineMs);
             }
 
             @Override
@@ -2026,7 +1028,7 @@ public final class DiagnosisController {
                 String dl = Double.isFinite(download) ? Text.rateLine(download) : "—";
                 String ul = Double.isFinite(uploadRate) ? Text.rateLine(uploadRate) : "—";
                 Platform.runLater(() -> {
-                    if (!closed) dashboard.setBandwidthResults(dl, ul, "—");
+                    if (!closed) dashboard.bandwidthResults(dl, ul, "—");
                 });
             }
 
@@ -2078,7 +1080,7 @@ public final class DiagnosisController {
                 bloat = null;
                 lastBloat = r;
                 lastBloatAt = System.currentTimeMillis();
-                // RETIENE EL RESULTADO DE ANCHO DE BANDA (ANTES SE PINTABA Y SE DESCARTABA)
+                // RETIENE EL RESULTADO DE ANCHO DE BANDA PARA EL INFORME, NO SOLO PARA LA VISTA
                 lastBandwidth = new BandwidthResult(dl, ul, jitter, true, "");
                 lastBandwidthAt = System.currentTimeMillis();
                 LOGGER.info(IT, "Bufferbloat {} baseline={}ms downBloat={}ms upBloat={}ms p95Down={}ms p95Up={}ms upload={}",
@@ -2088,8 +1090,8 @@ public final class DiagnosisController {
                     // LA AGUJA YA VUELVE A CERO AL CERRAR LA FASE; LOS PROMEDIOS PERMANECEN EN LA FILA DE RESULTADOS
                     boolean showUpload = ul > 0;
                     dashboard.updateBandwidth(0, showUpload, "COMPLETADO", "", "Completado");
-                    dashboard.setBandwidthResults(Text.rateLine(dl), Text.rateLine(ul), Math.round(jitter) + " ms");
-                    // BUFFERBLOAT: REPOSO, p95 Y VEREDICTO VIVEN AHORA EN LA FILA DE STATS DEL ANCHO DE BANDA
+                    dashboard.bandwidthResults(Text.rateLine(dl), Text.rateLine(ul), Math.round(jitter) + " ms");
+                    // BUFFERBLOAT: REPOSO, p95 Y VEREDICTO VIVEN EN LA FILA DE STATS DEL ANCHO DE BANDA
                     dashboard.updateBufferbloat(r);
                     dashboard.bwRefresh.setDisable(false);
                     onBandwidthDone();
@@ -2119,102 +1121,124 @@ public final class DiagnosisController {
             }
         };
         try {
-            Bandwidth.run(listener, target, config.bwDurationSec, ipv6, config);
+            Bandwidth.run(listener, config);
         } finally {
             if (listener.bloat != null) listener.bloat.finish();
         }
     }
 
-    // FIN DEL ANCHO DE BANDA: LIBERA EL GATE Y, LA PRIMERA VEZ, DISPARA LA PRIMERA RONDA DE TODO LO DEMAS
+    // FIN DEL ANCHO DE BANDA: LIBERA LA EXCLUSIVIDAD; LA TRAZA PENDIENTE Y LAS RONDAS PERDIDAS SE RETOMAN SOLAS
     private void onBandwidthDone() {
         if (closed) return;
-        // REINICIAR SONDAS TAMBIEN MODIFICA CONTROLES; TODA LA TRANSICION PERTENECE AL HILO FX.
+        // LA TRANSICION TAMBIEN MODIFICA CONTROLES; TODA ELLA PERTENECE AL HILO FX.
         if (!Platform.isFxApplicationThread()) {
             Platform.runLater(this::onBandwidthDone);
             return;
         }
-        measuring = false;
-        bandwidthRunning = false;
-        syncHotVisor();
         bandwidthWorker = null;
         dashboard.bandwidthRunning(false);
+        monitoring.exclusive(Exclusive.BANDWIDTH, false);
         if (testAdapterPending) {
             testAdapterPending = false;
-            AdapterFacts.Nic selected = pendingTestAdapter;
+            Adapter selected = pendingTestAdapter;
             pendingTestAdapter = null;
             selectTestAdapter(selected);
-            return;
         }
-        if (!started) {
-            started = true;
-            startProbes();
-            runTrace();
-        } else if (tracePending) {
-            runTrace();
-        }
-        discoveryLoop.request();
-    }
-
-    // TRADUCE EL SERVIDOR ELEGIDO A UN OBJETIVO: iperf3 DE DATAPACKET O EL PERSONALIZADO (HTTP / iPerf)
-    private Bandwidth.Target bandwidthTarget(Settings settings) {
-        if (Settings.BW_QRO.equals(settings.bwServer)) {
-            return new Bandwidth.Target(Bandwidth.Mode.IPERF, Settings.BW_QRO_IP, Settings.IPERF_PORT);
-        }
-        if (Settings.BW_DAL.equals(settings.bwServer)) {
-            return new Bandwidth.Target(Bandwidth.Mode.IPERF, Settings.BW_DAL_IP, Settings.IPERF_PORT);
-        }
-        // PERSONALIZADO: EL PROTOCOLO ELEGIDO DECIDE EL MODO; PARA iPerf EL HOST ES UNA IP Y EL PUERTO 5201
-        Bandwidth.Mode mode = "HTTP".equalsIgnoreCase(settings.bwCustomProtocol)
-                ? Bandwidth.Mode.HTTP : Bandwidth.Mode.IPERF;
-        return new Bandwidth.Target(mode, settings.bwCustomHost, Settings.IPERF_PORT);
     }
 
     // ===================== MAPEOS A FILAS DE LA UI =====================
 
-    // CADA SUBRED DESCUBIERTA SE INSERTA/ACTUALIZA (upsert, DIFF EN RESCAN); LUEGO OUI + DNS INVERSO REFRESCAN CADA FILA
-    private void enrichSubnet(TopologySubnet subnet, Settings config, BooleanSupplier current) {
-        networkDiagnosis.enrich(subnet, config, lastAdapters, enrich, scheduler, config.millis(ENRICH_BUDGET), current,
-                snapshot -> {});
-    }
-
-    static List<String[]> displayLegs(List<Traceroute.Leg> legs, boolean v4Mapped) {
-        List<String[]> rows = new ArrayList<>();
+    static List<TraceRow> displayLegs(List<Traceroute.Leg> legs, boolean v4Mapped) {
+        List<TraceRow> rows = new ArrayList<>();
         for (Traceroute.Leg leg: legs) {
-            if (legs.size() > 1) rows.add(new String[]{"", ACCENT_300, leg.label(),
-                    leg.source().isBlank() ? leg.detail() : leg.source() + " → " + leg.target(), ""});
+            if (legs.size() > 1) rows.add(new TraceRow("", Tone.ACCENT, leg.label(),
+                    leg.source() == null ? leg.detail() : leg.source().text() + " → " + leg.target().text(), ""));
             rows.addAll(displayHops(leg.hops(), v4Mapped && !leg.kind().equals("carrier")));
         }
         return rows;
     }
 
     // AGRUPA SOLO LA PRESENTACIÓN; LA TRAZA CRUDA CONSERVA CADA TTL PARA TOPOLOGÍA, EVENTOS Y REPORTE.
-    static List<String[]> displayHops(List<Traceroute.Hop> source, boolean v4Mapped) {
-        List<String[]> rows = new ArrayList<>();
+    static List<TraceRow> displayHops(List<Hop> source, boolean v4Mapped) {
+        List<TraceRow> rows = new ArrayList<>();
         for (int index = 0; index < source.size(); index++) {
-            Traceroute.Hop h = source.get(index);
+            Hop h = source.get(index);
             if (!h.ok()) {
                 int end = index;
                 while (end + 1 < source.size() && !source.get(end + 1).ok()) end++;
                 int count = end - index + 1;
                 String number = count == 1 ? Integer.toString(h.n())
                         : h.n() + "–" + source.get(end).n();
-                rows.add(new String[]{number, N600, "· · ·",
-                        count == 1 ? "sin respuesta" : "sin respuesta x" + count, ""});
+                rows.add(new TraceRow(number, Tone.SUBTLE, "· · ·",
+                        count == 1 ? "sin respuesta" : "sin respuesta x" + count, ""));
                 index = end;
                 continue;
             }
             // EN MODO v4-EN-v6, LOS SALTOS v4 SE MUESTRAN COMO ::ffff:a.b.c.d PARA REFLEJAR EL MODO
-            String ip = h.ip();
-            if (v4Mapped && IpTools.isV4Literal(ip)) ip = "::ffff:" + ip;
-            rows.add(new String[]{
-                    Integer.toString(h.n()), GREEN, ip, h.host(), h.ms()});
+            Ip ip = v4Mapped ? h.ip().mapped() : h.ip();
+            rows.add(new TraceRow(Integer.toString(h.n()), Tone.GOOD, ip.text(), h.host(), h.ms()));
         }
         return rows;
     }
-    // LA EPOCA DISTINGUE UNA NUEVA CONEXION AUNQUE WINDOWS RECUPERE LAS MISMAS DIRECCIONES A→B→A.
-    record TopologySource(String key, long generation) {
-        TopologySource next(String source) {
-            return key.equals(source) ? this : new TopologySource(source, generation + 1);
+
+    // EL DIAGNOSTICO CONTINUO ENTREGA AQUI CADA RESULTADO VIGENTE, YA EN EL HILO FX
+    private final class MonitorView implements Monitoring.View {
+        @Override public void post(Runnable action) { Platform.runLater(action); }
+        @Override public boolean onViewThread() { return Platform.isFxApplicationThread(); }
+        @Override public void network(Computer snapshot) { dashboard.applyNetwork(snapshot); }
+        @Override public void ping(PingStats stats) {
+            dashboard.updatePing(stats.last(), stats.min(), stats.avg(), stats.max(), stats.jitter(), stats.loss(), stats.series());
+        }
+        @Override public void pingTarget(String text) { dashboard.pingTarget(text); }
+        @Override public void pingPaused(boolean paused) { dashboard.pingPaused(paused); }
+        @Override public void dualStack(DualStack.Assessment assessment, Eyeballs.Report eyeballs, long at) {
+            dashboard.path().updateDualStack(assessment, eyeballs, at);
+        }
+        @Override public void lan(LanAnomalies lan) { dashboard.path().updateLan(lan); }
+        @Override public void pathMtu(Iphlp.PathSnapshot paths, Pmtu.PathMtu measured, int mtuV4, int mtuV6, String guid, long at) {
+            dashboard.path().updatePathMtus(paths);
+            dashboard.path().updatePmtu(measured, mtuV4, mtuV6, guid, at);
+        }
+        @Override public void wifi(WifiState wifi, long at) { dashboard.path().updateWifi(wifi, at); }
+        @Override public void routes(Adapter.Snapshot adapters, List<Iphlp.IfStats> stats, long at) {
+            dashboard.path().updateRoutes(adapters, stats, at);
+        }
+        @Override public void identity(PublicIdentity identity, String guid, String guidV6) { dashboard.updateIdentity(identity, guid, guidV6); }
+        @Override public void providers(Map<Ip, Asn> providers) { dashboard.path().updatePublicProviders(providers); }
+        @Override public void nic(SystemInfo.NicHealth primary, List<NicHardware.NicDevice> devices, int year, long at) {
+            dashboard.path().updateNic(primary, devices, year, at);
+        }
+        @Override public void interference(Interference result, boolean wifi) { dashboard.security().updateInterference(result, wifi); }
+        // LAS PILDORAS YA CUENTAN EL RESULTADO; LA ETIQUETA DE PROGRESO SOLO VIVE DURANTE LA CORRIDA
+        @Override public void deep(DeepDiagnosis.DeepResult result) {
+            deepResult.setText("");
+            dashboard.security().updateDeepDiagnosis(result);
+        }
+        @Override public void deepProgress(String text) { deepResult.setText(text); }
+        @Override public void cgnat(TopologyUpstream.CgnatCriterion criterion) { dashboard.cgnat(criterion); }
+        @Override public void egressAsn(String label) { dashboard.updateEgressAsn(label); }
+        @Override public void resolver(Ip ip, DnsAggregate measured) {
+            if (measured == null) {
+                dashboard.updateResolver(ip, "—", "—", DashboardScreen.DnsStatus.DISABLED);
+                return;
+            }
+            DashboardScreen.DnsStatus status = measured.ok() == 0 ? DashboardScreen.DnsStatus.ERROR
+                    : measured.ok() < measured.total() ? DashboardScreen.DnsStatus.DEGRADED : DashboardScreen.DnsStatus.OK;
+            dashboard.updateResolver(ip, Text.msOrDash(measured.ok() > 0 ? Math.round(measured.sumMs() / measured.ok()) : -1),
+                    Text.msOrDash(Math.round(measured.dnssecMs())), status);
+        }
+        @Override public void dnsHealth(List<DnsHealth> health) { dashboard.updateDnsHealth(health); }
+        @Override public void hotVisor(List<HotVisor.Row> rows) { dashboard.updateHotVisor(rows); }
+        @Override public void hotVisorPaused(boolean bandwidth) {
+            dashboard.hotVisorHint(bandwidth ? "En pausa: medición de ancho de banda en curso." : DashboardScreen.HOT_WAITING);
+        }
+        @Override public void trace(List<Traceroute.Leg> legs, boolean v4Mapped, String status) {
+            dashboard.updateTrace(displayLegs(legs, v4Mapped), status);
+        }
+        // EL FOCO SALE DEL BOTON ANTES DE DESHABILITARLO PARA QUE EL SCROLL NO SALTE AL SIGUIENTE CAMPO
+        @Override public void traceBusy(boolean busy) {
+            if (busy) root.requestFocus();
+            dashboard.traceRefresh.setDisable(busy);
         }
     }
 }

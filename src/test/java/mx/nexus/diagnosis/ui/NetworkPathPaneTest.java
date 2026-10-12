@@ -1,9 +1,28 @@
 package mx.nexus.diagnosis.ui;
 
-import mx.nexus.diagnosis.model.IpAddress;
-import mx.nexus.diagnosis.model.PathMtu;
 
-import mx.nexus.diagnosis.ui.components.InterferencePane;
+import mx.nexus.diagnosis.component.DeepDiagnosis;
+import mx.nexus.diagnosis.component.AdapterFacts;
+import mx.nexus.diagnosis.data.PublicIdentity;
+import mx.nexus.diagnosis.component.Pmtu;
+import mx.nexus.diagnosis.component.SystemInfo;
+import mx.nexus.diagnosis.data.Asn;
+import mx.nexus.diagnosis.data.Computer;
+import mx.nexus.diagnosis.data.Wan;
+import mx.nexus.diagnosis.data.WanPath;
+import mx.nexus.diagnosis.component.Interference;
+import mx.nexus.diagnosis.data.CachedMtu;
+import mx.nexus.diagnosis.data.Route;
+import mx.nexus.diagnosis.data.AssignedIp;
+import mx.nexus.diagnosis.data.Ip;
+import mx.nexus.diagnosis.data.Prefix;
+import mx.nexus.diagnosis.data.LanAnomalies;
+import mx.nexus.diagnosis.data.Mac;
+import mx.nexus.diagnosis.data.WifiLink;
+import mx.nexus.diagnosis.data.WifiScan;
+import mx.nexus.diagnosis.data.WifiState;
+import mx.nexus.diagnosis.support.Text;
+import mx.nexus.diagnosis.ui.components.SecurityPane;
 
 import mx.nexus.diagnosis.ui.components.AdapterHeaderModel;
 
@@ -11,20 +30,10 @@ import mx.nexus.diagnosis.ui.components.NetworkPathPane;
 
 import mx.nexus.diagnosis.ui.components.Components;
 
-import mx.nexus.diagnosis.backend.result.IphlpUnicast;
-import mx.nexus.diagnosis.backend.result.IphlpRoute;
-import mx.nexus.diagnosis.backend.result.Asn;
-import mx.nexus.diagnosis.backend.result.LanAnomalies;
-import mx.nexus.diagnosis.backend.result.Interference;
-import mx.nexus.diagnosis.backend.result.WifiLink;
-import mx.nexus.diagnosis.backend.result.WifiScan;
-import mx.nexus.diagnosis.backend.result.WifiState;
-import mx.nexus.diagnosis.backend.AdapterFacts;
-import mx.nexus.diagnosis.backend.DeepDiagnosis;
-import mx.nexus.diagnosis.backend.MultiWan;
 import mx.nexus.diagnosis.nativebridge.Etw;
 import mx.nexus.diagnosis.nativebridge.BridgeAudit;
 import mx.nexus.diagnosis.nativebridge.Iphlp;
+import mx.nexus.diagnosis.data.Adapter;
 import org.junit.jupiter.api.Test;
 import javafx.application.Platform;
 import javafx.animation.PauseTransition;
@@ -63,14 +72,46 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 // VERIFICA QUE LAS FILAS PÚBLICA Y LOCAL DEL ADAPTADOR NUNCA INTERCAMBIEN SUS ALCANCES IPV6.
 class NetworkPathPaneTest {
     @Test
-    void multiWanSummaryReportsTheSameThreeExitsAndTwoConfirmationsAsTheList() {
-        MultiWan.Candidate candidate = new MultiWan.Candidate("Ethernet", "{nic}", 7, "192.168.1.2", "192.168.1.1");
-        MultiWan.Path path = new MultiWan.Path(candidate, List.of(
-                new MultiWan.Exit("1.1.1.1", 8, 1, true),
-                new MultiWan.Exit("8.8.8.8", 4, 1, true),
-                new MultiWan.Exit("9.9.9.9", 1, 1, true)), 24, 13, 3);
-        assertEquals("3 observadas · 2 confirmadas", NetworkPathPane.multiWanSummary(path));
-        assertEquals(3, path.exits().size());
+    void multiWanBadgeCountsValidatedPublicIpsAndPrivateRoutesWithTheirValidationTime() throws Exception {
+        try { Platform.startup(() -> {}); } catch (IllegalStateException ignored) {}
+        FutureTask<Void> task = new FutureTask<>(() -> {
+            AdapterHeaderModel.Row row = adapter(7, "192.168.1.20", "192.168.1.1", true);
+            Adapter.Snapshot snap = new Adapter.Snapshot(List.of(row.health().nic()), row.health().nic(), row.routes());
+            Wan.Connection connection = connection(row.health().nic());
+            long validated = 1_700_000_000_000L;
+            List<Wan> wans = List.of(new Wan(connection, Ip.parse("192.168.2.1"), "path:7:a", Ip.parse("8.8.8.8"), 6, 3, validated),
+                    new Wan(connection, Ip.parse("192.168.3.1"), "path:7:b", Ip.parse("9.9.9.9"), 5, 1, validated),
+                    new Wan(connection, null, "", Ip.parse("1.1.1.1"), 2, 4, validated));
+            NetworkPathPane view = new NetworkPathPane((id, title, state, measured, target) -> {});
+            view.reflow(1320);
+            view.updateRoutes(snap, List.of(), 1);
+            view.updateNetwork(snapshot(row.health().nic(), new WanPath(connection, wans, 24, 13, 3)));
+            StackPane root = new StackPane(new ScrollPane(view.adaptersNode()));
+            ThemeTest.scene(root, 1320, 860);
+            List<Label> labels = root.lookupAll(".label").stream().map(Label.class::cast).toList();
+            Label badge = labels.stream().filter(label -> label.getText().startsWith("MultiWAN")).findFirst().orElseThrow();
+            assertEquals("MultiWAN 3 IP públicas · 2 rutas privadas", badge.getText());
+            assertTrue(labels.stream().noneMatch(label -> label.getText().contains("HISTÓRICA") || label.getText().contains("histórico")));
+            Label field = root.lookupAll(".nx-ipv4-public").stream().map(HBox.class::cast)
+                    .map(line -> (Label) line.getChildren().getFirst()).filter(label -> label.getText().startsWith("8.8.8.8"))
+                    .findFirst().orElseThrow();
+            assertTrue(field.getTooltip().getText().contains("Ruta privada 192.168.2.1 · validada " + Text.human(validated)),
+                    field.getTooltip().getText());
+            Label branchless = root.lookupAll(".nx-ipv4-public").stream().map(HBox.class::cast)
+                    .map(line -> (Label) line.getChildren().getFirst()).filter(label -> label.getText().startsWith("1.1.1.1"))
+                    .findFirst().orElseThrow();
+            assertTrue(branchless.getTooltip().getText().contains("Ruta privada no observada · validada"));
+
+            view.updateNetwork(snapshot(row.health().nic(), new WanPath(connection, List.of(), 24, 3, 1)));
+            assertTrue(root.lookupAll(".label").stream().map(Label.class::cast).anyMatch(label -> label.getText().equals("MultiWAN inconcluso")));
+            view.updateNetwork(snapshot(row.health().nic(), new WanPath(new Wan.Connection("NIC", row.health().nic().guid(), 7, Ip.parse("192.168.1.21"),
+                    Ip.parse("192.168.1.1")), wans, 24, 24, 3)));
+            assertTrue(root.lookupAll(".label").stream().map(Label.class::cast).anyMatch(label -> label.getText().equals("MultiWAN comprobando…")),
+                    "WANs of another source address never belong to this row");
+            return null;
+        });
+        Platform.runLater(task);
+        task.get(30, TimeUnit.SECONDS);
     }
     @Test
     void selectedTestAdapterRendersAfterTheFxPulse() throws Exception {
@@ -79,10 +120,10 @@ class NetworkPathPaneTest {
         CompletableFuture<Void> rendered = new CompletableFuture<>();
         Platform.runLater(() -> {
             try {
-                AdapterFacts.Nic first = adapter(7, "192.168.1.20", "192.168.1.1", true).nic();
-                AdapterFacts.Nic second = adapter(8, "192.168.2.20", "192.168.2.1", false).nic();
-                NetworkPathPane view = new NetworkPathPane((id, title, state, measured, target, reveal) -> {});
-                view.updateRoutes(new AdapterFacts.Snapshot(List.of(first, second), first, List.of()), List.of(), 1);
+                Adapter first = adapter(7, "192.168.1.20", "192.168.1.1", true).health().nic();
+                Adapter second = adapter(8, "192.168.2.20", "192.168.2.1", false).health().nic();
+                NetworkPathPane view = new NetworkPathPane((id, title, state, measured, target) -> {});
+                view.updateRoutes(new Adapter.Snapshot(List.of(first, second), first, List.of()), List.of(), 1);
                 ScrollPane scroll = new ScrollPane(view.adaptersNode());
                 scroll.setFitToWidth(true);
                 scroll.getStyleClass().add("nx-edge-scroll");
@@ -122,15 +163,15 @@ class NetworkPathPaneTest {
     void testEgressLatchStartsAutomaticSwitchesExclusivelyAndSurvivesReflow() throws Exception {
         try { Platform.startup(() -> {}); } catch (IllegalStateException ignored) {}
         FutureTask<Void> task = new FutureTask<>(() -> {
-            AdapterFacts.Nic first = adapter(7, "192.168.1.20", "192.168.1.1", true).nic();
-            AdapterFacts.Nic second = adapter(8, "192.168.2.20", "192.168.2.1", false).nic();
-            NetworkPathPane view = new NetworkPathPane((id, title, state, measured, target, reveal) -> {});
-            List<AdapterFacts.Nic> choices = new ArrayList<>();
-            view.setTestAdapterAction(nic -> {
+            Adapter first = adapter(7, "192.168.1.20", "192.168.1.1", true).health().nic();
+            Adapter second = adapter(8, "192.168.2.20", "192.168.2.1", false).health().nic();
+            NetworkPathPane view = new NetworkPathPane((id, title, state, measured, target) -> {});
+            List<Adapter> choices = new ArrayList<>();
+            view.testAdapterAction(nic -> {
                 choices.add(nic);
                 view.updateTestAdapter(nic == null ? "" : nic.guid());
             });
-            view.updateRoutes(new AdapterFacts.Snapshot(List.of(first, second), first, List.of()), List.of(), 1);
+            view.updateRoutes(new Adapter.Snapshot(List.of(first, second), first, List.of()), List.of(), 1);
             ScrollPane scroll = new ScrollPane(view.adaptersNode());
             scroll.setFitToWidth(true);
             scroll.getStyleClass().add("nx-edge-scroll");
@@ -171,9 +212,9 @@ class NetworkPathPaneTest {
             assertEquals(second, choices.get(1));
             assertNull(choices.get(2));
             view.updateTestAdapter(second.guid());
-            view.updateRoutes(new AdapterFacts.Snapshot(List.of(first, second), first, List.of()), List.of(stats(8, 2)), 2);
+            view.updateRoutes(new Adapter.Snapshot(List.of(first, second), first, List.of()), List.of(stats(8, 2)), 2);
             assertEquals(2, root.lookupAll("#adapter-test-egress").size());
-            view.updateRoutes(new AdapterFacts.Snapshot(List.of(first), first, List.of()), List.of(), 3);
+            view.updateRoutes(new Adapter.Snapshot(List.of(first), first, List.of()), List.of(), 3);
             Button automatic = (Button) root.lookup("#adapter-test-auto");
             assertTrue(automatic.isVisible());
             automatic.fire();
@@ -189,16 +230,16 @@ class NetworkPathPaneTest {
     void driverActionsStayBoundToTheirAdapterIncludingDisconnectedInterfaces() throws Exception {
         try { Platform.startup(() -> {}); } catch (IllegalStateException ignored) {}
         FutureTask<Void> task = new FutureTask<>(() -> {
-            AdapterFacts.Nic ethernet = adapter(7, "192.168.1.20", "192.168.1.1", true).nic();
-            AdapterFacts.Nic wifi = new AdapterFacts.Nic("Wi-Fi", "Wi-Fi", "BB", "wifi",
-                    AdapterFacts.Category.WIFI, false, 71, 8, 80, 0, 0, 1500, 1500, 10, 10,
-                    true, "", "", List.of(), List.of(), List.of(), List.of(), "", "", false, false);
-            AdapterFacts.Snapshot snapshot = new AdapterFacts.Snapshot(List.of(ethernet, wifi), ethernet, List.of());
+            Adapter ethernet = adapter(7, "192.168.1.20", "192.168.1.1", true).health().nic();
+            Adapter wifi = new Adapter("Wi-Fi", "Wi-Fi", null, "wifi",
+                    Adapter.Category.WIFI, false, 71, 8, 80, 0, 0, 1500, 1500, 10, 10,
+                    true, null, "", List.of(), List.of(), List.of(), List.of(), null, null, false, false);
+            Adapter.Snapshot snapshot = new Adapter.Snapshot(List.of(ethernet, wifi), ethernet, List.of());
             for (int width: new int[]{1320, 560}) {
-                NetworkPathPane view = new NetworkPathPane((id, title, state, measured, target, reveal) -> {});
+                NetworkPathPane view = new NetworkPathPane((id, title, state, measured, target) -> {});
                 view.reflow(width);
-                List<AdapterFacts.Nic> edited = new ArrayList<>(), reported = new ArrayList<>();
-                view.setAdapterActions(edited::add, reported::add);
+                List<Adapter> edited = new ArrayList<>(), reported = new ArrayList<>();
+                view.adapterActions(edited::add, reported::add);
                 view.updateRoutes(snapshot, List.of(), 1);
                 ScrollPane scroll = new ScrollPane(view.adaptersNode());
                 scroll.setFitToWidth(true);
@@ -236,7 +277,7 @@ class NetworkPathPaneTest {
                 }
                 assertTrue(edited.containsAll(List.of(ethernet, wifi)));
                 assertTrue(reported.containsAll(List.of(ethernet, wifi)));
-                NetworkPathPane shown = new NetworkPathPane((id, title, state, measured, target, reveal) -> {});
+                NetworkPathPane shown = new NetworkPathPane((id, title, state, measured, target) -> {});
                 shown.reflow(width);
                 shown.updateRoutes(snapshot, List.of(), 1);
                 ((Button) shown.adaptersNode().lookup("#adapter-visibility")).fire();
@@ -279,11 +320,11 @@ class NetworkPathPaneTest {
     void disconnectedOnlyInventoryExplainsTheEmptyStateAndCanRevealItsAdapter() throws Exception {
         try { Platform.startup(() -> {}); } catch (IllegalStateException ignored) {}
         FutureTask<Void> task = new FutureTask<>(() -> {
-            AdapterFacts.Nic wifi = new AdapterFacts.Nic("Wi-Fi", "Wi-Fi", "BB", "wifi",
-                    AdapterFacts.Category.WIFI, false, 71, 8, 80, 0, 0, 1500, 1500, 10, 10,
-                    true, "", "", List.of(), List.of(), List.of(), List.of(), "", "", false, false);
-            NetworkPathPane view = new NetworkPathPane((id, title, state, measured, target, reveal) -> {});
-            view.updateRoutes(new AdapterFacts.Snapshot(List.of(wifi), null, List.of()), List.of(), 1);
+            Adapter wifi = new Adapter("Wi-Fi", "Wi-Fi", null, "wifi",
+                    Adapter.Category.WIFI, false, 71, 8, 80, 0, 0, 1500, 1500, 10, 10,
+                    true, null, "", List.of(), List.of(), List.of(), List.of(), null, null, false, false);
+            NetworkPathPane view = new NetworkPathPane((id, title, state, measured, target) -> {});
+            view.updateRoutes(new Adapter.Snapshot(List.of(wifi), null, List.of()), List.of(), 1);
             StackPane root = new StackPane(view.adaptersNode());
             ThemeTest.scene(root, 1320, 600);
             assertEquals(0, root.lookupAll("#adapter-driver-settings").size());
@@ -305,11 +346,11 @@ class NetworkPathPaneTest {
     void wifiSelectionUsesFreshSamplesAndRejectsOlderSnapshots() throws Exception {
         try { Platform.startup(() -> {}); } catch (IllegalStateException ignored) {}
         FutureTask<Void> task = new FutureTask<>(() -> {
-            WifiLink link = new WifiLink("Alpha", "AA:11:22:33:44:55", "802.11ax", 60,
+            WifiLink link = new WifiLink("Alpha", Mac.parse("AA:11:22:33:44:55"), "802.11ax", 60,
                     100000, 100000, "WPA2", "CCMP", 1, "2.4 GHz");
-            WifiScan other = new WifiScan("Bravo", "CC:55:66:77:88:99", -30, 36, "5 GHz");
+            WifiScan other = new WifiScan("Bravo", Mac.parse("CC:55:66:77:88:99"), -30, 36, "5 GHz");
             for (int width: new int[]{1320, 560}) {
-                NetworkPathPane view = new NetworkPathPane((id, title, state, measured, target, reveal) -> {});
+                NetworkPathPane view = new NetworkPathPane((id, title, state, measured, target) -> {});
                 view.reflow(width);
                 StackPane root = new StackPane(view.node());
                 Scene scene = ThemeTest.scene(root, width, 860);
@@ -342,24 +383,26 @@ class NetworkPathPaneTest {
 
     @Test
     void ipv6ListsKeepAllAddressesInTheirScopeAndDeduplicateEquivalentLiterals() {
-        IphlpUnicast global = new IphlpUnicast("2806:2f0:71c0:f527::20", 64, 4, 4, 5);
-        IphlpUnicast secondGlobal = new IphlpUnicast("2806:2f0:71c0:f527::21", 64, 4, 4, 5);
-        IphlpUnicast linkLocal = new IphlpUnicast("fe80::20", 64, 4, 2, 4);
-        IphlpUnicast secondLocal = new IphlpUnicast("fe80::21", 64, 4, 2, 4);
-        IphlpUnicast ula = new IphlpUnicast("fd00::20", 64, 4, 4, 5);
-        List<IphlpUnicast> addresses = List.of(global, linkLocal, secondGlobal, secondLocal, ula,
-                new IphlpUnicast("2806:2f0:71c0:f527:0:0:0:20", 64, 4, 4, 5));
+        AssignedIp global = new AssignedIp(Ip.parse("2806:2f0:71c0:f527::20"), 64, 4, 4, 5);
+        AssignedIp secondGlobal = new AssignedIp(Ip.parse("2806:2f0:71c0:f527::21"), 64, 4, 4, 5);
+        AssignedIp linkLocal = new AssignedIp(Ip.parse("fe80::20"), 64, 4, 2, 4);
+        AssignedIp secondLocal = new AssignedIp(Ip.parse("fe80::21"), 64, 4, 2, 4);
+        AssignedIp ula = new AssignedIp(Ip.parse("fd00::20"), 64, 4, 4, 5);
+        AssignedIp documentation = new AssignedIp(Ip.parse("2001:db8::20"), 64, 4, 1, 1);
+        List<AssignedIp> addresses = List.of(global, linkLocal, secondGlobal, secondLocal, ula, documentation,
+                new AssignedIp(Ip.parse("2806:2f0:71c0:f527:0:0:0:20"), 64, 4, 4, 5));
 
-        assertEquals(List.of(linkLocal, secondLocal, ula), NetworkPathPane.v6Addresses(addresses, false));
+        // UNA IPV6 RESERVADA ASIGNADA (LABORATORIO, DOCUMENTACION) ES LOCAL, IGUAL QUE EN LA TABLA DE DISPOSITIVOS
+        assertEquals(List.of(linkLocal, secondLocal, ula, documentation), NetworkPathPane.v6Addresses(addresses, false));
         assertEquals(List.of(global, secondGlobal), NetworkPathPane.v6Addresses(addresses, true));
     }
 
     @Test
-    void localIpv6DoesNotFallBackToGlobalOrInvalidAddresses() {
-        List<IphlpUnicast> addresses = List.of(
-                new IphlpUnicast("2806:2f0:71c0:f527::20", 64, 4, 4, 5),
-                new IphlpUnicast("::1", 128, 4, 1, 1),
-                new IphlpUnicast("bad-address", 64, 4, 4, 5));
+    void localIpv6DoesNotFallBackToGlobalLoopbackOrIpv4Addresses() {
+        List<AssignedIp> addresses = List.of(
+                new AssignedIp(Ip.parse("2806:2f0:71c0:f527::20"), 64, 4, 4, 5),
+                new AssignedIp(Ip.parse("::1"), 128, 4, 1, 1),
+                new AssignedIp(Ip.parse("192.168.1.20"), 24, 4, 3, 3));
 
         assertEquals(List.of(), NetworkPathPane.v6Addresses(addresses, false));
     }
@@ -368,47 +411,45 @@ class NetworkPathPaneTest {
     void adapterRowsRenderEveryAddressAndKeepIpv6EgressAndProvidersOnTheirOwnInterface() throws Exception {
         try { Platform.startup(() -> {}); } catch (IllegalStateException ignored) {}
         FutureTask<Void> task = new FutureTask<>(() -> {
-            AdapterFacts.Nic ethernet = new AdapterFacts.Nic("Ethernet", "Ethernet", "AA", "ethernet",
-                    AdapterFacts.Category.ETHERNET, true, 6, 7, 7, 1000, 1000, 1500, 1492, 10, 10,
-                    true, "192.168.1.1", "2806:100::/64",
-                    List.of(new IphlpUnicast("192.168.1.20", 24, 4, 3, 3), new IphlpUnicast("192.168.1.21", 24, 4, 3, 3)),
-                    List.of(new IphlpUnicast("2806:100::20", 64, 4, 4, 5), new IphlpUnicast("2806:100::21", 64, 4, 4, 5),
-                            new IphlpUnicast("fe80::20", 64, 4, 2, 4), new IphlpUnicast("fd00::20", 64, 4, 1, 1)),
-                    List.of("1.1.1.1"), List.of(), "192.168.1.1", "", false, false);
-            AdapterFacts.Nic wifi = new AdapterFacts.Nic("Wi-Fi", "Wi-Fi", "BB", "wifi",
-                    AdapterFacts.Category.WIFI, true, 71, 8, 80, 1000, 1000, 1400, 1280, 10, 10,
-                    true, "192.168.2.1", "2806:200::/64", List.of(new IphlpUnicast("192.168.2.20", 24, 4, 3, 3)),
-                    List.of(new IphlpUnicast("2806:200::20", 64, 4, 4, 5), new IphlpUnicast("fe80::30", 64, 4, 2, 4)),
-                    List.of(), List.of(), "192.168.2.1", "fe80::1", false, false);
-            AdapterFacts.Snapshot snap = new AdapterFacts.Snapshot(List.of(ethernet, wifi), ethernet, List.of(
-                    new IphlpRoute("0.0.0.0", 0, ethernet.gatewayV4(), 7, 10, false),
-                    new IphlpRoute("0.0.0.0", 0, wifi.gatewayV4(), 8, 30, false),
-                    new IphlpRoute("::", 0, "fe80::1", 80, 10, false)));
-            List<AdapterHeaderModel.Adapter> rows = AdapterHeaderModel.map(snap, List.of(), List.of(), null, 1).adapters();
-            MultiWan.Result multi = new MultiWan.Result(List.of(path(rows.getFirst(), List.of(
-                    new MultiWan.Exit("8.8.8.8", 8, 1, true), new MultiWan.Exit("9.9.9.9", 8, 1, true), new MultiWan.Exit("1.1.1.1", 8, 1, true))),
-                    path(rows.getLast(), List.of(new MultiWan.Exit("1.0.0.1", 24, 1, true)))));
+            Adapter ethernet = new Adapter("Ethernet", "Ethernet", null, "ethernet",
+                    Adapter.Category.ETHERNET, true, 6, 7, 7, 1000, 1000, 1500, 1492, 10, 10,
+                    true, Ip.parse("192.168.1.1"), "2806:100::/64",
+                    List.of(new AssignedIp(Ip.parse("192.168.1.20"), 24, 4, 3, 3), new AssignedIp(Ip.parse("192.168.1.21"), 24, 4, 3, 3)),
+                    List.of(new AssignedIp(Ip.parse("2806:100::20"), 64, 4, 4, 5), new AssignedIp(Ip.parse("2806:100::21"), 64, 4, 4, 5),
+                            new AssignedIp(Ip.parse("fe80::20"), 64, 4, 2, 4), new AssignedIp(Ip.parse("fd00::20"), 64, 4, 1, 1)),
+                    List.of(Ip.parse("1.1.1.1")), List.of(), Ip.parse("192.168.1.1"), null, false, false);
+            Adapter wifi = new Adapter("Wi-Fi", "Wi-Fi", null, "wifi",
+                    Adapter.Category.WIFI, true, 71, 8, 80, 1000, 1000, 1400, 1280, 10, 10,
+                    true, Ip.parse("192.168.2.1"), "2806:200::/64", List.of(new AssignedIp(Ip.parse("192.168.2.20"), 24, 4, 3, 3)),
+                    List.of(new AssignedIp(Ip.parse("2806:200::20"), 64, 4, 4, 5), new AssignedIp(Ip.parse("fe80::30"), 64, 4, 2, 4)),
+                    List.of(), List.of(), Ip.parse("192.168.2.1"), Ip.parse("fe80::1"), false, false);
+            Adapter.Snapshot snap = new Adapter.Snapshot(List.of(ethernet, wifi), ethernet, List.of(
+                    new Route(Prefix.parse("0.0.0.0/0"), ethernet.gatewayV4(), 7, 10, false),
+                    new Route(Prefix.parse("0.0.0.0/0"), wifi.gatewayV4(), 8, 30, false),
+                    new Route(Prefix.parse("::/0"), Ip.parse("fe80::1"), 80, 10, false)));
+            Computer multi = new Computer(1, 1, List.of(
+                    network(ethernet, path(ethernet, "8.8.8.8", "9.9.9.9", "1.1.1.1")), network(wifi, path(wifi, "1.0.0.1"))));
             Iphlp.PathSnapshot pathMtus = new Iphlp.PathSnapshot(true, List.of(
-                    new Iphlp.IpPath(7, "192.168.1.20", "1.1.1.1", "192.168.1.1", 1492, true),
-                    new Iphlp.IpPath(7, "192.168.1.20", "8.8.8.8", "192.168.1.1", 1500, true),
-                    new Iphlp.IpPath(7, "2806:100::20", "2606:4700:4700::1111", "fe80::1", 1480, true),
-                    new Iphlp.IpPath(8, "192.168.2.20", "9.9.9.9", "192.168.2.1", 1360, true),
-                    new Iphlp.IpPath(80, "2806:200::20", "2620:fe::fe", "fe80::1", 1280, true)));
-            PathMtu exactPmtu = IpAddress.observed("192.168.1.20").pathMtu(rows.getFirst().nic().ifIndex(), pathMtus);
+                    new Iphlp.IpPath(7, Ip.parse("192.168.1.20"), Ip.parse("1.1.1.1"), Ip.parse("192.168.1.1"), 1492, true),
+                    new Iphlp.IpPath(7, Ip.parse("192.168.1.20"), Ip.parse("8.8.8.8"), Ip.parse("192.168.1.1"), 1500, true),
+                    new Iphlp.IpPath(7, Ip.parse("2806:100::20"), Ip.parse("2606:4700:4700::1111"), Ip.parse("fe80::1"), 1480, true),
+                    new Iphlp.IpPath(8, Ip.parse("192.168.2.20"), Ip.parse("9.9.9.9"), Ip.parse("192.168.2.1"), 1360, true),
+                    new Iphlp.IpPath(80, Ip.parse("2806:200::20"), Ip.parse("2620:fe::fe"), Ip.parse("fe80::1"), 1280, true)));
+            CachedMtu exactPmtu = Pmtu.cached(Ip.parse("192.168.1.20"), ethernet.ifIndex(), pathMtus);
             assertNotNull(exactPmtu);
             assertTrue(exactPmtu.exactSource());
             assertTrue(NetworkPathPane.pmtuTip(exactPmtu).contains("origen IP exacto"));
             for (int width: new int[]{1320, 560}) {
-                NetworkPathPane view = new NetworkPathPane((id, title, state, measured, target, reveal) -> {});
+                NetworkPathPane view = new NetworkPathPane((id, title, state, measured, target) -> {});
                 view.reflow(width);
                 view.updateRoutes(snap, List.of(), 1);
                 view.updatePathMtus(pathMtus);
-                view.updateIdentity("8.8.8.8", "2806:200::88", "ethernet", "wifi");
-                view.updateMultiWan(multi);
-                view.updatePublicProviders(Map.of("8.8.8.8", new Asn(1, "Provider A", "", "MX"),
-                        "2806:100:0:0:0:0:0:20", new Asn(2, "Provider B", "", "MX")));
-                view.updatePublicProviders(Map.of("9.9.9.9", new Asn(3, "Provider C", "", "MX"),
-                        "2806:200::88", new Asn(4, "Provider D", "", "MX")));
+                view.updateIdentity(new PublicIdentity(Ip.parse("8.8.8.8"), Ip.parse("2806:200::88"), null, null, "", ""), "ethernet", "wifi");
+                view.updateNetwork(multi);
+                view.updatePublicProviders(Map.of(Ip.parse("8.8.8.8"), new Asn(1, "Provider A", null, "MX"),
+                        Ip.parse("2806:100:0:0:0:0:0:20"), new Asn(2, "Provider B", null, "MX")));
+                view.updatePublicProviders(Map.of(Ip.parse("9.9.9.9"), new Asn(3, "Provider C", null, "MX"),
+                        Ip.parse("2806:200::88"), new Asn(4, "Provider D", null, "MX")));
                 ScrollPane scroll = new ScrollPane(view.adaptersNode());
                 scroll.setFitToWidth(true);
                 scroll.getStyleClass().add("nx-edge-scroll");
@@ -454,10 +495,10 @@ class NetworkPathPaneTest {
                 assertAddressPmtu(wifiPanel, ".nx-ipv4-local", 1360);
                 assertAddressPmtu(wifiPanel, ".nx-ipv6-public", 1280);
                 assertAddressPmtu(wifiPanel, ".nx-ipv6-local", 1280);
-                assertEquals("wifi", AdapterHeaderModel.effectiveV6Guid(snap, List.of()));
-                assertEquals("ethernet", AdapterHeaderModel.effectiveV4Guid(snap, List.of()));
+                assertEquals("wifi", AdapterFacts.effective(snap, List.of(), true).guid());
+                assertEquals("ethernet", AdapterFacts.effective(snap, List.of(), false).guid());
                 ThemeTest.snapshot(scene, "adapter-multiline-" + width);
-                view.updateIdentity("8.8.8.8", "2806:200:0:0:0:0:0:20", "ethernet", "wifi");
+                view.updateIdentity(new PublicIdentity(Ip.parse("8.8.8.8"), Ip.parse("2806:200:0:0:0:0:0:20"), null, null, "", ""), "ethernet", "wifi");
                 assertEquals(3, root.lookupAll(".nx-ipv6-public").size());
                 view.updateLan(new LanAnomalies(2, List.of(), new LanAnomalies.DhcpScan(2, true, "", false, List.of()),
                         List.of(), LanAnomalies.Level.GOOD, "", List.of()));
@@ -482,24 +523,24 @@ class NetworkPathPaneTest {
     void conflictsFillRemainingHeightAndSingleProviderGroupsBothFamilies() throws Exception {
         try { Platform.startup(() -> {}); } catch (IllegalStateException ignored) {}
         FutureTask<Void> task = new FutureTask<>(() -> {
-            List<IphlpUnicast> localAddresses = new ArrayList<>();
+            List<AssignedIp> localAddresses = new ArrayList<>();
             for (int suffix = 20; suffix < 28; suffix++)
-                localAddresses.add(new IphlpUnicast("192.168.1." + suffix, 24, 4, 3, 3));
-            AdapterFacts.Nic ethernet = new AdapterFacts.Nic("Ethernet", "Ethernet", "AA", "ethernet",
-                    AdapterFacts.Category.ETHERNET, true, 6, 7, 7, 1000, 1000, 1500, 1500, 10, 10,
-                    true, "192.168.1.1", "2806:100::/64", localAddresses,
-                    List.of(new IphlpUnicast("2806:100::20", 64, 4, 4, 5), new IphlpUnicast("fe80::20", 64, 4, 2, 4)),
-                    List.of("1.1.1.1"), List.of(), "192.168.1.1", "fe80::1", false, false);
-            AdapterFacts.Snapshot snap = new AdapterFacts.Snapshot(List.of(ethernet), ethernet, List.of(
-                    new IphlpRoute("0.0.0.0", 0, ethernet.gatewayV4(), 7, 10, false),
-                    new IphlpRoute("::", 0, "fe80::1", 7, 10, false)));
+                localAddresses.add(new AssignedIp(Ip.parse("192.168.1." + suffix), 24, 4, 3, 3));
+            Adapter ethernet = new Adapter("Ethernet", "Ethernet", null, "ethernet",
+                    Adapter.Category.ETHERNET, true, 6, 7, 7, 1000, 1000, 1500, 1500, 10, 10,
+                    true, Ip.parse("192.168.1.1"), "2806:100::/64", localAddresses,
+                    List.of(new AssignedIp(Ip.parse("2806:100::20"), 64, 4, 4, 5), new AssignedIp(Ip.parse("fe80::20"), 64, 4, 2, 4)),
+                    List.of(Ip.parse("1.1.1.1")), List.of(), Ip.parse("192.168.1.1"), Ip.parse("fe80::1"), false, false);
+            Adapter.Snapshot snap = new Adapter.Snapshot(List.of(ethernet), ethernet, List.of(
+                    new Route(Prefix.parse("0.0.0.0/0"), ethernet.gatewayV4(), 7, 10, false),
+                    new Route(Prefix.parse("::/0"), Ip.parse("fe80::1"), 7, 10, false)));
             for (int width: new int[]{1300, 1900}) {
-                NetworkPathPane view = new NetworkPathPane((id, title, state, measured, target, reveal) -> {});
+                NetworkPathPane view = new NetworkPathPane((id, title, state, measured, target) -> {});
                 view.reflow(width);
                 view.updateRoutes(snap, List.of(), 1);
-                view.updateIdentity("8.8.8.8", "2806:100::20", "ethernet", "ethernet");
-                Asn provider = new Asn(17072, "Shared ISP", "", "MX");
-                view.updatePublicProviders(Map.of("8.8.8.8", provider, "2806:100::20", provider));
+                view.updateIdentity(new PublicIdentity(Ip.parse("8.8.8.8"), Ip.parse("2806:100::20"), null, null, "", ""), "ethernet", "ethernet");
+                Asn provider = new Asn(17072, "Shared ISP", null, "MX");
+                view.updatePublicProviders(Map.of(Ip.parse("8.8.8.8"), provider, Ip.parse("2806:100::20"), provider));
                 view.updateLan(new LanAnomalies(2, List.of(), new LanAnomalies.DhcpScan(2, true, "", false, List.of()),
                         List.of(), LanAnomalies.Level.GOOD, "", List.of()));
                 ScrollPane scroll = new ScrollPane(view.adaptersNode());
@@ -526,7 +567,7 @@ class NetworkPathPaneTest {
                 assertEquals(state.prefHeight(state.getWidth()), state.getHeight(), 1);
                 assertTrue(conflicts.getHeight() > conflicts.prefHeight(conflicts.getWidth()));
                 ThemeTest.snapshot(scene, "adapter-conflicts-filled-" + width);
-                view.updatePublicProviders(Map.of("2806:100::20", new Asn(200, "Second ISP", "", "MX")));
+                view.updatePublicProviders(Map.of(Ip.parse("2806:100::20"), new Asn(200, "Second ISP", null, "MX")));
                 assertEquals(2, root.lookupAll(".nx-provider-row").size());
                 Label ipv6 = (Label) ((HBox) root.lookup(".nx-ipv6-public")).getChildren().getFirst();
                 assertTrue(ipv6.getTooltip().getText().contains("Second ISP"));
@@ -562,11 +603,11 @@ class NetworkPathPaneTest {
             List<String> bandNames = List.of("2.4 GHz", "5 GHz", "6 GHz");
             List<Components.BadgeVariant> variants = List.of(Components.BadgeVariant.AMBER, Components.BadgeVariant.GREEN, Components.BadgeVariant.BLUE);
             for (List<Integer> selection: List.of(List.of(0, 1), List.of(0, 1, 2), List.of(0, 2), List.of(1, 2))) {
-                NetworkPathPane view = new NetworkPathPane((id, title, state, measured, target, reveal) -> {});
+                NetworkPathPane view = new NetworkPathPane((id, title, state, measured, target) -> {});
                 List<WifiScan> bands = new ArrayList<>();
                 List<Label> references = new ArrayList<>();
                 for (int index: selection) {
-                    bands.add(new WifiScan("Alpha", "AA:11:22:33:44:5" + index, -45, 1, bandNames.get(index)));
+                    bands.add(new WifiScan("Alpha", Mac.parse("AA:11:22:33:44:5" + index), -45, 1, bandNames.get(index)));
                     references.add(Components.badge(bandNames.get(index), variants.get(index)));
                 }
                 view.updateWifi(new WifiState(true, false, null, bands), 1);
@@ -608,7 +649,7 @@ class NetworkPathPaneTest {
     void backgroundEtwCapabilityDoesNotOverwriteTheDeepDiagnosisResult() throws Exception {
         try { Platform.startup(() -> {}); } catch (IllegalStateException ignored) {}
         FutureTask<Void> task = new FutureTask<>(() -> {
-            InterferencePane view = new InterferencePane((id, title, state, measured, target, reveal) -> {});
+            SecurityPane view = new SecurityPane((id, title, state, measured, target) -> {});
             StackPane root = new StackPane(view.node());
             ThemeTest.scene(root, 1320, 860);
             view.updateDeepDiagnosis(new DeepDiagnosis.DeepResult(DeepDiagnosis.State.FAILED, false, 5));
@@ -616,7 +657,7 @@ class NetworkPathPaneTest {
                     .filter(card -> card.lookupAll(".label").stream().map(Label.class::cast)
                             .anyMatch(label -> "Diagnóstico profundo".equals(label.getText()))).findFirst().orElseThrow();
             assertTrue(deep.getStyleClass().contains("nx-box-bad"));
-            view.updateInterference(new Interference(null, null, null, List.of(), new Etw.EtwCapability(true, "")), false, 2);
+            view.updateInterference(new Interference(null, null, null, List.of(), new Etw.EtwCapability(true, "")), false);
             assertTrue(deep.getStyleClass().contains("nx-box-bad"));
             assertFalse(deep.lookupAll(".label").stream().map(Label.class::cast)
                     .anyMatch(label -> "Capacidad ETW".equals(label.getText())));
@@ -630,7 +671,7 @@ class NetworkPathPaneTest {
     void deepDiagnosisShowsBridgeRiskBadgeAndEscalatesItsCard() throws Exception {
         try { Platform.startup(() -> {}); } catch (IllegalStateException ignored) {}
         FutureTask<Void> task = new FutureTask<>(() -> {
-            InterferencePane view = new InterferencePane((id, title, state, measured, target, reveal) -> {});
+            SecurityPane view = new SecurityPane((id, title, state, measured, target) -> {});
             StackPane root = new StackPane(view.node());
             ThemeTest.scene(root, 1320, 860);
             BridgeAudit.Audit bridge = new BridgeAudit.Audit(BridgeAudit.Verdict.BRIDGE_RISK,
@@ -661,35 +702,23 @@ class NetworkPathPaneTest {
         task.get(30, TimeUnit.SECONDS);
     }
 
-    @Test
-    void multiWanEvidenceBelongsToEachAdapterIncludingTheNonPreferredOne() {
-        AdapterHeaderModel.Adapter ethernet = adapter(7, "192.168.1.20", "192.168.1.1", true);
-        AdapterHeaderModel.Adapter wifi = adapter(8, "192.168.2.20", "192.168.2.1", false);
-        MultiWan.Path one = path(ethernet, List.of(new MultiWan.Exit("8.8.8.8", 24, 1, true)));
-        MultiWan.Path three = path(wifi, List.of(new MultiWan.Exit("8.8.8.9", 8, 1, true),
-                new MultiWan.Exit("9.9.9.9", 8, 1, true), new MultiWan.Exit("1.1.1.1", 8, 1, true)));
-        MultiWan.Result result = new MultiWan.Result(List.of(one, three));
-
-        assertEquals(one, NetworkPathPane.multiWanPath(result, ethernet));
-        assertFalse(NetworkPathPane.multiWanPath(result, ethernet).multipleEgress());
-        assertEquals(three, NetworkPathPane.multiWanPath(result, wifi));
-        assertTrue(NetworkPathPane.multiWanPath(result, wifi).multipleEgress());
+    private static Wan.Connection connection(Adapter nic) {
+        return new Wan.Connection(nic.friendly(), nic.guid(), nic.ifIndex(), nic.unicastV4().getFirst().ip(), nic.gatewayV4());
     }
 
-    @Test
-    void multiWanEvidenceExpiresWhenTheAddressOrGatewayChanges() {
-        AdapterHeaderModel.Adapter original = adapter(7, "192.168.1.20", "192.168.1.1", true);
-        MultiWan.Result result = new MultiWan.Result(List.of(path(original, List.of(new MultiWan.Exit("8.8.8.8", 24, 1, true)))));
-
-        assertNull(NetworkPathPane.multiWanPath(result, adapter(7, "192.168.1.21", "192.168.1.1", true)));
-        assertNull(NetworkPathPane.multiWanPath(result, adapter(7, "192.168.1.20", "192.168.1.2", true)));
-        assertNull(NetworkPathPane.multiWanPath(result, adapter(8, "192.168.1.20", "192.168.1.1", true)));
+    // UNA CONEXION CON WAN SIN RAMA PRIVADA: CADA IP PUBLICA VALIDADA SOLO PERTENECE A SU ADAPTADOR
+    private static WanPath path(Adapter nic, String... publics) {
+        Wan.Connection connection = connection(nic);
+        return new WanPath(connection, List.of(publics).stream().map(ip -> new Wan(connection, null, "", Ip.parse(ip), 8, 1, 1)).toList(),
+                24, 24, 3);
     }
 
-    private static MultiWan.Path path(AdapterHeaderModel.Adapter row, List<MultiWan.Exit> exits) {
-        AdapterFacts.Nic nic = row.nic();
-        return new MultiWan.Path(new MultiWan.Candidate(nic.friendly(), nic.guid(), nic.ifIndex(),
-                nic.unicastV4().getFirst().ip(), nic.gatewayV4()), exits, 24, 24, 3);
+    private static Computer.Link network(Adapter nic, WanPath path) {
+        return new Computer.Link(nic, List.of(), List.of(path));
+    }
+
+    private static Computer snapshot(Adapter nic, WanPath path) {
+        return new Computer(1, 1, List.of(network(nic, path)));
     }
 
     private static Iphlp.IfStats stats(int index, int media) {
@@ -699,13 +728,13 @@ class NetworkPathPaneTest {
                 0, 0, 0, 0, 0, 0, 0);
     }
 
-    private static AdapterHeaderModel.Adapter adapter(int index, String ip, String gateway, boolean preferred) {
-        AdapterFacts.Nic nic = new AdapterFacts.Nic("NIC " + index, "NIC", "AA", "{" + index + "}",
-                AdapterFacts.Category.ETHERNET, true, 6, index, index, 1000, 1000, 1500, 1500, 10, 10,
-                true, gateway, "", List.of(new IphlpUnicast(ip, 24, 4, 0, 0)), List.of(),
-                List.of(), List.of(), gateway, "", false, false);
-        IphlpRoute route = new IphlpRoute("0.0.0.0", 0, gateway, index, 10, false);
-        return new AdapterHeaderModel.Adapter(nic.guid(), nic, null, null, null, null, List.of(), List.of(route),
-                AdapterHeaderModel.Category.ETHERNET, preferred, false, preferred ? route : null, null);
+    private static AdapterHeaderModel.Row adapter(int index, String ip, String gateway, boolean preferred) {
+        Adapter nic = new Adapter("NIC " + index, "NIC", null, "{" + index + "}",
+                Adapter.Category.ETHERNET, true, 6, index, index, 1000, 1000, 1500, 1500, 10, 10,
+                true, Ip.parse(gateway), "", List.of(new AssignedIp(Ip.parse(ip), 24, 4, 0, 0)), List.of(),
+                List.of(), List.of(), Ip.parse(gateway), null, false, false);
+        Route route = new Route(Prefix.parse("0.0.0.0/0"), Ip.parse(gateway), index, 10, false);
+        return new AdapterHeaderModel.Row(new SystemInfo.NicHealth(nic, null, null, -1, -1, -1, -1), null, null, List.of(),
+                List.of(route), Adapter.Category.ETHERNET, preferred, false);
     }
 }

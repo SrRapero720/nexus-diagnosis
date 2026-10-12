@@ -1,6 +1,6 @@
 package mx.nexus.diagnosis.mcp;
 
-import mx.nexus.diagnosis.backend.Json;
+import mx.nexus.diagnosis.support.Json;
 import org.junit.jupiter.api.Test;
 import java.net.URI;
 import java.net.http.HttpClient;

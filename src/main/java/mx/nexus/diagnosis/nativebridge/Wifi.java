@@ -1,8 +1,9 @@
 package mx.nexus.diagnosis.nativebridge;
 
-import mx.nexus.diagnosis.backend.result.WifiLink;
-import mx.nexus.diagnosis.backend.result.WifiScan;
-import mx.nexus.diagnosis.backend.result.WifiState;
+import mx.nexus.diagnosis.data.Mac;
+import mx.nexus.diagnosis.data.WifiLink;
+import mx.nexus.diagnosis.data.WifiScan;
+import mx.nexus.diagnosis.data.WifiState;
 import org.apache.logging.log4j.Marker;
 import org.apache.logging.log4j.MarkerManager;
 
@@ -27,15 +28,15 @@ public final class Wifi {
     private static final int WLAN_STATE_CONNECTED = 1;        // wlan_interface_state_connected
     private static final int MAX_BSS_ITEMS = 4096, MAX_IE_SIZE = 2324, MAX_BSS_LIST_BYTES = 16 * 1024 * 1024;
 
-    // WLAN_INTERFACE_INFO_LIST: NumItems@0, Index@4, filas@8. WLAN_INTERFACE_INFO x64 (532): Guid@0, State@528
+    // WLAN_INTERFACE_INFO_LIST: NumItems@0, Index@4, FILAS@8. WLAN_INTERFACE_INFO x64 (532): Guid@0, State@528
     private static final long WLAN_LIST_ROWS = 8, IFINFO_SIZE = 532, OFF_IF_GUID = 0, OFF_IF_STATE = 528;
     // WLAN_CONNECTION_ATTRIBUTES x64 (604): isState@0, strProfileName@8; ASSOC@520 (SSIDlen@520, BSSID@560,
     // PHY@568, SignalQuality@576, RxRate@580, TxRate@584); SECURITY@588 (Auth@596, Cipher@600)
     private static final long OFF_C_STATE = 0, OFF_C_SSID_LEN = 520, OFF_C_BSSID = 560, OFF_C_PHY = 568,
             OFF_C_SIGNAL = 576, OFF_C_RXRATE = 580, OFF_C_TXRATE = 584, OFF_C_AUTH = 596, OFF_C_CIPHER = 600,
             CONN_SIZE = 604;
-    // WLAN_BSS_LIST: TotalSize@0, NumItems@4, filas@8. WLAN_BSS_ENTRY x64 (360): SSID@0, BSSID@40, PHY@52,
-    // lRssi@56 (LONG con signo, dBm), LinkQuality@60, ChCenterFrequency@92 (ULONG, kHz)
+    // WLAN_BSS_LIST: TotalSize@0, NumItems@4, FILAS@8. WLAN_BSS_ENTRY x64 (360): SSID@0, BSSID@40, PHY@52,
+    // lRssi@56 (LONG CON SIGNO, dBm), LinkQuality@60, ChCenterFrequency@92 (ULONG, kHz)
     private static final long BSS_LIST_ROWS = 8, BSS_ENTRY_SIZE = 360, OFF_B_SSID_LEN = 0, OFF_B_BSSID = 40,
             OFF_B_RSSI = 56, OFF_B_FREQ = 92, OFF_B_IE_OFFSET = 352, OFF_B_IE_SIZE = 356;
 
@@ -160,7 +161,7 @@ public final class Wifi {
         MemorySegment ca = dataAddr.reinterpret(CONN_SIZE);
         try {
             if (ca.get(JAVA_INT, OFF_C_STATE) != WLAN_STATE_CONNECTED) return null;
-            String bssid = mac6(ca, OFF_C_BSSID);
+            Mac bssid = Mac.of(ca.asSlice(OFF_C_BSSID, 6).toArray(JAVA_BYTE));
             long rx = Integer.toUnsignedLong(ca.get(JAVA_INT, OFF_C_RXRATE));
             long tx = Integer.toUnsignedLong(ca.get(JAVA_INT, OFF_C_TXRATE));
             // current_connection NO TRAE LA FRECUENCIA: EL CANAL/BANDA SE TOMAN DEL BSS DE ESTE MISMO BSSID
@@ -218,7 +219,7 @@ public final class Wifi {
                             i + 1, num, ieOffset, ieSize, total);
                     continue;
                 }
-                out.add(new WifiScan(ssidAt(e, OFF_B_SSID_LEN), mac6(e, OFF_B_BSSID),
+                out.add(new WifiScan(ssidAt(e, OFF_B_SSID_LEN), Mac.of(e.asSlice(OFF_B_BSSID, 6).toArray(JAVA_BYTE)),
                         e.get(JAVA_INT, OFF_B_RSSI), channelFromKhz(khz), bandFromKhz(khz)));
             }
         } finally {
@@ -309,7 +310,7 @@ public final class Wifi {
         };
     }
 
-    // SSID EMBEBIDO (DOT11_SSID): ULONG longitud EN lenOff, HASTA 32 BYTES DE ucSSID EN lenOff+4, COMO UTF-8
+    // SSID EMBEBIDO (DOT11_SSID): LONGITUD ULONG EN lenOff, HASTA 32 BYTES DE ucSSID EN lenOff+4, COMO UTF-8
     private static String ssidAt(MemorySegment seg, long lenOff) {
         int len = seg.get(JAVA_INT, lenOff);
         if (len < 0) len = 0;
@@ -317,17 +318,6 @@ public final class Wifi {
         byte[] b = new byte[len];
         MemorySegment.copy(seg, JAVA_BYTE, lenOff + 4, b, 0, len);
         return new String(b, StandardCharsets.UTF_8);
-    }
-
-    // BSSID (6 BYTES) COMO AA:BB:CC:DD:EE:FF
-    private static String mac6(MemorySegment seg, long off) {
-        StringBuilder b = new StringBuilder(17);
-        for (int i = 0; i < 6; i++) {
-            if (i > 0) b.append(':');
-            int v = seg.get(JAVA_BYTE, off + i) & 0xFF;
-            b.append(Character.forDigit(v >>> 4, 16)).append(Character.forDigit(v & 0xF, 16));
-        }
-        return b.toString().toUpperCase();
     }
 
     private static void freeMem(MemorySegment p) {

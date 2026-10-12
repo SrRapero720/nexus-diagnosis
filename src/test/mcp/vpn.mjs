@@ -47,10 +47,13 @@ try {
     assert.ok(result.items.length <= 2);
     evidence.rawViews[view] = result;
   }
-  const filteredSettings = await call('nexus_settings', { section: 'fields', keys: ['vpnNetworks', 'traceHost'] });
-  assert.deepEqual(Object.keys(filteredSettings.fields).sort(), ['traceHost', 'vpnNetworks']);
-  assert.equal(Object.hasOwn(filteredSettings, 'timings'), false);
-  evidence.settings = filteredSettings;
+  const vpnSettings = await call('nexus_settings', { section: 'vpn', keys: ['vpn.networks'] });
+  assert.deepEqual(Object.keys(vpnSettings), ['vpn']);
+  assert.deepEqual(Object.keys(vpnSettings.vpn), ['vpn.networks']);
+  const traceSettings = await call('nexus_settings', { section: 'traceroute', keys: ['traceroute.host'] });
+  assert.deepEqual(Object.keys(traceSettings), ['traceroute']);
+  assert.equal(typeof traceSettings.traceroute['traceroute.host'].value, 'string');
+  evidence.settings = { ...vpnSettings, ...traceSettings };
   evidence.identification = await completed(await call('nexus_device', { action: 'identify', guid, address }));
   evidence.scopedPing = await completed(await call('nexus_ping', { host: address, guid, count: 3, timeoutMs: 1200, intervalMs: 300 }));
   evidence.autoPing = await completed(await call('nexus_ping', { host: address, count: 3, timeoutMs: 1200, intervalMs: 300 }));

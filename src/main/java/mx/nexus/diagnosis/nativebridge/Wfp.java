@@ -1,6 +1,6 @@
 package mx.nexus.diagnosis.nativebridge;
 
-import mx.nexus.diagnosis.backend.Hex;
+import mx.nexus.diagnosis.support.Hex;
 import org.apache.logging.log4j.Marker;
 import org.apache.logging.log4j.MarkerManager;
 
@@ -107,7 +107,7 @@ public final class Wfp {
         return ENGINE_OPEN != null && ENGINE_CLOSE != null;
     }
 
-    // ABRE EL MOTOR WFP Y LO CIERRA; DEVUELVE EL CODIGO EXACTO. SIN elevacion SUELE FALLAR CON ERROR_ACCESS_DENIED
+    // ABRE EL MOTOR WFP Y LO CIERRA; DEVUELVE EL CODIGO EXACTO. SIN ELEVACION SUELE FALLAR CON ERROR_ACCESS_DENIED
     public static EngineProbe probeEngine() {
         if (ENGINE_OPEN == null || ENGINE_CLOSE == null) return new EngineProbe(false, -1);
         try (Arena ar = Arena.ofConfined()) {

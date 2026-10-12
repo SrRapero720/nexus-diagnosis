@@ -30,7 +30,7 @@ public final class LatencyChart extends Pane {
     }
 
     // DESCARTA MUESTRAS AUSENTES: NO FABRICA UNA LATENCIA PERFECTA PARA VALORES INVALIDOS.
-    public void setSamples(double[] values) {
+    public void samples(double[] values) {
         int length = values == null ? 0 : values.length;
         boolean changed = false;
         if (samples.length < length) {

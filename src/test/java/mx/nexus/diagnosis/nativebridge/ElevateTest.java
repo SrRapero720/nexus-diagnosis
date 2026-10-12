@@ -1,10 +1,11 @@
 package mx.nexus.diagnosis.nativebridge;
 
+import mx.nexus.diagnosis.helper.HelperPipe;
+import mx.nexus.diagnosis.helper.HelperProtocol;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 
 import mx.nexus.diagnosis.NexusBootstrap;
-import mx.nexus.diagnosis.backend.HelperProtocol;
 import java.io.File;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -17,7 +18,6 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
-import mx.nexus.diagnosis.backend.HelperPipe;
 
 // PRUEBA UNAVAILABLE_IN_DEV SIN UAC NI LLAMADAS NATIVAS EN DESARROLLO SIN HABILITACIÓN EXPLÍCITA.
 // VERIFICA EL TAMAÑO DE SHELLEXECUTEINFOW Y SU COHERENCIA CON EL TAMAÑO DECLARADO.
@@ -87,10 +87,11 @@ class ElevateTest {
                 try (HelperPipe.Peer peer = server.accept(child.pid(), 20_000)) {
                     assertNotNull(peer, "the helper must load Application from javafx.graphics before authenticating");
                     assertTrue(HelperProtocol.answerChallenge(peer, server.token()));
-                    HelperProtocol.writeRequest(peer, HelperProtocol.Op.PING, null);
+                    // CONFIRMAR SIN TRANSACCION ABIERTA NO TIENE EFECTOS: SOLO PRUEBA QUE EL HELPER ATIENDE
+                    HelperProtocol.writeRequest(peer, HelperProtocol.Op.COMMIT_CONFIG, null);
                     HelperProtocol.Response response = HelperProtocol.readResponse(peer);
                     assertNotNull(response);
-                    assertEquals(HelperProtocol.Status.OK, response.status());
+                    assertEquals(HelperProtocol.Status.BAD_REQUEST, response.status());
                 }
             } finally {
                 child.destroyForcibly();

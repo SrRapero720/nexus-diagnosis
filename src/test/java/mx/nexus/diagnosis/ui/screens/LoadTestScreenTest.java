@@ -1,9 +1,12 @@
 package mx.nexus.diagnosis.ui.screens;
 
-import mx.nexus.diagnosis.backend.result.HostEvidence;
-import mx.nexus.diagnosis.backend.NetworkDiagnosis;
-import mx.nexus.diagnosis.model.IpAddress;
-import mx.nexus.diagnosis.model.NetworkDevice;
+import mx.nexus.diagnosis.data.HostEvidence;
+import mx.nexus.diagnosis.data.DeviceKind;
+import mx.nexus.diagnosis.data.Ip;
+import mx.nexus.diagnosis.data.Mac;
+import mx.nexus.diagnosis.data.Device;
+import mx.nexus.diagnosis.orchestrator.NetworkDiagnosis;
+import mx.nexus.diagnosis.orchestrator.Orchestrator;
 import mx.nexus.diagnosis.ui.components.Components;
 import javafx.application.Platform;
 import javafx.scene.Scene;
@@ -29,10 +32,11 @@ class LoadTestScreenTest {
         try { Platform.startup(() -> {}); } catch (IllegalStateException ignored) {}
         FutureTask<Void> task = new FutureTask<>(() -> {
             for (int width: new int[]{1320, 560}) {
-                try (LoadTestScreen screen = new LoadTestScreen(new NetworkDiagnosis(), null, () -> {}, false)) {
-                    screen.render(List.of(new NetworkDevice("lan:4:1", "Printer", "Printer", "HP-Office", "HP", "00:11:22:33:44:55", false,
-                            List.of(IpAddress.observed("192.168.1.25"), IpAddress.observed("fe80::25%4"), IpAddress.observed("2001:db8:1234::25")),
-                            HostEvidence.NONE, NetworkDevice.Presence.OBSERVED, 1, 0)));
+                try (Orchestrator orchestrator = new Orchestrator();
+                     LoadTestScreen screen = new LoadTestScreen(new NetworkDiagnosis(), orchestrator, null, () -> {}, false)) {
+                    screen.render(List.of(new Device("lan:4:1", Ip.parse("192.168.1.25"), Mac.parse("00:11:22:33:44:55"), false,
+                            Ip.parse("2806:2f0:1234::25"), Ip.parse("fe80::25%4"), List.of(), "Printer", DeviceKind.PRINTER, "HP-Office", "HP",
+                            HostEvidence.NONE, Device.Presence.OBSERVED, 1, 0)));
                     Scene scene = new Scene((Parent) screen.node(), width, 800, Color.web(Components.SIDE));
                     String palette = ".root {" + Components.tokens() + "}";
                     scene.getStylesheets().add("data:text/css;base64," + Base64.getEncoder().encodeToString(palette.getBytes(StandardCharsets.UTF_8)));

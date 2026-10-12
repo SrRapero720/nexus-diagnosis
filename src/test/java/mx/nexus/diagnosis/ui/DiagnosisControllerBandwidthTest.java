@@ -1,11 +1,14 @@
 package mx.nexus.diagnosis.ui;
 
+import mx.nexus.diagnosis.data.BandwidthResult;
+import mx.nexus.diagnosis.orchestrator.Monitoring;
+import mx.nexus.diagnosis.orchestrator.Orchestrator.Exclusive;
+import mx.nexus.diagnosis.support.Threads;
 import mx.nexus.diagnosis.ui.screens.DashboardScreen;
 
-import mx.nexus.diagnosis.config.Settings;
-import mx.nexus.diagnosis.backend.ThreadTool;
-import mx.nexus.diagnosis.backend.Bandwidth;
-import mx.nexus.diagnosis.backend.result.BandwidthResult;
+import mx.nexus.diagnosis.config.NexusConfig;
+import mx.nexus.diagnosis.config.NexusConfig.Draft;
+import mx.nexus.diagnosis.config.NexusConfig.Protocol;
 import javafx.application.Platform;
 import javafx.scene.control.Label;
 import org.junit.jupiter.api.AfterEach;
@@ -23,30 +26,34 @@ import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
-import static mx.nexus.diagnosis.config.Timing.*;
+import static mx.nexus.diagnosis.config.NexusConfig.BANDWIDTH;
+import static mx.nexus.diagnosis.config.NexusConfig.BANDWIDTH_TIMING;
 
 class DiagnosisControllerBandwidthTest {
     @Test
     void stopClosesAStalledControlSocketAndReleasesTheProbeGate() throws Exception {
-        Settings config = previous.copy();
-        config.timing(BLOAT_TIMEOUT, 100);
-        config.timing(BLOAT_BASELINE, 1000);
-        config.timing(BW_CONTROL_TIMEOUT, 60_000);
-        Method measure = DiagnosisController.class.getDeclaredMethod("runBandwidth", Bandwidth.Target.class, boolean.class, Settings.class);
+        BANDWIDTH_TIMING.bloatTimeoutMs = 100;
+        BANDWIDTH_TIMING.bloatBaselineMs = 1000;
+        BANDWIDTH_TIMING.controlMs = 60_000;
+        NexusConfig.Bandwidth config = BANDWIDTH.copy();
+        config.protocol = Protocol.IPERF;
+        config.host = "127.0.0.1";
+        config.family = NexusConfig.Family.IPv4;
+        Method measure = DiagnosisController.class.getDeclaredMethod("runBandwidth", NexusConfig.Bandwidth.class);
         measure.setAccessible(true);
         AtomicReference<Throwable> failure = new AtomicReference<>();
         try (ServerSocket server = new ServerSocket(0, 1, InetAddress.ofLiteral("127.0.0.1"))) {
             server.setSoTimeout(8000);
-            Thread worker = Thread.ofVirtual().unstarted(() -> {
+            config.port = server.getLocalPort();
+            Thread worker = Threads.virtual("bandwidth-test", () -> {
                 try {
-                    measure.invoke(controller, new Bandwidth.Target(Bandwidth.Mode.IPERF, "127.0.0.1", server.getLocalPort()), false, config);
+                    measure.invoke(controller, config);
                 } catch (Throwable error) { failure.set(error); }
             });
             fx(() -> {
                 field(controller, "bandwidthWorker").set(controller, worker);
-                field(controller, "started").setBoolean(controller, true);
+                monitoring.exclusive(Exclusive.TOOL, false);
                 DashboardScreen dashboard = (DashboardScreen) field(controller, "dashboard").get(controller);
                 dashboard.bwRefresh.setDisable(true);
                 dashboard.bwCancel.setDisable(false);
@@ -65,8 +72,8 @@ class DiagnosisControllerBandwidthTest {
                 assertEquals(-1, socket.getInputStream().read());
                 assertEquals(null, failure.get());
                 fx(() -> {
-                    assertFalse(field(controller, "bandwidthRunning").getBoolean(controller));
-                    assertFalse(field(controller, "measuring").getBoolean(controller));
+                    assertFalse(controller.bandwidthRunning());
+                    assertFalse(monitoring.orchestrator().exclusive(), "cancelling releases the exclusivity gate");
                     DashboardScreen dashboard = (DashboardScreen) field(controller, "dashboard").get(controller);
                     assertFalse(dashboard.bwRefresh.isDisabled());
                     assertTrue(dashboard.bwCancel.isDisabled());
@@ -77,29 +84,24 @@ class DiagnosisControllerBandwidthTest {
         }
     }
 
-    private Settings previous;
+    private Draft previous;
     private DiagnosisController controller;
+    private Monitoring monitoring;
     private Method completed;
 
     @BeforeEach
     void createController() throws Exception {
         try { Platform.startup(() -> {}); } catch (IllegalStateException ignored) {}
-        previous = Settings.get();
-        Settings config = previous.copy();
-        config.bwConsent = false;
-        Settings.install(config);
-        controller = fx(() -> {
-            DiagnosisController created = new DiagnosisController();
-            field(created, "toolMode").setBoolean(created, true);
-            return created;
-        });
+        previous = Draft.current();
+        controller = fx(DiagnosisController::new);
+        monitoring = (Monitoring) field(controller, "monitoring").get(controller);
         completed = DiagnosisController.class.getDeclaredMethod("onBandwidthDone");
         completed.setAccessible(true);
         fx(() -> {
-            field(controller, "started").setBoolean(controller, false);
-            field(controller, "measuring").setBoolean(controller, true);
-            field(controller, "bandwidthRunning").setBoolean(controller, true);
-            field(controller, "pingOverride").set(controller, "192.0.2.123");
+            // LA HERRAMIENTA MANTIENE LAS SONDAS SUSPENDIDAS; EL ANCHO DE BANDA ESTA EN CURSO
+            monitoring.exclusive(Exclusive.TOOL, true);
+            monitoring.exclusive(Exclusive.BANDWIDTH, true);
+            ((DashboardScreen) field(controller, "dashboard").get(controller)).bandwidthRunning(true);
             return null;
         });
     }
@@ -109,18 +111,17 @@ class DiagnosisControllerBandwidthTest {
         try {
             if (controller != null) fx(() -> { controller.close(); return null; });
         } finally {
-            if (previous != null) Settings.install(previous);
+            if (previous != null) previous.apply(false);
         }
     }
 
     @Test
-    void workerCompletionResumesTheDashboardOnFx() throws Exception {
+    void workerCompletionReleasesTheGateOnFx() throws Exception {
         AtomicReference<Boolean> changedOnFx = new AtomicReference<>();
         fx(() -> {
             DashboardScreen dashboard = (DashboardScreen) field(controller, "dashboard").get(controller);
-            Label subtitle = (Label) field(dashboard, "pingSub").get(dashboard);
-            subtitle.textProperty().addListener((property, before, after) -> {
-                if (after.equals("→ 192.0.2.123")) changedOnFx.set(Platform.isFxApplicationThread());
+            dashboard.bwRefresh.disableProperty().addListener((property, before, after) -> {
+                if (!after) changedOnFx.set(Platform.isFxApplicationThread());
             });
             return null;
         });
@@ -128,50 +129,51 @@ class DiagnosisControllerBandwidthTest {
         assertFalse(Platform.isFxApplicationThread());
         completed.invoke(controller);
         fx(() -> {
-            assertEquals(Boolean.TRUE, changedOnFx.get(), "resuming probes must update controls on FX");
-            assertTrue(field(controller, "started").getBoolean(controller));
-            assertFalse(field(controller, "measuring").getBoolean(controller));
-            assertFalse(field(controller, "bandwidthRunning").getBoolean(controller));
+            assertEquals(Boolean.TRUE, changedOnFx.get(), "releasing the gate must update controls on FX");
+            assertFalse(controller.bandwidthRunning());
+            assertTrue(monitoring.orchestrator().exclusive(Exclusive.TOOL), "the load tool keeps its own pause");
             return null;
         });
     }
 
     @Test
-    void activeAdapterConfigurationBlocksManualBandwidthWithoutChangingConsent() throws Exception {
+    void activeAdapterConfigurationBlocksManualBandwidthWithoutChangingSettings() throws Exception {
         Method run = DiagnosisController.class.getDeclaredMethod("runBandwidth");
         run.setAccessible(true);
         fx(() -> {
-            Settings installed = Settings.get();
-            Settings active = (Settings) field(controller, "settings").get(controller);
-            long lastRun = active.bwLastRunAt;
-            assertFalse(active.bwConsent);
-            field(controller, "toolMode").setBoolean(controller, false);
-            field(controller, "measuring").setBoolean(controller, false);
-            field(controller, "bandwidthRunning").setBoolean(controller, false);
+            Draft installed = Draft.current();
+            monitoring.exclusive(Exclusive.TOOL, false);
+            monitoring.exclusive(Exclusive.BANDWIDTH, false);
             field(controller, "configInFlight").setBoolean(controller, true);
-            try {
-                run.invoke(controller);
-                assertFalse(field(controller, "measuring").getBoolean(controller));
-                assertFalse(field(controller, "bandwidthRunning").getBoolean(controller));
-                assertFalse(field(controller, "started").getBoolean(controller));
-                assertTrue(field(controller, "configInFlight").getBoolean(controller));
-                assertSame(installed, Settings.get());
-                assertSame(active, field(controller, "settings").get(controller));
-                assertFalse(Settings.get().bwConsent);
-                assertEquals(lastRun, active.bwLastRunAt);
-            } finally {
-                field(controller, "toolMode").setBoolean(controller, true);
-            }
+            run.invoke(controller);
+            assertFalse(controller.bandwidthRunning());
+            assertFalse(field(monitoring, "started").getBoolean(monitoring));
+            assertTrue(field(controller, "configInFlight").getBoolean(controller));
+            assertEquals(installed, Draft.current());
             return null;
         });
     }
 
     @Test
-    void completionAfterCloseCannotRestartProbes() throws Exception {
+    void startShowsAnUnmeasuredGaugeWithoutStartingABandwidthTest() throws Exception {
+        fx(() -> {
+            monitoring.exclusive(Exclusive.BANDWIDTH, false);
+            controller.start();
+            DashboardScreen dashboard = (DashboardScreen) field(controller, "dashboard").get(controller);
+            assertEquals("SIN MEDIR", ((Label) field(dashboard, "bwCenterLabel").get(dashboard)).getText());
+            assertFalse(controller.bandwidthRunning(), "only the user or MCP can start a bandwidth test");
+            assertTrue(field(monitoring, "started").getBoolean(monitoring));
+            return null;
+        });
+    }
+
+    @Test
+    void completionAfterCloseCannotTouchTheDashboard() throws Exception {
         fx(() -> { controller.close(); return null; });
         completed.invoke(controller);
         fx(() -> {
-            assertFalse(field(controller, "started").getBoolean(controller));
+            assertFalse(field(monitoring, "started").getBoolean(monitoring));
+            assertTrue(controller.bandwidthRunning(), "a closed controller ignores the late completion");
             return null;
         });
     }
@@ -183,13 +185,14 @@ class DiagnosisControllerBandwidthTest {
                 completed.invoke(controller);
                 return null;
             });
-            ThreadTool.daemon("bandwidth-completion-test").newThread(worker).start();
+            Threads.factory("bandwidth-completion-test").newThread(worker).start();
             worker.get(2, TimeUnit.SECONDS);
             controller.close();
             return null;
         });
         fx(() -> {
-            assertFalse(field(controller, "started").getBoolean(controller));
+            assertFalse(field(monitoring, "started").getBoolean(monitoring));
+            assertTrue(controller.bandwidthRunning(), "the completion queued before close never runs");
             return null;
         });
     }

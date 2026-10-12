@@ -31,15 +31,20 @@ public final class IcmpListener implements AutoCloseable {
     public IcmpListener(InetAddress source) throws IOException {
         if (!(source instanceof Inet4Address)) { close(); throw new IOException("UDP route correlation requires IPv4"); }
         try {
+            // WINSOCK 2.2 (0x0202); WSADATA OCUPA 408 BYTES EN x64 Y NO SE LEE
             int status = (int) STARTUP.invokeExact((short) 0x0202, arena.allocate(408));
             if (status != 0) throw new IOException("WSAStartup: " + status);
             started = true;
+            // socket(AF_INET=2, SOCK_RAW=3, IPPROTO_ICMP=1): RECIBE LOS ICMP COMPLETOS (TIME EXCEEDED, UNREACHABLE) QUE
+            // CITAN NUESTRO UDP. WINDOWS SOLO PERMITE SOCKETS CRUDOS A ADMINISTRADORES, POR ESO EXIGE LA APP ELEVADA
             socket = (long) SOCKET.invokeExact(state, 2, 3, 1);
             if (socket == -1) throw error("ICMP socket");
+            // SOCKADDR_IN (16 BYTES): FAMILIA AF_INET @0 Y LA IPV4 @4; ATAR AL ORIGEN LIMITA LA ESCUCHA A ESA INTERFAZ
             MemorySegment local = arena.allocate(16, 4);
             local.set(JAVA_SHORT, 0, (short) 2);
             MemorySegment.copy(source.getAddress(), 0, local, JAVA_BYTE, 4, 4);
             if ((int) BIND.invokeExact(state, socket, local, 16) != 0) throw error("ICMP bind");
+            // FIONBIO (0x8004667E) CON 1 VUELVE EL SOCKET NO BLOQUEANTE: recv DEVUELVE WSAEWOULDBLOCK (10035) SIN DATOS
             MemorySegment option = arena.allocate(JAVA_INT);
             option.set(JAVA_INT, 0, 1);
             if ((int) NONBLOCK.invokeExact(state, socket, (int) 0x8004667EL, option) != 0) throw error("ICMP nonblocking");

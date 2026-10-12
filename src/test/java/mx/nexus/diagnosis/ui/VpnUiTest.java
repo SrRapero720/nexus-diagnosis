@@ -1,11 +1,17 @@
 package mx.nexus.diagnosis.ui;
 
-import mx.nexus.diagnosis.backend.result.IphlpRoute;
-import mx.nexus.diagnosis.backend.result.IphlpUnicast;
-import mx.nexus.diagnosis.backend.AdapterFacts;
-import mx.nexus.diagnosis.backend.MultiWan;
+import mx.nexus.diagnosis.data.Computer;
+import mx.nexus.diagnosis.data.PublicIdentity;
+import mx.nexus.diagnosis.data.Route;
+import mx.nexus.diagnosis.data.AssignedIp;
+import mx.nexus.diagnosis.data.Ip;
+import mx.nexus.diagnosis.data.Mac;
+import mx.nexus.diagnosis.data.Prefix;
+import mx.nexus.diagnosis.data.Wan;
+import mx.nexus.diagnosis.data.WanPath;
 import mx.nexus.diagnosis.ui.components.NetworkPathPane;
 import mx.nexus.diagnosis.ui.screens.DashboardScreen;
+import mx.nexus.diagnosis.data.Adapter;
 import javafx.application.Platform;
 import javafx.scene.Scene;
 import javafx.scene.control.Label;
@@ -23,25 +29,26 @@ class VpnUiTest {
     void vpnAddressesAndMultiWanRemainSeparateFromRestrictedEthernet() throws Exception {
         try { Platform.startup(() -> {}); } catch (IllegalStateException ignored) {}
         FutureTask<Void> task = new FutureTask<>(() -> {
-            AdapterFacts.Nic ethernet = new AdapterFacts.Nic("Ethernet", "Marvell AQtion", "02:11:22:33:44:55", "ethernet",
-                    AdapterFacts.Category.ETHERNET, true, 6, 22, 22, 10_000_000_000L, 10_000_000_000L, 1500, 1500,
-                    4240, 15, true, "192.168.0.1", "", List.of(new IphlpUnicast("192.168.0.103", 24, 4, 3, 3)),
-                    List.of(new IphlpUnicast("2806:1234::103", 64, 4, 4, 4)), List.of("192.168.0.1"), List.of(),
-                    "192.168.0.1", "fe80::1", true, false);
-            AdapterFacts.Nic vpn = new AdapterFacts.Nic("VPN", "WAN Miniport (PPTP)", "", "vpn",
-                    AdapterFacts.Category.TUNNEL, true, 23, 59, 59, 0, 0, 1400, 1400, 25, 25, false, "", "",
-                    List.of(new IphlpUnicast("192.168.0.201", 32, 4, 0, 0)), List.of(), List.of(), List.of(), "0.0.0.0", "", false, false);
-            var source = new AdapterFacts.Snapshot(List.of(ethernet, vpn), ethernet, List.of(
-                    new IphlpRoute("0.0.0.0", 0, "192.168.0.1", 22, 0, false),
-                    new IphlpRoute("0.0.0.0", 0, "0.0.0.0", 59, 1, false),
-                    new IphlpRoute("::", 0, "fe80::1", 22, 256, false)));
-            NetworkPathPane view = new NetworkPathPane((id, title, state, measured, target, reveal) -> {});
+            Adapter ethernet = new Adapter("Ethernet", "Marvell AQtion", Mac.parse("02:11:22:33:44:55"), "ethernet",
+                    Adapter.Category.ETHERNET, true, 6, 22, 22, 10_000_000_000L, 10_000_000_000L, 1500, 1500,
+                    4240, 15, true, Ip.parse("192.168.0.1"), "", List.of(new AssignedIp(Ip.parse("192.168.0.103"), 24, 4, 3, 3)),
+                    List.of(new AssignedIp(Ip.parse("2806:1234::103"), 64, 4, 4, 4)), List.of(Ip.parse("192.168.0.1")), List.of(),
+                    Ip.parse("192.168.0.1"), Ip.parse("fe80::1"), true, false);
+            Adapter vpn = new Adapter("VPN", "WAN Miniport (PPTP)", null, "vpn",
+                    Adapter.Category.TUNNEL, true, 23, 59, 59, 0, 0, 1400, 1400, 25, 25, false, null, "",
+                    List.of(new AssignedIp(Ip.parse("192.168.0.201"), 32, 4, 0, 0)), List.of(), List.of(), List.of(), Ip.ANY_V4, null, false, false);
+            var source = new Adapter.Snapshot(List.of(ethernet, vpn), ethernet, List.of(
+                    new Route(Prefix.parse("0.0.0.0/0"), Ip.parse("192.168.0.1"), 22, 0, false),
+                    new Route(Prefix.parse("0.0.0.0/0"), Ip.parse("0.0.0.0"), 59, 1, false),
+                    new Route(Prefix.parse("::/0"), Ip.parse("fe80::1"), 22, 256, false)));
+            NetworkPathPane view = new NetworkPathPane((id, title, state, measured, target) -> {});
             view.reflow(1300);
             view.updateRoutes(source, List.of(), 1);
-            view.updateIdentity("8.8.4.4", "2806:1234::103", "vpn", "ethernet");
-            view.updateMultiWan(new MultiWan.Result(List.of(new MultiWan.Path(
-                    new MultiWan.Candidate("VPN", "vpn", 59, "192.168.0.201", "0.0.0.0"),
-                    List.of(new MultiWan.Exit("8.8.8.8", 12, 1, true), new MultiWan.Exit("9.9.9.9", 12, 1, true)), 24, 24, 3))));
+            view.updateIdentity(new PublicIdentity(Ip.parse("8.8.4.4"), Ip.parse("2806:1234::103"), null, null, "", ""), "vpn", "ethernet");
+            Wan.Connection tunnel = new Wan.Connection("VPN", "vpn", 59, Ip.parse("192.168.0.201"), Ip.ANY_V4);
+            WanPath exits = new WanPath(tunnel, List.of(new Wan(tunnel, null, "", Ip.parse("8.8.8.8"), 12, 1, 1),
+                    new Wan(tunnel, null, "", Ip.parse("9.9.9.9"), 12, 1, 1)), 24, 24, 3);
+            view.updateNetwork(new Computer(1, 1, List.of(new Computer.Link(vpn, List.of(), List.of(exits)))));
             ScrollPane scroll = new ScrollPane(view.adaptersNode());
             scroll.setFitToWidth(true);
             StackPane root = new StackPane(scroll);
@@ -49,7 +56,7 @@ class VpnUiTest {
             List<String> labels = root.lookupAll(".label").stream().map(Label.class::cast).map(Label::getText).toList();
             assertTrue(labels.contains("RESTRINGIDA"));
             assertTrue(labels.contains("VPN / túnel detectado"), labels.toString());
-            assertTrue(labels.stream().anyMatch(label -> label.contains("3 observadas · 2 confirmadas")), labels.toString());
+            assertTrue(labels.contains("MultiWAN 2 IP públicas"), labels.toString());
             assertEquals(1, labels.stream().filter(label -> label.startsWith("2806:1234::103 / PMTU")).count());
             assertEquals(1, labels.stream().filter(label -> label.startsWith("9.9.9.9 / PMTU")).count());
             ThemeTest.snapshot(scene, "vpn-adapters");
@@ -57,7 +64,7 @@ class VpnUiTest {
             try {
                 ThemeTest.scene(new StackPane(dashboard.node()), 1300, 900);
                 dashboard.bandwidthRunning(true);
-                dashboard.setBandwidthResults("900 Mbps", "—", "—");
+                dashboard.bandwidthResults("900 Mbps", "—", "—");
                 dashboard.updateBandwidth(0, true, "REINTENTO", "", "Subida · reintento 1/2");
                 var card = DashboardScreen.class.getDeclaredField("cardBw");
                 card.setAccessible(true);

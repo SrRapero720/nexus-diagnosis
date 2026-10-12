@@ -49,7 +49,11 @@ public final class NativeLibs {
         if (!"runtime".equals(System.getProperty("org.graalvm.nativeimage.imagecode"))) return;
 
         try {
-            String want = readStamp();
+            // FINGERPRINT EMBEBIDO (sha256 DEL zip), null SI EL BUILD NO LO GENERO
+            String want;
+            try (InputStream in = NativeLibs.class.getResourceAsStream(STAMP)) {
+                want = in == null ? null : new String(in.readAllBytes(), StandardCharsets.UTF_8).trim();
+            }
             // JUNTO AL EXE: INSTALADO VIVE EN Program Files, DONDE UN PROCESO SIN ELEVAR NO PUEDE PLANTAR DLL
             // QUE LA GUI ELEVADA CARGARIA; EL INSTALADOR LA DEJA YA EXTRAIDA.
             String exe = WinTools.moduleFileName();
@@ -93,13 +97,6 @@ public final class NativeLibs {
     // HUELLA DEL SET EMBEBIDO CONTRA LA DEL YA EXTRAIDO: DISTINTA O AUSENTE -> RE-EXTRAE (ACTUALIZACION / DLL CAMBIADAS)
     private static boolean current(String want, Path stamp) throws Exception {
         return want != null && Files.isRegularFile(stamp) && want.equals(Files.readString(stamp).trim());
-    }
-
-    // FINGERPRINT EMBEBIDO (sha256 DEL zip), null SI EL BUILD NO LO GENERO
-    private static String readStamp() throws Exception {
-        try (InputStream in = NativeLibs.class.getResourceAsStream(STAMP)) {
-            return in == null ? null : new String(in.readAllBytes(), StandardCharsets.UTF_8).trim();
-        }
     }
 
     // VUELCA CADA DLL APLANANDO EL NOMBRE (SIN RUTAS): EVITA zip-slip Y DEJA TODO JUNTO PARA EL LOADER

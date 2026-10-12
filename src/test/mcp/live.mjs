@@ -9,6 +9,8 @@ const { StreamableHTTPClientTransport } = await import(pathToFileURL(resolve(mod
 const token = (await readFile(join(process.env.APPDATA, 'nexus-diagnosis', '.nexus-mcp', 'token'), 'utf8')).trim();
 const client = new Client({ name: 'nexus-live-verification', version: '1.0.0' });
 const evidence = { at: new Date().toISOString(), checks: [] };
+const TOOLS = ['nexus_adapter', 'nexus_configure', 'nexus_device', 'nexus_evaluate', 'nexus_job', 'nexus_load', 'nexus_mode',
+  'nexus_network', 'nexus_ping', 'nexus_results', 'nexus_settings', 'nexus_status', 'nexus_traceroute', 'nexus_window'];
 const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
 async function call(name, arguments_ = {}) {
   const result = await client.callTool({ name, arguments: arguments_ });
@@ -35,14 +37,14 @@ try {
     requestInit: { headers: { Authorization: `Bearer ${token}` } },
   }));
   const list = await client.listTools();
-  assert.equal(list.tools.length, 15);
+  assert.deepEqual(list.tools.map(tool => tool.name).sort(), TOOLS);
   evidence.tools = list.tools.map(tool => tool.name);
   console.log(`initialize + tools/list: ${list.tools.length} tools`);
   const status = await call('nexus_status', { detail: true });
   assert.ok(status.adapters.nics.length > 0);
   const report = await call('nexus_results', { section: 'all' });
   assert.ok(report.meta);
-  const config = await call('nexus_settings');
+  const count = (await call('nexus_settings', { section: 'ping', keys: ['ping.count'] })).ping['ping.count'].value;
   const window = await call('nexus_window');
   assert.match(window.title, /Nexus/);
   const ping = await completed(await call('nexus_ping', { host: '127.0.0.1', count: 3, intervalMs: 200, timeoutMs: 500 }));
@@ -53,7 +55,7 @@ try {
   const trace = await completed(await call('nexus_traceroute', { host: '127.0.0.1', maxHops: 2 }));
   assert.ok(trace.result.legs.at(-1).hops.length >= 1);
   evidence.trace = trace.result;
-  for (const kind of ['dns', 'wifi', 'proxy', 'services', 'pmtu']) {
+  for (const kind of ['dns', 'wifi', 'proxy', 'services', 'pmtu', 'wan']) {
     const job = await completed(await call('nexus_evaluate', { kind }));
     assert.equal(job.state, 'completed');
     evidence.checks.push({ evaluation: kind, state: job.state });
@@ -61,13 +63,13 @@ try {
   const cancelled = await call('nexus_ping', { host: '127.0.0.1', count: 100, intervalMs: 1000 });
   await call('nexus_job', { id: cancelled.id, cancel: true });
   assert.equal((await completed(cancelled)).state, 'cancelled');
-  const invalid = await client.callTool({ name: 'nexus_configure', arguments: { fields: { pingCount: -1 } } });
+  const invalid = await client.callTool({ name: 'nexus_configure', arguments: { values: { 'ping.count': -1 } } });
   assert.equal(invalid.isError, true);
   try {
-    const changed = await call('nexus_configure', { fields: { pingCount: config.fields.pingCount === 4 ? 5 : 4 }, persist: false });
-    assert.notEqual(changed.fields.pingCount, config.fields.pingCount);
+    const changed = await call('nexus_configure', { values: { 'ping.count': count === 4 ? 5 : 4 }, persist: false });
+    assert.notEqual(changed.settings.ping['ping.count'].value, count);
   } finally {
-    await call('nexus_configure', { fields: { pingCount: config.fields.pingCount }, persist: false });
+    await call('nexus_configure', { values: { 'ping.count': count }, persist: false });
   }
   const primary = status.adapters.primary ?? status.adapters.nics[0];
   await call('nexus_adapter', { action: 'inspect', guid: primary.guid });

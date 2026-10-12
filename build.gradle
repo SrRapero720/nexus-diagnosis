@@ -11,6 +11,11 @@ plugins {
 
 repositories {
     mavenCentral()
+    // JITPACK SOLO SIRVE waterconfig: NINGUNA OTRA DEPENDENCIA SE RESUELVE DESDE AHI
+    exclusiveContent {
+        forRepository { maven { url = jitpack_url } }
+        filter { includeGroup waterconfig_group }
+    }
 }
 
 // BANNER DE ENTORNO: DELATA UNA JVM O ARQUITECTURA EQUIVOCADA ANTES DE COMPILAR
@@ -34,8 +39,10 @@ dependencies {
     implementation "org.apache.logging.log4j:log4j-api:$log4j_version"
     implementation "org.apache.logging.log4j:log4j-core:$log4j_version"
 
-    // DNS ENGINE: dnsjava. SU jna OPCIONAL NO ENTRA (NATIVE-IMAGE) Y NUNCA SE USA ResolverConfig
+    // MOTOR DNS: dnsjava. SU jna OPCIONAL NO ENTRA (NATIVE-IMAGE) Y NUNCA SE USA ResolverConfig
     implementation "dnsjava:dnsjava:$dnsjava_version"
+    // CONFIGURACION TOML (settings.toml): CARGA, VALIDACION POR CAMPO Y GUARDADO EN SEGUNDO PLANO
+    implementation "$waterconfig_group:waterconfig:$waterconfig_version"
     // dnsjava REGISTRA POR slf4j; ESTE PUENTE LO ENCAUZA A log4j (slf4j-api 2.x GANA LA RESOLUCION)
     runtimeOnly "org.apache.logging.log4j:log4j-slf4j2-impl:$log4j_version"
 
@@ -58,7 +65,7 @@ tasks.withType(Javadoc).configureEach {
 test {
     useJUnitPlatform()
     // LAS PRUEBAS DE Iphlp/IcmpEcho USAN java.lang.foreign; SIN ESTO JAVA 25 AVISA DE ACCESO NATIVO RESTRINGIDO
-    jvmArgs '--enable-native-access=ALL-UNNAMED'
+    jvmArgs "--enable-native-access=$native_access"
     // LOS LOGS DE LAS PRUEBAS NUNCA VAN A LA CARPETA REAL DE LA APLICACION EN %LOCALAPPDATA%
     systemProperty 'nexus.logdir', layout.buildDirectory.dir('test-logs').get().asFile.absolutePath
 }
@@ -68,7 +75,7 @@ application {
     applicationDefaultJvmArgs = [
             "-Xmx$runtime_heap_max", "-XX:MaxNewSize=$runtime_young_max",
             // JAVAFX CARGA SUS DLL CON System.load; SIN ESTO JAVA 25 AVISA DE ACCESO NATIVO RESTRINGIDO
-            '--enable-native-access=ALL-UNNAMED,javafx.graphics'
+            "--enable-native-access=$native_access,javafx.graphics"
     ]
 }
 
@@ -88,15 +95,15 @@ def nativeIcon = layout.buildDirectory.file('generated/icon/nexus.res')
 tasks.register('compileIcon', Exec) {
     group = 'native'
     description = 'Compiles the application icon into a Windows linker resource'
-    inputs.files('src/main/native/nexus.rc', 'src/main/native/nexus.ico')
+    inputs.files("$native_sources/nexus.rc", "$native_sources/nexus.ico")
     outputs.file(nativeIcon)
-    workingDir 'src/main/native'
+    workingDir native_sources
     doFirst {
         def rc = providers.environmentVariable('PATH').getOrElse('').split(File.pathSeparator)
                 .collect { new File(it, 'rc.exe') }.find { it.isFile() }
         if (rc == null) {
             def sdk = providers.environmentVariable('WindowsSdkDir').getOrElse(
-                    "${System.getenv('ProgramFiles(x86)')}/Windows Kits/10")
+                    "${System.getenv('ProgramFiles(x86)')}/$windows_kits")
             rc = fileTree("$sdk/bin") { include '*/x64/rc.exe' }.files.max {
                 it.parentFile.parentFile.name.tokenize('.').collect { part -> part.padLeft(10, '0') }.join('.')
             }
@@ -108,7 +115,7 @@ tasks.register('compileIcon', Exec) {
     }
 }
 
-// RECURSOS Y REFLEXION VAN EN src/main/resources/META-INF/native-image/: nexus-manual/ (curado A MANO,
+// RECURSOS Y REFLEXION VAN EN src/main/resources/META-INF/native-image/: nexus-manual/ (CURADO A MANO,
 // SHADERS PRISM Y MODENA INCLUIDOS) MAS reachability-metadata.json CAPTURADO CON gradle -Pagent run
 graalvmNative {
     // EL BINARIO SE CONSTRUYE CON EL GraalVM DE GRAALVM_HOME, NO CON EL TOOLCHAIN DE GRADLE
@@ -137,11 +144,11 @@ graalvmNative {
             buildArgs.addAll("-R:MaxHeapSize=$runtime_heap_max", "-R:MaxNewSize=$runtime_young_max")
             // EN GraalVM 25.2 LA POLITICA DEL GC ES OPCION DE RUNTIME: -R: LA FIJA COMO DEFAULT DEL EXE
             buildArgs.add("-R:InitialCollectionPolicy=$native_gc_policy")
-            buildArgs.add('--enable-native-access=ALL-UNNAMED')
+            buildArgs.add("--enable-native-access=$native_access")
             buildArgs.add('-H:+ReportExceptionStackTraces')
             buildArgs.add("--features=$native_feature")
             buildArgs.add("--initialize-at-run-time=$native_runtime_init")
-            buildArgs.add(nativeIcon.map { "-H:NativeLinkerOption=${it.asFile.absolutePath}" })
+            buildArgs.add(nativeIcon.map { "-H:NativeLinkerOption=$it.asFile.absolutePath" })
             if (!native_console.toBoolean()) {
                 // SUBSISTEMA GUI: SIN VENTANA DE CONSOLA; /ENTRY RESTAURA EL ARRANQUE DE CRT QUE ESPERA native-image
                 buildArgs.add('-H:NativeLinkerOption=/SUBSYSTEM:WINDOWS')
@@ -176,21 +183,22 @@ tasks.register('stageNatives', Zip) {
     }
 }
 
-// natives.zip Y natives.stamp SE VUELVEN RECURSOS DEL CLASSPATH: native-image LOS EMBEBE (ver resource-config)
+// natives.zip Y natives.stamp SE VUELVEN RECURSOS DEL CLASSPATH: native-image LOS EMBEBE (VER resource-config)
 sourceSets.main.resources.srcDir(nativesDir)
 tasks.named('processResources') { dependsOn 'stageNatives' }
 
 def graalvmHome = providers.environmentVariable('GRAALVM_HOME')
 
 // EL INSTALADOR ELEVADO EXTRAE EL NUCLEO EN Program Files Y CONSERVA EL DESINSTALADOR MINIMO.
+// LAS LLAVES DE ${appname}.exe SON NECESARIAS: SIN ELLAS GROOVY LEE appname.exe COMO PROPIEDAD
 def coreExe = layout.buildDirectory.file("native/nativeCompile/${appname}.exe")
-def setupExe = layout.buildDirectory.file("dist/${appname}-Setup.exe")
+def setupExe = layout.buildDirectory.file("dist/$appname-Setup.exe")
 def nativeImageDir = layout.buildDirectory.dir('native/image')
 
 tasks.register('packageSetup') {
     group = 'native'
     description = 'Builds the elevated Windows installer and its uninstaller around the AOT core'
-    inputs.files(coreExe, 'src/main/native/setup.c', 'src/main/native/nexus.ico')
+    inputs.files(coreExe, "$native_sources/setup.c", "$native_sources/nexus.ico")
     outputs.file(setupExe)
     dependsOn 'nativeCompile'
     // LOS FINALIZADORES CORREN TAMBIEN TRAS UN FALLO; NUNCA EMPAQUETAR EL EXE ANTERIOR EN ESE CASO.
@@ -209,28 +217,28 @@ tasks.register('packageSetup') {
         providers.exec { workingDir ddf.parentFile; commandLine 'makecab.exe', '/F', ddf.absolutePath }.result.get().assertNormalExitValue()
         def coreHashFile = new File(dir, 'core.sha256')
         coreHashFile.text = MessageDigest.getInstance('SHA-256').digest(core.bytes).encodeHex().toString()
-        def rcExe = fileTree("${System.getenv('ProgramFiles(x86)')}/Windows Kits/10/bin") { include '*/x64/rc.exe' }.files.max { it.parentFile.parentFile.name }
+        def rcExe = fileTree("${System.getenv('ProgramFiles(x86)')}/$windows_kits/bin") { include '*/x64/rc.exe' }.files.max { it.parentFile.parentFile.name }
         if (rcExe == null) throw new GradleException('packageSetup: Windows SDK rc.exe missing')
-        def cl = fileTree("${System.getenv('ProgramFiles(x86)')}/Microsoft Visual Studio/2022") { include '**/Hostx64/x64/cl.exe' }.files.max { it.absolutePath }
+        def cl = fileTree("${System.getenv('ProgramFiles(x86)')}/$visual_studio") { include '**/Hostx64/x64/cl.exe' }.files.max { it.absolutePath }
         if (cl == null) throw new GradleException('packageSetup: MSVC x64 compiler missing')
         def vcvars = new File(cl.parentFile.parentFile.parentFile.parentFile.parentFile.parentFile.parentFile,
                 'Auxiliary/Build/vcvars64.bat')
         if (!vcvars.isFile()) throw new GradleException('packageSetup: MSVC vcvars64.bat missing')
         def rcPath = { File path -> path.absolutePath.replace('\\', '\\\\').replace('"', '\\"') }
-        def icon = "1 ICON \"${rcPath(file('src/main/native/nexus.ico'))}\"\r\n"
+        def icon = "1 ICON \"${rcPath(file("$native_sources/nexus.ico"))}\"\r\n"
         def uninstaller = new File(dir, 'uninstall.exe'), output = setupExe.get().asFile
         output.parentFile.mkdirs()
         new File(dir, 'uninstall.rc').text = icon
         new File(dir, 'setup.rc').text = icon + "101 RCDATA \"${rcPath(cab)}\"\r\n103 RCDATA \"${rcPath(coreHashFile)}\"\r\n104 RCDATA \"${rcPath(uninstaller)}\"\r\n"
         // EL MANIFIESTO EMBEBIDO EXIGE ADMINISTRADOR; UN .cmd EVITA EL ANIDAMIENTO DE COMILLAS DE /MANIFESTUAC
-        def source = file('src/main/native/setup.c').absolutePath
+        def source = file("$native_sources/setup.c").absolutePath
         def link = "/link /SUBSYSTEM:WINDOWS /DEPENDENTLOADFLAG:0x800 /MANIFEST:EMBED \"/MANIFESTUAC:level='requireAdministrator' uiAccess='false'\" setupapi.lib advapi32.lib shell32.lib ole32.lib"
         def script = new File(dir, 'build.cmd')
-        script.text = "@echo off\r\ncall \"${vcvars.absolutePath}\" >nul || exit /b 1\r\ncd /d \"${dir.absolutePath}\"\r\n" +
-                "\"${rcExe.absolutePath}\" /nologo /fo uninstall.res uninstall.rc || exit /b 1\r\n" +
-                "\"${cl.absolutePath}\" /nologo /O2 /W4 /WX /DUNICODE /D_UNICODE /DUNINSTALLER /Founinstall.obj \"$source\" uninstall.res /Feuninstall.exe $link || exit /b 1\r\n" +
-                "\"${rcExe.absolutePath}\" /nologo /fo setup.res setup.rc || exit /b 1\r\n" +
-                "\"${cl.absolutePath}\" /nologo /O2 /W4 /WX /DUNICODE /D_UNICODE /Fosetup.obj \"$source\" setup.res /Fe\"${output.absolutePath}\" $link || exit /b 1\r\n"
+        script.text = "@echo off\r\ncall \"$vcvars.absolutePath\" >nul || exit /b 1\r\ncd /d \"$dir.absolutePath\"\r\n" +
+                "\"$rcExe.absolutePath\" /nologo /fo uninstall.res uninstall.rc || exit /b 1\r\n" +
+                "\"$cl.absolutePath\" /nologo /O2 /W4 /WX /DUNICODE /D_UNICODE /DUNINSTALLER /Founinstall.obj \"$source\" uninstall.res /Feuninstall.exe $link || exit /b 1\r\n" +
+                "\"$rcExe.absolutePath\" /nologo /fo setup.res setup.rc || exit /b 1\r\n" +
+                "\"$cl.absolutePath\" /nologo /O2 /W4 /WX /DUNICODE /D_UNICODE /Fosetup.obj \"$source\" setup.res /Fe\"$output.absolutePath\" $link || exit /b 1\r\n"
         providers.exec { commandLine 'cmd.exe', '/d', '/c', script.absolutePath }.result.get().assertNormalExitValue()
         logger.lifecycle("packageSetup: ${core.length() >> 20} MB core -> ${output.length() >> 20} MB setup, ${uninstaller.length() >> 10} KB uninstaller")
     }
@@ -268,13 +276,14 @@ tasks.named('nativeCompile') {
     }
 }
 
-// NORMALIZE ENHANCED-FOR: "for (T x : xs)" -> "for (T x: xs)"
+// NORMALIZA EL FOR MEJORADO: "for (T x : xs)" -> "for (T x: xs)"
 tasks.register('removeSemicolonSpace') {
     group = 'formatting'
     description = 'Removes the space before the enhanced-for colon across src/**/*.java'
     doLast {
-        // EL PATRON SE LIMITA A LA DECLARACION DEL FOR; NO ALCANZA TERNARIOS NI OTROS CODIGOS EN SU CUERPO.
-        def regex = ~/(?m)(^[ \t]*for[ \t]*\([^:;)\r\n]*\w)[ \t]+:/
+        // EL PATRON SE LIMITA A LA DECLARACION DEL FOR (TAMBIEN TRAS UN if U OTRO for EN LA MISMA LINEA);
+        // NO ALCANZA TERNARIOS NI OTROS CODIGOS EN SU CUERPO.
+        def regex = ~/(\bfor[ \t]*\([^:;)\r\n]*\w)[ \t]+:/
         fileTree(dir: 'src', include: '**/*.java').each { file ->
             def text = file.getText('UTF-8')
             def updated = text.replaceAll(regex, '$1:')
@@ -284,7 +293,7 @@ tasks.register('removeSemicolonSpace') {
             def after = updated.readLines()
             before.eachWithIndex { line, i ->
                 if (after[i] != line) {
-                    println "${file.path}:${i + 1}"
+                    println "$file.path:${i + 1}"
                     println "  - ${line.stripLeading()}"
                     println "  + ${after[i].stripLeading()}"
                 }

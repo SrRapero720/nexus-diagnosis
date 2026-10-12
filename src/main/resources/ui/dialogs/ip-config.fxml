@@ -39,19 +39,19 @@
                     <TextField fx:id="gatewayV6" id="ip-config-gateway-v6" promptText="fe80::1" minWidth="0" maxWidth="Infinity" HBox.hgrow="ALWAYS" />
                 </HBox>
                 <CheckBox fx:id="stable" id="ip-config-ipv6-stable" text="Añadir dirección IPv6 estable persistente" />
-                <Label fx:id="fixedPrefix" text="Sin prefijo GUA asignado" wrapText="true" minHeight="-Infinity"  styleClass="nx-text-tag-muted" />
+                <Label fx:id="fixedPrefix" text="Sin prefijo GUA asignado" wrapText="true" minHeight="-Infinity"  styleClass="nx-text-tag,nx-neutral" />
                 <HBox spacing="10" alignment="CENTER_LEFT">
                     <Label text="Sufijo / IID" styleClass="nx-sub" />
                     <TextField fx:id="suffix" id="ip-config-ipv6-suffix" promptText="::ffff" minWidth="0" maxWidth="Infinity" HBox.hgrow="ALWAYS" />
                 </HBox>
                 <HBox spacing="10" alignment="CENTER_LEFT">
                     <Label text="Vista previa" styleClass="nx-sub" />
-                    <Label fx:id="preview" id="ip-config-ipv6-preview" text="—" wrapText="true" minWidth="0" HBox.hgrow="ALWAYS"  styleClass="nx-text-tag-accent" />
+                    <Label fx:id="preview" id="ip-config-ipv6-preview" text="—" wrapText="true" minWidth="0" HBox.hgrow="ALWAYS"  styleClass="nx-text-tag,nx-tone-accent" />
                 </HBox>
                 <CheckBox fx:id="temporary" text="Usar direcciones temporales (privacidad IPv6)" />
-                <Label text="Opción global de Windows; afecta todas las interfaces" wrapText="true"  styleClass="nx-text-tag-warning" />
+                <Label text="Opción global de Windows; afecta todas las interfaces" wrapText="true"  styleClass="nx-text-tag,nx-warn" />
             </VBox>
         </VBox>
     </ScrollPane>
-    <Label fx:id="error" id="ip-config-error" wrapText="true" minHeight="-Infinity"  styleClass="nx-text-tag-danger" />
+    <Label fx:id="error" id="ip-config-error" wrapText="true" minHeight="-Infinity"  styleClass="nx-text-tag,nx-bad" />
 </VBox>

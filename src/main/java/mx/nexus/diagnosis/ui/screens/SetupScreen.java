@@ -2,6 +2,7 @@ package mx.nexus.diagnosis.ui.screens;
 
 import mx.nexus.diagnosis.NexusDiagnosis;
 import mx.nexus.diagnosis.boot.Installation;
+import mx.nexus.diagnosis.support.Threads;
 import mx.nexus.diagnosis.ui.components.Components;
 import javafx.application.Platform;
 import javafx.geometry.Insets;
@@ -72,7 +73,7 @@ public final class SetupScreen {
             banner.setViewport(new Rectangle2D(120, 190, 1680, 700));
             banner.setFitWidth(712);
             StackPane hero = new StackPane(banner);
-            hero.setStyle("-fx-background-color: #1b1b1b; -fx-background-radius: 10;");
+            hero.getStyleClass().addAll("nx-banner-bg", "nx-hero");
             title.setText(installed == null ? "Instalar NeXus Diagnosis " + VERSION
                     : installed.equals(VERSION) ? "Reinstalar NeXus Diagnosis " + VERSION
                     : "Actualizar NeXus Diagnosis " + installed + " → " + VERSION);
@@ -128,7 +129,9 @@ public final class SetupScreen {
             status.setText(text);
             progress.setProgress(++steps / (double) (total + 1));
         });
-        Thread.ofPlatform().daemon().name("nexus-setup").start(() -> {
+        // EL INSTALADOR NO ARRANCA EL DIAGNOSTICO NI SU ORQUESTADOR: SU UNICO TRABAJO (COPIA, REGISTRO, TAREA PROGRAMADA)
+        // BLOQUEA SEGUNDOS Y CORRE UNA SOLA VEZ, ASI QUE VA EN UN HILO PROPIO QUE TERMINA CON EL
+        Threads.start("nexus-setup", () -> {
             try {
                 if (install) Installation.install(uninstaller, shortcut, step);
                 else Installation.uninstall(step);

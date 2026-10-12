@@ -1,9 +1,9 @@
 package mx.nexus.diagnosis.report;
 
-import mx.nexus.diagnosis.backend.result.TlsChain;
-import mx.nexus.diagnosis.backend.DeepDiagnosis;
-import mx.nexus.diagnosis.backend.ProxyConfig;
-import mx.nexus.diagnosis.backend.TlsInspect;
+import mx.nexus.diagnosis.component.DeepDiagnosis;
+import mx.nexus.diagnosis.data.State;
+import mx.nexus.diagnosis.component.ProxyConfig;
+import mx.nexus.diagnosis.component.TlsInspect;
 import mx.nexus.diagnosis.nativebridge.BridgeAudit;
 import mx.nexus.diagnosis.nativebridge.Etw;
 import mx.nexus.diagnosis.nativebridge.NetServices;
@@ -57,11 +57,11 @@ public final class InterferenceVerdict {
     }
 
     // TEXTO POR FILA DE CADENA TLS (ANCLA + ESTADO + DETALLE)
-    public static State chainState(TlsChain c) {
+    public static State chainState(TlsInspect.Chain c) {
         return tlsState(c.state());
     }
 
-    public static String chainStateText(TlsChain c) {
+    public static String chainStateText(TlsInspect.Chain c) {
         return tlsText(c.state());
     }
 
@@ -204,8 +204,6 @@ public final class InterferenceVerdict {
         return switch (r.state()) {
             case OK -> State.GOOD;
             case REQUIRES_ELEVATION -> State.AMBER;
-            case DECLINED -> State.NEUTRAL;
-            case UNAVAILABLE_IN_DEV -> State.NEUTRAL;
             case FAILED -> State.BAD;
         };
     }
@@ -215,8 +213,6 @@ public final class InterferenceVerdict {
         return switch (r.state()) {
             case OK -> "Motor WFP abierto · código " + r.wfpCode();
             case REQUIRES_ELEVATION -> "Motor WFP no abierto · código " + r.wfpCode() + " (requiere elevación)";
-            case DECLINED -> "No ejecutado (consentimiento cancelado)";
-            case UNAVAILABLE_IN_DEV -> "No disponible en modo desarrollo";
             case FAILED -> "Falló el diagnóstico profundo";
         };
     }

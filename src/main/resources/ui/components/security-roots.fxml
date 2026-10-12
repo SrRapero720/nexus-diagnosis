@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<?import javafx.scene.control.*?>
+<?import javafx.scene.layout.*?>
+<VBox xmlns:fx="http://javafx.com/fxml/1" spacing="12" minWidth="0">
+    <!-- BLOQUE DE CONTENIDO: CONTEOS DE LA AUDITORIA ROOT. -->
+    <FlowPane fx:id="counts" hgap="8" vgap="8">
+        <Label fx:id="outside" text="Heredadas: —" />
+        <Label fx:id="expired" text="Caducadas: —" />
+        <Label fx:id="user" text="Usuario: —" />
+        <Label fx:id="suspicious" text="Sospechosas: —" />
+    </FlowPane>
+</VBox>

@@ -18,7 +18,7 @@ public final class SpeedGauge extends Pane {
     private static final double CX = 190, CY = 190, R = 150, START = -212.5, SWEEP = 245;
     // DEGRADADOS CONSTANTES DEL ARCO (DESCARGA MORADA, SUBIDA AZUL): SE CONSTRUYEN UNA VEZ, NO POR FOTOGRAMA
     private static final LinearGradient GRAD_DL = new LinearGradient(0, 0, 1, 0, true, CycleMethod.NO_CYCLE,
-            new Stop(0, Components.C_ACCENT_600), new Stop(0.55, Components.C_ACCENT), new Stop(1, Components.C_ACCENT_200));
+            new Stop(0, Components.C_ACCENT_600), new Stop(0.55, Components.C_ACCENT), new Stop(1, Components.C_ACCENT_300));
     private static final LinearGradient GRAD_UL = new LinearGradient(0, 0, 1, 0, true, CycleMethod.NO_CYCLE,
             new Stop(0, Components.C_INFO_BASE), new Stop(1, Components.C_INFO));
     // COLORES, FUENTE Y ETIQUETAS DE LA ESCALA: CONSTANTES, NO SE RECONSTRUYEN EN CADA UNO DE LOS ~60 FOTOGRAMAS/s
@@ -31,7 +31,7 @@ public final class SpeedGauge extends Pane {
     private long previousFrame;
     private boolean animating, closed;
     private double value;       // VALOR MOSTRADO, ANIMADO HACIA target
-    private double target;      // VALOR OBJETIVO FIJADO POR setValue
+    private double target;      // VALOR OBJETIVO FIJADO POR value(mbps, upload)
     private boolean upload;
     private DoubleConsumer onValue;
     private Runnable onSettled;
@@ -47,7 +47,7 @@ public final class SpeedGauge extends Pane {
         });
     }
 
-    public void setValue(double mbps, boolean upload) {
+    public void value(double mbps, boolean upload) {
         if (closed) return;
         target = Double.isFinite(mbps) ? Math.max(0, mbps) : 0;
         this.upload = upload;
@@ -63,13 +63,13 @@ public final class SpeedGauge extends Pane {
         animate();
     }
 
-    public void setPhase(boolean upload) {
+    public void phase(boolean upload) {
         if (this.upload == upload) return;
         this.upload = upload;
         redraw();
     }
 
-    public void setOnValue(DoubleConsumer consumer) {
+    public void onValue(DoubleConsumer consumer) {
         onValue = consumer;
     }
 

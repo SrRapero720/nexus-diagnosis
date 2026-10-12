@@ -1,9 +1,11 @@
 package mx.nexus.diagnosis.mcp;
 
+import mx.nexus.diagnosis.support.Json;
+import mx.nexus.diagnosis.support.Threads;
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
-import mx.nexus.diagnosis.backend.Json;
 import mx.nexus.diagnosis.boot.CrashReporter;
+import mx.nexus.diagnosis.data.Ip;
 import mx.nexus.diagnosis.ui.DiagnosisController;
 import java.io.IOException;
 import java.net.InetSocketAddress;
@@ -26,8 +28,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
 import java.util.concurrent.Semaphore;
+import java.util.concurrent.TimeUnit;
 
 import static mx.nexus.diagnosis.NexusDiagnosis.VERSION;
 
@@ -37,7 +39,9 @@ public final class McpServer implements AutoCloseable {
     private static final Set<String> VERSIONS = Set.of(PROTOCOL, "2025-06-18", "2025-03-26");
     private static final int MAX_BODY = 65_536;
     private final HttpServer server;
-    private final ExecutorService requests = Executors.newVirtualThreadPerTaskExecutor();
+    // POOL DEDICADO DE PLATAFORMA: UNA PETICION PUEDE LEER IPHLP O ESPERAR AL HILO FX, Y UNA LLAMADA NATIVA FIJARIA EL
+    // PORTADOR DE UN HILO VIRTUAL; LOS HILOS EXPIRAN AL QUEDAR OCIOSOS
+    private final ExecutorService requests = Threads.pool("nexus-mcp", 16);
     private final Semaphore slots = new Semaphore(16);
     private final byte[] authorization;
     private final Toolset tools;
@@ -86,13 +90,13 @@ public final class McpServer implements AutoCloseable {
         if (token == null || token.length() < 32) throw new IllegalArgumentException("MCP requires a strong token");
         this.tools = tools;
         authorization = ("Bearer " + token).getBytes(StandardCharsets.UTF_8);
-        server = HttpServer.create(new InetSocketAddress("127.0.0.1", port), 32);
+        server = HttpServer.create(new InetSocketAddress(Ip.LOOPBACK.inet(), port), 32);
         server.setExecutor(requests);
         server.createContext("/mcp", this::handle);
         server.start();
     }
 
-    public String url() { return "http://127.0.0.1:" + server.getAddress().getPort() + "/mcp"; }
+    public String url() { return "http://" + Ip.LOOPBACK.text() + ":" + server.getAddress().getPort() + "/mcp"; }
 
     private void handle(HttpExchange exchange) throws IOException {
         boolean acquired = slots.tryAcquire();
@@ -100,7 +104,7 @@ public final class McpServer implements AutoCloseable {
             if (!acquired) { respond(exchange, 429, null); return; }
             if (!exchange.getRequestURI().getPath().equals("/mcp")) { respond(exchange, 404, null); return; }
             String host = exchange.getRequestHeaders().getFirst("Host");
-            Set<String> hosts = Set.of("127.0.0.1:" + server.getAddress().getPort(), "localhost:" + server.getAddress().getPort());
+            Set<String> hosts = Set.of(Ip.LOOPBACK.text() + ":" + server.getAddress().getPort(), "localhost:" + server.getAddress().getPort());
             String origin = exchange.getRequestHeaders().getFirst("Origin");
             if (!hosts.contains(host == null ? "" : host) || origin != null && hosts.stream().noneMatch(item -> origin.equals("http://" + item))) {
                 respond(exchange, 403, null); return;
@@ -194,5 +198,10 @@ public final class McpServer implements AutoCloseable {
         server.stop(0);
         tools.close();
         requests.shutdownNow();
+        try {
+            requests.awaitTermination(1, TimeUnit.SECONDS);
+        } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
+        }
     }
 }

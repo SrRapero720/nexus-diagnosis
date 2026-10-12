@@ -1,15 +1,15 @@
 package mx.nexus.diagnosis.report;
 
-import java.util.List;
+import mx.nexus.diagnosis.component.DualStack;
+import mx.nexus.diagnosis.data.State;
+import mx.nexus.diagnosis.component.Eyeballs;
+import mx.nexus.diagnosis.component.Pmtu;
+import mx.nexus.diagnosis.data.TopologyUpstream;
+import mx.nexus.diagnosis.data.Adapter;
+import mx.nexus.diagnosis.data.Ip;
 
-import mx.nexus.diagnosis.backend.result.IphlpRoute;
-import mx.nexus.diagnosis.backend.result.TopologyUpstream;
 import org.junit.jupiter.api.Test;
 
-import mx.nexus.diagnosis.backend.AdapterFacts;
-import mx.nexus.diagnosis.backend.DualStack;
-import mx.nexus.diagnosis.backend.Eyeballs;
-import mx.nexus.diagnosis.backend.Pmtu;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -86,9 +86,9 @@ class PathVerdictTest {
 
     @Test
     void legTextAndStateByLifecycle() {
-        Eyeballs.Leg ok = new Eyeballs.Leg(true, "1.2.3.4", true, 20, true, 8, false);
-        Eyeballs.Leg stall = new Eyeballs.Leg(true, "1.2.3.4", true, 20, false, -1, true);
-        Eyeballs.Leg noConn = new Eyeballs.Leg(true, "1.2.3.4", false, -1, false, -1, false);
+        Eyeballs.Leg ok = new Eyeballs.Leg(true, Ip.parse("1.2.3.4"), true, 20, true, 8, false);
+        Eyeballs.Leg stall = new Eyeballs.Leg(true, Ip.parse("1.2.3.4"), true, 20, false, -1, true);
+        Eyeballs.Leg noConn = new Eyeballs.Leg(true, Ip.parse("1.2.3.4"), false, -1, false, -1, false);
         Eyeballs.Leg unres = new Eyeballs.Leg(false, null, false, -1, false, -1, false);
         assertEquals(State.GOOD, PathVerdict.legState(ok));
         assertTrue(PathVerdict.legText(ok).contains("TLS correcto"));
@@ -164,31 +164,12 @@ class PathVerdictTest {
     @Test
     void tunnelInDefaultPathByCategoryOrRootBus() {
         // NIC FISICO: ETHERNET/WIFI SOBRE PCI/USB = SIN TUNEL
-        assertFalse(PathVerdict.tunnelInDefaultPath(AdapterFacts.Category.ETHERNET, "PCI"));
-        assertFalse(PathVerdict.tunnelInDefaultPath(AdapterFacts.Category.WIFI, "USB"));
+        assertFalse(PathVerdict.tunnelInDefaultPath(Adapter.Category.ETHERNET, "PCI"));
+        assertFalse(PathVerdict.tunnelInDefaultPath(Adapter.Category.WIFI, "USB"));
         // CATEGORIA TUNNEL/OTHER (PPP, WinTun) = TUNEL
-        assertTrue(PathVerdict.tunnelInDefaultPath(AdapterFacts.Category.TUNNEL, "PCI"));
-        assertTrue(PathVerdict.tunnelInDefaultPath(AdapterFacts.Category.OTHER, "ROOT"));
+        assertTrue(PathVerdict.tunnelInDefaultPath(Adapter.Category.TUNNEL, "PCI"));
+        assertTrue(PathVerdict.tunnelInDefaultPath(Adapter.Category.OTHER, "ROOT"));
         // ETHERNET SOBRE BUS ROOT (VSWITCH HYPER-V, TAP OPENVPN) = ADAPTADOR VIRTUAL
-        assertTrue(PathVerdict.tunnelInDefaultPath(AdapterFacts.Category.ETHERNET, "ROOT"));
-    }
-
-    @Test
-    void defaultPathNicPicksLowestMetricDefaultRoute() {
-        AdapterFacts.Nic phys = nic(10, AdapterFacts.Category.ETHERNET);
-        AdapterFacts.Nic virt = nic(20, AdapterFacts.Category.TUNNEL);
-        // DOS RUTAS POR DEFECTO v4: LA VIRTUAL CON MENOR METRICA GANA (RUTA ACTIVA)
-        List<IphlpRoute> routes = List.of(
-                new IphlpRoute("0.0.0.0", 0, "10.0.0.1", 10, 100, false),
-                new IphlpRoute("0.0.0.0", 0, "0.0.0.0", 20, 5, false));
-        AdapterFacts.Snapshot snap = new AdapterFacts.Snapshot(List.of(phys, virt), phys, routes);
-        assertEquals(20, PathVerdict.defaultPathNic(snap).ifIndex());
-    }
-
-    private static AdapterFacts.Nic nic(int ifIndex, AdapterFacts.Category cat) {
-        return new AdapterFacts.Nic("nic" + ifIndex, "nic" + ifIndex, "00:00:00:00:00:00",
-                "{00000000-0000-0000-0000-000000000000}", cat, true, 6,
-                ifIndex, ifIndex, 0, 0, 1500, 1500, 0, 0, false, "", "",
-                List.of(), List.of(), List.of(), List.of(), "", "", false, false);
+        assertTrue(PathVerdict.tunnelInDefaultPath(Adapter.Category.ETHERNET, "ROOT"));
     }
 }
