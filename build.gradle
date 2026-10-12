@@ -185,7 +185,12 @@ tasks.register('stageNatives', Zip) {
 
 // natives.zip Y natives.stamp SE VUELVEN RECURSOS DEL CLASSPATH: native-image LOS EMBEBE (VER resource-config)
 sourceSets.main.resources.srcDir(nativesDir)
-tasks.named('processResources') { dependsOn 'stageNatives' }
+// version.properties ES LA UNICA COPIA DEL version DE gradle.properties QUE VE LA APLICACION (NexusDiagnosis.VERSION)
+tasks.named('processResources') {
+    dependsOn 'stageNatives'
+    inputs.property('version', version)
+    filesMatching('version.properties') { expand(version: version) }
+}
 
 def graalvmHome = providers.environmentVariable('GRAALVM_HOME')
 

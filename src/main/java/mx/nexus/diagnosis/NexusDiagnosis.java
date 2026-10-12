@@ -16,6 +16,8 @@ import mx.nexus.diagnosis.nativebridge.WindowChrome;
 import mx.nexus.diagnosis.boot.InstanceGuard;
 import mx.nexus.diagnosis.nativebridge.Privilege;
 import mx.nexus.diagnosis.support.Threads;
+import java.io.IOException;
+import java.io.InputStream;
 import java.lang.foreign.*;
 import java.lang.invoke.MethodHandle;
 import java.net.URL;
@@ -23,6 +25,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.util.Base64;
 import java.util.List;
+import java.util.Properties;
 import javafx.animation.FadeTransition;
 import javafx.animation.PauseTransition;
 import javafx.application.Application;
@@ -56,9 +59,8 @@ public final class NexusDiagnosis extends Application {
     // CAPTURA SIN VENTANA NI ELEVACION PARA VERIFICAR EL RENDER; LA COPIA INSTALADA LO IGNORA
     public static final boolean SMOKE = Boolean.parseBoolean(Installation.env("NEXUS_SMOKE"));
 
-    // VERSION DE APP EN EJECUCION: MCP, REGISTRO DE DESINSTALACION E INFORMES
-    // DEBE SEGUIR AL project.version DE gradle.properties (0.1.0-alpha.4)
-    public static final String VERSION = "0.1.0-alpha.4";
+    // VERSION DE APP EN EJECUCION (MCP, REGISTRO DE DESINSTALACION E INFORMES); processResources LA COPIA DE gradle.properties
+    public static final String VERSION = version();
 
     public static final Logger LOGGER = LogManager.getLogger("NexusDiagnosis");
     private static final Marker IT = MarkerManager.getMarker(NexusDiagnosis.class.getSimpleName());
@@ -93,6 +95,19 @@ public final class NexusDiagnosis extends Application {
         LOGGER.info(IT, "{} stopped", NAME);
         // EL Setup LEE ESTE CODIGO PARA LIMPIAR O CONSERVAR LA CARPETA DE INSTALACION
         if (setup(args) != null || List.of(args).contains("--uninstall")) System.exit(SetupScreen.exitCode());
+    }
+
+    // version.properties VIAJA DENTRO DEL ARTEFACTO CON EL version DE gradle.properties; SI FALTA, EL EMPAQUETADO ESTA ROTO
+    private static String version() {
+        try (InputStream in = NexusDiagnosis.class.getResourceAsStream("/version.properties")) {
+            Properties properties = new Properties();
+            if (in != null) properties.load(in);
+            String version = properties.getProperty("version", "").strip();
+            if (!version.isEmpty()) return version;
+        } catch (IOException ignored) {
+            // SE TRATA IGUAL QUE UN RECURSO AUSENTE
+        }
+        throw new IllegalStateException("Missing bundled version resource");
     }
 
     // RUTA DEL INSTALADOR EN --install=<ruta>, O null FUERA DEL MODO DE INSTALACION.

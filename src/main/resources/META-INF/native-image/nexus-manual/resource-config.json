@@ -3,6 +3,7 @@
     "includes": [
       {"pattern": "natives\\.zip"},
       {"pattern": "natives\\.stamp"},
+      {"pattern": "version\\.properties"},
       {"pattern": "oui\\.tsv\\.gz"},
       {"pattern": "log4j2\\.xml"},
       {"pattern": "fonts/.*\\.ttf"},
