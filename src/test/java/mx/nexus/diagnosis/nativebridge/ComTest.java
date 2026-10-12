@@ -6,6 +6,7 @@ import org.junit.jupiter.api.Test;
 import java.io.IOException;
 import java.lang.foreign.MemorySegment;
 import java.util.List;
+import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
@@ -35,6 +36,46 @@ class ComTest {
         // IncludeHidden VIAJA EN EL IWbemContext COMO EL SWITCH DEL CMDLET; SIN EL, LOS MINIPUERTOS OCULTOS NO APARECEN
         assertEquals(expected, counts[0]);
         assertTrue(counts[1] <= counts[0]);
+    }
+
+    private record Stores(List<Wmi.Instance> persistent, List<Wmi.Instance> active, Wmi.Instance again) {}
+
+    @Test
+    void policyStoreOptionSelectsTheStoreAndPathsRefetchTheSameObject() throws Exception {
+        Stores stores = Com.run(60_000, scope -> {
+            MemorySegment services = Wmi.connect(scope, "ROOT\\StandardCimv2");
+            long deadline = System.nanoTime() + 30_000_000_000L;
+            List<Wmi.Instance> active = Wmi.query(scope, services, "SELECT * FROM MSFT_NetIPAddress", deadline);
+            return new Stores(Wmi.query(scope, services, "SELECT * FROM MSFT_NetIPAddress", deadline, "PolicyStore=PersistentStore"),
+                    active, Wmi.get(scope, services, active.getFirst().path()));
+        });
+        // Store VALE 0 EN EL ALMACEN PERSISTENTE Y 1 EN EL ACTIVO (ValueMap DE LA CLASE); PolicyStore ELIGE CUAL SE LEE
+        for (Wmi.Instance row: stores.persistent()) assertEquals(0L, row.get("Store"));
+        for (Wmi.Instance row: stores.active()) {
+            assertEquals(1L, row.get("Store"));
+            assertFalse(row.path().isBlank(), "cada objeto raiz conoce su __RELPATH");
+        }
+        assertEquals(stores.active().getFirst().get("IPAddress"), stores.again().get("IPAddress"));
+    }
+
+    @Test
+    void methodsTakeInputParametersAndReturnTheirOutputObject() throws Exception {
+        String expected = Registry.sz(Registry.HKLM, "SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion", "ProductName");
+        assumeTrue(expected != null && !expected.isBlank(), "no ProductName to compare");
+        Wmi.Call call = Com.run(30_000, scope -> Wmi.invoke(scope, Wmi.connect(scope, "ROOT\\default"), "StdRegProv", "GetStringValue",
+                Map.of("hDefKey", 0x80000002L, "sSubKeyName", "SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion", "sValueName", "ProductName")));
+        // hDefKey ES uint32 Y VIAJA COMO VT_I4; EL PARAMETRO DE SALIDA sValue VUELVE EN EL MISMO OBJETO QUE ReturnValue
+        assertEquals(0L, call.code());
+        assertEquals(expected, call.out().get("sValue"));
+    }
+
+    @Test
+    void deletingABogusPathReachesTheProviderWithoutTouchingAnything() {
+        Com.ComException refused = assertThrows(Com.ComException.class, () -> Com.run(30_000, scope -> {
+            Wmi.delete(scope, Wmi.connect(scope, "ROOT\\StandardCimv2"), "MSFT_NetRoute.InstanceID=\"nexus-bogus\"", "PolicyStore=ActiveStore");
+            return null;
+        }));
+        assertTrue(refused.code() < 0);
     }
 
     @Test

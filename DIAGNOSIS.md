@@ -380,7 +380,7 @@ Todo `wlanapi.dll`. Hay más profundidad de la que parece.
 
 ## 13. Arquitectura y empaquetado
 
-**Separación de privilegios.** La ventana instalada siempre corre elevada (tarea programada sin UAC), así que WFP, ETW, DHCP y la auditoría de puente se ejecutan dentro del proceso. El helper elevado, comunicado por named pipe autenticado, queda solo para las escrituras transaccionales (configuración IP/DNS y ajustes avanzados del driver): aísla la transacción en otro proceso para que termine o se revierta aunque la ventana se cierre.
+**Separación de privilegios.** La ventana instalada siempre corre elevada (tarea programada sin UAC), así que WFP, ETW, DHCP y la auditoría de puente se ejecutan dentro del proceso. El helper elevado, comunicado por named pipe autenticado, queda solo para las escrituras transaccionales (configuración IP/DNS y ajustes avanzados del driver): aísla la transacción en otro proceso para que termine o se revierta aunque la ventana se cierre. Esas escrituras usan las clases CIM de NetTCPIP (`MSFT_NetIPAddress`, `MSFT_NetRoute`, `MSFT_NetIPInterface`, `MSFT_NetIPv6Protocol`) por COM, igual que `New-NetIPAddress` o `Set-NetIPInterface`, y `SetInterfaceDnsSettings` para el DNS fijo; no se lanza `netsh`.
 
 **`native-image`.** `--enable-native-access=ALL-UNNAMED`. Vigilar que ningún `FunctionDescriptor` se construya en runtime.
 

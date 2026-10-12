@@ -183,7 +183,8 @@ public final class ForeignFeature implements Feature {
                 Com.Desc.SYS_ALLOC, Com.Desc.SYS_FREE, Com.Desc.SELF, Com.Desc.PTR, Com.Desc.PTR_PTR, Com.Desc.INT, Com.Desc.PTR_INT,
                 Com.Desc.INT_PTR, Com.Desc.SET_VALUE, Com.Desc.VARIANT_NEXT, Com.Desc.OBJECT_NEXT, Com.Desc.PROPERTY_NEXT,
                 Com.Desc.PROPERTY_GET, Com.Desc.EXEC_QUERY, Com.Desc.EXEC_METHOD, Com.Desc.CONNECT_SERVER, Com.Desc.TASK_CONNECT,
-                Com.Desc.CREATE_FOLDER, Com.Desc.REGISTER_TASK, Com.Desc.RUN_TASK))
+                Com.Desc.CREATE_FOLDER, Com.Desc.REGISTER_TASK, Com.Desc.RUN_TASK, Com.Desc.GET_OBJECT, Com.Desc.PTR_INT_PTR_PTR,
+                Com.Desc.PUT))
             RuntimeForeignAccess.registerForDowncall(shape);
         // SHLoadIndirectString (shlwapi): ETIQUETAS MUI "@archivo,-id" DE Ndi\Params
         RuntimeForeignAccess.registerForDowncall(WinTools.Desc.INDIRECT);

@@ -87,6 +87,12 @@ public final class Com {
         public static final FunctionDescriptor REGISTER_TASK = FunctionDescriptor.of(JAVA_INT, ADDRESS, ADDRESS, ADDRESS, JAVA_INT,
                 VARIANT, VARIANT, JAVA_INT, VARIANT, ADDRESS);
         public static final FunctionDescriptor RUN_TASK = FunctionDescriptor.of(JAVA_INT, ADDRESS, VARIANT, ADDRESS);
+        // IWbemServices.GetObject(BSTR, long, IWbemContext*, IWbemClassObject**, IWbemCallResult**)
+        public static final FunctionDescriptor GET_OBJECT = FunctionDescriptor.of(JAVA_INT, ADDRESS, ADDRESS, JAVA_INT, ADDRESS, ADDRESS, ADDRESS);
+        // PutInstance Y DeleteInstance DE IWbemServices Y GetMethod DE IWbemClassObject: (this, ptr, int, ptr, ptr)
+        public static final FunctionDescriptor PTR_INT_PTR_PTR = FunctionDescriptor.of(JAVA_INT, ADDRESS, ADDRESS, JAVA_INT, ADDRESS, ADDRESS);
+        // IWbemClassObject.Put(LPCWSTR, long, VARIANT*, CIMTYPE)
+        public static final FunctionDescriptor PUT = FunctionDescriptor.of(JAVA_INT, ADDRESS, ADDRESS, JAVA_INT, ADDRESS, JAVA_INT);
 
         private Desc() {}
     }
@@ -352,6 +358,38 @@ public final class Com {
             MemorySegment variant = variant();
             variant.set(JAVA_SHORT, 0, (short) VT_BOOL);
             variant.set(JAVA_SHORT, 8, value ? (short) -1 : 0);
+            return variant;
+        }
+
+        /** VARIANT de texto (VT_BSTR); la cadena se libera al cerrar el ámbito. */
+        public MemorySegment variant(String text) {
+            MemorySegment variant = variant();
+            variant.set(JAVA_SHORT, 0, (short) VT_BSTR);
+            variant.set(ADDRESS, 8, bstr(text));
+            return variant;
+        }
+
+        /** VARIANT de 32 bits (VT_I4), la forma con que WMI recibe uint16, uint32 y sint32. */
+        public MemorySegment variant(int value) {
+            MemorySegment variant = variant();
+            variant.set(JAVA_SHORT, 0, (short) VT_I4);
+            variant.set(JAVA_INT, 8, value);
+            return variant;
+        }
+
+        /** VARIANT de 16 bits (VT_I2) para sint8, sint16 y char16. */
+        public MemorySegment variant(short value) {
+            MemorySegment variant = variant();
+            variant.set(JAVA_SHORT, 0, (short) VT_I2);
+            variant.set(JAVA_SHORT, 8, value);
+            return variant;
+        }
+
+        /** VARIANT de un byte sin signo (VT_UI1) para uint8. */
+        public MemorySegment variant(byte value) {
+            MemorySegment variant = variant();
+            variant.set(JAVA_SHORT, 0, (short) VT_UI1);
+            variant.set(JAVA_BYTE, 8, value);
             return variant;
         }
 

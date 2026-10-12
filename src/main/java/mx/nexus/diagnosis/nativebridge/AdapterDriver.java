@@ -505,8 +505,8 @@ public final class AdapterDriver {
         MemorySegment cimv2 = connect(scope, CIMV2, sections);
         section(sections, PNP_DEVICE, CIMV2, cimv2, () -> Wmi.query(scope, cimv2, "SELECT * FROM Win32_PnPEntity WHERE DeviceID = '"
                 + wql(device.deviceId()) + '\'', deadline));
-        section(sections, PNP_PROPERTIES, CIMV2, cimv2, () -> Wmi.invoke(scope, cimv2, "Win32_PnPEntity.DeviceID=\""
-                + device.deviceId().replace("\\", "\\\\").replace("\"", "\\\"") + '"', "GetDeviceProperties", "deviceProperties"));
+        section(sections, PNP_PROPERTIES, CIMV2, cimv2, () -> Wmi.instances(Wmi.invoke(scope, cimv2, "Win32_PnPEntity.DeviceID=\""
+                + device.deviceId().replace("\\", "\\\\").replace("\"", "\\\"") + '"', "GetDeviceProperties", Map.of()).out().get("deviceProperties")));
         return sections;
     }
 
@@ -541,8 +541,7 @@ public final class AdapterDriver {
     private static void section(List<Value> rows, List<String> notes, String name, Object result, String empty) {
         if (result instanceof String error) notes.add(name + ": " + error);
         else if (result instanceof List<?> items) {
-            List<Wmi.Instance> instances = new ArrayList<>();
-            for (Object item: items) if (item instanceof Wmi.Instance instance) instances.add(instance);
+            List<Wmi.Instance> instances = Wmi.instances(items);
             if (instances.isEmpty()) notes.add(name + ": " + empty);
             rows(rows, name, instances);
         }

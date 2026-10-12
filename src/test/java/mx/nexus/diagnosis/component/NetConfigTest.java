@@ -16,7 +16,6 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
-import java.util.concurrent.atomic.AtomicInteger;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -236,7 +235,8 @@ class NetConfigTest {
     void windowsReceivesCanonicalLiterals() {
         Apply fixed = NetConfig.staticIpv4(new Target(12, GUID), observed(" 192.168.10.20 ", 24), Ip.parse("192.168.10.1 "));
         assertNotNull(fixed);
-        assertTrue(NetConfig.staticIpv4Command(fixed).containsAll(List.of("address=192.168.10.20", "gateway=192.168.10.1")));
+        assertEquals("192.168.10.20", fixed.address().text());
+        assertEquals("192.168.10.1", fixed.gatewayV4().text());
         Apply dns = NetConfig.dnsServers(new Target(12, GUID), ips(List.of(" 1.1.1.1", "2606:4700:4700:0:0:0:0:1111")));
         assertTrue(new String(NetConfig.encode(dns), StandardCharsets.UTF_8).contains("\"dns\":\"1.1.1.1,2606:4700:4700::1111\""));
         assertEquals("fe80::1%12", NetConfig.ipv6Gateway(new Target(12, GUID), Ip.parse("FE80:0::1%12"), 15).address().text());
@@ -246,32 +246,16 @@ class NetConfigTest {
     }
 
     @Test
-    void netshCommandsCarryStaticGatewayAndRealDhcpForBothDnsStacks() {
-        List<String> fixed = NetConfig.staticIpv4Command(v4("192.168.10.20", 24));
-        assertTrue(fixed.contains("source=static"));
-        assertTrue(fixed.contains("address=192.168.10.20"));
-        assertTrue(fixed.contains("mask=255.255.255.0"));
-        assertTrue(fixed.contains("gateway=192.168.10.1"));
-        assertTrue(fixed.contains("store=persistent"));
-        // UNA IPV4 FIJA SIN PUERTA DE ENLACE SE RESTAURA SIN INVENTAR UNA
-        List<String> isolated = NetConfig.staticIpv4Command(new Apply(Op.SET_IPV4, 12, GUID, 4, Ip.parse("10.9.0.5"), null, 24,
-                NetConfig.LIFETIME_INFINITE, NetConfig.LIFETIME_INFINITE, List.of(), "", false));
-        assertTrue(isolated.contains("gateway=none") && isolated.stream().noneMatch(part -> part.startsWith("gwmetric")));
-        assertTrue(NetConfig.dhcpIpv4Command(new Target(12, GUID)).contains("source=dhcp"));
-        assertTrue(NetConfig.dhcpDnsCommand(new Target(12, GUID), false).contains("ipv4"));
-        assertTrue(NetConfig.dhcpDnsCommand(new Target(12, GUID), true).contains("ipv6"));
-        assertTrue(NetConfig.staticIpv6Command(v6("2001:db8::20", 64)).contains("store=persistent"));
+    void helperFrameKeepsAnIsolatedIpv4AndTheIpv6Store() {
+        // UNA IPV4 DEL DIARIO SIN PUERTA DE ENLACE (RED AISLADA) VIAJA SIN INVENTAR UNA
+        Apply isolated = new Apply(Op.SET_IPV4, 12, GUID, 4, Ip.parse("10.9.0.5"), null, 24,
+                NetConfig.LIFETIME_INFINITE, NetConfig.LIFETIME_INFINITE, List.of(), "", false);
+        assertNull(NetConfig.decode(NetConfig.encode(isolated)).gatewayV4());
+        // enabled ELIGE EL ALMACEN ACTIVO (TEMPORAL HASTA REINICIAR) DE UNA IPV6 MANUAL Y SOBREVIVE AL JSON
         Apply temporary = new Apply(Op.SET_IPV6, 12, GUID, 6, Ip.parse("2001:db8::21"), null, 64,
                 NetConfig.LIFETIME_INFINITE, NetConfig.LIFETIME_INFINITE, List.of(), "", true);
-        assertTrue(NetConfig.staticIpv6Command(temporary).contains("store=active"));
-        assertTrue(NetConfig.staticIpv6Command(v6("fe80::20%12", 64)).contains("address=fe80::20/64"));
-        assertTrue(NetConfig.deleteIpv6Command(12, Ip.parse("2001:db8::20"), false).contains("store=persistent"));
-        assertTrue(NetConfig.deleteIpv6Command(12, Ip.parse("2001:db8::21"), true).contains("store=active"));
-        assertTrue(NetConfig.privacyCommand(false, "active").contains("state=disabled"));
-        assertTrue(NetConfig.privacyCommand(false, "persistent").contains("store=persistent"));
-        List<String> route = NetConfig.ipv6DefaultRouteCommand("add", 12, Ip.parse("fe80::1%12"), 15);
-        assertTrue(route.containsAll(List.of("prefix=::/0", "interface=12", "nexthop=fe80::1")));
-        assertTrue(NetConfig.deleteIpv6DefaultRouteCommand(12, Ip.parse("fe80::1")).contains("store=persistent"));
+        assertTrue(NetConfig.decode(NetConfig.encode(temporary)).enabled());
+        assertFalse(NetConfig.decode(NetConfig.encode(v6("2001:db8::20", 64))).enabled());
     }
 
     @Test
@@ -373,33 +357,6 @@ class NetConfigTest {
     }
 
     @Test
-    void restoreSkipsOnlyMissingActiveTemporaryAddresses() {
-        AssignedIp entry = entry("2001:db8::31/64");
-        AssignedIp present = new AssignedIp(Ip.parse("2001:db8::31"), 64, 4, 1, 1);
-        AtomicInteger deletions = new AtomicInteger();
-
-        int missingTemporary = NetConfig.deleteIntroducedIpv6(entry, true, List.of(), () -> {
-            deletions.incrementAndGet();
-            return 1168;
-        });
-        assertEquals(0, missingTemporary);
-        assertEquals(0, deletions.get(), "una temporal del almacén activo ya ausente no se vuelve a borrar");
-
-        int presentTemporary = NetConfig.deleteIntroducedIpv6(entry, true, List.of(present), () -> {
-            deletions.incrementAndGet();
-            return 5;
-        });
-        assertEquals(5, presentTemporary, "un fallo al borrar una temporal presente no se oculta");
-
-        int missingPersistent = NetConfig.deleteIntroducedIpv6(entry, false, List.of(), () -> {
-            deletions.incrementAndGet();
-            return 87;
-        });
-        assertEquals(87, missingPersistent, "una dirección persistente conserva la restauración estricta");
-        assertEquals(2, deletions.get());
-    }
-
-    @Test
     void signedSnapshotCanFollowTheSameGuidAfterInterfaceReenumeration() {
         Snapshot moved = NetConfig.retarget(sampleSnapshot(), new Target(77, GUID));
         assertNotNull(moved);
@@ -486,7 +443,8 @@ class NetConfigTest {
         // LA ESCRITURA LLEVA LA IP TIPADA; WINDOWS RECIBE SU TEXTO CANONICO
         Apply apply = NetConfig.manualIpv6(new Target(12, GUID), observed, "::ffff");
         assertNotNull(apply);
-        assertEquals("address=2001:db8:1:2::ffff/64", NetConfig.staticIpv6Command(apply).get(6));
+        assertEquals("2001:db8:1:2::ffff", apply.address().text());
+        assertEquals(64, apply.prefixLen());
         assertNull(NetConfig.validate(apply));
     }
 

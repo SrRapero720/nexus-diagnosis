@@ -7,6 +7,7 @@ import mx.nexus.diagnosis.data.Adapter.Target;
 import mx.nexus.diagnosis.data.AssignedIp;
 import mx.nexus.diagnosis.data.Ip;
 import mx.nexus.diagnosis.data.Prefix;
+import mx.nexus.diagnosis.data.Route;
 import mx.nexus.diagnosis.helper.Elevated;
 import mx.nexus.diagnosis.helper.HelperPipe;
 import mx.nexus.diagnosis.helper.HelperProtocol;
@@ -14,6 +15,7 @@ import mx.nexus.diagnosis.support.Hex;
 import mx.nexus.diagnosis.support.Hmac;
 import mx.nexus.diagnosis.support.Json;
 import mx.nexus.diagnosis.nativebridge.Iphlp;
+import mx.nexus.diagnosis.nativebridge.NetTcpip;
 import mx.nexus.diagnosis.nativebridge.Privilege;
 import mx.nexus.diagnosis.nativebridge.Registry;
 import mx.nexus.diagnosis.nativebridge.UserFolders;
@@ -35,7 +37,6 @@ import java.util.*;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Function;
-import java.util.function.IntSupplier;
 
 import static mx.nexus.diagnosis.NexusDiagnosis.LOGGER;
 import static mx.nexus.diagnosis.nativebridge.Registry.HKLM;
@@ -48,6 +49,8 @@ public final class NetConfig {
     private static final Marker IT = MarkerManager.getMarker(NetConfig.class.getSimpleName());
 
     private static final int AF_INET = 2;
+    // NL_PREFIX_ORIGIN DE UNA DIRECCION: MANUAL O CONCEDIDA POR DHCP
+    private static final int PREFIX_ORIGIN_MANUAL = 1, PREFIX_ORIGIN_DHCP = 3;
     // COMPUTER_NAME_FORMAT.ComputerNamePhysicalDnsHostname; SetComputerNameExW SURTE EFECTO AL REINICIAR
     private static final int COMPUTER_NAME_PHYSICAL_DNS_HOSTNAME = 5;
     // DNS_INTERFACE_SETTINGS VERSION 1 CON flags POR FAMILIA (offsetof DEL SDK): NAMESERVER ES 0x0002 Y 0x0001 ES IPV6.
@@ -62,7 +65,6 @@ public final class NetConfig {
     // COTAS DE VALIDACION: LISTA DE DNS ACOTADA Y NOMBRE NetBIOS DE 15 CARACTERES
     public static final int MAX_DNS = 8;
     public static final long CONFIG_WATCHDOG_MS = 30_000;
-    private static final long PROCESS_TIMEOUT_MS = 10_000;
     private static final int ERROR_TIMEOUT = 1460;
 
     // MIB_IFROW (IPv4 MIB CLASICO): wszName[256]@0 (512 BYTES), dwIndex@512, dwAdminStatus@540. SE SOBREASIGNA
@@ -844,14 +846,14 @@ public final class NetConfig {
                 requested.address(), requested.gatewayV4(), requested.prefixLen(), requested.validLifetime(),
                 requested.preferredLifetime(), requested.dns(), requested.name(), requested.enabled()) : requested;
         int code = switch (apply.op()) {
-            case SET_IPV4 -> runNetsh(staticIpv4Command(apply));
-            case SET_IPV6 -> runNetsh(staticIpv6Command(apply));
+            case SET_IPV4 -> staticIpv4(target, adapter, apply);
+            case SET_IPV6 -> NetTcpip.addAddress(apply.ifIndex(), apply.address(), apply.prefixLen(), apply.enabled());
             case SET_DNS -> dns(apply.ifGuid(), apply.dns());
             case SET_IPV6_PRIVACY -> privacy(apply.enabled(), apply.enabled());
             case SET_IPV6_GATEWAY -> ipv6Gateway(target, adapter, apply);
             case SET_NAME -> name(apply.name());
             case ADAPTER_BOUNCE -> bounce(target.ifIndex());
-            case TO_DHCP -> runNetsh(dhcpIpv4Command(target));
+            case TO_DHCP -> dhcpIpv4(target, adapter);
             default -> -1;
         };
         if (code != 0) return unchanged(requested.op(), code, "codigo de escritura " + code);
@@ -927,44 +929,40 @@ public final class NetConfig {
             }
         }
         int v6Index = adapter.ipv6IfIndex() > 0 ? adapter.ipv6IfIndex() : target.ifIndex();
-        for (AssignedIp entry: introducedV6) {
-            boolean temporary = temporaryV6.contains(entry);
-            // LAS DIRECCIONES DEL ALMACEN ACTIVO DESAPARECEN AL REINICIAR; AUSENTES YA CUMPLEN LA RESTAURACION.
-            worst = orFirst(worst, deleteIntroducedIpv6(entry, temporary, adapter.unicastV6(),
-                    () -> runNetsh(deleteIpv6Command(v6Index, entry.ip(), temporary))));
-        }
+        // UNA DIRECCION YA AUSENTE (UNA TEMPORAL TRAS REINICIAR, POR EJEMPLO) YA CUMPLE LA RESTAURACION
+        for (AssignedIp entry: introducedV6)
+            worst = orFirst(worst, NetTcpip.deleteAddress(v6Index, entry.ip(), temporaryV6.contains(entry)));
 
         Ip introducedGateway = applied == null || applied.isEmpty() ? snapshot.introducedGatewayV6() : null;
         if (applied != null) for (Apply apply: applied) {
             if (apply != null && apply.op() == Op.SET_IPV6_GATEWAY) introducedGateway = apply.address();
         }
-        if (introducedGateway != null)
-            worst = orFirst(worst, runNetsh(deleteIpv6DefaultRouteCommand(v6Index, introducedGateway)));
+        Ip retired = introducedGateway;
+        if (retired != null)
+            worst = orFirst(worst, NetTcpip.deleteDefaultRoutes(v6Index, true, hop -> hop.same(retired)));
         if (snapshot.gatewayV6() != null)
-            worst = orFirst(worst, runNetsh(ipv6DefaultRouteCommand("add", v6Index, snapshot.gatewayV6(), snapshot.gatewayV6Metric())));
+            worst = orFirst(worst, defaultRoute(v6Index, snapshot.gatewayV6(), snapshot.gatewayV6Metric()));
 
         if (snapshot.dhcpV4Enabled()) {
-            worst = orFirst(worst, runNetsh(dhcpIpv4Command(target)));
+            worst = orFirst(worst, dhcpIpv4(target, adapter));
         } else if (!snapshot.v4().isEmpty()) {
             AssignedIp primaryEntry = staticV4(snapshot);
             Apply primary = primaryEntry == null ? null : entryApply(target, primaryEntry, snapshot.gatewayV4());
-            worst = orFirst(worst, primary == null ? -1 : runNetsh(staticIpv4Command(primary)));
+            worst = orFirst(worst, primary == null ? -1 : staticIpv4(target, adapter, primary));
             for (AssignedIp entry: snapshot.v4()) {
                 if (entry.equals(primaryEntry)) continue;
                 Apply extra = entryApply(target, entry, null);
-                if (extra == null) worst = orFirst(worst, -1);
-                else worst = orFirst(worst, runNetsh(List.of(netsh(), "interface", "ipv4", "add", "address", "name=" + extra.ifIndex(),
-                        "address=" + extra.address().text(), "mask=" + new Prefix(Ip.ANY_V4, extra.prefixLen()).mask().text(),
-                        "store=persistent")));
+                worst = orFirst(worst, extra == null ? -1
+                        : NetTcpip.addAddress(target.ifIndex(), extra.address(), extra.prefixLen(), false));
             }
         } else {
             worst = orFirst(worst, -1);
         }
 
-        if (snapshot.dnsDhcpV4Enabled()) worst = orFirst(worst, runNetsh(dhcpDnsCommand(target, false)));
+        if (snapshot.dnsDhcpV4Enabled()) worst = orFirst(worst, dnsFamily(snapshot.ifGuid(), List.of(), false));
         else if (!snapshot.dnsV4().isEmpty())
             worst = orFirst(worst, dnsFamily(snapshot.ifGuid(), snapshot.dnsV4(), false));
-        if (snapshot.dnsDhcpV6Enabled()) worst = orFirst(worst, runNetsh(dhcpDnsCommand(target, true)));
+        if (snapshot.dnsDhcpV6Enabled()) worst = orFirst(worst, dnsFamily(snapshot.ifGuid(), List.of(), true));
         else if (!snapshot.dnsV6().isEmpty())
             worst = orFirst(worst, dnsFamily(snapshot.ifGuid(), snapshot.dnsV6(), true));
         if (snapshot.temporaryAddressesActiveKnown() && snapshot.temporaryAddressesPersistentKnown())
@@ -974,121 +972,75 @@ public final class NetConfig {
                 worst == 0 ? "configuración anterior restaurada" : "la reversión falló con código " + worst);
     }
 
-    // UNA IPV4 FIJA SIN PUERTA DE ENLACE (RED AISLADA) SE RESTAURA CON gateway=none, EL VALOR QUE netsh DOCUMENTA
-    static List<String> staticIpv4Command(Apply apply) {
-        List<String> command = new ArrayList<>(List.of(netsh(), "interface", "ipv4", "set", "address", "name=" + apply.ifIndex(),
-                "source=static", "address=" + apply.address().text(), "mask=" + new Prefix(Ip.ANY_V4, apply.prefixLen()).mask().text()));
-        if (apply.gatewayV4() == null) command.add("gateway=none");
-        else command.addAll(List.of("gateway=" + apply.gatewayV4().text(), "gwmetric=1"));
-        command.add("store=persistent");
-        return command;
-    }
-
-    static List<String> dhcpIpv4Command(Target target) {
-        return List.of(netsh(), "interface", "ipv4", "set", "address", "name=" + target.ifIndex(), "source=dhcp");
-    }
-
-    static List<String> dhcpDnsCommand(Target target, boolean ipv6) {
+    // IPV4 FIJA CON SEMANTICA DE REEMPLAZO: DHCP APAGADO Y SOLO QUEDAN LA DIRECCION PEDIDA Y SU PUERTA DE ENLACE (SI LA
+    // HAY, UNA RED AISLADA NO LA LLEVA). LO QUE YA COINCIDE SE CONSERVA PARA NO CORTAR LA CONEXION NI REPETIR DAD
+    private static int staticIpv4(Target target, Adapter adapter, Apply apply) {
         int ifIndex = target.ifIndex();
-        if (ipv6) {
-            Adapter adapter = adapter(target);
-            if (adapter != null && adapter.ipv6IfIndex() > 0) ifIndex = adapter.ipv6IfIndex();
-        }
-        return List.of(netsh(), "interface", ipv6 ? "ipv6" : "ipv4", "set", "dnsservers", "name=" + ifIndex,
-                "source=dhcp", "validate=no");
+        Ip gateway = apply.gatewayV4();
+        int code = adapter.dhcpV4Enabled() ? NetTcpip.dhcp(ifIndex, false) : 0;
+        if (code != 0) return code;
+        Adapter current = adapter.dhcpV4Enabled() ? awaitDhcpRelease(target) : adapter;
+        code = NetTcpip.deleteDefaultRoutes(ifIndex, false, hop -> !hop.same(gateway));
+        if (code == 0) code = NetTcpip.deleteManualV4(ifIndex, apply.address(), apply.prefixLen());
+        if (code == 0 && !assigned(current, apply.address(), apply.prefixLen()))
+            code = NetTcpip.addAddress(ifIndex, apply.address(), apply.prefixLen(), false);
+        if (code == 0 && gateway != null) code = defaultRoute(ifIndex, gateway, 1);
+        return code;
     }
 
-    // DIRECCION IPV6 MANUAL; ENABLED SELECCIONA EL ALMACEN ACTIVO PARA UNA GUA TEMPORAL. netsh RECIBE LA INTERFAZ
-    // APARTE, ASI QUE LAS DIRECCIONES Y EL SIGUIENTE SALTO VAN SIN LA ZONA %n DE UNA LINK-LOCAL
-    static List<String> staticIpv6Command(Apply apply) {
-        return List.of(netsh(), "interface", "ipv6", "add", "address", "interface=" + apply.ifIndex(),
-                "address=" + apply.address().unzoned().text() + '/' + apply.prefixLen(), "type=unicast",
-                "validlifetime=infinite", "preferredlifetime=infinite",
-                "store=" + (apply.enabled() ? "active" : "persistent"), "skipassource=false");
+    // VUELTA A DHCP IPV4: LAS DIRECCIONES Y RUTAS MANUALES SE RETIRAN ANTES DE ENCENDERLO PARA QUE NO CONVIVAN CON LA
+    // CONCESION; UN ADAPTADOR QUE YA ESTA EN DHCP NO SE TOCA
+    private static int dhcpIpv4(Target target, Adapter adapter) {
+        if (adapter.dhcpV4Enabled()) return 0;
+        int code = NetTcpip.deleteDefaultRoutes(target.ifIndex(), false, hop -> true);
+        if (code == 0) code = NetTcpip.deleteManualV4(target.ifIndex(), null, 0);
+        return code == 0 ? NetTcpip.dhcp(target.ifIndex(), true) : code;
     }
 
-    static List<String> deleteIpv6Command(int ifIndex, Ip address, boolean temporary) {
-        return List.of(netsh(), "interface", "ipv6", "delete", "address", "interface=" + ifIndex,
-                "address=" + address.unzoned().text(), "store=" + (temporary ? "active" : "persistent"));
-    }
-
-    static List<String> privacyCommand(boolean enabled, String store) {
-        return List.of(netsh(), "interface", "ipv6", "set", "privacy", "state=" + (enabled ? "enabled" : "disabled"),
-                "store=" + store);
-    }
-
-    // verb ES "add" PARA UNA RUTA ::/0 NUEVA O "set" PARA AJUSTAR LA METRICA DE LA QUE YA USA ESE GATEWAY
-    static List<String> ipv6DefaultRouteCommand(String verb, int ifIndex, Ip gateway, int metric) {
-        return List.of(netsh(), "interface", "ipv6", verb, "route", "prefix=::/0", "interface=" + ifIndex,
-                "nexthop=" + gateway.unzoned().text(), "metric=" + metric, "publish=no",
-                "validlifetime=infinite", "preferredlifetime=infinite", "store=persistent");
-    }
-
-    static List<String> deleteIpv6DefaultRouteCommand(int ifIndex, Ip gateway) {
-        return List.of(netsh(), "interface", "ipv6", "delete", "route", "prefix=::/0", "interface=" + ifIndex,
-                "nexthop=" + gateway.unzoned().text(), "store=persistent");
-    }
-
-    private static int runNetsh(List<String> command) {
-        if (command == null || command.isEmpty() || command.getFirst().isBlank()) return -1;
-        try {
-            Process process = WinTools.process(command.toArray(String[]::new)).redirectOutput(ProcessBuilder.Redirect.DISCARD)
-                    .redirectError(ProcessBuilder.Redirect.DISCARD).start();
-            if (process.waitFor(PROCESS_TIMEOUT_MS, TimeUnit.MILLISECONDS)) return process.exitValue();
-            process.destroy();
-            if (!process.waitFor(500, TimeUnit.MILLISECONDS)) process.destroyForcibly();
-            return ERROR_TIMEOUT;
-        } catch (IOException e) {
-            LOGGER.warn(IT, "Could not start elevated netsh", e);
-            return -1;
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-            return ERROR_TIMEOUT;
-        }
-    }
-
-    // CONSULTA CORTA, SIN SHELL: netsh ES LOCALIZADO, POR ESO SOLO SE BUSCAN LOS TOKENS ESTABLES DE ESTADO
-    private static String runNetshText(List<String> command) {
-        if (command == null || command.isEmpty() || command.getFirst().isBlank()) return "";
-        try {
-            Process process = WinTools.process(command.toArray(String[]::new)).redirectErrorStream(true).start();
-            if (!process.waitFor(PROCESS_TIMEOUT_MS, TimeUnit.MILLISECONDS)) {
-                process.destroyForcibly();
-                return "";
+    // AL APAGAR DHCP SU CLIENTE LIBERA LA CONCESION EN SEGUNDO PLANO; SE ESPERA HASTA 3 s A QUE LA DIRECCION DHCP
+    // DESAPAREZCA PARA QUE NO CHOQUE CON LA FIJA NI SOBREVIVA SU RUTA
+    private static Adapter awaitDhcpRelease(Target target) {
+        long deadline = System.nanoTime() + 3_000_000_000L;
+        Adapter current = adapter(target);
+        while (current != null && System.nanoTime() < deadline
+                && current.unicastV4().stream().anyMatch(entry -> entry.prefixOrigin() == PREFIX_ORIGIN_DHCP)) {
+            try {
+                Thread.sleep(100);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                break;
             }
-            byte[] out = process.getInputStream().readNBytes(16 * 1024);
-            return process.exitValue() == 0 ? new String(out, StandardCharsets.UTF_8).toLowerCase() : "";
-        } catch (IOException e) {
-            LOGGER.warn(IT, "Could not query elevated netsh", e);
-            return "";
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-            return "";
+            current = adapter(target);
         }
+        return current;
     }
 
-    // 1=ACTIVO, 0=INACTIVO, -1=NO DETERMINABLE. SI EL IDIOMA NO ES RECONOCIBLE, PRIVACIDAD NO SE TOCA.
+    // UNA DIRECCION MANUAL YA ASIGNADA CON ESE PREFIJO NO SE VUELVE A CREAR
+    private static boolean assigned(Adapter adapter, Ip address, int prefixLength) {
+        return adapter != null && adapter.unicastV4().stream().anyMatch(entry -> entry.prefixOrigin() == PREFIX_ORIGIN_MANUAL
+                && entry.prefixLength() == prefixLength && entry.ip().same(address));
+    }
 
-    // CONSULTA SIN PRIVILEGIOS AMBOS STORES DE PRIVACIDAD IPV6 PARA PRECARGAR EL EDITOR.
+    // RUTA POR DEFECTO HACIA nextHop EN LA INTERFAZ: SE CREA, O SOLO SE AJUSTA SU METRICA SI YA EXISTE
+    private static int defaultRoute(int ifIndex, Ip nextHop, int metric) {
+        for (Route route: Iphlp.routes()) {
+            if (!route.isDefault() || route.ifIndex() != ifIndex || !nextHop.same(route.nextHop())) continue;
+            return route.metric() == metric ? 0 : NetTcpip.defaultRouteMetric(ifIndex, nextHop, metric);
+        }
+        return NetTcpip.addDefaultRoute(ifIndex, nextHop, metric);
+    }
+
+    // CONSULTA SIN PRIVILEGIOS AMBOS ALMACENES DE LAS DIRECCIONES IPV6 TEMPORALES PARA PRECARGAR EL EDITOR.
     public static TemporaryAddressState temporaryAddressState() {
-        int active = temporaryAddressStateRaw("active");
-        int persistent = temporaryAddressStateRaw("persistent");
+        int active = NetTcpip.temporaryAddresses(false), persistent = NetTcpip.temporaryAddresses(true);
         return new TemporaryAddressState(active >= 0, active == 1, persistent >= 0, persistent == 1);
     }
 
-    private static int temporaryAddressStateRaw(String store) {
-        String text = runNetshText(List.of(netsh(), "interface", "ipv6", "show", "privacy", "store=" + store));
-        if (text.isBlank()) return -1;
-        String key = "(state|estado|temporary\\s+addresses|direcciones\\s+temporales)";
-        if (text.matches("(?s).*?" + key + "\\s*[:=]\\s*(enabled|habilitado).*")) return 1;
-        if (text.matches("(?s).*?" + key + "\\s*[:=]\\s*(disabled|deshabilitado).*")) return 0;
-        return -1;
-    }
-
+    // ESCRIBE AMBOS ALMACENES Y RELEE: SOLO CUENTA COMO EXITO LO QUE WINDOWS CONFIRMA
     private static int privacy(boolean activeEnabled, boolean persistentEnabled) {
-        int active = runNetsh(privacyCommand(activeEnabled, "active"));
+        int active = NetTcpip.useTemporaryAddresses(false, activeEnabled);
         if (active != 0) return active;
-        int persistent = runNetsh(privacyCommand(persistentEnabled, "persistent"));
+        int persistent = NetTcpip.useTemporaryAddresses(true, persistentEnabled);
         if (persistent != 0) return persistent;
         TemporaryAddressState actual = temporaryAddressState();
         return actual.activeKnown() && actual.persistentKnown() && actual.activeEnabled() == activeEnabled
@@ -1101,10 +1053,11 @@ public final class NetConfig {
         Ip current = adapter.gatewayV6();
         boolean same = current != null && current.same(apply.address());
         if (current != null && !same) {
-            int removed = runNetsh(deleteIpv6DefaultRouteCommand(ifIndex, current));
+            int removed = NetTcpip.deleteDefaultRoutes(ifIndex, true, hop -> hop.same(current));
             if (removed != 0) return removed;
         }
-        return runNetsh(ipv6DefaultRouteCommand(same ? "set" : "add", ifIndex, apply.address(), apply.prefixLen()));
+        return same ? NetTcpip.defaultRouteMetric(ifIndex, apply.address(), apply.prefixLen())
+                : NetTcpip.addDefaultRoute(ifIndex, apply.address(), apply.prefixLen());
     }
 
     // METRICA DE LA RUTA ::/0 ACTUAL DE ESE GATEWAY EN LA INTERFAZ; 0 (AUTOMATICA) SI NO HAY UNA VALIDA PARA netsh
@@ -1234,32 +1187,14 @@ public final class NetConfig {
                 0, 0, List.of(), "", enabled);
     }
 
-    private static String netsh() {
-        File system = UserFolders.system();
-        if (system == null) return "";
-        Path executable = system.toPath().resolve("netsh.exe").toAbsolutePath().normalize();
-        return Files.isRegularFile(executable) ? executable.toString() : "";
-    }
-
-    // SetInterfaceDnsSettings POR FAMILIA: LAS FAMILIAS AUSENTES VUELVEN A DHCP, NO QUEDAN CON UNA LISTA ESTATICA VIEJA
+    // SetInterfaceDnsSettings POR FAMILIA: UNA FAMILIA SIN SERVIDORES VUELVE A DHCP, NO QUEDA CON UNA LISTA ESTATICA VIEJA
     private static int dns(String guid, List<Ip> servers) {
         List<Ip> v4 = servers.stream().filter(server -> !server.v6()).toList(), v6 = servers.stream().filter(Ip::v6).toList();
-        int worst = 0;
-        Adapter adapter = null;
-        for (Adapter candidate: Iphlp.adapters())
-            if (guid.equalsIgnoreCase(candidate.guid())) {
-                adapter = candidate;
-                break;
-            }
-        if (adapter == null) return -1;
-        if (v4.isEmpty()) worst = orFirst(worst, runNetsh(dhcpDnsCommand(new Target(adapter.ifIndex(), guid), false)));
-        else worst = orFirst(worst, dnsFamily(guid, v4, false));
-        if (v6.isEmpty()) worst = orFirst(worst, runNetsh(dhcpDnsCommand(new Target(adapter.ifIndex(), guid), true)));
-        else worst = orFirst(worst, dnsFamily(guid, v6, true));
-        return worst;
+        return orFirst(dnsFamily(guid, v4, false), dnsFamily(guid, v6, true));
     }
 
-    // UNA LLAMADA A SetInterfaceDnsSettings PARA UNA FAMILIA: GUID POR VALOR, VERSION 1, LOS FLAGS DE dnsFlags Y LA LISTA
+    // UNA LLAMADA A SetInterfaceDnsSettings PARA UNA FAMILIA: GUID POR VALOR, VERSION 1, LOS FLAGS DE dnsFlags Y LA LISTA;
+    // CON EL FLAG NAMESERVER Y UNA LISTA VACIA WINDOWS BORRA LOS SERVIDORES FIJOS DE ESA FAMILIA
     private static int dnsFamily(String guid, List<Ip> servers, boolean ipv6) {
         try (Arena ar = Arena.ofConfined()) {
             MemorySegment g = ar.allocate(Desc.GUID_LAYOUT);
@@ -1306,12 +1241,6 @@ public final class NetConfig {
             LOGGER.warn(IT, "adapter bounce threw", t);
             return -1;
         }
-    }
-
-    // UNA TEMPORAL DEL ALMACEN ACTIVO YA AUSENTE CUMPLE LA RESTAURACION; CUALQUIER OTRA SE BORRA Y SU FALLO SE REPORTA
-    static int deleteIntroducedIpv6(AssignedIp entry, boolean temporary, List<AssignedIp> current, IntSupplier delete) {
-        if (temporary && current != null && current.stream().noneMatch(address -> address.ip().same(entry.ip()))) return 0;
-        return delete.getAsInt();
     }
 
     // ===================== ORQUESTACION DEL PADRE: UN UAC Y LA MISMA TUBERIA DURANTE EL WATCHDOG =====================
