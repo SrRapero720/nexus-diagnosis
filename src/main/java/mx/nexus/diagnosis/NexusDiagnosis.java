@@ -244,7 +244,7 @@ public final class NexusDiagnosis extends Application {
         if (!SMOKE) {
             try {
                 mcp = McpServer.open(controller);
-                LOGGER.info(IT, "MCP ready at {} (token: {})", mcp.url(), CrashReporter.configDir().resolve(".nexus-mcp").resolve("token"));
+                LOGGER.info(IT, "MCP ready at {}; every agent needs the user's approval", mcp.url());
             } catch (Exception failure) {
                 LOGGER.error(IT, "MCP could not start on port 1032", failure);
             }

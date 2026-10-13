@@ -32,8 +32,39 @@ public record Endpoint(String name, String host, int port) {
     public static final Endpoint STUN_GOOGLE = new Endpoint("Google STUN", "stun.l.google.com", 19302);
     /** Servidor STUN global de Twilio. */
     public static final Endpoint STUN_TWILIO = new Endpoint("Twilio STUN", "global.stun.twilio.com", 3478);
-    /** Servidores STUN que consulta el validador WAN. */
-    public static final List<Endpoint> STUN = List.of(STUN_CLOUDFLARE, STUN_GOOGLE, STUN_TWILIO);
+    /** Servidor STUN de Nextcloud. */
+    public static final Endpoint STUN_NEXTCLOUD = new Endpoint("Nextcloud STUN", "stun.nextcloud.com", 3478);
+    /** Servidor STUN de Nextcloud en el puerto 443: mismo host, otro destino para un balanceador que elige por destino. */
+    public static final Endpoint STUN_NEXTCLOUD_443 = new Endpoint("Nextcloud STUN 443", "stun.nextcloud.com", 443);
+    /** Servidor STUN de sipgate. */
+    public static final Endpoint STUN_SIPGATE = new Endpoint("sipgate STUN", "stun.sipgate.net", 3478);
+    /** Servidor STUN de BlackBerry. */
+    public static final Endpoint STUN_BLACKBERRY = new Endpoint("BlackBerry STUN", "stun.voip.blackberry.com", 3478);
+    /** Servidor STUN de FreeSWITCH. */
+    public static final Endpoint STUN_FREESWITCH = new Endpoint("FreeSWITCH STUN", "stun.freeswitch.org", 3478);
+    /** Servidor STUN de Sonetel. */
+    public static final Endpoint STUN_SONETEL = new Endpoint("Sonetel STUN", "stun.sonetel.com", 3478);
+    /** Servidor STUN de Antisip. */
+    public static final Endpoint STUN_ANTISIP = new Endpoint("Antisip STUN", "stun.antisip.com", 3478);
+    /** Servidor STUN de Linphone. */
+    public static final Endpoint STUN_LINPHONE = new Endpoint("Linphone STUN", "stun.linphone.org", 3478);
+    /** Servidor STUN de SIPTRUNK. */
+    public static final Endpoint STUN_SIPTRUNK = new Endpoint("SIPTRUNK STUN", "stun.siptrunk.com", 3478);
+    /** Servidor STUN de Voys. */
+    public static final Endpoint STUN_VOYS = new Endpoint("Voys STUN", "stun.voys.nl", 3478);
+    /** Servidor STUN de IONOS (1&amp;1). */
+    public static final Endpoint STUN_IONOS = new Endpoint("IONOS STUN", "stun.1und1.de", 3478);
+    /** Servidor STUN de ULS. */
+    public static final Endpoint STUN_ULS = new Endpoint("ULS STUN", "stun.uls.co.za", 3478);
+    /** Servidor STUN de Solcon. */
+    public static final Endpoint STUN_SOLCON = new Endpoint("Solcon STUN", "stun.solcon.nl", 3478);
+    /**
+     * Servidores STUN que consulta el validador WAN, en orden de preferencia: muchos destinos distintos, porque un router
+     * que elige la WAN por destino solo revela cada salida ante destinos diferentes.
+     */
+    public static final List<Endpoint> STUN = List.of(STUN_CLOUDFLARE, STUN_GOOGLE, STUN_TWILIO, STUN_NEXTCLOUD, STUN_NEXTCLOUD_443,
+            STUN_SIPGATE, STUN_BLACKBERRY, STUN_FREESWITCH, STUN_SONETEL, STUN_ANTISIP, STUN_LINPHONE, STUN_SIPTRUNK, STUN_VOYS,
+            STUN_IONOS, STUN_ULS, STUN_SOLCON);
 
     /** Nombre que OpenDNS responde con la IP pública de quien pregunta. */
     public static final Endpoint OPENDNS_MYIP = new Endpoint("OpenDNS myip", "myip.opendns.com", 53);

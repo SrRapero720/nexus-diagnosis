@@ -67,6 +67,7 @@ import java.nio.file.Files;
 import java.util.*;
 import java.util.concurrent.*;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.Consumer;
 import javafx.application.Platform;
 import javafx.scene.control.Button;
 import javafx.scene.control.Label;
@@ -76,6 +77,7 @@ import javafx.scene.control.TextField;
 import javafx.scene.layout.*;
 import javafx.scene.Node;
 import javafx.stage.FileChooser;
+import javafx.stage.Stage;
 import org.apache.logging.log4j.Marker;
 import org.apache.logging.log4j.MarkerManager;
 
@@ -773,6 +775,30 @@ public final class DiagnosisController {
     public NetworkDiagnosis diagnosis() { return monitoring.diagnosis(); }
     public boolean busy() { return configInFlight || orchestrator.exclusive(Exclusive.BANDWIDTH); }
     public void configurationBusy(boolean value) { configInFlight = value; }
+
+    /** Pide al usuario autorizar a un agente de IA en el MCP; la decisión se entrega una sola vez, desde el hilo FX. */
+    public void authorizeAgent(String harness, String model, String workspace, String client, Consumer<Boolean> decision) {
+        Platform.runLater(() -> {
+            if (closed) { decision.accept(false); return; }
+            Label request = styled("El agente \"" + model + "\" de \"" + harness + "\" quiere acceder al MCP de Nexus en el workspace \"" + workspace + "\"", "nx-body");
+            request.setWrapText(true);
+            request.setMaxWidth(Double.MAX_VALUE);
+            Label scope = styled("El acceso dura hasta cerrar Nexus: permite leer el diagnóstico, lanzar pruebas y cambiar la configuración de red.", "nx-sub");
+            scope.setWrapText(true);
+            scope.setMaxWidth(Double.MAX_VALUE);
+            Button reject = button("Rechazar", null, false), accept = button("Aceptar", null, true);
+            // CERRAR EL DIALOGO SIN PULSAR NADA (ESC O CLIC FUERA) TAMBIEN RECHAZA; LA DECISION SE ENTREGA UNA SOLA VEZ
+            boolean[] answered = {false};
+            var dialog = dialog(root, I_SHIELD, "Solicitud de acceso al MCP", client.isBlank() ? "Cliente MCP sin identificar" : "Cliente MCP: " + client,
+                    new VBox(10, request, scope), 580, 260, () -> { if (!answered[0]) { answered[0] = true; decision.accept(false); } }, reject, accept);
+            dialog.panel().setId("mcp-consent-dialog");
+            Runnable dismiss = dialog.dismiss();
+            accept.setOnAction(event -> { answered[0] = true; decision.accept(true); dismiss.run(); });
+            reject.setOnAction(event -> { answered[0] = true; decision.accept(false); dismiss.run(); });
+            // EL AGENTE ESPERA LA RESPUESTA: LA VENTANA SE RESTAURA Y PASA AL FRENTE
+            if (root.getScene() != null && root.getScene().getWindow() instanceof Stage stage) { stage.setIconified(false); stage.toFront(); }
+        });
+    }
 
     public String mode() {
         return activeMode;

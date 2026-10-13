@@ -148,7 +148,8 @@ public final class Topology {
             for (Segment plan: plans.stream().limit(MAX_UPSTREAM_WINDOWS).toList()) {
                 requireCurrent(current);
                 Prefix network = plan.network();
-                if (network == null) continue;
+                // UN CPE SIN MASCARA CONOCIDA SE CONSERVA COMO EVIDENCIA DE RUTA; SU BLOQUE PRIVADO NO SE SONDEA
+                if (network == null) { result.add(plan); continue; }
                 if (plans.stream().filter(other -> network.equals(other.network())).count() > 1) {
                     result.add(new Segment(plan.id(), plan.parentId(), plan.anchor(), plan.label(), plan.kind(), plan.layout(),
                             plan.order(), plan.devices().stream().filter(Device::router).toList(),
@@ -286,10 +287,11 @@ public final class Topology {
                     10 + plans.size(), List.of(), "Red remota declarada " + window + ".", access == null ? window.text() : access.text()));
         }
         for (Segment node: retained) {
+            if (node.interfaceIndex() != vpn.ifIndex() || node.kind() != Kind.WAN) continue;
+            // EL NUCLEO ENTREGA LA VENTANA, SU IDENTIDAD Y SU PADRE; EL INVENTARIO NO REDESCUBRE LA WAN. UN CPE ANCLADO
+            // EN SU DIRECCION (SIN MASCARA) SE CONSERVA COMO EVIDENCIA DE RUTA Y NO ABRE UNA VENTANA
             Prefix network = node.network();
-            if (node.interfaceIndex() != vpn.ifIndex() || node.kind() != Kind.WAN || network == null) continue;
-            // EL NUCLEO ENTREGA LA VENTANA, SU IDENTIDAD Y SU PADRE; EL INVENTARIO NO REDESCUBRE LA WAN.
-            if (!Prefix.HOME.contains(network.network()) && !windows.containsKey(network)) continue;
+            if (network == null ? !(node.anchor() instanceof Ip) : !Prefix.HOME.contains(network.network()) && !windows.containsKey(network)) continue;
             plans.add(node);
         }
         return List.copyOf(plans);

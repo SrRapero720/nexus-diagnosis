@@ -25,7 +25,9 @@ import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.CancellationException;
@@ -429,6 +431,113 @@ class WanValidatorTest {
         assertEquals(reached, WanValidator.deeper(reached, longer));
         assertEquals(longer, WanValidator.deeper(List.of(Ip.parse("192.168.1.1")), longer));
         assertEquals(reached, WanValidator.deeper(reached, List.of()));
+    }
+
+    @Test
+    void destinationAffinityLendsTheEchoRouteToTheFlowsOfThatDestination() {
+        InetAddress a = InetAddress.ofLiteral("203.0.113.1"), b = InetAddress.ofLiteral("203.0.113.2"), c = InetAddress.ofLiteral("203.0.113.3");
+        Ip viaA = Ip.parse("8.8.8.8"), viaB = Ip.parse("9.9.9.9"), viaC = Ip.parse("1.1.1.1");
+        InetSocketAddress toA = new InetSocketAddress(a, 3478), toB = new InetSocketAddress(b, 3478), toC = new InetSocketAddress(c, 3478);
+        Map<Integer, InetSocketAddress> destinations = new HashMap<>();
+        List<WanValidator.Trace> traces = new ArrayList<>();
+        // DOCE FLUJOS SOBRE TRES DESTINOS: CADA DESTINO SIEMPRE SALE POR SU PROPIA IP PUBLICA (NUEVE COINCIDENCIAS)
+        for (int port = 40000; port < 40012; port++) {
+            InetSocketAddress destination = port % 3 == 0 ? toA : port % 3 == 1 ? toB : toC;
+            destinations.put(port, destination);
+            traces.add(new WanValidator.Trace(port, destination == toA ? viaA : destination == toB ? viaB : viaC, List.of()));
+        }
+        traces.add(new WanValidator.Trace(0, null, List.of(Ip.parse("192.168.1.1"))));
+        Map<InetAddress, List<Ip>> echoes = Map.of(a, List.of(Ip.parse("192.168.1.1")), b, List.of(Ip.parse("192.168.2.1")));
+        assertEquals(Boolean.TRUE, WanValidator.associate(traces, destinations, sameRound(destinations), echoes, null));
+        assertEquals(4, traces.stream().filter(trace -> viaA.equals(trace.publicIp()) && trace.hops().equals(List.of(Ip.parse("192.168.1.1")))).count());
+        assertEquals(4, traces.stream().filter(trace -> viaB.equals(trace.publicIp()) && trace.hops().equals(List.of(Ip.parse("192.168.2.1")))).count());
+        assertTrue(traces.stream().filter(trace -> viaC.equals(trace.publicIp())).allMatch(trace -> trace.hops().isEmpty()), "no echo route for that destination");
+        assertEquals(1, traces.stream().filter(trace -> trace.port() == 0).count(), "the plain echo trace is kept");
+    }
+
+    @Test
+    void perFlowBalancingOrScarceEvidenceNeverLendsEchoRoutes() {
+        InetAddress a = InetAddress.ofLiteral("203.0.113.1"), b = InetAddress.ofLiteral("203.0.113.2");
+        Ip viaA = Ip.parse("8.8.8.8"), viaB = Ip.parse("9.9.9.9");
+        InetSocketAddress toA = new InetSocketAddress(a, 3478), toB = new InetSocketAddress(b, 3478);
+        Map<InetAddress, List<Ip>> echoes = Map.of(a, List.of(Ip.parse("192.168.1.1")), b, List.of(Ip.parse("192.168.2.1")));
+        // CADA DESTINO ALTERNA IP PUBLICAS ENTRE SUS FLUJOS: REPARTO POR FLUJO
+        Map<Integer, InetSocketAddress> destinations = new HashMap<>();
+        List<WanValidator.Trace> traces = new ArrayList<>();
+        for (int port = 40000; port < 40024; port++) {
+            destinations.put(port, port % 2 == 0 ? toA : toB);
+            traces.add(new WanValidator.Trace(port, port % 4 < 2 ? viaA : viaB, List.of()));
+        }
+        assertEquals(Boolean.FALSE, WanValidator.associate(traces, destinations, sameRound(destinations), echoes, Boolean.TRUE));
+        assertTrue(traces.stream().allMatch(trace -> trace.hops().isEmpty()));
+        // UN FLUJO VIEJO FIJADO A OTRA WAN NI CUENTA NI HEREDA LA RUTA DE LA ASIGNACION VIGENTE
+        Map<Integer, InetSocketAddress> aged = new HashMap<>();
+        Map<Integer, Long> generations = new HashMap<>();
+        List<WanValidator.Trace> drifted = new ArrayList<>();
+        for (int port = 40000; port < 40024; port++) {
+            aged.put(port, port % 2 == 0 ? toA : toB);
+            generations.put(port, port == 40002 ? 1L : 2L);
+            drifted.add(new WanValidator.Trace(port, port == 40002 ? viaB : port % 2 == 0 ? viaA : viaB, List.of()));
+        }
+        assertEquals(Boolean.TRUE, WanValidator.associate(drifted, aged, generations, echoes, null));
+        assertTrue(drifted.stream().filter(trace -> trace.port() == 40002).allMatch(trace -> trace.hops().isEmpty()));
+        assertEquals(11, drifted.stream().filter(trace -> viaA.equals(trace.publicIp()) && trace.hops().equals(List.of(Ip.parse("192.168.1.1")))).count());
+        assertEquals(12, drifted.stream().filter(trace -> viaB.equals(trace.publicIp()) && trace.hops().equals(List.of(Ip.parse("192.168.2.1")))).count());
+        // DOS DESTINOS CON DOS FLUJOS CADA UNO SON SOLO DOS COINCIDENCIAS: SIN VEREDICTO PREVIO NO HAY EMPAREJAMIENTO
+        Map<Integer, InetSocketAddress> few = Map.of(40000, toA, 40001, toA, 40002, toB, 40003, toB);
+        List<WanValidator.Trace> scarce = new ArrayList<>(List.of(new WanValidator.Trace(40000, viaA, List.of()), new WanValidator.Trace(40001, viaA, List.of()),
+                new WanValidator.Trace(40002, viaB, List.of()), new WanValidator.Trace(40003, viaB, List.of())));
+        assertNull(WanValidator.associate(scarce, few, sameRound(few), echoes, null));
+        assertTrue(scarce.stream().allMatch(trace -> trace.hops().isEmpty()));
+        // CON EL VEREDICTO ANTERIOR, LA MISMA EVIDENCIA ESCASA SI EMPAREJA
+        assertEquals(Boolean.TRUE, WanValidator.associate(scarce, few, sameRound(few), echoes, Boolean.TRUE));
+        assertTrue(scarce.stream().allMatch(trace -> !trace.hops().isEmpty()));
+        // FLUJOS DE RONDAS DISTINTAS NO SE COMPARAN: SIN PAREJAS DE LA MISMA RONDA SE CONSERVA EL VEREDICTO ANTERIOR
+        Map<Integer, Long> scattered = new HashMap<>();
+        List<WanValidator.Trace> mixed = new ArrayList<>();
+        for (int port = 40000; port < 40024; port++) {
+            scattered.put(port, (long) port);
+            mixed.add(new WanValidator.Trace(port, port % 4 < 2 ? viaA : viaB, List.of()));
+        }
+        assertNull(WanValidator.associate(mixed, destinations, scattered, echoes, null));
+        assertEquals(Boolean.FALSE, WanValidator.associate(mixed, destinations, scattered, echoes, Boolean.FALSE));
+        assertTrue(mixed.stream().allMatch(trace -> trace.hops().isEmpty()));
+        // LA MISMA IP EN DOS PUERTOS QUE SALEN POR WAN DISTINTAS SIGUE SIENDO AFINIDAD POR DESTINO, PERO SU ECO NO SE EMPAREJA
+        InetSocketAddress toA443 = new InetSocketAddress(a, 443);
+        Map<Integer, InetSocketAddress> ports = new HashMap<>();
+        List<WanValidator.Trace> split = new ArrayList<>();
+        for (int port = 40000; port < 40024; port++) {
+            InetSocketAddress destination = port % 3 == 0 ? toA : port % 3 == 1 ? toA443 : toB;
+            ports.put(port, destination);
+            split.add(new WanValidator.Trace(port, destination == toB ? viaB : destination == toA ? viaA : Ip.parse("1.1.1.1"), List.of()));
+        }
+        assertEquals(Boolean.TRUE, WanValidator.associate(split, ports, sameRound(ports), echoes, null));
+        assertTrue(split.stream().filter(trace -> !viaB.equals(trace.publicIp())).allMatch(trace -> trace.hops().isEmpty()));
+        assertEquals(8, split.stream().filter(trace -> viaB.equals(trace.publicIp()) && trace.hops().equals(List.of(Ip.parse("192.168.2.1")))).count());
+    }
+
+    private static Map<Integer, Long> sameRound(Map<Integer, InetSocketAddress> destinations) {
+        Map<Integer, Long> born = new HashMap<>();
+        for (Integer port: destinations.keySet()) born.put(port, 7L);
+        return born;
+    }
+
+    @Test
+    void endpointsPreferOneAddressPerServiceAndCapAtTwelveDestinations() {
+        ConcurrentMap<String, Integer> numbers = new ConcurrentHashMap<>();
+        AtomicInteger next = new AtomicInteger(1);
+        List<InetSocketAddress> endpoints = WanValidator.endpoints(2000, () -> true, host -> {
+            int number = numbers.computeIfAbsent(host, ignored -> next.getAndIncrement());
+            return new InetAddress[]{InetAddress.ofLiteral("8.8.8." + number), InetAddress.ofLiteral("9.9.9." + number)};
+        });
+        assertEquals(12, endpoints.size());
+        assertEquals(12, endpoints.stream().distinct().count());
+        assertTrue(endpoints.stream().allMatch(endpoint -> endpoint.getAddress().getHostAddress().startsWith("8.8.8.")),
+                "second addresses only enter after every service contributed one");
+        assertEquals(1, endpoints.stream().filter(endpoint -> endpoint.getPort() == 443).count(), "the same host on another port is another destination");
+        assertEquals(InetSocketAddress.class, endpoints.getFirst().getClass());
+        assertEquals(3478, endpoints.getFirst().getPort());
+        assertTrue(endpoints.stream().anyMatch(endpoint -> endpoint.getPort() == 19302));
     }
 
     private static long publics(WanValidator.Sample sample) {

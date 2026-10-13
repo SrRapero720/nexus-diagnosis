@@ -1,8 +1,19 @@
 # Nexus MCP
 
-The installed Nexus application starts a Streamable HTTP MCP endpoint at `http://127.0.0.1:1032/mcp`. It controls that running window and shares its settings, canonical network model, diagnostic report and Nexus screens. Closing Nexus closes the endpoint and cancels diagnostic jobs. No Windows service is installed. Helper processes and UI smoke captures do not open a listener.
+The installed Nexus application starts a Streamable HTTP MCP endpoint at `http://127.0.0.1:1032/mcp`. It controls that running window and shares its settings, canonical network model, diagnostic report and Nexus screens. Closing Nexus closes the endpoint, forgets every granted access and cancels diagnostic jobs. No Windows service is installed. Helper processes and UI smoke captures do not open a listener.
 
-The listener is local to this PC. Every request needs `Authorization: Bearer <token>`. Nexus creates an owner-restricted token at `%APPDATA%\nexus-diagnosis\.nexus-mcp\token` and reuses it on subsequent launches. `.nexus-mcp\connection.json` beside it identifies the endpoint, token path, version and process ID; it contains no token. A second independent Nexus instance cannot own the same port; the startup error is recorded in `%LOCALAPPDATA%\NexusDiagnosis\logs\nexus-diagnosis.log` and the original endpoint remains unchanged.
+The listener is local to this PC. A second independent Nexus instance cannot own the same port; the startup error is recorded in `%LOCALAPPDATA%\NexusDiagnosis\logs\nexus-diagnosis.log` and the original endpoint remains unchanged. `%APPDATA%\nexus-diagnosis\.nexus-mcp\connection.json` identifies the endpoint, version and process ID; it contains no credential.
+
+## Authorization
+
+Every MCP session starts without access. Before any other tool the agent calls `nexus_connect` with its `harness` (the client application, for example Claude Code or Codex), `model` (name and version) and `workspace` (the project or folder it is working in). Nexus restores its window and shows **"El agente "<model>" de "<harness>" quiere acceder al MCP de Nexus en el workspace "<workspace>""**, with the MCP client name and version reported at `initialize` as a subtitle, and the call waits for the user's decision:
+
+- **Aceptar** returns `{authorized: true, token, harness, model, workspace, client, grantedAt}`. The session is authorized from then on. The token lives only in memory until Nexus closes; a new session can reuse it as the `token` argument of `nexus_connect` or as an `Authorization: Bearer <token>` header on `initialize` to skip the dialog. An unknown or expired token simply asks the user again.
+- **Rechazar**, Esc or a click outside the dialog returns `El usuario denegó tu acceso. Si te pidió conectarte explícitamente, reintenta como máximo una segunda vez.` A session gets at most two dialogs; later calls are refused without asking.
+
+Any other tool called before authorization fails with `Not authorized: call nexus_connect…`. `nexus_connect` waits up to 30 s; if the user has not answered yet it returns `Authorization pending…` while the dialog stays open, and calling it again with the same identity keeps waiting on that same dialog. Granted and denied requests are logged with the declared identity.
+
+Sessions follow Streamable HTTP: `initialize` returns `Mcp-Session-Id`, every later request must send it (400 without it, 404 when unknown, which means re-initialize) and `DELETE` closes it. GET returns 405 because no SSE stream is offered. The endpoint also validates Host and Origin, requires JSON plus the MCP Accept header, rejects oversized requests and advertises typed tool schemas. Supported protocol versions are negotiated during initialization.
 
 ## Connect Codex or another local agent
 
@@ -12,9 +23,9 @@ Start Nexus, then run:
 pwsh -NoProfile -File scripts/connect-mcp.ps1
 ```
 
-The script reads the token from `%APPDATA%\nexus-diagnosis`; pass `-NexusDirectory 'C:\path'` for another configuration folder. The script verifies the endpoint before registering `nexus` in the user's Codex configuration. It stores the authentication header locally without printing it. New Codex sessions load the connection. Remove the registration with `codex mcp remove nexus`.
+The script verifies that port 1032 answers as Nexus and registers `nexus` (URL only, no credentials) in the user's Codex configuration; an authorization header left by an older registration is removed. New Codex sessions load the connection; on first use the agent calls `nexus_connect` and you accept in the Nexus window. Remove the registration with `codex mcp remove nexus`.
 
-Other MCP clients can use the same HTTP URL and Bearer header. The endpoint validates Host and Origin, requires JSON plus the MCP Accept header, rejects oversized requests, and advertises typed tool schemas. It supports JSON responses to POST; GET and DELETE return 405 because it does not maintain SSE sessions. Supported protocol versions are negotiated during initialization.
+Other MCP clients use the same HTTP URL without headers; the `initialize` instructions and every refused call tell the agent to identify itself through `nexus_connect`.
 
 Configuration details: [Codex MCP](https://learn.chatgpt.com/docs/extend/mcp?surface=cli). Transport contract: [MCP Streamable HTTP](https://modelcontextprotocol.io/specification/2025-11-25/basic/transports).
 
@@ -22,6 +33,7 @@ Configuration details: [Codex MCP](https://learn.chatgpt.com/docs/extend/mcp?sur
 
 | Tool | Capability |
 | --- | --- |
+| `nexus_connect` | Identify the agent (`harness`, `model`, `workspace`) and wait for the user's Aceptar/Rechazar; returns the temporary token, or reuses a valid `token` without a dialog |
 | `nexus_status` | Compact window/process/network/job summary; `detail: true` includes full adapter and canonical inventory |
 | `nexus_network` | Paginated adapters, networks, devices, routes, neighbors, tunnels, public WAN exits, learned PMTU paths, interface flags and counters |
 | `nexus_results` | One UI/PDF report section (`meta` by default); `section: "all"` returns the full report |
@@ -48,6 +60,7 @@ Start with `nexus_status`, then request only the needed `nexus_network` view: `s
 Responses include `revision`, `observedAt`, `available`, `total`, `offset`, `nextOffset` and `items`. The default page size is 50; the maximum is 200. Continue with `nextOffset` until it is null. These are live reads, not a frozen multi-page transaction: compare revisions and restart a collection if a consistent inventory is required. Reading does not start a network sweep. Raw Windows views are acquired at the time of the call; the revision identifies the accompanying canonical inventory.
 
 ```json
+{"name":"nexus_connect","arguments":{"harness":"Claude Code","model":"Claude Opus 5.5","workspace":"A:\\dev\\java\\nexus-diagnosis"}}
 {"name":"nexus_network","arguments":{"view":"adapters","upOnly":true}}
 {"name":"nexus_network","arguments":{"view":"devices","guid":"<adapter-guid>","limit":20,"offset":0,"detail":true}}
 {"name":"nexus_network","arguments":{"view":"devices","guid":"<adapter-guid>","address":"192.168.0.60"}}
@@ -60,7 +73,7 @@ Responses include `revision`, `observedAt`, `available`, `total`, `offset`, `nex
 
 `nexus_job` without an ID returns compact summaries; one ID returns that job's full progress/result. Available report sections follow the `nexus_results` schema, including identity, WAN validation (`wans`), local configuration, ping/trace, throughput/bufferbloat/PMTU, dual stack, hardware/LAN, DNS, interference, topology, ports, settings, events and technical log. Empty or null evidence remains explicit. Refresh tool discovery in clients that cached schemas before these tools were added.
 
-VPN MACs obtained from NBSTAT or SNMP are announced by the remote device, not inferred from the PC's ARP cache. SNMP IPv6 addresses identify the same remote interface but do not prove IPv6 reachability. A source-less family or vanished selected interface never silently falls back to Ethernet. `UNRESPONSIVE` means the available probes received no reply; it is not a power/disconnection verdict. The `wans` view pairs each private route hop (null when unobserved) with the public IP the WAN validator confirmed on the same flow and its `validatedAt`; WAN paths expose `sufficient` and `multipleEgress`. Public IPs are not synthetic devices or physical port counts. Adapter addresses carry `scope`, `origin`, `duplicate`, `preferred` and `interfaceMtu`; IPs, MACs and prefixes travel as canonical strings (a route destination is `network/length`) and missing values are JSON null.
+VPN MACs obtained from NBSTAT or SNMP are announced by the remote device, not inferred from the PC's ARP cache. SNMP IPv6 addresses identify the same remote interface but do not prove IPv6 reachability. A source-less family or vanished selected interface never silently falls back to Ethernet. `UNRESPONSIVE` means the available probes received no reply; it is not a power/disconnection verdict. The `wans` view pairs each private route hop (null when unobserved) with the public IP the WAN validator confirmed on the same flow (or, behind a router that picks the WAN per destination, on the echo route to that flow's destination) and its `validatedAt`; WAN paths expose `sufficient` and `multipleEgress`. Public IPs are not synthetic devices or physical port counts. Adapter addresses carry `scope`, `origin`, `duplicate`, `preferred` and `interfaceMtu`; IPs, MACs and prefixes travel as canonical strings (a route destination is `network/length`) and missing values are JSON null.
 
 `nexus_device` with `action: "wake"` submits a magic packet using the selected adapter and an observed or supplied MAC. IPv4 may add a directed broadcast only for a known prefix; IPv6 uses unicast. The response confirms submission only. A routed VPN/router, sleeping target's neighbor state and wake-capable NIC must support delivery. The automated VPN validation never wakes real devices.
 
@@ -102,7 +115,7 @@ The load screen uses the existing local broadcast test, with 1024-byte packets, 
 
 ChatGPT web cannot directly call a listener on this PC's loopback address. It needs a reachable authenticated HTTPS endpoint or an OpenAI Secure MCP Tunnel associated with the target account/workspace. No public tunnel or remote ChatGPT app is created by the Codex registration script.
 
-For a private connection, configure the tunnel client to forward to `http://127.0.0.1:1032/mcp` with Nexus's Bearer header, and select that tunnel when creating the ChatGPT developer-mode app. This additionally requires a tunnel ID, a runtime credential and the account's tunnel/developer-mode permissions. Keep secrets out of prompts and repository files. See the official [Secure MCP Tunnel setup](https://developers.openai.com/api/docs/guides/secure-mcp-tunnels) and [ChatGPT connection instructions](https://developers.openai.com/plugins/deploy/connect-chatgpt).
+For a private connection, configure the tunnel client to forward to `http://127.0.0.1:1032/mcp` and select that tunnel when creating the ChatGPT developer-mode app; the remote agent still calls `nexus_connect` and you accept in the Nexus window. This additionally requires a tunnel ID, a runtime credential and the account's tunnel/developer-mode permissions. Keep secrets out of prompts and repository files. See the official [Secure MCP Tunnel setup](https://developers.openai.com/api/docs/guides/secure-mcp-tunnels) and [ChatGPT connection instructions](https://developers.openai.com/plugins/deploy/connect-chatgpt).
 
 ## Verification
 
@@ -115,6 +128,6 @@ node src/test/mcp/codex.mjs (Get-Command codex).Source
 node src/test/mcp/vpn.mjs '<adapter-guid>' '<observed-device-ip>'
 ```
 
-The live SDK test needs a running Nexus instance. It checks discovery, structured results, real loopback ping/trace, several network evaluations, job cancellation, rejection of invalid settings, a temporary settings patch followed by restoration, driver inventory, load-mode navigation and window control. It does not apply adapter writes or start broadcast load. The Codex test uses its real app-server to verify authenticated tool discovery without creating a task or invoking a model. Evidence is written under `build/reports/mcp/`.
+The unit tests cover the session handshake, the consent flow (accept, deny twice, pending decision, token reuse by argument and header) and the transport rejections. The live SDK test needs a running Nexus instance and your Aceptar in its dialog. It checks discovery, the refusal before `nexus_connect`, structured results, real loopback ping/trace, several network evaluations, job cancellation, rejection of invalid settings, a temporary settings patch followed by restoration, driver inventory, load-mode navigation, window control and a second session reusing the token. It does not apply adapter writes or start broadcast load. The Codex test uses its real app-server to verify tool discovery without creating a task or invoking a model. Evidence is written under `build/reports/mcp/`.
 
-The targeted VPN test uses the active authenticated MCP, reads filtered views, identifies the explicitly supplied device, compares automatic and selected-adapter ICMP, and verifies separate physical/tunnel trace legs. It writes `build/reports/vpn-mcp/after.json`. Source/IP/MAC/name availability depends on the live VPN and services; a completed job is not proof that all protocols answered. No adapter settings, routes or metrics are changed.
+The targeted VPN test drives the Streamable HTTP session by hand, asks for your approval, reads filtered views, identifies the explicitly supplied device, compares automatic and selected-adapter ICMP, and verifies separate physical/tunnel trace legs. It writes `build/reports/vpn-mcp/after.json`. Source/IP/MAC/name availability depends on the live VPN and services; a completed job is not proof that all protocols answered. No adapter settings, routes or metrics are changed.

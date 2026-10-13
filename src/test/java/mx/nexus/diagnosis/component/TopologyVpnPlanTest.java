@@ -72,6 +72,17 @@ class TopologyVpnPlanTest {
         assertEquals(List.of(first, second, third), plans.subList(1, plans.size()));
     }
 
+    @Test
+    void deviceScanKeepsAnAddressAnchoredCpeAsRouteEvidenceWithoutAWindow() {
+        var cpe = new Segment("path:59:192.168.0.201:0.0.0.0/10.0.0.1", "vpn:59:vpn", Ip.parse("10.0.0.1"), "VPN-WAN2", Segment.Kind.WAN,
+                Segment.Layout.BRANCH, 12, List.of(new Device(Ip.parse("10.0.0.1"), null, true, null, null)), "", "10.0.0.1");
+        var carrier = new Segment("path:59:192.168.0.201:0.0.0.0/10.9.0.1", "vpn:59:vpn", Prefix.parse("10.9.0.0/24"), "VPN-WAN3", Segment.Kind.WAN,
+                Segment.Layout.BRANCH, 13, List.of(new Device(Ip.parse("10.9.0.1"), null, true, null, null)), "", "10.9.0.1");
+        var plans = Topology.vpnPlans(adapter(), List.of(), List.of(Prefix.parse("192.168.0.0/24")), List.of(cpe, carrier), Ip.parse("172.31.0.1"));
+        assertEquals(List.of(cpe), plans.subList(1, plans.size()));
+        assertNull(cpe.network());
+    }
+
     private static Adapter adapter() {
         return new Adapter("vpn", "PPTP", null, "vpn", Adapter.category(23, "PPTP"), true, 23, 59, 59, 1000, 1000,
                 1400, 1400, 25, 25, false, null, "", List.of(new AssignedIp(Ip.parse("192.168.0.201"), 32, 4, 0, 0)),

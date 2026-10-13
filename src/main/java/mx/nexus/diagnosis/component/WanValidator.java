@@ -39,6 +39,7 @@ import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.ExecutionException;
+import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Future;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.TimeUnit;
@@ -58,7 +59,7 @@ import static mx.nexus.diagnosis.config.NexusConfig.TRACE;
  */
 public final class WanValidator implements AutoCloseable {
     private static final Marker IT = MarkerManager.getMarker(WanValidator.class.getSimpleName());
-    private static final int FLOWS = 24, HOPS = 12, BURST = 6, MAX_WANS = 64;
+    private static final int FLOWS = 24, HOPS = 12, BURST = 6, MAX_WANS = 64, AGREEMENTS = 8;
     // STUN (RFC 5389): EL SERVIDOR RESPONDE CON LA DIRECCION Y PUERTO DE ORIGEN QUE VIO, ES DECIR, LO QUE DEJO EL NAT
     private static final int MAGIC_COOKIE = 0x2112A442;
     private static final int BINDING_REQUEST = 0x0001, BINDING_SUCCESS = 0x0101, XOR_MAPPED_ADDRESS = 0x0020;
@@ -71,6 +72,12 @@ public final class WanValidator implements AutoCloseable {
     private final Map<Wan.Connection, List<Ip>> routes = new LinkedHashMap<>();
     // TRAZAS DE LA ULTIMA RONDA: PERMITEN ASOCIAR UNA SALIDA SIN RAMA CUANDO EL MAPA PUBLICA LA RAMA QUE RECORRIO
     private final Map<Wan.Connection, List<Trace>> traces = new LinkedHashMap<>();
+    // RONDAS SEGUIDAS EN LAS QUE LA TRAZA UDP NO VIO NINGUN SALTO, POR CONEXION; SOLO LO TOCA EL HILO QUE TIENE measuring
+    private final Map<Wan.Connection, Integer> silentTraces = new HashMap<>();
+    // VEREDICTO POR CONEXION: true SI EL BALANCEADOR ELIGE LA WAN POR DESTINO, false SI POR FLUJO; AUSENTE SIN EVIDENCIA
+    private final Map<Wan.Connection, Boolean> affinities = new HashMap<>();
+    // POOL PROPIO PARA LAS RUTAS POR ECO: EN EL ABANICO COMPARTIDO ESPERARIAN DETRAS DE LOS BARRIDOS Y VENCERIA SU PLAZO
+    private final ExecutorService routing = Threads.pool("nexus-wan-echo", 16);
     private volatile boolean closed;
 
     /**
@@ -196,6 +203,8 @@ public final class WanValidator implements AutoCloseable {
                 for (Flow flow: entry.getValue()) flow.channel.close();
                 return true;
             });
+            silentTraces.keySet().retainAll(usable);
+            affinities.keySet().retainAll(usable);
             String selection = Diagnostics.selectedGuid();
             int timeout = TIMEOUTS.stunMs;
             List<InetSocketAddress> endpoints = endpoints(timeout, current,
@@ -221,8 +230,11 @@ public final class WanValidator implements AutoCloseable {
     // ADMINISTRADOR, CORTAFUEGOS, LIMITE ICMP O NAT QUE NO TRADUCE EL ERROR), LA RUTA TAMBIEN SE TRAZA POR ECO ICMP
     Sample sample(Wan.Connection connection, List<InetSocketAddress> endpoints, int timeout, long deadline, BooleanSupplier current) {
         List<Flow> flows = sockets.computeIfAbsent(connection, ignored -> new ArrayList<>());
+        // UNA TRAZA UDP SIN NINGUN SALTO (TUNEL O CORTAFUEGOS QUE NO DEVUELVE LAS CITAS) CONSUME MEDIO PRESUPUESTO EN VANO:
+        // LAS CUATRO RONDAS SIGUIENTES SE LA SALTAN Y DEJAN ESE TIEMPO A LAS RUTAS POR ECO; LA QUINTA VUELVE A INTENTARLA
+        int silent = silentTraces.getOrDefault(connection, 0);
         IcmpListener listener = null;
-        try {
+        if (silent % 5 == 0) try {
             listener = new IcmpListener(connection.source().inet());
         } catch (IOException unavailable) {
             LOGGER.debug(IT, "WAN trace if={} unavailable: {}", connection.ifIndex(), unavailable.toString());
@@ -230,22 +242,36 @@ public final class WanValidator implements AutoCloseable {
         try {
             // LA TRAZA RESERVA LA VENTANA DE LA SEGUNDA FASE STUN DENTRO DEL PRESUPUESTO DE LA RONDA
             Sample sample = probe(connection, endpoints, timeout, deadline - timeout * 1_000_000L, current, flows, listener);
+            silentTraces.put(connection, sample.traces().stream().anyMatch(trace -> !trace.hops().isEmpty()) ? 0 : silent + 1);
             List<Trace> traced = new ArrayList<>(sample.traces());
             List<Ip> route = sample.route();
-            List<InetAddress> targets = flows.stream().filter(flow -> !flow.closed && flow.first != null)
-                    .map(flow -> flow.endpoint.getAddress()).distinct().toList();
+            // UNA RUTA POR ECO POR IP PUBLICA, HACIA UN DESTINO CUYOS FLUJOS SALEN SOLO POR ELLA: TRAZAR LOS DOCE DESTINOS A LA
+            // VEZ DISPARA EL LIMITE ICMP DE LOS ROUTERS (RAFAGA CORTA Y LUEGO UNO POR SEGUNDO) Y NINGUNA RUTA SE CONFIRMA
+            Map<InetAddress, Set<Ip>> exitsByAddress = new LinkedHashMap<>();
+            for (Flow flow: flows) if (flow.stable) exitsByAddress.computeIfAbsent(flow.endpoint.getAddress(), ignored -> new HashSet<>()).add(flow.lastMapping);
+            Map<Ip, InetAddress> representatives = new LinkedHashMap<>();
+            exitsByAddress.forEach((address, exits) -> { if (exits.size() == 1) representatives.putIfAbsent(exits.iterator().next(), address); });
+            List<InetAddress> targets = representatives.isEmpty() ? flows.stream().filter(flow -> !flow.closed && flow.first != null)
+                    .map(flow -> flow.endpoint.getAddress()).distinct().limit(3).toList() : List.copyOf(representatives.values());
+            Map<InetAddress, List<Ip>> echoes = new HashMap<>();
             if (traced.stream().noneMatch(trace -> trace.hops().size() > 1) && !targets.isEmpty() && current.getAsBoolean()) {
-                int hops = Math.min(HOPS, TRACE.maxHops), hopTimeout = TIMEOUTS.traceHopMs;
+                int hops = Math.min(HOPS, TRACE.maxHops), hopTimeout = TIMEOUTS.traceHopMs, finished = 0, late = 0;
+                long started = System.nanoTime();
                 List<Future<Echo>> work = new ArrayList<>();
                 try {
-                    for (InetAddress target: targets) work.add(Threads.fanout().submit(() -> echoRoute(connection, target, hops,
+                    for (InetAddress target: targets) work.add(routing.submit(() -> echoRoute(connection, target, hops,
                             hopTimeout, deadline, current, IcmpEcho::probe)));
-                    for (Future<Echo> pending: work) {
+                    for (int index = 0; index < work.size(); index++) {
+                        Future<Echo> pending = work.get(index);
                         try {
                             Echo echo = pending.get(Math.max(1, deadline - System.nanoTime()), TimeUnit.NANOSECONDS);
-                            if (!echo.hops().isEmpty()) traced.add(new Trace(0, null, echo.hops()));
+                            finished++;
+                            if (!echo.hops().isEmpty()) {
+                                traced.add(new Trace(0, null, echo.hops()));
+                                echoes.put(targets.get(index), echo.hops());
+                            }
                             route = deeper(route, echo.raw());
-                        } catch (TimeoutException late) { pending.cancel(true); }
+                        } catch (TimeoutException waiting) { late++; pending.cancel(true); }
                         catch (ExecutionException unavailable) { LOGGER.debug(IT, "WAN echo route unavailable", unavailable.getCause()); }
                     }
                 } catch (InterruptedException interrupted) {
@@ -253,7 +279,15 @@ public final class WanValidator implements AutoCloseable {
                 } finally {
                     for (Future<Echo> pending: work) pending.cancel(true);
                 }
+                LOGGER.debug(IT, "WAN echo routes if={}: targets={} finished={} late={} withHops={} budgetMs={} elapsedMs={}", connection.ifIndex(),
+                        targets.size(), finished, late, echoes.size(), TimeUnit.NANOSECONDS.toMillis(deadline - started),
+                        TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started));
             }
+            Map<Integer, InetSocketAddress> destinations = new HashMap<>();
+            Map<Integer, Long> born = new HashMap<>();
+            for (Flow flow: flows) if (flow.stable) { destinations.put(flow.port, flow.endpoint); born.put(flow.port, flow.born); }
+            Boolean affinity = associate(traced, destinations, born, echoes, affinities.get(connection));
+            if (affinity != null) affinities.put(connection, affinity);
             // UNA WAN SIGUE VIVA MIENTRAS SU IP LOCAL ESTE DISPONIBLE: LA QUE NINGUNA TRAZA VIO SE COMPRUEBA CON UN ECO DIRECTO
             Set<Ip> seen = traced.stream().flatMap(trace -> trace.hops().stream()).map(Ip::identity).collect(Collectors.toSet());
             List<Ip> unseen;
@@ -271,15 +305,51 @@ public final class WanValidator implements AutoCloseable {
                 if (reply != null && reply.reached()) reachable.add(hop);
             }
             sample = new Sample(connection, traced, route, reachable, sample.attempted(), sample.answered(), sample.destinations());
-            LOGGER.debug(IT, "WAN validation if={}: stableFlows={} publics={} routedFlows={} reachable={}/{} udpErrors={}",
+            LOGGER.debug(IT, "WAN validation if={}: stableFlows={} publics={} udpTrace={} routedFlows={} echoRoutes={} destinationAffinity={} reachable={}/{} udpErrors={}",
                     connection.ifIndex(), sample.answered(), traced.stream().map(Trace::publicIp).filter(Objects::nonNull).distinct().count(),
-                    traced.stream().filter(trace -> !trace.hops().isEmpty()).count(), reachable.size(), unseen.size(),
-                    flows.stream().mapToInt(flow -> flow.traceErrors).sum());
+                    listener != null, traced.stream().filter(trace -> !trace.hops().isEmpty()).count(), echoes.size(), affinity, reachable.size(),
+                    unseen.size(), flows.stream().mapToInt(flow -> flow.traceErrors).sum());
             return sample;
         } finally {
             if (listener != null) listener.close();
             rotate(flows);
         }
+    }
+
+    // AFINIDAD POR DESTINO: ENTRE FLUJOS NACIDOS EN LA MISMA RONDA HACIA EL MISMO DESTINO, UN BALANCEADOR POR DESTINO LOS SACA
+    // POR LA MISMA IP PUBLICA (OCHO COINCIDENCIAS, A LO SUMO UNA DISCREPANCIA POR CADA CUATRO) Y UNO POR FLUJO LOS SEPARA
+    // (TRES DISCREPANCIAS); LOS FLUJOS VIEJOS NO CUENTAN PORQUE SIGUEN FIJADOS A UNA WAN QUE EL ROUTER PUDO CAMBIAR DESPUES,
+    // Y SIN EVIDENCIA NUEVA VALE EL VEREDICTO ANTERIOR. CON AFINIDAD, LA RUTA POR ECO HACIA UN DESTINO ES LA DE SUS FLUJOS
+    // VIGENTES (LOS QUE SALEN POR LA IP PUBLICA DE SU FLUJO MAS RECIENTE) SIN TRAZA UDP
+    static Boolean associate(List<Trace> traces, Map<Integer, InetSocketAddress> destinations, Map<Integer, Long> born,
+                             Map<InetAddress, List<Ip>> echoes, Boolean previous) {
+        Map<InetSocketAddress, Ip> current = new HashMap<>();
+        Map<InetSocketAddress, Long> newest = new HashMap<>();
+        Map<InetSocketAddress, Map<Long, Ip>> siblings = new HashMap<>();
+        int agreements = 0, disagreements = 0;
+        for (Trace trace: traces) {
+            InetSocketAddress destination = trace.publicIp() == null ? null : destinations.get(trace.port());
+            if (destination == null) continue;
+            long age = born.getOrDefault(trace.port(), Long.MIN_VALUE);
+            if (newest.getOrDefault(destination, Long.MIN_VALUE) <= age) { newest.put(destination, age); current.put(destination, trace.publicIp()); }
+            Ip sibling = siblings.computeIfAbsent(destination, ignored -> new HashMap<>()).putIfAbsent(age, trace.publicIp());
+            if (sibling == null) continue;
+            if (sibling.equals(trace.publicIp())) agreements++;
+            else disagreements++;
+        }
+        Boolean verdict = agreements >= AGREEMENTS && disagreements * 4 <= agreements ? Boolean.TRUE : disagreements >= 3 ? Boolean.FALSE : previous;
+        if (!Boolean.TRUE.equals(verdict)) return verdict;
+        // EL ECO NO DISTINGUE PUERTOS: UNA IP CUYOS PUERTOS SALEN HOY POR WAN DISTINTAS NO EMPAREJA SU RUTA CON NINGUNA
+        Map<InetAddress, Set<Ip>> byAddress = new HashMap<>();
+        current.forEach((destination, ip) -> byAddress.computeIfAbsent(destination.getAddress(), ignored -> new HashSet<>()).add(ip));
+        traces.replaceAll(trace -> {
+            InetSocketAddress destination = trace.publicIp() == null || !trace.hops().isEmpty() ? null : destinations.get(trace.port());
+            if (destination == null) return trace;
+            Set<Ip> exits = byAddress.get(destination.getAddress());
+            List<Ip> hops = exits.size() == 1 && exits.contains(trace.publicIp()) ? echoes.get(destination.getAddress()) : null;
+            return hops == null || hops.isEmpty() ? trace : new Trace(trace.port(), trace.publicIp(), hops);
+        });
+        return Boolean.TRUE;
     }
 
     // FASE 0: MAPEO STUN DE CADA FLUJO; TRAZA TTL SOBRE LOS MISMOS SOCKETS; FASE 1: EL MISMO MAPEO DEBE REPETIRSE.
@@ -295,11 +365,18 @@ public final class WanValidator implements AutoCloseable {
                 flow.stable = false;
                 flow.hops = new Ip[2][HOPS];
             }
+            // CADA FLUJO NUEVO VA AL DESTINO CON MENOS FLUJOS VIVOS: LA RENOVACION REPARTE DESTINOS, NO SOLO PUERTOS
+            long batch = System.nanoTime();
             for (int i = flows.size(); i < FLOWS; i++) {
                 if (Thread.currentThread().isInterrupted() || !current.getAsBoolean()) return cancelled;
-                InetSocketAddress endpoint = endpoints.get(i % endpoints.size());
+                InetSocketAddress endpoint = endpoints.getFirst();
+                int fewest = Integer.MAX_VALUE;
+                for (InetSocketAddress candidate: endpoints) {
+                    int live = (int) flows.stream().filter(flow -> flow.endpoint.equals(candidate)).count();
+                    if (live < fewest) { fewest = live; endpoint = candidate; }
+                }
                 try {
-                    flows.add(new Flow(new InterfaceDatagram(connection.ifIndex(), connection.source().inet(), endpoint), endpoint));
+                    flows.add(new Flow(new InterfaceDatagram(connection.ifIndex(), connection.source().inet(), endpoint), endpoint, batch));
                 } catch (IOException failure) {
                     LOGGER.debug(IT, "WAN flow on if={} could not open", connection.ifIndex(), failure);
                 }
@@ -689,6 +766,8 @@ public final class WanValidator implements AutoCloseable {
         if (measuring.tryLock()) try {
             for (List<Flow> flows: sockets.values()) for (Flow flow: flows) flow.channel.close();
             sockets.clear();
+            silentTraces.clear();
+            affinities.clear();
         } finally { measuring.unlock(); }
     }
 
@@ -696,6 +775,7 @@ public final class WanValidator implements AutoCloseable {
     public void close() {
         closed = true;
         reset();
+        routing.shutdownNow();
     }
 
     // LA RESPUESTA STUN DEVUELVE LA IP PUBLICA EN XOR-MAPPED-ADDRESS (CIFRADA CON LA COOKIE PARA QUE NINGUN NAT LA
@@ -733,7 +813,7 @@ public final class WanValidator implements AutoCloseable {
     // CORRE EN LA VISTA DNS ACOTADA Y LA RONDA SOLO ESPERA SU PLAZO; LAS QUE NO TERMINAN SE CANCELAN AL SALIR
     static List<InetSocketAddress> endpoints(int timeoutMs, BooleanSupplier current, Resolver resolver) {
         Map<Endpoint, Future<InetAddress[]>> lookups = new LinkedHashMap<>();
-        Map<InetAddress, InetSocketAddress> found = new LinkedHashMap<>();
+        Map<Endpoint, List<InetSocketAddress>> found = new HashMap<>();
         long deadline = System.nanoTime() + timeoutMs * 1_000_000L;
         try {
             for (Endpoint service: Endpoint.STUN) {
@@ -748,12 +828,14 @@ public final class WanValidator implements AutoCloseable {
                     var lookup = iterator.next();
                     if (!lookup.getValue().isDone()) continue;
                     try {
-                        int count = 0;
+                        List<InetSocketAddress> addresses = new ArrayList<>(2);
                         for (InetAddress address: lookup.getValue().get())
-                            if (address instanceof Inet4Address && Ip.of(address).global() && !found.containsKey(address)) {
-                                found.put(address, new InetSocketAddress(address, lookup.getKey().port()));
-                                if (++count == 2) break;
+                            if (address instanceof Inet4Address && Ip.of(address).global()
+                                    && addresses.stream().noneMatch(known -> known.getAddress().equals(address))) {
+                                addresses.add(new InetSocketAddress(address, lookup.getKey().port()));
+                                if (addresses.size() == 2) break;
                             }
+                        found.put(lookup.getKey(), addresses);
                     } catch (ExecutionException ignored) {
                         // UN PROVEEDOR STUN INACCESIBLE NO INVALIDA LOS DEMAS DESTINOS
                     }
@@ -766,7 +848,14 @@ public final class WanValidator implements AutoCloseable {
         } finally {
             for (Future<InetAddress[]> lookup: lookups.values()) lookup.cancel(true);
         }
-        return List.copyOf(found.values());
+        // PRIMERO UNA DIRECCION POR SERVICIO Y DESPUES LAS SEGUNDAS, HASTA FLOWS/2 DESTINOS (IP:PUERTO) PARA QUE CADA UNO
+        // RECIBA DOS FLUJOS: UN BALANCEADOR POR DESTINO SOLO DESCUBRE SUS SALIDAS CON DESTINOS DISTINTOS
+        List<InetSocketAddress> out = new ArrayList<>();
+        for (int rank = 0; rank < 2; rank++) for (Endpoint service: Endpoint.STUN) {
+            List<InetSocketAddress> addresses = found.getOrDefault(service, List.of());
+            if (rank < addresses.size() && !out.contains(addresses.get(rank)) && out.size() < FLOWS / 2) out.add(addresses.get(rank));
+        }
+        return List.copyOf(out);
     }
 
     // UN HUECO, UNA DIVERGENCIA ENTRE PASADAS O EL PRIMER SALTO NO RFC 1918 TERMINAN LA RUTA: UNIR SALTOS A AMBOS LADOS
@@ -861,6 +950,8 @@ public final class WanValidator implements AutoCloseable {
     static final class Flow {
         final InterfaceDatagram channel;
         final InetSocketAddress endpoint;
+        // RONDA EN LA QUE NACIO: SOLO LOS FLUJOS NACIDOS JUNTOS HACIA EL MISMO DESTINO PRUEBAN COMO REPARTE EL BALANCEADOR
+        final long born;
         final byte[] transaction = new byte[12];
         final int port;
         Ip first, lastMapping;
@@ -869,9 +960,10 @@ public final class WanValidator implements AutoCloseable {
         boolean pending, closed, stable, routeDone;
         byte[] packet;
 
-        Flow(InterfaceDatagram channel, InetSocketAddress endpoint) throws IOException {
+        Flow(InterfaceDatagram channel, InetSocketAddress endpoint, long born) throws IOException {
             this.channel = channel;
             this.endpoint = endpoint;
+            this.born = born;
             try { port = channel.localPort(); }
             catch (IOException unavailable) { channel.close(); throw unavailable; }
         }

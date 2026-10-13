@@ -30,12 +30,12 @@ public final class DeviceTable {
             new TableColumnSpec("Host", 104, Pos.CENTER_LEFT, true), new TableColumnSpec("Fabricante", 104, Pos.CENTER_LEFT, true),
             new TableColumnSpec("IPv4", 104, Pos.CENTER_LEFT, true), new TableColumnSpec("IPv6 (pública / local)", 104, Pos.CENTER_LEFT, true),
             new TableColumnSpec("MAC", 104, Pos.CENTER_LEFT, true), new TableColumnSpec("Estado", 104, Pos.CENTER_LEFT, true),
-            new TableColumnSpec("Acciones", 184, Pos.CENTER, false)
+            new TableColumnSpec("Acciones", 184, Pos.CENTER_RIGHT, false)
     };
     private static final TableColumnSpec[] COMPACT = {
             new TableColumnSpec("Hostname", 140, Pos.CENTER_LEFT, true), new TableColumnSpec("IP local / IPv6 pública", 210, Pos.CENTER_LEFT, true),
             new TableColumnSpec("MAC", 140, Pos.CENTER_LEFT, true), new TableColumnSpec("Estado", 100, Pos.CENTER_LEFT, true),
-            new TableColumnSpec("Ping", 85, Pos.CENTER_LEFT, true), new TableColumnSpec("Acciones", 164, Pos.CENTER, false)
+            new TableColumnSpec("Ping", 85, Pos.CENTER_LEFT, true), new TableColumnSpec("Acciones", 164, Pos.CENTER_RIGHT, false)
     };
     private DeviceTable() {}
 
@@ -101,7 +101,7 @@ public final class DeviceTable {
             controls.getChildren().addFirst(portal);
         }
         controls.setDisable(actions == null);
-        controls.setAlignment(Pos.CENTER);
+        controls.setAlignment(Pos.CENTER_RIGHT);
         return controls;
     }
 

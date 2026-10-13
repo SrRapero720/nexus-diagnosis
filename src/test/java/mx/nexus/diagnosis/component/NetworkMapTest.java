@@ -178,6 +178,45 @@ class NetworkMapTest {
         assertTrue(map.update(List.of(), snapshot(nic(20, "wifi", "10.0.0.5", false)), List.of()).nodes().isEmpty());
     }
 
+    @Test
+    void vpnForkKeepsACpeOutsideHomeRangeAsRouteEvidenceWithoutAWindow() {
+        var vpn = nic(59, "vpn", "192.168.0.75", true);
+        var adapters = snapshot(nic(22, "ethernet", "192.168.0.103", false), vpn);
+        var connection = new Wan.Connection("VPN", "vpn", 59, Ip.parse("192.168.0.75"), Ip.ANY_V4);
+        Segment root = node("vpn:59:vpn", "", "", "VPN", Segment.Kind.VPN, 0, List.of(host("192.168.0.75", false)), "");
+        Segment main = node("vpn:59:vpn:net:192.168.0.0/24", root.id(), "192.168.0.0/24", "LAN VPN", Segment.Kind.LAN, 10,
+                List.of(host("192.168.0.1", true)), "192.168.0.1");
+        Segment declared = node("vpn:59:vpn:net:10.20.0.0/24", root.id(), "10.20.0.0/24", "LAN VPN", Segment.Kind.LAN, 11, List.of(), "10.20.0.1");
+        NetworkMap map = new NetworkMap();
+        map.update(List.of(root, main, declared), adapters, List.of(tunnel()));
+        // TRES SALIDAS DESDE EL ROUTER REMOTO: DOS CPE 192.168 Y UNO 10/8; UNA RUTA CRUZA LA LAN DECLARADA
+        List<WanValidator.Trace> traces = List.of(
+                new WanValidator.Trace(40001, null, List.of(Ip.parse("192.168.0.1"), Ip.parse("192.168.1.1"))),
+                new WanValidator.Trace(40002, null, List.of(Ip.parse("192.168.0.1"), Ip.parse("10.20.0.1"), Ip.parse("192.168.100.1"))),
+                new WanValidator.Trace(40003, null, List.of(Ip.parse("192.168.0.1"), Ip.parse("10.0.0.1"), Ip.parse("10.50.0.1"))));
+        var frame = map.observeWanBranches(new WanValidator.Round(List.of(connection),
+                List.of(new WanValidator.Sample(connection, traces, List.of(), List.of(), 24, 0, 0))));
+        var wans = frame.nodes().stream().filter(node -> node.kind() == Segment.Kind.WAN).toList();
+        assertEquals(Set.of("192.168.1.0/24", "192.168.100.0/24", "10.0.0.1"), wans.stream().map(node -> node.anchor().text()).collect(Collectors.toSet()));
+        assertTrue(wans.stream().allMatch(node -> node.parentId().equals(root.id()) && node.devices().size() == 1 && node.devices().getFirst().router()));
+        Segment cpe = wans.stream().filter(node -> node.anchor() instanceof Ip).findFirst().orElseThrow();
+        assertNull(cpe.network());
+        assertEquals(Ip.parse("10.0.0.1"), cpe.router());
+        assertEquals("path:59:192.168.0.75:0.0.0.0/10.0.0.1", cpe.id());
+        assertTrue(frame.nodes().stream().noneMatch(node -> node.devices().stream().anyMatch(device -> device.ip().same(Ip.parse("10.50.0.1")))));
+        // EL INVENTARIO SIGUIENTE CONSERVA LAS TRES RAMAS Y EL CPE SIGUE ANCLADO EN SU DIRECCION
+        var refreshed = map.update(List.of(root, main, declared), adapters, List.of(tunnel()));
+        assertEquals(wans.stream().map(Segment::id).collect(Collectors.toSet()),
+                refreshed.nodes().stream().filter(node -> node.kind() == Segment.Kind.WAN).map(Segment::id).collect(Collectors.toSet()));
+        assertTrue(refreshed.nodes().stream().anyMatch(node -> node.id().equals(cpe.id()) && node.anchor() instanceof Ip && node.label().startsWith("VPN-WAN")));
+        // SIN HERMANOS, UN SALTO 10/8 PUEDE SER LA RED DEL OPERADOR Y NO SE DIBUJA
+        NetworkMap lone = new NetworkMap();
+        lone.update(List.of(root, main), adapters, List.of(tunnel()));
+        var single = lone.observeWanBranches(new WanValidator.Round(List.of(connection),
+                List.of(new WanValidator.Sample(connection, List.of(traces.getLast()), List.of(), List.of(), 24, 0, 0))));
+        assertTrue(single.nodes().stream().noneMatch(node -> node.kind() == Segment.Kind.WAN));
+    }
+
     private static Map<String, Segment> index(NetworkMap.Frame frame) {
         return frame.nodes().stream().collect(Collectors.toMap(Segment::id, node -> node));
     }

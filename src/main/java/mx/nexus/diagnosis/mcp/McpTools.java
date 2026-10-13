@@ -205,7 +205,7 @@ public final class McpTools implements McpServer.Toolset {
                 default -> false;
             };
             if (!valid) throw new IllegalArgumentException("Invalid type: " + entry.getKey());
-            if (value instanceof String text && text.length() > 2048) throw new IllegalArgumentException("Text is too long");
+            if (value instanceof String text && text.length() > ((Number) rule.getOrDefault("maxLength", 2048)).intValue()) throw new IllegalArgumentException("Text is too long: " + entry.getKey());
             if (rule.containsKey("enum") && !((List<?>) rule.get("enum")).contains(value)) throw new IllegalArgumentException("Invalid value: " + entry.getKey());
             if (value instanceof Number number && (number.longValue() < ((Number) rule.get("minimum")).longValue()
                     || number.longValue() > ((Number) rule.get("maximum")).longValue())) throw new IllegalArgumentException("Out of range: " + entry.getKey());

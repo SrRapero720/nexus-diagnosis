@@ -61,25 +61,47 @@ public final class NetworkMap {
                 }
                 continue;
             }
+            // TEJIDO LOCAL DE LA VPN: SU LAN, LAS REDES DECLARADAS, EL ORIGEN, LA PUERTA Y EL ALIAS PPP NO SON SALTOS WAN
+            List<Segment> lans = graph.values().stream().filter(node -> node.interfaceIndex() == connection.ifIndex()
+                    && node.kind() == Segment.Kind.LAN).toList();
+            Ip alias = last.peerAliases().get(connection.ifIndex());
+            List<List<Ip>> routes = new ArrayList<>();
+            Map<String, Set<Ip>> siblings = new HashMap<>();
             for (List<Ip> hops: entry.getValue()) {
-                String parent = root.id();
-                String route = connection.routeScope();
+                List<Ip> route = new ArrayList<>();
                 for (Ip address: hops) {
-                    if (address.same(connection.source()) || address.same(connection.gateway())
-                            || address.same(last.peerAliases().get(connection.ifIndex())) || contains(root, address)) continue;
-                    // SOLO EL TRAMO 192.168/16 DEL CLIENTE SE DIBUJA; EL PRIMER SALTO DEL OPERADOR CORTA LA RAMA
+                    if (address.same(connection.source()) || address.same(connection.gateway()) || address.same(alias)
+                            || contains(root, address) || lans.stream().anyMatch(lan -> contains(lan, address))) continue;
+                    route.add(address);
+                    // UN CPE 10/8 O 172.16/12 CIERRA SU RUTA: A PARTIR DE AHI PUEDE SER LA RED DEL OPERADOR
                     if (!Prefix.HOME.contains(address)) break;
-                    route += "/" + address;
-                    String id = route;
+                }
+                String key = "";
+                for (Ip address: route) {
+                    siblings.computeIfAbsent(key, ignored -> new HashSet<>()).add(address);
+                    key += "/" + address;
+                }
+                routes.add(route);
+            }
+            for (List<Ip> route: routes) {
+                String parent = root.id(), key = "";
+                for (Ip address: route) {
+                    // UN CPE FUERA DE 192.168/16 SOLO SE DIBUJA SI SU PADRE BIFURCA; SIN HERMANOS SERIA LA RED DEL OPERADOR
+                    boolean unknown = !Prefix.HOME.contains(address);
+                    if (unknown && siblings.get(key).size() < 2) break;
+                    key += "/" + address;
+                    String id = connection.routeScope() + key;
                     Segment previous = graph.get(id);
                     String prefix = connection.ifIndex() + "|";
-                    int number = wanNumbers.computeIfAbsent(prefix + id, key -> (int) wanNumbers.keySet().stream()
+                    int number = wanNumbers.computeIfAbsent(prefix + id, ignored -> (int) wanNumbers.keySet().stream()
                             .filter(old -> old.startsWith(prefix)).count());
-                    Segment branch = new Segment(id, parent, new Prefix(address, 24), "VPN-WAN" + number,
+                    Anchor anchor = unknown ? address : new Prefix(address, 24);
+                    Segment branch = new Segment(id, parent, anchor, "VPN-WAN" + number,
                             Segment.Kind.WAN, previous == null ? Segment.Layout.BRANCH : previous.layout(), 10 + number,
                             previous == null ? List.of(new Device(address, null, true, null, null)) : previous.devices(),
-                            previous == null ? "Ruta privada confirmada por el validador WAN en dos pasadas. Ventana CPE /24; máscara remota sin confirmar."
-                                    : previous.coverage(), address.text());
+                            previous != null ? previous.coverage() : unknown
+                                    ? "Tramo privado observado en dos pasadas; no se verificó la pertenencia del CPE ni su máscara. No se sondeó el bloque privado."
+                                    : "Ruta privada confirmada por el validador WAN en dos pasadas. Ventana CPE /24; máscara remota sin confirmar.", address.text());
                     graph.put(id, branch);
                     observed.put(id, branch);
                     if (previous == null) measured.add(id);

@@ -397,7 +397,7 @@
 .nx-btn:selected .nx-glyph { -fx-text-fill: -nx-accent-fg; }
 .nx-subnet-tab .nx-glyph { -fx-text-fill: -nx-text-subtle; }
 .nx-subnet-tab:active .nx-glyph { -fx-text-fill: -nx-accent-fg; }
-.nx-subnet-tab:active .nx-cell { -fx-text-fill: -nx-accent-text; }
+.nx-subnet-tab:active .nx-cell { -fx-text-fill: -nx-text; }
 .nx-text-tag { -fx-font-size: 12.5px; }
 
 .nx-topology-edge { -fx-stroke: -nx-connector; -fx-stroke-width: 1.6; }

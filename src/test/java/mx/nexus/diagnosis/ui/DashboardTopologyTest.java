@@ -1,6 +1,7 @@
 package mx.nexus.diagnosis.ui;
 
 
+import mx.nexus.diagnosis.ui.components.Components;
 import mx.nexus.diagnosis.ui.screens.DashboardScreen;
 import mx.nexus.diagnosis.data.Device;
 import mx.nexus.diagnosis.data.HostEvidence;
@@ -16,6 +17,7 @@ import javafx.scene.control.Label;
 import javafx.scene.control.ScrollPane;
 import javafx.scene.layout.StackPane;
 import javafx.scene.layout.VBox;
+import javafx.scene.paint.Color;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 
@@ -179,6 +181,30 @@ class DashboardTopologyTest {
     }
 
 
+
+    @Test
+    void activeTopologyNodeKeepsItsTitleInTheBaseTextColor() throws Exception {
+        runFx(() -> {
+            DashboardScreen view = new DashboardScreen();
+            try {
+                view.subnets(List.of(subnet(ROUTER, "", "192.168.1.0/24", "Router", Segment.Kind.PRIMARY_DHCP, Segment.Layout.CHAIN, 0, List.of()),
+                        subnet("wan-a", ROUTER, "192.168.2.0/24", "WAN0", Segment.Kind.WAN, Segment.Layout.BRANCH, 1, List.of())));
+                StackPane root = new StackPane(view.node());
+                ThemeTest.scene(root, 1300, 900);
+                view.selectSubnet("wan-a");
+                root.applyCss();
+                assertEquals(Color.web(Components.TEXT), title(tab(root, "wan-a"), "WAN0").getTextFill());
+                assertEquals(Color.web(Components.TEXT), title(tab(root, ROUTER), "Router").getTextFill());
+            } finally {
+                view.close();
+            }
+            return null;
+        });
+    }
+
+    private static Label title(Node tab, String text) {
+        return tab.lookupAll(".label").stream().map(Label.class::cast).filter(label -> text.equals(label.getText())).findFirst().orElseThrow();
+    }
 
     private static Segment subnet(String id, String parent, String cidr, String label, Segment.Kind kind,
                                   Segment.Layout layout, int order, List<Device> devices) {

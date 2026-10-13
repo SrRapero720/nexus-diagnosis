@@ -1,16 +1,16 @@
-import { readFile, writeFile, mkdir } from 'node:fs/promises';
-import { join, resolve } from 'node:path';
+import { writeFile, mkdir } from 'node:fs/promises';
+import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import assert from 'node:assert/strict';
 
 const modules = resolve('build/mcp-client/node_modules/@modelcontextprotocol/sdk/dist/esm');
 const { Client } = await import(pathToFileURL(resolve(modules, 'client/index.js')));
 const { StreamableHTTPClientTransport } = await import(pathToFileURL(resolve(modules, 'client/streamableHttp.js')));
-const token = (await readFile(join(process.env.APPDATA, 'nexus-diagnosis', '.nexus-mcp', 'token'), 'utf8')).trim();
 const client = new Client({ name: 'nexus-live-verification', version: '1.0.0' });
 const evidence = { at: new Date().toISOString(), checks: [] };
-const TOOLS = ['nexus_adapter', 'nexus_configure', 'nexus_device', 'nexus_evaluate', 'nexus_job', 'nexus_load', 'nexus_mode',
+const TOOLS = ['nexus_adapter', 'nexus_configure', 'nexus_connect', 'nexus_device', 'nexus_evaluate', 'nexus_job', 'nexus_load', 'nexus_mode',
   'nexus_network', 'nexus_ping', 'nexus_results', 'nexus_settings', 'nexus_status', 'nexus_traceroute', 'nexus_window'];
+const IDENTITY = { harness: 'nexus-live-verification', model: `node ${process.version}`, workspace: process.cwd() };
 const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
 async function call(name, arguments_ = {}) {
   const result = await client.callTool({ name, arguments: arguments_ });
@@ -19,6 +19,17 @@ async function call(name, arguments_ = {}) {
   evidence.checks.push({ name, arguments: arguments_, success: true });
   console.log(`${name}: OK`);
   return data;
+}
+// EL USUARIO ACEPTA EN LA VENTANA DE NEXUS; MIENTRAS NO RESPONDA, EL SERVIDOR CONTESTA "pending" Y SE VUELVE A LLAMAR
+async function authorize() {
+  console.log('Accept the access request in the Nexus window.');
+  for (let attempt = 0; attempt < 20; attempt++) {
+    const result = await client.callTool({ name: 'nexus_connect', arguments: IDENTITY });
+    if (!result.isError) return result.structuredContent.data;
+    const text = result.content?.[0]?.text ?? '';
+    if (!text.includes('pending')) throw new Error(text);
+  }
+  throw new Error('The user did not answer the Nexus dialog');
 }
 async function completed(job, timeout = 120000) {
   const until = Date.now() + timeout;
@@ -33,13 +44,18 @@ async function completed(job, timeout = 120000) {
   throw new Error(`Job timed out: ${job.id}`);
 }
 try {
-  await client.connect(new StreamableHTTPClientTransport(new URL('http://127.0.0.1:1032/mcp'), {
-    requestInit: { headers: { Authorization: `Bearer ${token}` } },
-  }));
+  await client.connect(new StreamableHTTPClientTransport(new URL('http://127.0.0.1:1032/mcp')));
   const list = await client.listTools();
   assert.deepEqual(list.tools.map(tool => tool.name).sort(), TOOLS);
   evidence.tools = list.tools.map(tool => tool.name);
   console.log(`initialize + tools/list: ${list.tools.length} tools`);
+  const refused = await client.callTool({ name: 'nexus_status', arguments: {} });
+  assert.equal(refused.isError, true);
+  assert.match(refused.content[0].text, /nexus_connect/);
+  const grant = await authorize();
+  assert.match(grant.token, /^[0-9a-f]{64}$/);
+  evidence.grant = { ...grant, token: undefined };
+  console.log('nexus_connect: authorized');
   const status = await call('nexus_status', { detail: true });
   assert.ok(status.adapters.nics.length > 0);
   const report = await call('nexus_results', { section: 'all' });
@@ -84,6 +100,15 @@ try {
   } finally { await call('nexus_mode', { mode: 'diagnosis' }); }
   await call('nexus_window', { action: 'minimize' });
   await call('nexus_window', { action: 'show' });
+  // EL TOKEN REABRE OTRA SESION SIN DIALOGO
+  const again = new Client({ name: 'nexus-live-verification', version: '1.0.0' });
+  await again.connect(new StreamableHTTPClientTransport(new URL('http://127.0.0.1:1032/mcp'), {
+    requestInit: { headers: { Authorization: `Bearer ${grant.token}` } },
+  }));
+  try {
+    const reused = await again.callTool({ name: 'nexus_window', arguments: {} });
+    assert.equal(reused.isError, false, reused.content?.[0]?.text);
+  } finally { await again.close(); }
   evidence.success = true;
 } finally {
   await client.close();
