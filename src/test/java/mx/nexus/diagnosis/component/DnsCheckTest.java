@@ -2,14 +2,31 @@ package mx.nexus.diagnosis.component;
 
 import mx.nexus.diagnosis.TestShell;
 import mx.nexus.diagnosis.data.Dns;
+import mx.nexus.diagnosis.data.DnsAggregate;
 import mx.nexus.diagnosis.data.Ip;
+import java.io.IOException;
+import java.net.DatagramPacket;
+import java.net.DatagramSocket;
 import java.net.InetAddress;
+import java.net.InetSocketAddress;
+import java.net.SocketException;
+import java.util.Arrays;
 import java.util.HashSet;
+import java.util.List;
+import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ThreadLocalRandom;
 
 import org.junit.jupiter.api.Test;
 
+import org.xbill.DNS.ARecord;
+import org.xbill.DNS.DClass;
+import org.xbill.DNS.ExtendedFlags;
+import org.xbill.DNS.Flags;
+import org.xbill.DNS.Message;
+import org.xbill.DNS.Record;
+import org.xbill.DNS.Section;
 import org.xbill.DNS.SimpleResolver;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -109,6 +126,53 @@ class DnsCheckTest {
         DnsCheck.Result r = DnsCheck.query(CF, "google.com", "TXT", 3000);
         assumeTrue(r.ok(), "no TXT response from " + CF);
         assertFalse(r.answers().isEmpty(), "google.com TXT must return records (TCP fallback on TC)");
+    }
+
+    @Test
+    void aLostDatagramIsRetriedOnceBeforeTheRecordCountsAsFailed() throws Exception {
+        // DETERMINISTA (SIN RED): UN DNS LOCAL PIERDE EL PRIMER DATAGRAMA DE CADA CONSULTA; EL NOMBRE "mute" NUNCA RESPONDE
+        Ip resolver = Ip.parse("127.0.0.2");
+        DatagramSocket server;
+        try { server = new DatagramSocket(new InetSocketAddress(resolver.inet(), 53)); }
+        catch (SocketException busy) {
+            assumeTrue(false, "port 53 unavailable on " + resolver);
+            return;
+        }
+        Map<String, Integer> received = new ConcurrentHashMap<>();
+        Thread responder = Thread.ofPlatform().daemon().start(() -> {
+            byte[] buffer = new byte[1500];
+            while (true) {
+                try {
+                    DatagramPacket packet = new DatagramPacket(buffer, buffer.length);
+                    server.receive(packet);
+                    Message query = new Message(Arrays.copyOf(packet.getData(), packet.getLength()));
+                    Record question = query.getQuestion();
+                    boolean dnssec = query.getOPT() != null && (query.getOPT().getFlags() & ExtendedFlags.DO) != 0;
+                    String name = question.getName().toString(true);
+                    if (received.merge(name + (dnssec ? " DO" : ""), 1, Integer::sum) < 2 || name.startsWith("mute")) continue;
+                    Message reply = new Message(query.getHeader().getID());
+                    reply.getHeader().setFlag(Flags.QR);
+                    reply.addRecord(question, Section.QUESTION);
+                    reply.addRecord(new ARecord(question.getName(), DClass.IN, 60, InetAddress.getByName("192.0.2.7")), Section.ANSWER);
+                    byte[] wire = reply.toWire();
+                    server.send(new DatagramPacket(wire, wire.length, packet.getSocketAddress()));
+                } catch (IOException closed) {
+                    return;
+                }
+            }
+        });
+        try {
+            String lossy = "lossy-" + System.nanoTime() + ".test", mute = "mute-" + System.nanoTime() + ".test";
+            DnsAggregate recovered = DnsCheck.check(resolver, lossy, List.of("A"), 400);
+            assertEquals(1, recovered.ok(), "a single lost datagram must not degrade the resolver");
+            assertTrue(recovered.dnssecMs() >= 0, "the DNSSEC query is retried as well");
+            assertEquals(0, DnsCheck.check(resolver, mute, List.of("A"), 200).ok());
+            assertEquals(Map.of(lossy, 2, lossy + " DO", 2, mute, 2, mute + " DO", 2), received,
+                    "each timed-out query is retried exactly once");
+        } finally {
+            server.close();
+            responder.join(5000);
+        }
     }
 
     @Test

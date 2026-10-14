@@ -4,7 +4,6 @@ import mx.nexus.diagnosis.component.DeepDiagnosis;
 import mx.nexus.diagnosis.component.DualStack;
 import mx.nexus.diagnosis.component.Eyeballs;
 import mx.nexus.diagnosis.component.LanActions;
-import mx.nexus.diagnosis.component.LocalLoad;
 import mx.nexus.diagnosis.component.NetConfig;
 import mx.nexus.diagnosis.component.PingProbe;
 import mx.nexus.diagnosis.component.Pmtu;
@@ -46,7 +45,7 @@ public final class McpTypes {
     public static Set<Class<?>> records() {
         Set<Class<?>> result = new LinkedHashSet<>();
         for (Class<?> type: List.of(DiagnosisReport.class, Computer.class, Dns.class,
-                Adapter.Snapshot.class, LocalLoad.Plan.class, LocalLoad.Progress.class, DeepDiagnosis.DeepResult.class,
+                Adapter.Snapshot.class, DeepDiagnosis.DeepResult.class,
                 PingProbe.Result.class, Traceroute.Leg.class, SystemInfo.Hardware.class,
                 DnsAggregate.class, DnsHealth.class, Eyeballs.Report.class, DualStack.Assessment.class, Pmtu.PathMtu.class,
                 LanAnomalies.class, Interference.class, WifiState.class,

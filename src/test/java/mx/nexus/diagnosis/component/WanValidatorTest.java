@@ -1,6 +1,7 @@
 package mx.nexus.diagnosis.component;
 
 import mx.nexus.diagnosis.data.AssignedIp;
+import mx.nexus.diagnosis.data.Device;
 import mx.nexus.diagnosis.data.Ip;
 import mx.nexus.diagnosis.data.Adapter;
 import mx.nexus.diagnosis.data.Route;
@@ -514,6 +515,36 @@ class WanValidatorTest {
         assertEquals(Boolean.TRUE, WanValidator.associate(split, ports, sameRound(ports), echoes, null));
         assertTrue(split.stream().filter(trace -> !viaB.equals(trace.publicIp())).allMatch(trace -> trace.hops().isEmpty()));
         assertEquals(8, split.stream().filter(trace -> viaB.equals(trace.publicIp()) && trace.hops().equals(List.of(Ip.parse("192.168.2.1")))).count());
+    }
+
+    @Test
+    void aPlainNetworkPairsItsPublicIpWithTheLanRootThroughTheGateway() {
+        Wan.Connection plain = new Wan.Connection("Ethernet", "{nic}", 7, Ip.parse("192.168.1.20"), Ip.parse("192.168.1.1"));
+        Device router = new Device(Ip.parse("192.168.1.1"), null, true, null, null);
+        Segment root = new Segment("lan:7:192.168.1.0/24", "", Prefix.parse("192.168.1.0/24"), "Router", Segment.Kind.PRIMARY_DHCP,
+                Segment.Layout.CHAIN, 0, List.of(router), "", "");
+        NetworkMap.Frame frame = new NetworkMap.Frame(List.of(root), Set.of());
+        WanValidator.Branch gateway = new WanValidator.Branch(router.ip(), root.id());
+        assertEquals(gateway, WanValidator.correlate(frame, plain, List.of(router.ip())), "the gateway is the only private hop");
+        assertEquals(gateway, WanValidator.correlate(frame, plain, List.of()), "a silent trace exits through the root's own router");
+        Segment unswept = new Segment(root.id(), "", root.anchor(), "Router", root.kind(), root.layout(), 0, List.of(), "", "");
+        assertNull(WanValidator.correlate(new NetworkMap.Frame(List.of(unswept), Set.of()), plain, List.of()),
+                "a silent trace needs the gateway as a device of the root");
+        assertNull(WanValidator.correlate(frame, plain, List.of(router.ip(), Ip.parse("192.168.50.1"))), "deeper unmatched hops stay branchless");
+        Segment branch = new Segment("path:7:wan", root.id(), Ip.parse("192.168.2.1"), "WAN0", Segment.Kind.WAN, Segment.Layout.BRANCH, 1,
+                List.of(new Device(Ip.parse("192.168.2.1"), null, true, null, null)), "", "");
+        assertNull(WanValidator.correlate(new NetworkMap.Frame(List.of(root, branch), Set.of()), plain, List.of(router.ip())),
+                "a map with deeper routes never credits the gateway with a flow whose trace stopped there");
+        Segment vpn = new Segment("vpn:59:vpn", "", Prefix.parse("192.168.0.0/24"), "VPN", Segment.Kind.VPN, Segment.Layout.CHAIN, 100,
+                List.of(new Device(Ip.parse("192.168.0.1"), null, true, null, null)), "", "");
+        assertNull(WanValidator.correlate(new NetworkMap.Frame(List.of(vpn), Set.of()),
+                new Wan.Connection("VPN", "{vpn}", 59, Ip.parse("192.168.0.90"), null), List.of(Ip.parse("192.168.0.1"))));
+        try (WanValidator validator = new WanValidator()) {
+            List<Wan> wans = validator.ingest(new WanValidator.Round(List.of(plain), List.of(new WanValidator.Sample(plain,
+                    List.of(new WanValidator.Trace(41001, Ip.parse("8.8.8.8"), List.of(router.ip()))), List.of(), List.of(), 24, 24, 3))), frame, 100)
+                    .getFirst().wans();
+            assertEquals(List.of(new Wan(plain, router.ip(), root.id(), Ip.parse("8.8.8.8"), 1, 1, 100)), wans);
+        }
     }
 
     private static Map<Integer, Long> sameRound(Map<Integer, InetSocketAddress> destinations) {

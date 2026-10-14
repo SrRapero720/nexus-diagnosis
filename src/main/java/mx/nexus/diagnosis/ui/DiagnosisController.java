@@ -55,8 +55,6 @@ import mx.nexus.diagnosis.ui.dialogs.IpConfigDialog;
 import mx.nexus.diagnosis.ui.dialogs.SettingsDialog;
 import mx.nexus.diagnosis.ui.screens.DashboardScreen;
 import mx.nexus.diagnosis.ui.screens.DashboardScreen.TraceRow;
-import mx.nexus.diagnosis.ui.screens.LoadTestScreen;
-import mx.nexus.diagnosis.ui.components.DeviceTable;
 import mx.nexus.diagnosis.nativebridge.*;
 import mx.nexus.diagnosis.data.Device;
 import java.io.File;
@@ -75,7 +73,6 @@ import javafx.scene.control.ProgressBar;
 import javafx.scene.control.TextArea;
 import javafx.scene.control.TextField;
 import javafx.scene.layout.*;
-import javafx.scene.Node;
 import javafx.stage.FileChooser;
 import javafx.stage.Stage;
 import org.apache.logging.log4j.Marker;
@@ -106,17 +103,10 @@ public final class DiagnosisController {
     private EventLogDialog eventView;
     private Button eventsBtn;
 
-    private final StackPane views = window.node("screenHost");
-    private final Region bar;
     private final DashboardScreen dashboard;
-    private final Node dashNode;
     private final Monitoring monitoring;
     private final Orchestrator orchestrator;
     private Runnable configClose;
-    private Node toolNode;
-    private Runnable toolStop;
-    private Object modeController;
-    private String activeMode = "diagnosis";
     private Label deepResult;
     private Future<?> driverInventory;
     private long driverGeneration;
@@ -131,7 +121,6 @@ public final class DiagnosisController {
     private volatile BufferbloatResult lastBloat;
     private volatile BandwidthResult lastBandwidth;
     private volatile long lastBloatAt, lastBandwidthAt;
-    private final DashboardScreen.DeviceActions deviceActions;
     private final PortScanner portScanner = new PortScanner();
     private volatile PortScanner.Handle activePortScan;
     private volatile PortScanner.Summary lastPortScan;
@@ -153,9 +142,11 @@ public final class DiagnosisController {
         dashboard.testAdapterAction(this::selectTestAdapter);
         dashboard.ipEditAction(this::openIpEditor);
         dashboard.adapterActions(nic -> openAdapterDriver(nic, true), nic -> openAdapterDriver(nic, false));
+        dashboard.path().detailAction((title, body) -> dialog(root, I_NETWORK, title, "Detalle del sondeo y la conexión", body,
+                620, 480, () -> {}, button("Cerrar", null, false)));
         dashboard.security().rootsAction(audit -> SecurityPane.showRoots(root, audit));
         deepResult = dashboard.security().deepProgress();
-        deviceActions = new DashboardScreen.DeviceActions() {
+        DashboardScreen.DeviceActions deviceActions = new DashboardScreen.DeviceActions() {
             @Override
             public void portal(String connection, Device device, String url) {
                 URI target = URI.create(url);
@@ -200,13 +191,11 @@ public final class DiagnosisController {
             }
         };
         dashboard.deviceActions(deviceActions);
-        dashNode = dashboard.node();
-        views.getChildren().add(dashNode);
+        window.<StackPane>node("screenHost").getChildren().add(dashboard.node());
 
         // CABECERA: NAVEGACIÓN Y AVISOS DEL DIAGNÓSTICO
-        bar = titleBar();
         VBox frame = window.node("frame");
-        frame.getChildren().addFirst(bar);
+        frame.getChildren().addFirst(titleBar());
 
         // ACTUALIZACIÓN: EVENTOS Y SONDAS COMPARTEN EL CICLO DE VIDA DE LA VENTANA
         // UNA Timeline INFINITA MANTENDRÍA LOS PULSOS DE JAVAFX A 60 Hz; EL HILO LIGERO SOLO DESPIERTA CADA 500 ms
@@ -217,8 +206,9 @@ public final class DiagnosisController {
             if (eventView != null && eventView.showing()) eventView.refresh(monitoring.events().log(), paused);
         }));
 
-        dashboard.pingTarget(PING.host);
+        dashboard.pingTarget(PING.host, false);
         dashboard.traceTarget(TRACE.host);
+        dashboard.pingClear.setOnAction(e -> monitoring.clearPingDevice());
         dashboard.traceRefresh.setOnAction(e -> monitoring.runTrace());
         dashboard.traceModeAction(mode -> monitoring.hotVisor(mode == TraceMode.HOT_VISOR));
         dashboard.bwRefresh.setOnAction(e -> runBandwidth());
@@ -240,7 +230,6 @@ public final class DiagnosisController {
         String requestedView = Installation.env("NEXUS_VIEW");
         if ("config".equalsIgnoreCase(requestedView)) openConfig();
         else if ("events".equalsIgnoreCase(requestedView)) openEvents();
-        else if ("load-test".equalsIgnoreCase(requestedView)) openLoadTest();
         else if ("security".equalsIgnoreCase(requestedView)) dashboard.view(DashboardScreen.View.SECURITY);
     }
 
@@ -248,7 +237,7 @@ public final class DiagnosisController {
         return root;
     }
 
-    // CIERRE DETERMINISTA: POPUPS Y HERRAMIENTA, ESCANEO DE PUERTOS Y DESPUES EL DIAGNOSTICO CONTINUO CON SU ESPERA ACOTADA
+    // CIERRE DETERMINISTA: POPUPS, ESCANEO DE PUERTOS Y DESPUES EL DIAGNOSTICO CONTINUO CON SU ESPERA ACOTADA
     public void close() {
         Thread worker = bandwidthWorker;
         if (worker != null) worker.interrupt();
@@ -256,9 +245,6 @@ public final class DiagnosisController {
         closed = true;
         dismissPopups(root);
         dashboard.close();
-        Runnable stop = toolStop;
-        toolStop = null;
-        if (stop != null) stop.run();
         PortScanner.Handle scan = activePortScan;
         if (scan != null) scan.cancel();
         portScanner.close();
@@ -359,56 +345,10 @@ public final class DiagnosisController {
 
     // POPUP DE HERRAMIENTAS DE RED LOCAL SOBRE LA RAIZ
     private void chooseTool() {
-        if (orchestrator.exclusive(Exclusive.TOOL)) return;
-        FxmlView tools = new FxmlView("/ui/dialogs/tools.fxml");
-        Button loadTest = tools.node("loadTest");
-        loadTest.setGraphic(icon(I_NETWORK, 18, Tone.TEXT));
-        Runnable dismiss = dialog(root, I_NETWORK, "Herramientas NeXus", "Utilidades para probar y estresar la red local",
-                tools.root(), 460, 240, () -> {}, button("Cancelar", null, false)).dismiss();
-        loadTest.setOnAction(e -> { dismiss.run(); openLoadTest(); });
-        loadTest.requestFocus();
-    }
-
-    private void openLoadTest() {
-        LoadTestScreen screen = new LoadTestScreen(monitoring.diagnosis(), orchestrator, new DeviceTable.Actions() {
-            public void portal(String connection, Device device, String url) { deviceActions.portal(connection, device, url); }
-            public void wake(String connection, Device device) { deviceActions.wake(connection, device); }
-            public void scan(String connection, Device device) { deviceActions.scan(connection, device); }
-            public void ping(String connection, Device device, Ip address) {}
-        }, this::closeTool);
-        showTool(screen.node(), screen::close);
-        modeController = screen;
-        activeMode = "load";
-    }
-
-    // PAUSA EL DIAGNOSTICO Y OCULTA EL DASHBOARD Y LA BARRA DE TITULO MIENTRAS DURA LA HERRAMIENTA
-    private void showTool(Node created, Runnable stop) {
-        if (configClose != null) configClose.run();
-        if (orchestrator.exclusive(Exclusive.BANDWIDTH)) cancelBandwidth();
-        monitoring.exclusive(Exclusive.TOOL, true);
-        if (toolStop != null) toolStop.run();
-        if (toolNode != null) views.getChildren().remove(toolNode);
-        toolStop = stop;
-        toolNode = created;
-        views.getChildren().add(toolNode);
-        show(dashNode, false);
-        show(bar, false);
-    }
-
-    // LIBERA LA HERRAMIENTA, REANUDA EL DIAGNOSTICO Y VUELVE AL DASHBOARD
-    private void closeTool() {
-        Runnable stop = toolStop;
-        toolStop = null;
-        if (stop != null) stop.run();
-        if (toolNode != null) {
-            views.getChildren().remove(toolNode);
-            toolNode = null;
-        }
-        activeMode = "diagnosis";
-        modeController = null;
-        show(dashNode, true);
-        show(bar, true);
-        monitoring.exclusive(Exclusive.TOOL, false);
+        Button cancel = button("Cancelar", null, false);
+        dialog(root, I_NETWORK, "Herramientas NeXus", "Utilidades de red local",
+                new FxmlView("/ui/dialogs/tools.fxml").root(), 460, 240, () -> {}, cancel);
+        cancel.requestFocus();
     }
 
     /**
@@ -473,7 +413,6 @@ public final class DiagnosisController {
             Platform.runLater(() -> {
                 if (closed || generation != driverGeneration) return;
                 dismiss.run();
-                if (orchestrator.exclusive(Exclusive.TOOL)) return;
                 configInFlight = true;
                 if (edit) AdapterDriverDialog.settings(root, snapshot, selected -> {
                     configInFlight = true;
@@ -593,7 +532,7 @@ public final class DiagnosisController {
             NetConfig.TemporaryAddressState privacy = NetConfig.temporaryAddressState();
             Platform.runLater(() -> {
                 // UNA CAPTURA TARDIA NO REABRE EL EDITOR TRAS CERRAR O SUSTITUIR SU DIALOGO.
-                if (closed || configClose != configOwner || orchestrator.exclusive(Exclusive.TOOL)) {
+                if (closed || configClose != configOwner) {
                     configInFlight = false;
                     return;
                 }
@@ -798,25 +737,6 @@ public final class DiagnosisController {
             // EL AGENTE ESPERA LA RESPUESTA: LA VENTANA SE RESTAURA Y PASA AL FRENTE
             if (root.getScene() != null && root.getScene().getWindow() instanceof Stage stage) { stage.setIconified(false); stage.toFront(); }
         });
-    }
-
-    public String mode() {
-        return activeMode;
-    }
-
-    public Object modeController() { return modeController; }
-
-    public void mode(String mode) {
-        if (closed || configInFlight) throw new IllegalStateException("Nexus is closed or changing adapter configuration");
-        if (mode.equals(mode())) return;
-        if (!Set.of("diagnosis", "load").contains(mode))
-            throw new IllegalArgumentException("Unknown tool mode: " + mode);
-        closeTool();
-        switch (mode) {
-            case "load" -> openLoadTest();
-            default -> {}
-        }
-        if (!mode.equals("diagnosis") && toolNode == null) throw new IllegalStateException("Tool mode could not start");
     }
 
     private void sendWake(String connection, Device device, Mac mac) {
@@ -1174,35 +1094,49 @@ public final class DiagnosisController {
 
     // ===================== MAPEOS A FILAS DE LA UI =====================
 
+    // UN SOLO TRAYECTO: LOS TRAMOS FÍSICO Y VPN SE NUMERAN EN SECUENCIA; LOS SALTOS DEL PORTADOR NUNCA SE MAPEAN A v6
     static List<TraceRow> displayLegs(List<Traceroute.Leg> legs, boolean v4Mapped) {
+        List<Hop> merged = new ArrayList<>();
         List<TraceRow> rows = new ArrayList<>();
+        int carrier = 0;
         for (Traceroute.Leg leg: legs) {
-            if (legs.size() > 1) rows.add(new TraceRow("", Tone.ACCENT, leg.label(),
-                    leg.source() == null ? leg.detail() : leg.source().text() + " → " + leg.target().text(), ""));
-            rows.addAll(displayHops(leg.hops(), v4Mapped && !leg.kind().equals("carrier")));
+            // UN TRAMO QUE NO PUDO TRAZARSE (SIN EXTREMO RAS O SIN RUTA) EXPLICA SU MOTIVO EN UNA FILA PROPIA
+            if (leg.target() == null || leg.kind().equals("carrier") && leg.source() == null)
+                rows.add(new TraceRow("", State.NEUTRAL, leg.label(), leg.detail(), "", false));
+            merged.addAll(leg.hops());
+            if (leg.kind().equals("carrier")) carrier = merged.size();
         }
+        rows.addAll(displayHops(merged, v4Mapped, carrier));
         return rows;
     }
 
     // AGRUPA SOLO LA PRESENTACIÓN; LA TRAZA CRUDA CONSERVA CADA TTL PARA TOPOLOGÍA, EVENTOS Y REPORTE.
-    static List<TraceRow> displayHops(List<Hop> source, boolean v4Mapped) {
+    // LOS PRIMEROS unmapped SALTOS SON DEL PORTADOR Y NUNCA SE MUESTRAN COMO v4 MAPEADA EN v6
+    static List<TraceRow> displayHops(List<Hop> hops, boolean v4Mapped, int unmapped) {
+        List<Traceroute.Verdict> verdicts = Traceroute.assess(hops);
         List<TraceRow> rows = new ArrayList<>();
-        for (int index = 0; index < source.size(); index++) {
-            Hop h = source.get(index);
-            if (!h.ok()) {
+        for (int index = 0; index < hops.size(); index++) {
+            Hop h = hops.get(index);
+            if (!h.ok() && h.complete()) {
                 int end = index;
-                while (end + 1 < source.size() && !source.get(end + 1).ok()) end++;
+                while (end + 1 < hops.size() && !hops.get(end + 1).ok() && hops.get(end + 1).complete()) end++;
                 int count = end - index + 1;
-                String number = count == 1 ? Integer.toString(h.n())
-                        : h.n() + "–" + source.get(end).n();
-                rows.add(new TraceRow(number, Tone.SUBTLE, "· · ·",
-                        count == 1 ? "sin respuesta" : "sin respuesta x" + count, ""));
+                String number = count == 1 ? Integer.toString(index + 1) : (index + 1) + "–" + (end + 1);
+                rows.add(new TraceRow(number, State.NEUTRAL, "· · ·",
+                        count == 1 ? "sin respuesta" : "sin respuesta x" + count, "", false));
                 index = end;
                 continue;
             }
+            if (!h.ok()) {
+                rows.add(new TraceRow(Integer.toString(index + 1), State.NEUTRAL, "midiendo…", "", h.ms(), true));
+                continue;
+            }
             // EN MODO v4-EN-v6, LOS SALTOS v4 SE MUESTRAN COMO ::ffff:a.b.c.d PARA REFLEJAR EL MODO
-            Ip ip = v4Mapped ? h.ip().mapped() : h.ip();
-            rows.add(new TraceRow(Integer.toString(h.n()), Tone.GOOD, ip.text(), h.host(), h.ms()));
+            Ip ip = v4Mapped && index >= unmapped ? h.ip().mapped() : h.ip();
+            Traceroute.Verdict verdict = verdicts.get(index);
+            String detail = verdict.reason().isEmpty() ? h.host()
+                    : h.host().isBlank() ? verdict.reason() : h.host() + " · " + verdict.reason();
+            rows.add(new TraceRow(Integer.toString(index + 1), verdict.state(), ip.text(), detail, h.ms(), !h.complete()));
         }
         return rows;
     }
@@ -1215,26 +1149,29 @@ public final class DiagnosisController {
         @Override public void ping(PingStats stats) {
             dashboard.updatePing(stats.last(), stats.min(), stats.avg(), stats.max(), stats.jitter(), stats.loss(), stats.series());
         }
-        @Override public void pingTarget(String text) { dashboard.pingTarget(text); }
+        @Override public void pingTarget(String text, boolean override) { dashboard.pingTarget(text, override); }
         @Override public void pingPaused(boolean paused) { dashboard.pingPaused(paused); }
         @Override public void dualStack(DualStack.Assessment assessment, Eyeballs.Report eyeballs, long at) {
             dashboard.path().updateDualStack(assessment, eyeballs, at);
         }
         @Override public void lan(LanAnomalies lan) { dashboard.path().updateLan(lan); }
-        @Override public void pathMtu(Iphlp.PathSnapshot paths, Pmtu.PathMtu measured, int mtuV4, int mtuV6, String guid, long at) {
+        @Override public void pathMtu(Iphlp.PathSnapshot paths, Pmtu.PathMtu measured, int mtuV4) {
             dashboard.path().updatePathMtus(paths);
-            dashboard.path().updatePmtu(measured, mtuV4, mtuV6, guid, at);
+            dashboard.path().updatePmtu(measured, mtuV4);
         }
         @Override public void wifi(WifiState wifi, long at) { dashboard.path().updateWifi(wifi, at); }
-        @Override public void routes(Adapter.Snapshot adapters, List<Iphlp.IfStats> stats, long at) {
-            dashboard.path().updateRoutes(adapters, stats, at);
+        @Override public void routes(Adapter.Snapshot adapters, List<Iphlp.IfStats> stats, List<Ras.Connection> tunnels, long at) {
+            dashboard.path().updateRoutes(adapters, stats, tunnels, at);
         }
         @Override public void identity(PublicIdentity identity, String guid, String guidV6) { dashboard.updateIdentity(identity, guid, guidV6); }
         @Override public void providers(Map<Ip, Asn> providers) { dashboard.path().updatePublicProviders(providers); }
         @Override public void nic(SystemInfo.NicHealth primary, List<NicHardware.NicDevice> devices, int year, long at) {
             dashboard.path().updateNic(primary, devices, year, at);
         }
-        @Override public void interference(Interference result, boolean wifi) { dashboard.security().updateInterference(result, wifi); }
+        @Override public void interference(Interference result, boolean wifi) {
+            dashboard.security().updateInterference(result, wifi);
+            dashboard.path().updateProxy(result.proxy());
+        }
         // LAS PILDORAS YA CUENTAN EL RESULTADO; LA ETIQUETA DE PROGRESO SOLO VIVE DURANTE LA CORRIDA
         @Override public void deep(DeepDiagnosis.DeepResult result) {
             deepResult.setText("");
@@ -1245,21 +1182,22 @@ public final class DiagnosisController {
         @Override public void egressAsn(String label) { dashboard.updateEgressAsn(label); }
         @Override public void resolver(Ip ip, DnsAggregate measured) {
             if (measured == null) {
-                dashboard.updateResolver(ip, "—", "—", DashboardScreen.DnsStatus.DISABLED);
+                dashboard.updateResolver(ip, "—/—", DashboardScreen.DnsStatus.DISABLED);
                 return;
             }
             DashboardScreen.DnsStatus status = measured.ok() == 0 ? DashboardScreen.DnsStatus.ERROR
                     : measured.ok() < measured.total() ? DashboardScreen.DnsStatus.DEGRADED : DashboardScreen.DnsStatus.OK;
-            dashboard.updateResolver(ip, Text.msOrDash(measured.ok() > 0 ? Math.round(measured.sumMs() / measured.ok()) : -1),
-                    Text.msOrDash(Math.round(measured.dnssecMs())), status);
+            // PROMEDIO DE LOS TIPOS QUE RESPONDIERON / CONSULTA CON BIT DO; EL GUION SUSTITUYE AL LADO SIN MEDIDA
+            long average = measured.ok() > 0 ? Math.round(measured.sumMs() / measured.ok()) : -1, dnssec = Math.round(measured.dnssecMs());
+            dashboard.updateResolver(ip, (average < 0 ? "—" : average + "ms") + "/" + (dnssec < 0 ? "—" : dnssec + "ms"), status);
         }
         @Override public void dnsHealth(List<DnsHealth> health) { dashboard.updateDnsHealth(health); }
         @Override public void hotVisor(List<HotVisor.Row> rows) { dashboard.updateHotVisor(rows); }
         @Override public void hotVisorPaused(boolean bandwidth) {
             dashboard.hotVisorHint(bandwidth ? "En pausa: medición de ancho de banda en curso." : DashboardScreen.HOT_WAITING);
         }
-        @Override public void trace(List<Traceroute.Leg> legs, boolean v4Mapped, String status) {
-            dashboard.updateTrace(displayLegs(legs, v4Mapped), status);
+        @Override public void trace(List<Traceroute.Leg> legs, boolean v4Mapped, String status, boolean complete) {
+            dashboard.updateTrace(displayLegs(legs, v4Mapped), status, complete);
         }
         // EL FOCO SALE DEL BOTON ANTES DE DESHABILITARLO PARA QUE EL SCROLL NO SALTE AL SIGUIENTE CAMPO
         @Override public void traceBusy(boolean busy) {

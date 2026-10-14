@@ -434,8 +434,18 @@ public final class LanMonitor {
                 return new Traffic(ifIndex, adapter, 0,
                         0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
                         false, false, false,
-                        0, 0, 0, 0, 0, 0, 0, 0, 0, level, unavailableReason);
+                        0, 0, 0, 0, 0, 0, 0, 0, 0, Level.UNKNOWN, level, unavailableReason);
             }
+            // LA TORMENTA BROADCAST/MULTICAST USA LOS MISMOS UMBRALES DE VENTANA QUE EL NIVEL GENERAL, CON SUS PROPIOS INTERVALOS;
+            // SIN VENTANA VALIDA (SEGUNDA MUESTRA PENDIENTE O HISTORIAL DESCARTADO) QUEDA SIN MEDIR
+            int severeStorm = 0, elevatedStorm = 0;
+            for (Interval value: window) {
+                int storm = value.in().severeStorm() || value.out().severeStorm() ? 2 : value.in().storm() || value.out().storm() ? 1 : 0;
+                if (storm == 2) severeStorm++;
+                if (storm > 0) elevatedStorm++;
+            }
+            Level nonUnicast = severeStorm >= 3 ? Level.DANGER : elevatedStorm >= 3 || severeStorm > 0 ? Level.WARNING
+                    : level == Level.UNKNOWN || window.isEmpty() ? Level.UNKNOWN : Level.GOOD;
             Direction risk = shown.risk();
             String reason = reason(level, window, shown, unavailableReason);
             return new Traffic(ifIndex, adapter, shown.sampleMs(),
@@ -446,7 +456,7 @@ public final class LanMonitor {
                     shown.in().broadcastBps(), shown.out().broadcastBps(),
                     shown.in().multicastBps(), shown.out().multicastBps(), shown.in().nonUnicastPps(),
                     shown.out().nonUnicastPps(), risk.nonUnicastRatio() * 100.0, risk.broadcastRatio() * 100.0,
-                    risk.broadcastPart() * 100.0, level, reason);
+                    risk.broadcastPart() * 100.0, nonUnicast, level, reason);
         }
     }
 
@@ -560,7 +570,7 @@ public final class LanMonitor {
     private record Direction(long bps, long pps, long broadcastBps, long multicastBps, long nonUnicastPps,
                              long errorPps, long discardPps, long unknownPps, double utilization,
                              double nonUnicastRatio, double broadcastRatio, double broadcastPart,
-                             boolean elevated, boolean severe, Kind kind) {
+                             boolean elevated, boolean severe, boolean storm, boolean severeStorm, Kind kind) {
         private static Direction of(long octets, long unicastPkts, long nonUnicastPkts, long multicastOctets,
                                     long broadcastOctets, long errors, long discards, long unknown,
                                     long linkSpeed, int statusFlags, double seconds) {
@@ -596,7 +606,8 @@ public final class LanMonitor {
                     : broadcastPart >= SEVERE_BROADCAST_PART ? Kind.BROADCAST
                     : broadcastPart <= 0.40 ? Kind.MULTICAST : Kind.MIXED;
             return new Direction(bps, pps, broadcastBps, multicastBps, nonUnicastPps, errorPps, discardPps,
-                    unknownPps, utilization, packetRatio, broadcastRatio, broadcastPart, elevated, severe, kind);
+                    unknownPps, utilization, packetRatio, broadcastRatio, broadcastPart, elevated, severe,
+                    nonUnicast, severeNonUnicast, kind);
         }
 
         private int rank() {

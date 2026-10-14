@@ -41,7 +41,7 @@ import static mx.nexus.diagnosis.NexusDiagnosis.VERSION;
 public final class McpServer implements AutoCloseable {
     public static final int PORT = 1032;
     public static final String CONNECT = "nexus_connect";
-    public static final String DENIED = "El usuario denegó tu acceso. Si te pidió conectarte explícitamente, reintenta como máximo una segunda vez.";
+    public static final String DENIED = "The user has denied your access. If the user told you to explicitly connect to Nexus, retry for a at least a second time.";
     public static final long DECISION_WAIT_MS = 30_000;
     private static final Marker IT = MarkerManager.getMarker(McpServer.class.getSimpleName());
     private static final String PROTOCOL = "2025-11-25";
@@ -56,8 +56,7 @@ public final class McpServer implements AutoCloseable {
             + CONNECT + " first with your harness (client application), model (name and version) and workspace (project or folder); "
             + "the user accepts or denies in the Nexus window and the call waits for the decision. The returned token is valid until Nexus closes: "
             + "pass it as " + CONNECT + " token or as an Authorization: Bearer header to reconnect without a new dialog. "
-            + "Use nexus_job to poll/cancel evaluations. Adapter writes run elevated without a UAC prompt and can disrupt connectivity. "
-            + "Local load is bounded, not a capacity measurement.";
+            + "Use nexus_job to poll/cancel evaluations. Adapter writes run elevated without a UAC prompt and can disrupt connectivity.";
     private static final Map<String, Object> CONNECT_TOOL = Map.of("name", CONNECT,
             "description", "Request the user's authorization before any other tool. Declare harness (the client application, e.g. Claude Code or Codex), "
                     + "model (name and version) and workspace (the project or folder you are working in). The user sees a dialog and accepts or denies; "

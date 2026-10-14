@@ -2,9 +2,6 @@
 
 .root { -fx-font-family: "Segoe UI", "Segoe UI Variable Text", system-ui, sans-serif; -fx-font-size: 14px; -fx-background-color: -nx-bg; }
 .label { -fx-text-fill: -nx-text; }
-.nx-load-level .track { -fx-background-color: -nx-border; -fx-background-radius: 4; -fx-pref-height: 6; }
-.nx-load-level .thumb { -fx-background-color: -nx-accent-fg; -fx-background-radius: 12; -fx-padding: 8; }
-.nx-load-level .axis { -fx-tick-label-fill: -nx-text-muted; }
 .nx-glyph { -fx-font-family: "Font Awesome 5 Free Solid"; -fx-font-smoothing-type: gray; -fx-text-fill: -nx-text-muted; }
 .nx-glyph.nx-brand-glyph { -fx-font-family: "Font Awesome 5 Brands Regular"; }
 .nx-app-bg, .nx-window-frame, .nx-page { -fx-background-color: -nx-bg-side; }
@@ -19,13 +16,12 @@
     -fx-border-width: 0 0 1 0;
     -fx-padding: 10 18;
 }
-.nx-toolbar-title { -fx-font-family: "Segoe UI Semibold"; -fx-font-size: 14px; -fx-text-fill: -nx-text; }
 .nx-card-header, .nx-dialog-actions { -fx-alignment: center-left; }
 .nx-dialog-actions { -fx-alignment: center-right; }
 .nx-view { -fx-spacing: 18; -fx-padding: 20; }
 .nx-grid { -fx-hgap: 14; -fx-vgap: 14; }
 .nx-card.nx-dialog { -fx-padding: 20; -fx-background-color: -nx-bg-modal; }
-.nx-panel, .nx-adapter-panel {
+.nx-panel, .nx-adapter-metric {
     -fx-background-color: -nx-bg-inset;
     -fx-background-radius: 10;
     -fx-border-color: -nx-border;
@@ -76,15 +72,22 @@
 .nx-overview-notice.nx-state-warn { -fx-background-color: -nx-warn-surface; -fx-border-color: -nx-warn-border; }
 .nx-overview-notice.nx-state-bad { -fx-background-color: -nx-bad-surface; -fx-border-color: -nx-bad-border; }
 .nx-overview-notice:hover, .nx-overview-notice:focused { -fx-border-color: -nx-accent; }
-.nx-adapter-panel { -fx-padding: 8; }
-.nx-adapter-metric {
-    -fx-background-color: -nx-bg-card;
-    -fx-background-radius: 7;
-    -fx-border-color: -nx-border;
-    -fx-border-radius: 7;
-    -fx-padding: 10 12;
-    -fx-min-height: 76;
+/* DIVISIONES DEL ADAPTADOR SOBRE LA TARJETA, COMO LAS DEMAS; EL MARCADOR DEL SELECTOR SIGUE CONECTADO (ACENTO) O NO (AMBAR). */
+.nx-adapter-metric { -fx-min-height: 76; }
+.nx-seg-thumb { -fx-stroke: transparent; }
+.nx-seg-thumb-on { -fx-fill: -nx-accent; }
+.nx-seg-thumb-off { -fx-fill: -nx-warning; }
+.nx-seg .toggle-button:selected .nx-seg-thumb-on { -fx-fill: -nx-ink; }
+.nx-status-glyph-sm {
+    -fx-min-width: 18;
+    -fx-min-height: 18;
+    -fx-max-width: 18;
+    -fx-max-height: 18;
+    -fx-alignment: center;
+    -fx-background-color: transparent;
+    -fx-border-width: 0;
 }
+.nx-state-badge.nx-clickable:focused { -fx-border-color: -nx-accent; }
 .nx-ip-group { -fx-padding: 6 0; }
 .nx-ip-group-separated { -fx-border-color: -nx-border transparent transparent transparent; -fx-border-width: 1 0 0 0; }
 .nx-ip-values { -fx-padding: 0 0 0 10; }
@@ -222,6 +225,8 @@
 }
 .nx-subnet-tab:hover { -fx-background-color: -nx-fill-strong; }
 .nx-subnet-tab:active { -fx-background-color: -nx-accent-surface; -fx-border-color: -nx-accent; }
+/* ESTA PC ES EL ORIGEN FIJO DEL ESQUEMA: NO SE SELECCIONA NI REACCIONA AL PUNTERO. */
+.nx-subnet-tab-origin, .nx-subnet-tab-origin:hover { -fx-background-color: -nx-fill; -fx-cursor: default; }
 .nx-bw-value { -fx-font-family: "Segoe UI Semibold"; -fx-font-size: 34px; -fx-text-fill: -nx-accent-fg; }
 .nx-bw-value:upload { -fx-text-fill: -nx-info-fg; }
 .nx-row-rule { -fx-border-color: transparent transparent -nx-border transparent; -fx-border-width: 0 0 1 0; }

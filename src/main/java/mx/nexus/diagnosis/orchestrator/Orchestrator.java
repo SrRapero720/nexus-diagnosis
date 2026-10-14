@@ -19,8 +19,8 @@ import static mx.nexus.diagnosis.NexusDiagnosis.LOGGER;
 /**
  * Ejecutor de las tareas de diagnóstico. Las tareas ligeras y todos los temporizadores corren en el hilo ligero
  * compartido; las pesadas en un pool acotado con una sola ronda en vuelo por tarea y los trabajos puntuales del usuario
- * en otro pool propio. Una exclusividad activa (ancho de banda, herramienta de carga) suspende e interrumpe las tareas
- * no esenciales y una publicación nunca acepta resultados obsoletos.
+ * en otro pool propio. Una exclusividad activa (la medición de ancho de banda) suspende e interrumpe las tareas no
+ * esenciales y una publicación nunca acepta resultados obsoletos.
  */
 public final class Orchestrator implements AutoCloseable {
     // CADA TAREA PESADA TIENE COMO MUCHO UNA RONDA EN VUELO: ESTE TOPE SOLO ENCOLA SI CASI TODAS COINCIDEN A LA VEZ
@@ -38,7 +38,7 @@ public final class Orchestrator implements AutoCloseable {
     public enum Impact { LIGHT, HEAVY }
 
     /** Motivo de una exclusividad que suspende las tareas no esenciales. */
-    public enum Exclusive { BANDWIDTH, TOOL }
+    public enum Exclusive { BANDWIDTH }
 
     /** Cuerpo de una ronda; recibe el contexto que decide si sus resultados siguen vigentes. */
     @FunctionalInterface

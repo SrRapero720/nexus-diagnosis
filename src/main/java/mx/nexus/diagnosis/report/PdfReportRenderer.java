@@ -373,30 +373,30 @@ public final class PdfReportRenderer {
         d.heading2("Traceroute");
         measured(d, s.at());
         d.field("Destino", Text.dash(s.host()) + " (" + Text.dash(s.family()) + ")", INK);
+        // UN SOLO TRAYECTO: LOS TRAMOS FÍSICO Y VPN SE ENCADENAN Y SE NUMERAN EN SECUENCIA, COMO EN LA VENTANA
+        List<Hop> hops = new ArrayList<>();
         if (s.legs().size() > 1) {
+            List<String> route = new ArrayList<>();
             for (var leg: s.legs()) {
-                d.heading2(leg.label());
-                d.field("Ruta", (leg.source() == null ? "—" : leg.source().text()) + " → " + (leg.target() == null ? "—" : leg.target().text()), INK);
-                d.field("Alcance", leg.detail(), INK);
-                List<String[]> rows = new ArrayList<>();
-                for (var hop: leg.hops()) rows.add(new String[]{Integer.toString(hop.n()),
-                        hop.ok() ? hop.ip().text() : "· · ·", hop.ok() ? hop.ms() : "sin respuesta"});
-                d.table(new String[]{"TTL", "IP", "Estado"}, new double[]{0.08, 0.46, 0.46}, rows, "Sin evidencia del tramo");
+                hops.addAll(leg.hops());
+                route.add(leg.target() == null || leg.hops().isEmpty() && !leg.detail().isBlank() ? leg.label() + ": " + leg.detail()
+                        : leg.source().text() + " → " + leg.target().text());
             }
-            return;
-        }
+            d.field("Ruta", String.join(" · ", route), INK);
+        } else hops.addAll(s.hops());
         boolean anyHost = false;
-        for (Hop h: s.hops())
+        for (Hop h: hops)
             if (h.host() != null && !h.host().isBlank()) {
                 anyHost = true;
                 break;
             }
         List<String[]> rows = new ArrayList<>();
-        for (Hop h: s.hops()) {
+        for (int index = 0; index < hops.size(); index++) {
+            Hop h = hops.get(index);
             String ip = h.ok() ? h.ip().text() : "· · ·";
             String est = h.ok() ? "respondió " + Text.dash(h.ms()) : "sin respuesta";
-            rows.add(anyHost ? new String[]{Integer.toString(h.n()), ip, Text.dash(h.host()), est}
-                    : new String[]{Integer.toString(h.n()), ip, est});
+            rows.add(anyHost ? new String[]{Integer.toString(index + 1), ip, Text.dash(h.host()), est}
+                    : new String[]{Integer.toString(index + 1), ip, est});
         }
         if (anyHost) {
             d.table(new String[]{"#", "IP", "Host", "Estado"}, new double[]{0.07, 0.31, 0.34, 0.28}, rows,
@@ -756,11 +756,12 @@ public final class PdfReportRenderer {
                 String evidence = "—";
                 if (dev.evidence() != null) {
                     evidence = Text.dash(dev.evidence().label()) + "\nFuente IPv6: "
-                            + dev.evidence().ipv6Source().name() + "\nADB conecta/empareja/heredado: "
-                            + yesNo(dev.evidence().adbConnect()) + "/" + yesNo(dev.evidence().adbPairing()) + "/"
-                            + yesNo(dev.evidence().adbLegacy()) + "\nModelo: " + Text.dash(dev.evidence().model())
-                            + " · Nombre: " + Text.dash(dev.evidence().announcedName())
-                            + " · Ausencias ADB: " + dev.evidence().adbMisses();
+                            + dev.evidence().ipv6Source().name() + "\nAnuncios de móvil: "
+                            + (dev.evidence().mobile() ? String.join(" + ", dev.evidence().sources()) : "—")
+                            + " · ADB conecta/empareja/heredado: " + yesNo(dev.evidence().adbConnect()) + "/"
+                            + yesNo(dev.evidence().adbPairing()) + "/" + yesNo(dev.evidence().adbLegacy())
+                            + "\nModelo: " + Text.dash(dev.evidence().model()) + " · Nombre: " + Text.dash(dev.evidence().announcedName())
+                            + " · Formato: " + dev.evidence().form().name() + " · Ausencias: " + dev.evidence().misses();
                     var services = dev.evidence().services();
                     if (!services.model().isBlank()) identity += "\nModelo: " + services.model();
                     if (!services.source().isBlank()) evidence += "\nServicios: " + services.source();

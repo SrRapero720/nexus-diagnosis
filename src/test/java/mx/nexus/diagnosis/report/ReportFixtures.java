@@ -93,8 +93,8 @@ final class ReportFixtures {
                 24, 22, 3);
 
         PingStats ping = new PingStats(12, 10, 14, 20, 5, 0, new double[]{10, 12, 14, 20});
-        List<Hop> trace = List.of(new Hop(1, Ip.parse("192.168.1.1"), "router.lan", "1 ms"),
-                new Hop(2, null, "", ""));
+        List<Hop> trace = List.of(new Hop(1, Ip.parse("192.168.1.1"), "router.lan", List.of(1.0, 1.0, 1.0)),
+                new Hop(2, null, "", List.of(-1.0, -1.0, -1.0)));
         BandwidthResult bw = new BandwidthResult(95.5, 40.2, 3.1, true, "");
 
         Iphlp.IfStats stats = new Iphlp.IfStats(12, "Ethernet", "Marvell AQtion 10Gbit", 0, 0, 1, 1, 1,
@@ -122,7 +122,7 @@ final class ReportFixtures {
                 950_000_000, 100_000_000, 100_000, 10_000,
                 1, 0, 100, 0, 0, 95.0, 10.0, false, false, false,
                 8_500_000, 350_000, 120_000, 80_000, 6_200, 240,
-                62.5, 37.0, 91.0, LanAnomalies.Level.DANGER,
+                62.5, 37.0, 91.0, LanAnomalies.Level.DANGER, LanAnomalies.Level.DANGER,
                 "Tormenta broadcast entrante sostenida (4/5 intervalos severos)");
         LanAnomalies.IpConflict conflict = new LanAnomalies.IpConflict(12, "Ethernet", Ip.parse("192.168.1.50"),
                 List.of(Mac.parse("00:11:22:33:44:55"), Mac.parse("66:77:88:99:AA:BB")),
@@ -179,7 +179,8 @@ final class ReportFixtures {
                 "Router", Segment.Kind.PRIMARY_DHCP, Segment.Layout.CHAIN, 0, List.of(
                 new Device(Ip.parse("192.168.1.1"), Mac.parse("AA:BB:CC:DD:EE:FF"), true, null, Ip.parse("fe80::1")),
                 new Device(Ip.parse("192.168.1.10"), Mac.parse("CC:DD:EE:FF:00:11"), false, Ip.parse("2806:2f0:71c0::10"), Ip.parse("fe80::10"),
-                        new HostEvidence(HostEvidence.Ipv6Source.EUI64_ICMP, true, false, false, "Pixel 8", "my-laptop"))), "", ""),
+                        HostEvidence.NONE.withIpv6(HostEvidence.Ipv6Source.EUI64_ICMP).withMobile(true, false, false, false, false,
+                                HostEvidence.Form.UNKNOWN, "Pixel 8", "my-laptop"))), "", ""),
                 new Segment("path:12:192.168.0.1", "lan:12:192.168.1.0/24", Ip.parse("192.168.0.1"), "ONT", Segment.Kind.ONT,
                         Segment.Layout.CHAIN, 1, List.of(new Device(Ip.parse("192.168.0.1"), null, true, null, null),
                         new Device(Ip.parse("192.168.0.42"), null, false, null, null)),

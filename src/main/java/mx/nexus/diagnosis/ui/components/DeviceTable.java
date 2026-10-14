@@ -3,7 +3,9 @@ package mx.nexus.diagnosis.ui.components;
 import mx.nexus.diagnosis.component.ServiceProbe;
 import mx.nexus.diagnosis.data.Device;
 import mx.nexus.diagnosis.data.DeviceKind;
+import mx.nexus.diagnosis.data.HostEvidence;
 import mx.nexus.diagnosis.data.Ip;
+import mx.nexus.diagnosis.data.ServiceInfo;
 import mx.nexus.diagnosis.data.State;
 import mx.nexus.diagnosis.data.Wan;
 import java.util.ArrayList;
@@ -27,15 +29,9 @@ import static mx.nexus.diagnosis.ui.components.Components.*;
 public final class DeviceTable {
     private static final TableColumnSpec[] FULL = {
             new TableColumnSpec("", 36, Pos.CENTER, false), new TableColumnSpec("Dispositivo", 104, Pos.CENTER_LEFT, true),
-            new TableColumnSpec("Host", 104, Pos.CENTER_LEFT, true), new TableColumnSpec("Fabricante", 104, Pos.CENTER_LEFT, true),
-            new TableColumnSpec("IPv4", 104, Pos.CENTER_LEFT, true), new TableColumnSpec("IPv6 (pública / local)", 104, Pos.CENTER_LEFT, true),
-            new TableColumnSpec("MAC", 104, Pos.CENTER_LEFT, true), new TableColumnSpec("Estado", 104, Pos.CENTER_LEFT, true),
-            new TableColumnSpec("Acciones", 184, Pos.CENTER_RIGHT, false)
-    };
-    private static final TableColumnSpec[] COMPACT = {
-            new TableColumnSpec("Hostname", 140, Pos.CENTER_LEFT, true), new TableColumnSpec("IP local / IPv6 pública", 210, Pos.CENTER_LEFT, true),
-            new TableColumnSpec("MAC", 140, Pos.CENTER_LEFT, true), new TableColumnSpec("Estado", 100, Pos.CENTER_LEFT, true),
-            new TableColumnSpec("Ping", 85, Pos.CENTER_LEFT, true), new TableColumnSpec("Acciones", 164, Pos.CENTER_RIGHT, false)
+            new TableColumnSpec("Host", 104, Pos.CENTER_LEFT, true), new TableColumnSpec("IPv4", 104, Pos.CENTER_LEFT, true),
+            new TableColumnSpec("IPv6 (pública / local)", 104, Pos.CENTER_LEFT, true), new TableColumnSpec("MAC", 104, Pos.CENTER_LEFT, true),
+            new TableColumnSpec("Estado", 104, Pos.CENTER_LEFT, true), new TableColumnSpec("Acciones", 184, Pos.CENTER_RIGHT, false)
     };
     private DeviceTable() {}
 
@@ -46,40 +42,51 @@ public final class DeviceTable {
         void scan(String connection, Device device);
     }
 
-    /** Tabla vacía con el esquema de Inicio o el compacto del saturador. */
-    public static Table table(boolean compact) {
-        return Components.table(compact ? COMPACT : FULL);
-    }
-
-    public static HBox compact(Device d, String connection, String ping, Actions actions) {
-        VBox ips = new VBox(copyCell(d.ip().v6() ? "—" : d.ip().text(), SCALE_VALUE, Tone.TEXT), copyCell(v6(d, true), SCALE_LABEL, Tone.SOFT),
-                copyCell(v6(d, false), SCALE_TAG, Tone.SUBTLE));
-        return columnRow(true, COMPACT, d.hostname().isBlank() ? colored(d.name().isBlank() ? d.ip().text() : d.name(), SCALE_VALUE, Tone.TEXT) : copyCell(d.hostname(), SCALE_VALUE, Tone.TEXT),
-                ips, copyCell(d.mac() == null ? "—" : d.mac().text(), SCALE_LABEL, Tone.MUTED), presence(d),
-                colored(ping, SCALE_LABEL, Tone.SOFT), controls(d, connection, actions));
+    /** Tabla vacía con el esquema de dispositivos de Inicio. */
+    public static Table table() {
+        return Components.table(FULL);
     }
 
     // wans SON LAS WAN CUYA RUTA PRIVADA ES ESTE EQUIPO: SU IP PUBLICA SE ANOTA BAJO SU IPV4
     public static HBox row(Device d, List<Wan> wans, String connection, Actions actions) {
-        DeviceKind kind = DeviceKind.classify(d.vendor(), d.name() + ' ' + d.hostname(), d.router(), d.evidence().android(), d.evidence().services());
+        HostEvidence evidence = d.evidence();
+        ServiceInfo services = evidence.services();
+        // EL INVENTARIO YA CLASIFICO; SIN TIPO, LA FILA DEDUCE UNO CON TODO LO QUE SABE DEL EQUIPO
+        DeviceKind kind = d.kind() != null ? d.kind() : DeviceKind.classify(d.vendor(), d.name() + ' ' + d.hostname() + ' '
+                + evidence.model() + ' ' + evidence.announcedName(), d.router(), evidence, services);
         boolean quiet = d.presence() != Device.Presence.OBSERVED;
         StackPane ico = new StackPane(icon(glyphFor(kind), 20, quiet ? Tone.SUBTLE : d.router() ? Tone.ACCENT : Tone.SOFT));
         ico.getStyleClass().add("nx-dev-icon");
-        VBox name = new VBox(colored(d.name().isBlank() ? d.ip().text() : d.name(), SCALE_VALUE, Tone.TEXT),
-                colored((d.kind() == null ? kind : d.kind()).label(), SCALE_TAG, Tone.SUBTLE));
-        if (!d.evidence().services().model().isBlank() && !d.evidence().services().model().equals(d.name()))
-            name.getChildren().add(colored(d.evidence().services().model(), SCALE_TAG, Tone.MUTED));
-        String evidence = d.evidence().label();
-        if (!evidence.isBlank()) name.getChildren().add(colored(evidence, SCALE_MICRO, Tone.SUBTLE));
-        VBox ipv6 = new VBox(copyCell(v6(d, true), SCALE_LABEL, Tone.SOFT), copyCell(v6(d, false), SCALE_TAG, Tone.SUBTLE));
-        VBox ipv4 = new VBox(copyCell(d.ip().v6() ? "—" : d.ip().text(), SCALE_VALUE, Tone.TEXT));
-        for (Wan wan: wans) ipv4.getChildren().add(copyCell(wan.publicIp() + " · pública", wan.publicIp().text(), null, SCALE_LABEL, Tone.SOFT));
+        // UNA IMPRESORA SE NOMBRA POR SU ANUNCIO O SU MODELO, UN MOVIL POR EL NOMBRE QUE EL MISMO ANUNCIA O SU MODELO;
+        // EL RESTO POR SU FABRICANTE, SU HOST O SU IP
+        String model = !services.model().isBlank() ? services.model() : evidence.model();
+        String title = kind == DeviceKind.PRINTER && !services.name().isBlank() ? services.name()
+                : kind == DeviceKind.PRINTER && !model.isBlank() ? model
+                : kind.mobile() && !evidence.announcedName().isBlank() ? evidence.announcedName()
+                : kind.mobile() && !model.isBlank() ? model
+                : !d.vendor().isBlank() ? d.vendor() : !d.hostname().isBlank() ? d.hostname() : d.ip().text();
+        VBox name = new VBox(colored(title, SCALE_VALUE, Tone.TEXT), colored(kind.label(), SCALE_TAG, Tone.SUBTLE));
+        if (!model.isBlank() && !model.equals(title)) name.getChildren().add(colored(model, SCALE_TAG, Tone.MUTED));
+        String label = evidence.label();
+        if (!label.isBlank()) name.getChildren().add(colored(label, SCALE_MICRO, Tone.SUBTLE));
+        // LAS CELDAS DE IP SOLO LLEVAN LAS LINEAS QUE EXISTEN Y SE CENTRAN EN LA FILA COMO LAS DEMAS CELDAS
+        VBox ipv4 = new VBox(d.ip().v6() ? colored("—", SCALE_VALUE, Tone.SUBTLE) : copyCell(d.ip().text(), SCALE_VALUE, Tone.TEXT));
+        for (Wan wan: wans) ipv4.getChildren().add(copyCell(wan.publicIp().text(), wan.publicIp().text(),
+                "IP pública validada por la ruta privada " + wan.hop(), SCALE_LABEL, Tone.SOFT));
+        // MISMO CRITERIO QUE EL PANEL DE ADAPTADORES: PUBLICA SI ES GLOBAL, LOCAL CUALQUIER OTRA IPV6 ASIGNABLE
+        VBox ipv6 = new VBox();
+        for (boolean global: new boolean[]{true, false}) {
+            String text = d.v6(global).stream().map(Ip::text).collect(Collectors.joining("\n"));
+            if (!text.isEmpty()) ipv6.getChildren().add(copyCell(text, global ? SCALE_LABEL : SCALE_TAG, global ? Tone.SOFT : Tone.SUBTLE));
+        }
+        if (ipv6.getChildren().isEmpty()) ipv6.getChildren().add(colored("—", SCALE_LABEL, Tone.SUBTLE));
+        ipv4.setAlignment(Pos.CENTER_LEFT);
+        ipv6.setAlignment(Pos.CENTER_LEFT);
         return columnRow(true, FULL, ico, name, d.hostname().isBlank() ? colored("—", SCALE_LABEL, Tone.SUBTLE) : copyCell(d.hostname(), SCALE_LABEL, Tone.SOFT),
-                colored(d.vendor().isBlank() ? "—" : d.vendor(), SCALE_VALUE, Tone.SOFT), ipv4, ipv6, copyCell(d.mac() == null ? "—" : d.mac().text(), SCALE_LABEL, Tone.MUTED),
-                presence(d), controls(d, connection, actions));
+                ipv4, ipv6, copyCell(d.mac() == null ? "—" : d.mac().text(), SCALE_LABEL, Tone.MUTED), presence(d), controls(d, kind, connection, actions));
     }
 
-    private static HBox controls(Device d, String connection, Actions actions) {
+    private static HBox controls(Device d, DeviceKind kind, String connection, Actions actions) {
         // DIRECCIONES PARA ACTUAR: LA IPV4 Y LUEGO SUS IPV6 PUBLICAS Y LOCALES, SIN REPETIR
         List<Ip> addresses = new ArrayList<>();
         if (!d.ip().v6()) addresses.add(d.ip());
@@ -92,9 +99,7 @@ public final class DeviceTable {
         ping.setId("device-ping"); wake.setId("device-wake"); scan.setId("device-scan");
         HBox controls = new HBox(4, ping, wake, scan);
         List<String> portals = d.evidence().services().portals();
-        boolean router = (d.kind() == null ? DeviceKind.classify(d.vendor(), d.name() + ' ' + d.hostname(), d.router(),
-                d.evidence().android(), d.evidence().services()) : d.kind()) == DeviceKind.ROUTER;
-        if (portals.isEmpty() && router && !d.ip().v6()) portals = List.of(ServiceProbe.portal(d.ip(), 80));
+        if (portals.isEmpty() && kind == DeviceKind.ROUTER && !d.ip().v6()) portals = List.of(ServiceProbe.portal(d.ip(), 80));
         if (!portals.isEmpty()) {
             Button portal = choice(I_GLOBE, "Abrir portal", portals, target -> target, target -> actions.portal(connection, d, target));
             portal.setId("device-portal");
@@ -136,11 +141,5 @@ public final class DeviceTable {
             case PENDING -> State.NEUTRAL;
             case OBSERVED -> State.GOOD;
         }, status, "Estado: " + status);
-    }
-
-    // MISMO CRITERIO QUE EL PANEL DE ADAPTADORES: PUBLICA SI ES GLOBAL, LOCAL CUALQUIER OTRA IPV6 ASIGNABLE
-    private static String v6(Device d, boolean global) {
-        String text = d.v6(global).stream().map(Ip::text).collect(Collectors.joining("\n"));
-        return text.isBlank() ? "—" : text;
     }
 }

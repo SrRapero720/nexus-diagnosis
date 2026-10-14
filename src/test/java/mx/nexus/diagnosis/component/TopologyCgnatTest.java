@@ -240,15 +240,20 @@ class TopologyCgnatTest {
                 new Device(Ip.parse("192.168.1.42"), PHONE, false,
                         Ip.parse("2806:2f0:71c0:f527:18a9:2ff:fef6:f4b6"), Ip.parse("fe80::18a9:2ff:fef6:f4b6"), v6),
                 new Device(Ip.parse("192.168.1.43"), Mac.parse("AA:BB:CC:DD:EE:FF"), false, null, null, HostEvidence.NONE));
-        AdbDiscovery.Evidence adb = new AdbDiscovery.Evidence(ips("192.168.1.42"), "Pixel 8", "Jorge Pixel",
-                true, false, false);
+        MobileDiscovery.Evidence adb = new MobileDiscovery.Evidence(ips("192.168.1.42"), "Pixel 8", "Jorge Pixel",
+                true, false, false, false, false, HostEvidence.Form.UNKNOWN);
+        MobileDiscovery.Evidence share = new MobileDiscovery.Evidence(ips("192.168.1.42"), "", "Pixel de Jorge",
+                false, false, false, true, false, HostEvidence.Form.PHONE);
 
-        List<Device> enriched = Topology.applyAdb(hosts, List.of(adb), ipv6Adapter(), List.of());
+        List<Device> enriched = Topology.applyMobile(hosts, List.of(adb, share), ipv6Adapter(), List.of());
 
         assertTrue(enriched.getFirst().evidence().android());
+        assertTrue(enriched.getFirst().evidence().quickShare());
         assertEquals("Pixel 8", enriched.getFirst().evidence().model());
+        assertEquals("Jorge Pixel", enriched.getFirst().evidence().announcedName(), "the first announced name is kept");
+        assertEquals(HostEvidence.Form.PHONE, enriched.getFirst().evidence().form());
         assertEquals(HostEvidence.Ipv6Source.EUI64_ICMP, enriched.getFirst().evidence().ipv6Source());
-        assertFalse(enriched.get(1).evidence().android());
+        assertFalse(enriched.get(1).evidence().mobile());
     }
 
     @Test

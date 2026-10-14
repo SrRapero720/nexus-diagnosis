@@ -175,7 +175,7 @@ class OrchestratorTest {
     void exclusivityPausesOnlyItsTasksDiscardsTheirRoundAndReturnsMissedTurnsWhenReleased() throws Exception {
         try (Orchestrator orchestrator = new Orchestrator()) {
             CountDownLatch entered = new CountDownLatch(1), release = new CountDownLatch(1);
-            AtomicInteger probes = new AtomicInteger(), wifi = new AtomicInteger(), essential = new AtomicInteger();
+            AtomicInteger probes = new AtomicInteger(), essential = new AtomicInteger();
             List<String> published = new CopyOnWriteArrayList<>();
             orchestrator.task("probe", Impact.HEAVY, 0, () -> 60_000, run -> {
                 if (probes.incrementAndGet() == 1) {
@@ -183,27 +183,20 @@ class OrchestratorTest {
                     release.await();
                 }
                 run.publish(() -> published.add("probe " + probes.get()));
-            }, Exclusive.BANDWIDTH, Exclusive.TOOL).restart();
-            orchestrator.task("wifi", Impact.LIGHT, 0, () -> 20, run -> wifi.incrementAndGet(), Exclusive.TOOL).restart();
-            orchestrator.task("load monitor", Impact.LIGHT, 0, () -> 20, run -> essential.incrementAndGet()).restart();
+            }, Exclusive.BANDWIDTH).restart();
+            orchestrator.task("wifi", Impact.LIGHT, 0, () -> 20, run -> essential.incrementAndGet()).restart();
             assertTrue(entered.await(1, TimeUnit.SECONDS));
             orchestrator.exclusive(Exclusive.BANDWIDTH, true);
-            assertTrue(orchestrator.exclusive() && orchestrator.exclusive(Exclusive.BANDWIDTH) && !orchestrator.exclusive(Exclusive.TOOL));
+            assertTrue(orchestrator.exclusive() && orchestrator.exclusive(Exclusive.BANDWIDTH));
             release.countDown();
-            int wifiBefore = wifi.get(), essentialBefore = essential.get();
+            int essentialBefore = essential.get();
             Thread.sleep(150);
             assertTrue(published.isEmpty(), "the round in flight when the bandwidth test started cannot publish");
             assertEquals(1, probes.get(), "a paused task does not start new rounds");
-            assertTrue(wifi.get() > wifiBefore, "a task the bandwidth test does not pause keeps running");
-            assertTrue(essential.get() > essentialBefore);
+            assertTrue(essential.get() > essentialBefore, "a task the bandwidth test does not pause keeps running");
             orchestrator.exclusive(Exclusive.BANDWIDTH, false);
             await(() -> !published.isEmpty());
             assertEquals(List.of("probe 2"), published, "the discarded round is repeated once the link is free");
-            orchestrator.exclusive(Exclusive.TOOL, true);
-            int wifiPaused = wifi.get();
-            Thread.sleep(100);
-            assertTrue(wifi.get() <= wifiPaused + 1, "the load tool pauses Wi-Fi reads too");
-            orchestrator.exclusive(Exclusive.TOOL, false);
         }
     }
 

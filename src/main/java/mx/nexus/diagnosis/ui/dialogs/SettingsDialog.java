@@ -117,7 +117,7 @@ public final class SettingsDialog {
             }
             if (live == MONITOR) {
                 Label note = styled("Los intervalos guardados se aplican de inmediato. Una comprobación en curso termina antes de su siguiente ronda. "
-                        + "Las pruebas de carga y las herramientas NeXus pausan las sondas automáticas de red.", "nx-sub");
+                        + "Las mediciones de ancho de banda pausan las sondas automáticas de red.", "nx-sub");
                 note.setWrapText(true);
                 sections.addFirst(card(card(11.2, fields, note), I_SETTING, group.label(),
                         styled("Comprobaciones automáticas de conexión", "nx-sub"), null));

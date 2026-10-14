@@ -43,6 +43,7 @@ import java.util.regex.Pattern;
 
 import static mx.nexus.diagnosis.NexusDiagnosis.LOGGER;
 import static mx.nexus.diagnosis.config.NexusConfig.LAN;
+import static mx.nexus.diagnosis.config.NexusConfig.TIMEOUTS;
 import static mx.nexus.diagnosis.config.NexusConfig.TRACE;
 import static mx.nexus.diagnosis.config.NexusConfig.VPN;
 
@@ -54,6 +55,8 @@ public final class Topology {
     private static final int MAX_UPSTREAM_WINDOWS = 8;
     private static final int ROUTER_PAGE_CAP = 16 * 1024;
     private static final int[] UPSTREAM_TCP_PORTS = {80, 443, 631, 5357, 5985, 8006, 5001};
+    // ESPERA POR SONDA DE LA TRAZA DE TRANSITO VPN: SEIS TTL MUDOS DEBEN CABER EN EL PRESUPUESTO DE LA RONDA
+    private static final int TRANSIT_HOP_MS = 1000;
     private static final Semaphore TCP_WINDOWS = new Semaphore(16);
     // CUPO DE LOS BARRIDOS SOBRE EL ABANICO COMPARTIDO: 64 ECOS EN VUELO RECORREN UN /24 EN ~4 TIEMPOS DE ESPERA
     private static final ExecutorService SWEEP = Threads.fanout(64);
@@ -102,29 +105,29 @@ public final class Topology {
             throw new CancellationException("WAN discovery interrupted");
     }
 
-    // SOLO LAS REDES DECLARADAS Y LOS TRAMOS CPE PRIVADOS OBSERVADOS SE CONVIERTEN EN VENTANAS DE DISPOSITIVOS.
+    // SOLO LAS REDES DECLARADAS O ENRUTADAS, LA LAN INFERIDA DEL TUNEL Y LOS TRAMOS CPE PRIVADOS OBSERVADOS SON VENTANAS.
     private static List<Segment> discoverVpns(List<Adapter> adapters, List<Route> routes,
                                               List<Segment> retained, BooleanSupplier current) {
         List<Segment> result = new ArrayList<>();
         Adapter.Snapshot snapshot = AdapterFacts.capture();
         List<Ras.Connection> connections = Ras.connections();
         for (Adapter vpn: adapters) {
-            if (!Diagnostics.selectedGuid().isBlank() && !vpn.guid().equalsIgnoreCase(Diagnostics.selectedGuid())) continue;
             if (!vpn.up() || vpn.category() != Adapter.Category.TUNNEL) continue;
+            Ras.Connection connection = connections.stream().filter(item -> item.name().equalsIgnoreCase(vpn.friendly())).findFirst().orElse(null);
+            Adapter carrier = connection == null ? null : adapter(adapters, NetworkMap.carrier(snapshot, connection));
+            // LA INTERFAZ DE PRUEBAS TAMBIEN CUBRE LA VPN QUE VIAJA ENCAPSULADA POR ELLA: SU PORTADORA ES ESA MISMA SALIDA
+            String selected = Diagnostics.selectedGuid();
+            if (!selected.isBlank() && !vpn.guid().equalsIgnoreCase(selected) && (carrier == null || !carrier.guid().equalsIgnoreCase(selected))) continue;
             requireCurrent(current);
             result.addAll(discoverVpnV6(vpn, routes, retained, current));
             if (vpn.unicastV4().isEmpty()) continue;
             Ip source = vpn.localV4();
             if (source == null) continue;
-            Ras.Connection connection = connections.stream().filter(item -> item.name().equalsIgnoreCase(vpn.friendly())).findFirst().orElse(null);
             List<Future<List<Hop>>> pending = new ArrayList<>();
             Future<List<Hop>> transport = null;
-            if (connection != null) {
-                Adapter carrier = adapter(adapters, NetworkMap.carrier(snapshot, connection));
-                if (carrier != null && connection.remoteEndpoint() != null) {
-                    Ip origin = carrier.localV4();
-                    transport = Threads.fanout().submit(() -> traceFrom(origin, connection.remoteEndpoint(), TRACE.maxHops, current));
-                }
+            if (carrier != null && connection.remoteEndpoint() != null) {
+                Ip origin = carrier.localV4();
+                transport = Threads.fanout().submit(() -> traceFrom(origin, connection.remoteEndpoint(), TRACE.maxHops, current));
             }
             long deadline = System.nanoTime() + LAN.wanTraceBudgetMs * 1_000_000L;
             try {
@@ -144,7 +147,7 @@ public final class Topology {
                 for (Future<?> task: pending) task.cancel(true);
                 if (transport != null) transport.cancel(true);
             }
-            List<Segment> plans = vpnPlans(vpn, routes, VPN.cidrs(), retained, connection == null ? null : connection.peerIp());
+            List<Segment> plans = vpnPlans(vpn, routes, VPN.cidrs(), retained, connection);
             for (Segment plan: plans.stream().limit(MAX_UPSTREAM_WINDOWS).toList()) {
                 requireCurrent(current);
                 Prefix network = plan.network();
@@ -260,10 +263,11 @@ public final class Topology {
     }
 
     static List<Segment> vpnPlans(Adapter vpn, List<Route> routes, List<Prefix> declaredNetworks,
-                                  List<Segment> retained, Ip peerIp) {
+                                  List<Segment> retained, Ras.Connection connection) {
+        Ip peerIp = connection == null ? null : connection.peerIp();
         String root = "vpn:" + vpn.ifIndex() + ':' + vpn.guid();
         Ip source = vpn.localV4();
-        // CADA VENTANA DE BARRIDO GUARDA LA RED DECLARADA, ENRUTADA O ASIGNADA QUE LA ORIGINO
+        // CADA VENTANA DE BARRIDO GUARDA LA RED DECLARADA, ENRUTADA, ASIGNADA O INFERIDA QUE LA ORIGINO
         Map<Prefix, Prefix> windows = new LinkedHashMap<>();
         for (Prefix network: declaredNetworks)
             if (!network.network().v6()) windows.put(window(network.network(), network.length()), network);
@@ -278,13 +282,16 @@ public final class Topology {
         // LAS VPN COMO TAILSCALE ASIGNAN DESDE EL ESPACIO CGNAT: SU RED INTERNA TAMBIEN ES UNA VENTANA VALIDA
         for (AssignedIp ip: vpn.unicastV4()) if (ip.prefixLength() >= 8 && ip.prefixLength() < 32 && ip.ip().scope().internal())
             windows.put(window(ip.ip(), ip.prefixLength()), ip.network());
+        Prefix inferred = vpnWindow(vpn, connection, routes);
+        boolean guessed = inferred != null && windows.putIfAbsent(inferred, inferred) == null;
         List<Segment> plans = new ArrayList<>();
         for (var entry: windows.entrySet()) {
             Prefix window = entry.getKey(), network = entry.getValue();
             Ip access = network.contains(vpn.gatewayV4()) ? vpn.gatewayV4()
                     : vpn.dnsV4().stream().filter(network::contains).findFirst().orElse(null);
-            plans.add(new Segment(root + ":net:" + window, root, window, "LAN VPN", Kind.LAN, Layout.BRANCH,
-                    10 + plans.size(), List.of(), "Red remota declarada " + window + ".", access == null ? window.text() : access.text()));
+            plans.add(new Segment(root + ":net:" + window, root, window, "LAN VPN", Kind.LAN, Layout.BRANCH, 10 + plans.size(), List.of(),
+                    guessed && window.equals(inferred) ? "Ventana /24 inferida de la dirección " + source + " que asigna la VPN; máscara remota sin confirmar."
+                            : "Red remota declarada " + window + ".", access == null ? window.text() : access.text()));
         }
         for (Segment node: retained) {
             if (node.interfaceIndex() != vpn.ifIndex() || node.kind() != Kind.WAN) continue;
@@ -297,6 +304,19 @@ public final class Topology {
         return List.copyOf(plans);
     }
 
+    // UNA VPN QUE ASIGNA UNA /32 PRIVADA SIN DECLARAR SU RED (L2TP O PPTP CON SALIDA POR EL TUNEL) ENTREGA UNA DIRECCION DE
+    // SU LAN REMOTA: SU /24 ES LA VENTANA SI UNA RUTA DEL TUNEL LA CUBRE, PORQUE STRONG HOST ATA AHI LAS SONDAS DE ESE ORIGEN
+    static Prefix vpnWindow(Adapter vpn, Ras.Connection connection, List<Route> routes) {
+        Ip source = vpn.localV4();
+        // SOLO LAS VPN DE WINDOWS (RAS) ENLAZAN SITIOS: EL /32 DE UN PROVEEDOR WIREGUARD NO ES UNA LAN REMOTA
+        if (connection == null || source == null || source.scope() != Ip.Scope.PRIVATE
+                || vpn.unicastV4().stream().noneMatch(address -> address.ip().same(source) && address.prefixLength() == 32)) return null;
+        Prefix window = window(source, 24);
+        return routes.stream().anyMatch(route -> route.ifIndex() == vpn.ifIndex() && !route.loopback() && !route.v6()
+                && route.destination().length() <= 24 && route.destination().contains(window.network())
+                && !(route.isDefault() && vpn.defaultV4Disabled())) ? window : null;
+    }
+
     // TRAZA ICMP ATADA AL ORIGEN DEL ADAPTADOR (NO A LA RUTA POR DEFECTO); EL DESTINO YA ES LITERAL Y NO SE RESUELVE
     // NOMBRE, Y CADA SALTO COMPRUEBA QUE EL MAPA SIGA VIGENTE ANTES DE SEGUIR SONDEANDO
     private static List<Hop> traceFrom(Ip source, Ip target, int maxHops, BooleanSupplier current) {
@@ -304,8 +324,11 @@ public final class Topology {
         if (source == null || target == null || source.v6() != target.v6()) return List.of();
         InetAddress origin = source.inet(), destination = target.inet();
         try {
-            Traceroute.trace(target.text(), maxHops, false, false, hop -> {
-                requireCurrent(current); hops.add(hop);
+            // EL TRANSITO CABE EN EL PRESUPUESTO DE LA RONDA: LA ESPERA LARGA DE LA TRAZA PRINCIPAL NO APLICA AQUI
+            Traceroute.trace(target.text(), maxHops, false, false, Math.min(TIMEOUTS.traceHopMs, TRANSIT_HOP_MS), snapshot -> {
+                requireCurrent(current);
+                hops.clear();
+                hops.addAll(snapshot);
             }, (host, v6) -> destination, (address, ttl, timeout) -> {
                 requireCurrent(current); return IcmpEcho.probe(origin, address, ttl, timeout);
             }, ip -> "");
@@ -464,7 +487,7 @@ public final class Topology {
         List<String> networkIds = networkIds(networks);
         Set<Prefix> emitted = new HashSet<>();
         Set<Integer> warmed = new HashSet<>();
-        Map<Integer, List<AdbDiscovery.Evidence>> adbByInterface = new LinkedHashMap<>();
+        Map<Integer, List<MobileDiscovery.Evidence>> mobilesByInterface = new LinkedHashMap<>();
         int branchOrder = 1;
         for (int i = 0; i < networks.size(); i++) {
             LocalNetwork network = networks.get(i);
@@ -473,18 +496,18 @@ public final class Topology {
             emitted.add(window);
             if (!Diagnostics.selectedGuid().isBlank() && !adapter.guid().equalsIgnoreCase(Diagnostics.selectedGuid())) continue;
             requireCurrent(current);
-            List<AdbDiscovery.Evidence> adb = adbByInterface.computeIfAbsent(adapter.ifIndex(), ignored ->
-                    AdbDiscovery.discover(adapter, LAN.adbMs));
+            List<MobileDiscovery.Evidence> mobiles = mobilesByInterface.computeIfAbsent(adapter.ifIndex(), ignored ->
+                    MobileDiscovery.discover(adapter, LAN.mobileMs));
             // CACHE NDP CALIENTE: SOLICITA VECINOS v6 ANTES DEL BARRIDO PARA QUE v6ByMac TENGA DATOS QUE CORRELAR POR MAC
             if (warmed.add(adapter.ifIndex())) warmV6(adapter, LAN.icmpMs);
             requireCurrent(current);
-            List<Device> hosts = applyAdb(sweep(network), adb, adapter, Iphlp.neighbors());
+            List<Device> hosts = applyMobile(sweep(network), mobiles, adapter, Iphlp.neighbors());
             requireCurrent(current);
             onSubnet.accept(new Segment(networkIds.get(i), "", window, localLabel(network, hosts),
                     network.primary() ? Kind.PRIMARY_DHCP : Kind.SECONDARY_ROUTER, network.primary() ? Layout.CHAIN : Layout.BRANCH,
                     network.primary() ? 0 : branchOrder++, hosts,
                     "Ventana de sondeo del enlace local " + window + "; ICMP, vecinos válidos de la misma interfaz, "
-                            + "validación GUA EUI-64 y ADB mDNS no intrusivo; el descubrimiento es incompleto.", ""));
+                            + "validación GUA EUI-64 y anuncios mDNS de móviles (ADB, Quick Share, Apple) no intrusivos; el descubrimiento es incompleto.", ""));
         }
         // LAS REDES FISICAS OBSERVADAS GANAN A UNA HEURISTICA DE DOBLE NAT: ASI NO SE ETIQUETA COMO DHCP 2 UN SEGUNDO NIC REAL
         for (LocalNetwork network: networks) {
@@ -492,34 +515,10 @@ public final class Topology {
             Adapter adapter = network.adapter();
             if (!Diagnostics.selectedGuid().isBlank() && !adapter.guid().equalsIgnoreCase(Diagnostics.selectedGuid())) continue;
             requireCurrent(current);
-            branchOrder = emitSecondaryPools(network, adbByInterface.getOrDefault(adapter.ifIndex(), List.of()), branchOrder,
+            branchOrder = emitSecondaryPools(network, mobilesByInterface.getOrDefault(adapter.ifIndex(), List.of()), branchOrder,
                     emitted, onSubnet);
         }
         for (Segment vpn: vpnConnections(snapshot.nics())) onSubnet.accept(vpn);
-    }
-
-    // INVENTARIO ACOTADO PARA PRUEBAS DE CARGA: NO ABRE RUTAS WAN, VPN NI SUBREDES SECUNDARIAS.
-    public static void discoverLocal(int ifIndex, Consumer<Segment> onSubnet, BooleanSupplier current) {
-        Objects.requireNonNull(onSubnet, "onSubnet");
-        Objects.requireNonNull(current, "current");
-        List<LocalNetwork> networks = localNetworks(AdapterFacts.capture()).stream()
-                .filter(network -> network.adapter().ifIndex() == ifIndex).toList();
-        List<String> ids = networkIds(networks);
-        for (int index = 0; index < networks.size(); index++) {
-            requireCurrent(current);
-            LocalNetwork network = networks.get(index);
-            Adapter adapter = network.adapter();
-            List<AdbDiscovery.Evidence> adb = AdbDiscovery.discover(adapter, LAN.adbMs);
-            warmV6(adapter, LAN.icmpMs);
-            requireCurrent(current);
-            List<Device> hosts = applyAdb(sweep(network), adb, adapter, Iphlp.neighbors());
-            requireCurrent(current);
-            Prefix window = network.window();
-            onSubnet.accept(new Segment(ids.get(index), "", window, localLabel(network, hosts),
-                    network.primary() ? Kind.PRIMARY_DHCP : Kind.SECONDARY_ROUTER,
-                    network.primary() ? Layout.CHAIN : Layout.BRANCH, network.primary() ? 0 : index + 1, hosts,
-                    "Ventana de sondeo del enlace local " + window + "; inventario acotado a la interfaz seleccionada.", ""));
-        }
     }
 
     // UN GATEWAY RFC 1918 DE LA PROPIA RED NOMBRA EL TRAMO POR SU ROUTER; SIN EL, EL TRAMO ES LA LAN DEL ADAPTADOR
@@ -984,9 +983,10 @@ public final class Topology {
                 HostEvidence.NONE.withIpv6(source));
     }
 
-    static List<Device> applyAdb(List<Device> hosts, List<AdbDiscovery.Evidence> adb,
-                                 Adapter adapter, List<Neighbor> neighbors) {
-        if (hosts == null || hosts.isEmpty() || adb == null || adb.isEmpty() || adapter == null) return hosts;
+    // CRUZA LOS ANUNCIOS mDNS DE MOVILES CON LOS HOSTS DEL BARRIDO: SOLO AÑADE EVIDENCIA, NUNCA CREA FILAS
+    static List<Device> applyMobile(List<Device> hosts, List<MobileDiscovery.Evidence> mobiles,
+                                    Adapter adapter, List<Neighbor> neighbors) {
+        if (hosts == null || hosts.isEmpty() || mobiles == null || mobiles.isEmpty() || adapter == null) return hosts;
         int v6Index = adapter.index(true);
         Map<Ip, Mac> macByAddress = new LinkedHashMap<>();
         if (neighbors != null) for (Neighbor neighbor: neighbors) {
@@ -997,12 +997,14 @@ public final class Topology {
         List<Device> enriched = new ArrayList<>(hosts.size());
         for (Device host: hosts) {
             HostEvidence evidence = host.evidence();
-            for (AdbDiscovery.Evidence found: adb) {
-                if (!adbMatches(host, found, macByAddress)) continue;
+            for (MobileDiscovery.Evidence found: mobiles) {
+                if (!mobileMatches(host, found, macByAddress)) continue;
                 String model = evidence.model().isEmpty() ? found.model() : evidence.model();
                 String name = evidence.announcedName().isEmpty() ? found.name() : evidence.announcedName();
-                evidence = evidence.withAdb(evidence.adbConnect() || found.connect(),
-                        evidence.adbPairing() || found.pairing(), evidence.adbLegacy() || found.legacy(), model, name);
+                HostEvidence.Form form = evidence.form() != HostEvidence.Form.UNKNOWN ? evidence.form() : found.form();
+                evidence = evidence.withMobile(evidence.adbConnect() || found.connect(), evidence.adbPairing() || found.pairing(),
+                        evidence.adbLegacy() || found.legacy(), evidence.quickShare() || found.quickShare(),
+                        evidence.apple() || found.apple(), form, model, name);
             }
             enriched.add(evidence.equals(host.evidence()) ? host
                     : new Device(host.ip(), host.mac(), host.router(), host.v6(), host.v6Local(), evidence));
@@ -1010,9 +1012,9 @@ public final class Topology {
         return List.copyOf(enriched);
     }
 
-    // EL ANUNCIO ADB IDENTIFICA AL HOST POR CUALQUIERA DE SUS IP O POR LA MAC QUE ARP/NDP ASOCIA A ESA IP
-    private static boolean adbMatches(Device host, AdbDiscovery.Evidence evidence, Map<Ip, Mac> macByAddress) {
-        if (evidence == null || !evidence.android()) return false;
+    // EL ANUNCIO IDENTIFICA AL HOST POR CUALQUIERA DE SUS IP O POR LA MAC QUE ARP/NDP ASOCIA A ESA IP
+    private static boolean mobileMatches(Device host, MobileDiscovery.Evidence evidence, Map<Ip, Mac> macByAddress) {
+        if (evidence == null || !evidence.mobile()) return false;
         for (Ip address: evidence.addresses()) {
             if (address.same(host.ip()) || address.same(host.v6()) || address.same(host.v6Local())) return true;
             Mac mac = macByAddress.get(address.identity());
@@ -1255,7 +1257,7 @@ public final class Topology {
     // ===================== DHCP SECUNDARIO / DOBLE NAT =====================
 
     // EMITE CADA POOL SECUNDARIO COMO RAMA; EL SET EVITA DUPLICARLA CUANDO UN NIC TIENE VARIAS DIRECCIONES ON-LINK
-    private static int emitSecondaryPools(LocalNetwork network, List<AdbDiscovery.Evidence> adb, int branchOrder,
+    private static int emitSecondaryPools(LocalNetwork network, List<MobileDiscovery.Evidence> mobiles, int branchOrder,
                                           Set<Prefix> emitted, Consumer<Segment> onSubnet) {
         Adapter adapter = network.adapter();
         List<Neighbor> neigh = Iphlp.neighbors();
@@ -1277,7 +1279,7 @@ public final class Topology {
                 }
             }
             hosts.sort(Comparator.comparing(Device::ip));
-            hosts = new ArrayList<>(applyAdb(hosts, adb, adapter, neigh));
+            hosts = new ArrayList<>(applyMobile(hosts, mobiles, adapter, neigh));
             String label = routerLabel("Router (DHCP " + (branchOrder + 1) + ")", p.routerIp(), p.routerMac(), false,
                     network.active().ip(), adapter.ifIndex());
             onSubnet.accept(new Segment("secondary:" + adapter.ifIndex() + ':' + p.prefix(),

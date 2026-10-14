@@ -40,12 +40,10 @@ Configuration details: [Codex MCP](https://learn.chatgpt.com/docs/extend/mcp?sur
 | `nexus_settings` | Settings grouped like `settings.toml`: every id (`group.field`) with label, value, unit and limits; optional `section` (group) and `keys` (ids) filters |
 | `nexus_configure` | Validated live settings changes through `values` (id → value); `persist: true` also saves `settings.toml` and reports `persisted` |
 | `nexus_ping` | IPv4/IPv6 ICMP by optional adapter `guid`, samples, sent/received counts, loss, min/average/max and jitter |
-| `nexus_traceroute` | IPv4/IPv6 route by optional `guid`; VPN returns separate carrier/tunnel legs and partial hops |
+| `nexus_traceroute` | IPv4/IPv6 route by optional `guid`; VPN returns the carrier and tunnel legs (the window chains them as one trajectory); each hop carries `rtts`, one entry per sent probe (negative when lost), and partial hops are published while measuring |
 | `nexus_device` | Identify one device via `guid`/`address`, including announced MAC/IPv6 where available, or submit WoL with an observed/supplied `mac` |
 | `nexus_evaluate` | DNS, DNS security, dual stack, PMTU, hardware, Wi-Fi, identity/ASN, WAN validation (`wan`), LAN, interference, TLS, root store, proxy, services, deep diagnosis, local/upstream topology, ports, service identification, bandwidth and bufferbloat |
 | `nexus_job` | List, poll or cancel a diagnostic job |
-| `nexus_mode` | Read or change the actual window to diagnosis or the local load tool |
-| `nexus_load` | Eligible physical adapters, actual load-view status, start, intensity change and stop |
 | `nexus_adapter` | Addressing/DNS inventory, full advanced driver inventory, protected IP/DNS/IPv6 changes, expected-value driver edits, restart and signed-snapshot restoration |
 | `nexus_window` | Read window state and view, show/focus or minimize, switch the diagnosis `view` (`network` or `security`) |
 
@@ -92,7 +90,7 @@ Long evaluations return a job ID immediately. Poll `nexus_job` with that ID unti
 
 Use `nexus_settings` to discover ids, units and limits. A patch is applied to a copy of each affected group and validated before it is installed; invalid types, unknown ids, duplicate resolver addresses, incompatible timings, odd iPerf durations and other Nexus constraints are rejected. `dns.resolvers` takes `[{name, servers: [IP literal, ...]}]`. With `persist: true` the result waits for the file write and reports `persisted`. Diagnostic resolver settings do not change Windows adapter DNS.
 
-## Adapter changes and tool mode
+## Adapter changes
 
 Read the adapter GUID from `nexus_status` before changing it. `nexus_adapter` with `action: "configure"` accepts a `changes` object:
 
@@ -107,9 +105,7 @@ The addresses above are examples, not recommended settings. Empty DNS restores a
 
 IP/DNS changes use the same request plan, authenticated elevated helper, network revalidation and rollback watchdog as the UI. Driver edits require `deviceId` and `changes: [{key, expected: [...], values: [...]}]` from a fresh `action: "driver"` inventory, plus optional `restart`. They retain the existing GUID/index/PnP and current-value checks, read-only metadata restrictions, verification and rollback. The installed GUI already runs elevated, so the helper starts without a UAC prompt; driver writes run inside that helper, so an interrupted window still finishes or rolls back the transaction, and the window stops waiting after 90 s. A driver restart may disconnect the network. Once an adapter transaction begins it must finish or roll back; cancelling its job is rejected to avoid an ambiguous write outcome. Inspect `committed`, `applied`, `reverted` and elevation outcome fields in the returned result.
 
-Mode changes operate on the actual window and reuse its transport/screens. Return to diagnosis and finish active work before changing adapters.
-
-The load screen uses the existing local broadcast test, with 1024-byte packets, TTL one, a physical private on-link adapter and repeated source/link validation. Rates are LOW 256, MEDIUM 512, HIGH 1024 and MAX 2048 KiB/s. `nexus_load start` defaults to LOW. It runs until stopped, the view closes, or the source/link disappears. This bounded test is not a measurement of a gigabit link's maximum capacity.
+Finish active work before changing adapters.
 
 ## ChatGPT web
 
@@ -128,6 +124,6 @@ node src/test/mcp/codex.mjs (Get-Command codex).Source
 node src/test/mcp/vpn.mjs '<adapter-guid>' '<observed-device-ip>'
 ```
 
-The unit tests cover the session handshake, the consent flow (accept, deny twice, pending decision, token reuse by argument and header) and the transport rejections. The live SDK test needs a running Nexus instance and your Aceptar in its dialog. It checks discovery, the refusal before `nexus_connect`, structured results, real loopback ping/trace, several network evaluations, job cancellation, rejection of invalid settings, a temporary settings patch followed by restoration, driver inventory, load-mode navigation, window control and a second session reusing the token. It does not apply adapter writes or start broadcast load. The Codex test uses its real app-server to verify tool discovery without creating a task or invoking a model. Evidence is written under `build/reports/mcp/`.
+The unit tests cover the session handshake, the consent flow (accept, deny twice, pending decision, token reuse by argument and header) and the transport rejections. The live SDK test needs a running Nexus instance and your Aceptar in its dialog. It checks discovery, the refusal before `nexus_connect`, structured results, real loopback ping/trace, several network evaluations, job cancellation, rejection of invalid settings, a temporary settings patch followed by restoration, driver inventory, window control and a second session reusing the token. It does not apply adapter writes. The Codex test uses its real app-server to verify tool discovery without creating a task or invoking a model. Evidence is written under `build/reports/mcp/`.
 
 The targeted VPN test drives the Streamable HTTP session by hand, asks for your approval, reads filtered views, identifies the explicitly supplied device, compares automatic and selected-adapter ICMP, and verifies separate physical/tunnel trace legs. It writes `build/reports/vpn-mcp/after.json`. Source/IP/MAC/name availability depends on the live VPN and services; a completed job is not proof that all protocols answered. No adapter settings, routes or metrics are changed.

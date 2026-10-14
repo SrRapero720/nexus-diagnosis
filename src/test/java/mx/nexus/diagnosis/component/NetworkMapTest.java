@@ -217,6 +217,37 @@ class NetworkMapTest {
         assertTrue(single.nodes().stream().noneMatch(node -> node.kind() == Segment.Kind.WAN));
     }
 
+    @Test
+    void aTunnelAddressInsideTheLocalPrefixKeepsTheRemoteLanAsVpnFabricBeforeAndAfterItsSweep() {
+        // EQUIPO REPORTADO: ETHERNET 192.168.0.72/24 Y UNA L2TP 192.168.0.90/32 QUE SALE POR EL TUNEL SIN RED DECLARADA
+        var ethernet = nic(21, "ethernet", "192.168.0.72", false);
+        var adapters = new Adapter.Snapshot(List.of(ethernet, nic(58, "vpn", "192.168.0.90", true)), ethernet, List.of(
+                new Route(Prefix.parse("192.168.0.0/24"), Ip.ANY_V4, 21, 256, false),
+                new Route(Prefix.parse("10.227.229.236/32"), Ip.parse("192.168.0.1"), 21, 1, false),
+                new Route(Prefix.parse("0.0.0.0/0"), Ip.ANY_V4, 58, 1, false)));
+        String lan = "lan:21:192.168.0.0/24", root = "vpn:58:vpn", remote = root + ":net:192.168.0.0/24";
+        NetworkMap map = new NetworkMap();
+        map.update(List.of(node(lan, "", "192.168.0.0/24", "Router", Segment.Kind.PRIMARY_DHCP, 0,
+                        List.of(host("192.168.0.1", true), host("192.168.0.115", false)), ""),
+                node(root, "", "", "VPN · vpn", Segment.Kind.VPN, 100, List.of(host("192.168.0.90", false)), "")), adapters, List.of(tunnel()));
+        // LA RONDA WAN LLEGA ANTES DEL BARRIDO: EL ROUTER DE LA LAN REMOTA NO ES UNA SALIDA, SOLO EL CPE QUE CUELGA DE EL
+        var connection = new Wan.Connection("VPN", "vpn", 58, Ip.parse("192.168.0.90"), Ip.ANY_V4);
+        var frame = map.observeWanBranches(new WanValidator.Round(List.of(connection), List.of(new WanValidator.Sample(connection,
+                List.of(new WanValidator.Trace(40001, null, List.of(Ip.parse("192.168.0.1"), Ip.parse("192.168.100.1")))), List.of(), List.of(), 24, 0, 0))));
+        assertEquals("192.168.0.0/24", index(frame).get(root).anchor().text());
+        assertEquals(List.of("192.168.100.0/24"), frame.nodes().stream().filter(node -> node.kind() == Segment.Kind.WAN)
+                .map(node -> node.anchor().text()).toList());
+        frame = map.update(List.of(node(remote, root, "192.168.0.0/24", "LAN VPN", Segment.Kind.LAN, 10,
+                List.of(host("192.168.0.1", true), host("192.168.0.3", false), host("192.168.0.4", false)), "192.168.0.1")), adapters, List.of(tunnel()));
+        var nodes = index(frame);
+        assertFalse(nodes.containsKey(remote));
+        assertTrue(frame.measured().contains(root));
+        assertEquals(Set.of("192.168.0.1", "192.168.0.3", "192.168.0.4", "192.168.0.90"),
+                nodes.get(root).devices().stream().map(device -> device.ip().text()).collect(Collectors.toSet()));
+        assertEquals(Set.of("192.168.0.1", "192.168.0.115"), nodes.get(lan).devices().stream().map(device -> device.ip().text()).collect(Collectors.toSet()));
+        assertEquals(1, frame.nodes().stream().filter(node -> node.kind() == Segment.Kind.WAN).count());
+    }
+
     private static Map<String, Segment> index(NetworkMap.Frame frame) {
         return frame.nodes().stream().collect(Collectors.toMap(Segment::id, node -> node));
     }

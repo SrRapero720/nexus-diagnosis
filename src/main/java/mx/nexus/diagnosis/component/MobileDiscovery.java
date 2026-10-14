@@ -3,49 +3,90 @@ package mx.nexus.diagnosis.component;
 import mx.nexus.diagnosis.data.Adapter;
 import mx.nexus.diagnosis.data.AssignedIp;
 import mx.nexus.diagnosis.data.Endpoint;
+import mx.nexus.diagnosis.data.HostEvidence;
 import mx.nexus.diagnosis.data.Ip;
 import org.apache.logging.log4j.Marker;
 import org.apache.logging.log4j.MarkerManager;
-import org.xbill.DNS.*;
+import org.xbill.DNS.AAAARecord;
+import org.xbill.DNS.ARecord;
+import org.xbill.DNS.DClass;
+import org.xbill.DNS.Message;
+import org.xbill.DNS.Name;
+import org.xbill.DNS.PTRRecord;
 import org.xbill.DNS.Record;
+import org.xbill.DNS.SRVRecord;
+import org.xbill.DNS.Section;
+import org.xbill.DNS.TXTRecord;
+import org.xbill.DNS.Type;
 
 import java.io.IOException;
-import java.net.*;
-import java.util.*;
+import java.net.DatagramPacket;
+import java.net.DatagramSocket;
+import java.net.InetAddress;
+import java.net.InetSocketAddress;
+import java.net.SocketTimeoutException;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Base64;
+import java.util.Comparator;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
+import java.util.function.Consumer;
 
 import static mx.nexus.diagnosis.NexusDiagnosis.LOGGER;
 
-// DESCUBRE ANUNCIOS ADB POR MDNS SIN ABRIR UNA SESION ADB NI CONTACTAR LOS PUERTOS ANUNCIADOS. LAS CONSULTAS
-// USAN RESPUESTA UNICAST (QU) Y SE ATAN A UNA DIRECCION CONCRETA DEL ADAPTADOR PARA NO MEZCLAR SEGMENTOS LOCALES.
-public final class AdbDiscovery {
-    private static final Marker IT = MarkerManager.getMarker(AdbDiscovery.class.getSimpleName());
-    private static final int MAX_RESPONSES = 64, MAX_DATAGRAM = 4096, POLL_MS = 40;
+// DESCUBRE MOVILES POR SUS ANUNCIOS mDNS: ADB (ANDROID CON DEPURACION), QUICK SHARE (ANDROID, CHROMEOS Y WINDOWS) Y
+// CONTINUITY DE APPLE (IPHONE, IPAD Y MAC). NO ABRE SESIONES NI CONTACTA LOS PUERTOS ANUNCIADOS; LAS CONSULTAS USAN
+// RESPUESTA UNICAST (QU) Y SE ATAN A UNA DIRECCION DEL ADAPTADOR PARA NO MEZCLAR SEGMENTOS. AIRDROP VIAJA POR AWDL
+// (WI-FI DIRECTO), ASI QUE SOLO SE VE SI UN EQUIPO LO ANUNCIA EN LA LAN; LA HUELLA DE UN IPHONE EN LA LAN ES CONTINUITY.
+public final class MobileDiscovery {
+    private static final Marker IT = MarkerManager.getMarker(MobileDiscovery.class.getSimpleName());
+    private static final int MAX_RESPONSES = 128, MAX_DATAGRAM = 4096, POLL_MS = 40;
     private static final String TLS_CONNECT = "_adb-tls-connect._tcp.local.";
     private static final String TLS_PAIRING = "_adb-tls-pairing._tcp.local.";
     private static final String LEGACY = "_adb._tcp.local.";
-    private static final List<String> SERVICES = List.of(TLS_CONNECT, TLS_PAIRING, LEGACY);
+    // NEARBY CONNECTIONS NOMBRA EL SERVICIO CON LOS PRIMEROS 6 BYTES EN HEX DEL SHA-256 DE "NearbySharing"
+    private static final String QUICK_SHARE = "_fc9f5ed42c8a._tcp.local.";
+    private static final String COMPANION = "_companion-link._tcp.local.";
+    private static final String RAPPORT = "_rdlink._tcp.local.";
+    private static final String MOBDEV = "_apple-mobdev2._tcp.local.";
+    private static final String AIRDROP = "_airdrop._tcp.local.";
+    // SOLO macOS PUBLICA SU MODELO EN <host>._device-info._tcp: UN APPLE SIN ESE TXT ES UN IPHONE O IPAD
+    private static final String DEVICE_INFO = "_device-info._tcp.local.";
+    private static final List<String> SERVICES = List.of(TLS_CONNECT, TLS_PAIRING, LEGACY, QUICK_SHARE, COMPANION, RAPPORT, MOBDEV, AIRDROP);
+    private static final Set<String> APPLE = Set.of(COMPANION, RAPPORT, MOBDEV, AIRDROP);
 
-    private AdbDiscovery() {}
+    private MobileDiscovery() {}
 
-    // EVIDENCIA ANUNCIADA POR UN DISPOSITIVO ADB; SUS METADATOS PROCEDEN DE LA RED Y NO SON CONFIABLES.
-    public record Evidence(List<Ip> addresses, String model, String name, boolean connect, boolean pairing,
-                           boolean legacy) {
+    // EVIDENCIA ANUNCIADA POR UN MOVIL; SUS METADATOS PROCEDEN DE LA RED Y NO SON CONFIABLES.
+    public record Evidence(List<Ip> addresses, String model, String name, boolean connect, boolean pairing, boolean legacy,
+                           boolean quickShare, boolean apple, HostEvidence.Form form) {
         public Evidence {
             // LAS DIRECCIONES ANUNCIADAS SE COMPARAN SIN ZONA; UN GRUPO O 0.0.0.0 NUNCA IDENTIFICA AL EQUIPO
             addresses = addresses == null ? List.of() : addresses.stream().filter(ip -> ip != null
                     && ip.scope() != Ip.Scope.UNSPECIFIED && ip.scope() != Ip.Scope.MULTICAST).map(Ip::unzoned).distinct().toList();
             model = sanitize(model);
             name = sanitize(name);
+            form = form == null ? HostEvidence.Form.UNKNOWN : form;
         }
 
-        // CUALQUIER SERVICIO ADB ANUNCIADO IDENTIFICA UN ANDROID PROBABLE, NUNCA UNA SESION AUTENTICADA.
-        public boolean android() {
+        public boolean adb() {
             return connect || pairing || legacy;
+        }
+
+        /** Cualquier anuncio identifica un móvil probable, nunca una sesión autenticada. */
+        public boolean mobile() {
+            return adb() || quickShare || apple;
         }
     }
 
-    // CONSULTA LOS SERVICIOS ADB PUBLICADOS EN EL ENLACE DEL ADAPTADOR. NO EJECUTA ADB, NO ABRE TCP, NO
-    // EMPAREJA Y NO GENERA CREDENCIALES. EL PLAZO CUBRE LA VENTANA COMPLETA DE RECEPCION EN TODOS LOS SOCKETS CREADOS.
+    // CONSULTA LOS SERVICIOS PUBLICADOS EN EL ENLACE DEL ADAPTADOR. NO EJECUTA ADB, NO ABRE TCP, NO EMPAREJA Y NO GENERA
+    // CREDENCIALES. EL PLAZO CUBRE LA VENTANA COMPLETA DE RECEPCION EN TODOS LOS SOCKETS CREADOS.
     public static List<Evidence> discover(Adapter adapter, int timeoutMs) {
         if (timeoutMs < 100 || timeoutMs > 2000) throw new IllegalArgumentException("timeout must be 100..2000 ms");
         if (adapter == null) throw new IllegalArgumentException("adapter is required");
@@ -64,13 +105,17 @@ public final class AdbDiscovery {
             if (v6 != null) open(sockets, v6, Endpoint.MDNS_V6.ip().zoned(scope).inet());
             if (sockets.isEmpty()) return List.of();
 
-            for (Probe socket: sockets) for (String service: SERVICES) send(socket, service);
-            long deadline = System.nanoTime() + timeoutMs * 1_000_000L;
+            for (Probe socket: sockets) for (String service: SERVICES) send(socket, query(service, Type.PTR));
+            long deadline = System.nanoTime() + timeoutMs * 1_000_000L, resendAt = deadline - timeoutMs * 500_000L;
             int responses = 0;
             while (responses < MAX_RESPONSES) {
                 long remaining = deadline - System.nanoTime();
                 if (remaining <= 0) break;
-                boolean received = false;
+                // UN DATAGRAMA PERDIDO O UN RESPONDEDOR LENTO (ANDROID DEMORA SUS RESPUESTAS QU) TIENE UNA SEGUNDA OPORTUNIDAD
+                if (resendAt != 0 && System.nanoTime() >= resendAt) {
+                    resendAt = 0;
+                    for (Probe socket: sockets) for (String service: SERVICES) send(socket, query(service, Type.PTR));
+                }
                 for (Probe probe: sockets) {
                     remaining = deadline - System.nanoTime();
                     if (remaining <= 0 || responses >= MAX_RESPONSES) break;
@@ -82,19 +127,19 @@ public final class AdbDiscovery {
                         probe.socket().receive(packet);
                         if (packet.getLength() <= 0 || packet.getLength() > MAX_DATAGRAM
                                 || packet.getPort() != Endpoint.MDNS_V4.port() || !onLink(adapter, packet.getAddress())) continue;
-                        collector.accept(new Message(Arrays.copyOf(packet.getData(), packet.getLength())), packet.getAddress());
+                        // EL MODELO DE UN MAC SE PIDE AL VUELO AL CONOCER SU HOST; LA RESPUESTA CAE EN ESTA MISMA VENTANA
+                        collector.accept(new Message(Arrays.copyOf(packet.getData(), packet.getLength())), packet.getAddress(),
+                                followUp -> send(probe, followUp));
                         responses++;
-                        received = true;
                     } catch (SocketTimeoutException ignored) {
                         // ESTA INTERFAZ NO ANUNCIA AHORA; SE PRUEBAN LAS DEMAS HASTA AGOTAR LA VENTANA
                     } catch (IOException | RuntimeException e) {
-                        LOGGER.debug(IT, "mDNS ADB receive failed on {}", probe.socket().getLocalAddress(), e);
+                        LOGGER.debug(IT, "mDNS mobile receive failed on {}", probe.socket().getLocalAddress(), e);
                     }
                 }
-                if (!received && sockets.isEmpty()) break;
             }
         } catch (RuntimeException e) {
-            LOGGER.debug(IT, "mDNS ADB discovery setup failed for {}", adapter.friendly(), e);
+            LOGGER.debug(IT, "mDNS mobile discovery setup failed for {}", adapter.friendly(), e);
         } finally {
             for (Probe socket: sockets) socket.socket().close();
         }
@@ -106,29 +151,27 @@ public final class AdbDiscovery {
             DatagramSocket socket = new DatagramSocket(new InetSocketAddress(source, 0));
             sockets.add(new Probe(socket, group));
         } catch (IOException | RuntimeException e) {
-            LOGGER.debug(IT, "mDNS ADB bind failed for {}", source, e);
+            LOGGER.debug(IT, "mDNS mobile bind failed for {}", source, e);
         }
     }
 
-    private static void send(Probe probe, String service) {
+    private static void send(Probe probe, Message query) {
         try {
-            Message query = query(service);
             byte[] wire = query.toWire();
             if (wire.length <= MAX_DATAGRAM)
                 probe.socket().send(new DatagramPacket(wire, wire.length, new InetSocketAddress(probe.group(), Endpoint.MDNS_V4.port())));
         } catch (IOException | RuntimeException e) {
-            LOGGER.debug(IT, "mDNS ADB query failed for {}", service, e);
+            LOGGER.debug(IT, "mDNS mobile query failed for {}", query.getQuestion(), e);
         }
     }
 
-    static Message query(String service) {
+    static Message query(String name, int type) {
         try {
             Message query = new Message(0);
-            query.addRecord(Record.newRecord(Name.fromString(service), Type.PTR, DClass.IN | 0x8000),
-                    Section.QUESTION);
+            query.addRecord(Record.newRecord(Name.fromString(name), type, DClass.IN | 0x8000), Section.QUESTION);
             return query;
         } catch (Exception e) {
-            throw new IllegalArgumentException("invalid mDNS service", e);
+            throw new IllegalArgumentException("invalid mDNS name", e);
         }
     }
 
@@ -141,34 +184,48 @@ public final class AdbDiscovery {
         return false;
     }
 
+    // TEXTO ANUNCIADO POR LA RED: SIN CONTROLES, ESPACIOS COLAPSADOS Y A LO SUMO 80 CARACTERES
     static String sanitize(String value) {
         if (value == null || value.isBlank()) return "";
         StringBuilder clean = new StringBuilder(Math.min(80, value.length()));
         boolean space = false;
         for (int i = 0; i < value.length() && clean.length() < 80; i++) {
             char c = value.charAt(i);
-            // DNSJAVA ESCAPA CONTROLES DEL TXT COMO "\\010"; NO DEBEN LLEGAR COMO TEXTO A LA UI/PDF.
-            if (c == '\\' && i + 3 < value.length() && value.substring(i + 1, i + 4).chars().allMatch(d -> d >= '0' && d <= '7')) {
-                int escaped = (value.charAt(i + 1) - '0') * 64 + (value.charAt(i + 2) - '0') * 8 + value.charAt(i + 3) - '0';
-                if (escaped <= 0x1F || escaped == 0x7F) {
-                    space = clean.length() > 0;
-                    i += 3;
-                    continue;
-                }
-            }
-            if (Character.isISOControl(c)) {
+            if (Character.isISOControl(c) || Character.isWhitespace(c) || Character.getType(c) == Character.FORMAT) {
                 space = clean.length() > 0;
                 continue;
             }
-            if (Character.isWhitespace(c)) {
-                space = clean.length() > 0;
-                continue;
-            }
-            if (space && clean.length() < 80) clean.append(' ');
+            if (space) clean.append(' ');
             space = false;
             clean.append(c);
         }
         return clean.toString().trim();
+    }
+
+    // DECODIFICA LA INFORMACION DE EXTREMO DE QUICK SHARE (TXT n=base64url): BYTE 0 = VERSION(3) VISIBILIDAD(1)
+    // TIPO(3) RESERVADO(1), 16 BYTES ALEATORIOS, LONGITUD DEL NOMBRE Y EL NOMBRE EN UTF-8
+    static Object[] quickShareInfo(byte[] encoded) {
+        byte[] info;
+        try {
+            String text = new String(encoded, StandardCharsets.US_ASCII).trim();
+            String padded = text + "=".repeat((4 - text.length() % 4) % 4);
+            info = text.indexOf('-') >= 0 || text.indexOf('_') >= 0 ? Base64.getUrlDecoder().decode(padded) : Base64.getDecoder().decode(padded);
+        } catch (IllegalArgumentException malformed) {
+            return null;
+        }
+        if (info.length < 1) return null;
+        HostEvidence.Form form = switch ((info[0] >> 1) & 7) {
+            case 1 -> HostEvidence.Form.PHONE;
+            case 2 -> HostEvidence.Form.TABLET;
+            case 3 -> HostEvidence.Form.LAPTOP;
+            default -> HostEvidence.Form.UNKNOWN;
+        };
+        String name = "";
+        if (info.length >= 18) {
+            int length = info[17] & 0xFF;
+            if (length > 0 && 18 + length <= info.length) name = new String(info, 18, length, StandardCharsets.UTF_8);
+        }
+        return new Object[]{form, name};
     }
 
     private record Probe(DatagramSocket socket, InetAddress group) {}
@@ -176,8 +233,10 @@ public final class AdbDiscovery {
     static final class Collector {
         private final Map<String, Seen> devices = new LinkedHashMap<>();
         private final Map<String, Set<Ip>> hostAddresses = new LinkedHashMap<>();
+        private final Map<String, String> hostModels = new LinkedHashMap<>();
+        private final Set<String> asked = new LinkedHashSet<>();
 
-        void accept(Message message, InetAddress source) {
+        void accept(Message message, InetAddress source, Consumer<Message> followUp) {
             if (message == null) return;
             for (int section = Section.ANSWER; section <= Section.ADDITIONAL; section++)
                 for (Record record: message.getSection(section)) {
@@ -190,16 +249,30 @@ public final class AdbDiscovery {
                             seen.service(service);
                             seen.ptr = true;
                             seen.fallback(source);
+                            // CONTINUITY NOMBRA LA INSTANCIA CON EL NOMBRE VISIBLE DEL EQUIPO ("iPhone de Ana")
+                            if (APPLE.contains(service) && seen.name.isEmpty()) seen.name = sanitize(label(ptr.getTarget()));
                         }
                     } else if (record instanceof SRVRecord srv && serviceOfInstance(srv.getName()) != null) {
+                        String service = serviceOfInstance(srv.getName());
                         Seen seen = device(srv.getName());
-                        seen.service(serviceOfInstance(srv.getName()));
+                        seen.service(service);
                         seen.host = key(srv.getTarget());
                         seen.fallback(source);
+                        if (APPLE.contains(service) && asked.add(seen.host) && followUp != null && srv.getTarget().labels() > 1) {
+                            try { followUp.accept(query(label(srv.getTarget()) + "." + DEVICE_INFO, Type.TXT)); }
+                            catch (RuntimeException unusable) { /* UN HOST CON ETIQUETA ILEGAL NO DETIENE EL RESTO DEL PAQUETE. */ }
+                        }
+                    } else if (record instanceof TXTRecord txt && key(txt.getName()).endsWith("." + DEVICE_INFO)) {
+                        for (byte[] text: txt.getStringsAsByteArrays()) {
+                            String field = new String(text, StandardCharsets.UTF_8);
+                            if (field.regionMatches(true, 0, "model=", 0, 6))
+                                hostModels.putIfAbsent(key(txt.getName()).substring(0, key(txt.getName()).length() - DEVICE_INFO.length()) + "local.", sanitize(field.substring(6)));
+                        }
                     } else if (record instanceof TXTRecord txt && serviceOfInstance(txt.getName()) != null) {
+                        String service = serviceOfInstance(txt.getName());
                         Seen seen = device(txt.getName());
-                        seen.service(serviceOfInstance(txt.getName()));
-                        metadata(seen, txt);
+                        seen.service(service);
+                        metadata(seen, service, txt);
                         seen.fallback(source);
                     }
                 }
@@ -207,8 +280,11 @@ public final class AdbDiscovery {
 
         List<Evidence> evidence() {
             List<Seen> values = new ArrayList<>(devices.values());
-            for (Seen seen: values)
-                if (seen.host != null) seen.addresses.addAll(hostAddresses.getOrDefault(seen.host, Set.of()));
+            for (Seen seen: values) {
+                if (seen.host == null) continue;
+                seen.addresses.addAll(hostAddresses.getOrDefault(seen.host, Set.of()));
+                if (seen.model.isEmpty()) seen.model = hostModels.getOrDefault(seen.host, "");
+            }
             List<Seen> merged = new ArrayList<>();
             for (Seen seen: values) {
                 Seen same = null;
@@ -222,9 +298,13 @@ public final class AdbDiscovery {
             }
             List<Evidence> out = new ArrayList<>(merged.size());
             for (Seen seen: merged)
-                if (seen.ptr && (seen.connect || seen.pairing || seen.legacy)) {
+                if (seen.ptr && (seen.connect || seen.pairing || seen.legacy || seen.quickShare || seen.apple)) {
                     Set<Ip> addresses = seen.addresses.isEmpty() ? seen.fallback : seen.addresses;
-                    out.add(new Evidence(List.copyOf(addresses), seen.model, seen.name, seen.connect, seen.pairing, seen.legacy));
+                    // UN MAC DECLARA SU MODELO; SIN PISTA DE FORMATO EN EL, QUEDA COMO PORTATIL Y NUNCA COMO IPHONE
+                    HostEvidence.Form form = seen.form != HostEvidence.Form.UNKNOWN ? seen.form
+                            : seen.apple && !seen.model.isEmpty() ? HostEvidence.Form.LAPTOP : HostEvidence.Form.UNKNOWN;
+                    out.add(new Evidence(List.copyOf(addresses), seen.model, seen.name, seen.connect, seen.pairing, seen.legacy,
+                            seen.quickShare, seen.apple, form));
                 }
             out.sort(Comparator.comparing(Evidence::name).thenComparing(Evidence::model)
                     .thenComparing(e -> e.addresses().isEmpty() ? "" : e.addresses().getFirst().text()));
@@ -244,12 +324,15 @@ public final class AdbDiscovery {
     private static final class Seen {
         final Set<Ip> addresses = new LinkedHashSet<>(), fallback = new LinkedHashSet<>();
         String host, model = "", name = "";
-        boolean ptr, connect, pairing, legacy;
+        boolean ptr, connect, pairing, legacy, quickShare, apple;
+        HostEvidence.Form form = HostEvidence.Form.UNKNOWN;
 
         void service(String service) {
             if (TLS_CONNECT.equals(service)) connect = true;
             else if (TLS_PAIRING.equals(service)) pairing = true;
             else if (LEGACY.equals(service)) legacy = true;
+            else if (QUICK_SHARE.equals(service)) quickShare = true;
+            else if (APPLE.contains(service)) apple = true;
         }
 
         void fallback(InetAddress address) {
@@ -263,17 +346,30 @@ public final class AdbDiscovery {
             connect |= other.connect;
             pairing |= other.pairing;
             legacy |= other.legacy;
+            quickShare |= other.quickShare;
+            apple |= other.apple;
             ptr |= other.ptr;
+            if (form == HostEvidence.Form.UNKNOWN) form = other.form;
             if (model.isEmpty()) model = other.model;
             if (name.isEmpty()) name = other.name;
         }
     }
 
-    private static void metadata(Seen seen, TXTRecord record) {
-        for (String text: record.getStrings()) {
+    // ADB PUBLICA product_model/model Y given_name; QUICK SHARE EMPAQUETA FORMATO Y NOMBRE EN n
+    private static void metadata(Seen seen, String service, TXTRecord record) {
+        for (byte[] bytes: record.getStringsAsByteArrays()) {
+            String text = new String(bytes, StandardCharsets.UTF_8);
             int split = text.indexOf('=');
             if (split <= 0) continue;
             String key = text.substring(0, split).toLowerCase(Locale.ROOT);
+            if (QUICK_SHARE.equals(service)) {
+                if (!key.equals("n")) continue;
+                Object[] info = quickShareInfo(Arrays.copyOfRange(bytes, split + 1, bytes.length));
+                if (info == null) continue;
+                if (seen.form == HostEvidence.Form.UNKNOWN) seen.form = (HostEvidence.Form) info[0];
+                if (seen.name.isEmpty()) seen.name = sanitize((String) info[1]);
+                continue;
+            }
             String value = sanitize(text.substring(split + 1));
             if (value.isEmpty()) continue;
             if ((key.equals("product_model") || key.equals("model")) && seen.model.isEmpty()) seen.model = value;
@@ -294,5 +390,12 @@ public final class AdbDiscovery {
 
     private static String key(Name name) {
         return name == null ? "" : name.toString().toLowerCase(Locale.ROOT);
+    }
+
+    // PRIMERA ETIQUETA DEL NOMBRE DECODIFICADA EN UTF-8 (dnsjava ESCAPA ESPACIOS Y ACENTOS EN toString)
+    private static String label(Name name) {
+        if (name == null || name.labels() == 0) return "";
+        byte[] raw = name.getLabel(0);
+        return raw.length <= 1 ? "" : new String(raw, 1, raw.length - 1, StandardCharsets.UTF_8);
     }
 }

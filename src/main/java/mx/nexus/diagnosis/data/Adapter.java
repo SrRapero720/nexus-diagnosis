@@ -58,7 +58,8 @@ public record Adapter(String friendly, String description, Mac mac, String guid,
         String driver = description == null ? "" : description.toLowerCase(Locale.ROOT);
         if (driver.contains("wireguard") || driver.contains("wintun") || driver.contains("tap-windows")
                 || driver.contains("openvpn") || driver.contains("anyconnect") || driver.contains("fortinet")
-                || driver.contains("globalprotect") || driver.contains("vpn adapter")) return Category.TUNNEL;
+                || driver.contains("globalprotect") || driver.contains("tailscale") || driver.contains("vpn adapter"))
+            return Category.TUNNEL;
         return switch (ifType) {
             case IF_ETHERNET -> Category.ETHERNET;
             case IF_WIFI -> Category.WIFI;

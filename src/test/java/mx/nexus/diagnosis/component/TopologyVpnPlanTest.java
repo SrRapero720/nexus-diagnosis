@@ -9,6 +9,7 @@ import mx.nexus.diagnosis.data.Mac;
 import mx.nexus.diagnosis.data.Device;
 import mx.nexus.diagnosis.data.Segment;
 import mx.nexus.diagnosis.data.Neighbor;
+import mx.nexus.diagnosis.nativebridge.Ras;
 import org.junit.jupiter.api.Test;
 import java.util.List;
 import static org.junit.jupiter.api.Assertions.*;
@@ -40,7 +41,7 @@ class TopologyVpnPlanTest {
         var routes = List.of(new Route(Prefix.parse("0.0.0.0/0"), Ip.parse("0.0.0.0"), 59, 1, false),
                 new Route(Prefix.parse("172.31.0.1/32"), Ip.parse("0.0.0.0"), 59, 1, false),
                 new Route(Prefix.parse("192.168.0.201/32"), Ip.parse("0.0.0.0"), 59, 1, false));
-        var plans = Topology.vpnPlans(vpn, routes, List.of(Prefix.parse("192.168.0.0/24")), List.of(old), Ip.parse("172.31.0.1"));
+        var plans = Topology.vpnPlans(vpn, routes, List.of(Prefix.parse("192.168.0.0/24")), List.of(old), ras());
         assertEquals(List.of("192.168.0.0/24"), plans.stream().map(node -> node.anchor().text()).toList());
         assertEquals(Segment.Kind.LAN, plans.getFirst().kind());
         assertEquals("192.168.0.1", plans.getFirst().detail());
@@ -49,7 +50,7 @@ class TopologyVpnPlanTest {
     @Test
     void anExplicitPrivateLanCanUse172Or10WithoutBeingConfusedWithCarrierHops() {
         var plans = Topology.vpnPlans(adapter(), List.of(new Route(Prefix.parse("10.10.1.0/24"), Ip.parse("0.0.0.0"), 59, 1, false)),
-                List.of(Prefix.parse("172.31.1.0/24")), List.of(), Ip.parse("172.31.0.1"));
+                List.of(Prefix.parse("172.31.1.0/24")), List.of(), ras());
         assertEquals(2, plans.size());
         assertTrue(plans.stream().allMatch(node -> node.kind() == Segment.Kind.LAN));
         assertEquals(List.of("172.31.1.0/24", "10.10.1.0/24"), plans.stream().map(node -> node.anchor().text()).toList());
@@ -68,7 +69,7 @@ class TopologyVpnPlanTest {
                 Prefix.parse("192.168.2.0/24"), "VPN-WAN2", Segment.Kind.WAN, Segment.Layout.BRANCH, 12,
                 List.of(new Device(Ip.parse("192.168.2.1"), null, true, null, null)), "", "192.168.2.1");
         var plans = Topology.vpnPlans(adapter(), List.of(), List.of(Prefix.parse("192.168.0.0/24")),
-                List.of(first, second, third), Ip.parse("172.31.0.1"));
+                List.of(first, second, third), ras());
         assertEquals(List.of(first, second, third), plans.subList(1, plans.size()));
     }
 
@@ -78,14 +79,42 @@ class TopologyVpnPlanTest {
                 Segment.Layout.BRANCH, 12, List.of(new Device(Ip.parse("10.0.0.1"), null, true, null, null)), "", "10.0.0.1");
         var carrier = new Segment("path:59:192.168.0.201:0.0.0.0/10.9.0.1", "vpn:59:vpn", Prefix.parse("10.9.0.0/24"), "VPN-WAN3", Segment.Kind.WAN,
                 Segment.Layout.BRANCH, 13, List.of(new Device(Ip.parse("10.9.0.1"), null, true, null, null)), "", "10.9.0.1");
-        var plans = Topology.vpnPlans(adapter(), List.of(), List.of(Prefix.parse("192.168.0.0/24")), List.of(cpe, carrier), Ip.parse("172.31.0.1"));
+        var plans = Topology.vpnPlans(adapter(), List.of(), List.of(Prefix.parse("192.168.0.0/24")), List.of(cpe, carrier), ras());
         assertEquals(List.of(cpe), plans.subList(1, plans.size()));
         assertNull(cpe.network());
+    }
+
+    @Test
+    void aTunnelAddressInsideTheLocalLanPrefixInfersTheRemoteLanFromTheTunnelOwnRoute() {
+        // FOTO DEL EQUIPO REPORTADO: ETHERNET 192.168.0.72/24 Y UNA L2TP SIN RED DECLARADA QUE ASIGNA 192.168.0.90/32
+        var vpn = new Adapter("NOT 48 (totalplay)", "WAN Miniport (L2TP)", null, "{l2tp}", Adapter.category(23, "WAN Miniport (L2TP)"),
+                true, 23, 58, 58, 1000, 1000, 1380, 1380, 25, 25, false, null, "", List.of(new AssignedIp(Ip.parse("192.168.0.90"), 32, 4, 0, 0)),
+                List.of(), List.of(Ip.parse("192.168.0.1")), List.of(), Ip.ANY_V4, null, false, false);
+        var routes = List.of(new Route(Prefix.parse("192.168.0.0/24"), Ip.ANY_V4, 21, 256, false),
+                new Route(Prefix.parse("10.227.229.236/32"), Ip.parse("192.168.0.1"), 21, 1, false),
+                new Route(Prefix.parse("192.168.0.90/32"), Ip.ANY_V4, 58, 256, false),
+                new Route(Prefix.parse("0.0.0.0/0"), Ip.ANY_V4, 58, 1, false));
+        var l2tp = new Ras.Connection("NOT 48 (totalplay)", null, Ip.parse("10.227.229.236"), Ip.parse("192.168.0.90"), Ip.parse("192.168.0.1"));
+        var plans = Topology.vpnPlans(vpn, routes, List.of(), List.of(), l2tp);
+        assertEquals(List.of("vpn:58:{l2tp}:net:192.168.0.0/24"), plans.stream().map(Segment::id).toList());
+        assertEquals(Segment.Kind.LAN, plans.getFirst().kind());
+        assertEquals("192.168.0.1", plans.getFirst().detail());
+        assertEquals(Prefix.parse("192.168.0.0/24"), Topology.vpnWindow(vpn, l2tp, routes));
+        // SIN UNA RUTA DEL TUNEL QUE CUBRA LA VENTANA, LAS SONDAS ATADAS A SU ORIGEN NO TIENEN SALIDA: NO SE INFIERE
+        assertTrue(Topology.vpnPlans(vpn, routes.subList(0, 3), List.of(), List.of(), l2tp).isEmpty());
+        assertNull(Topology.vpnWindow(vpn, l2tp, routes.subList(0, 3)));
+        // UN TUNEL SIN CONEXION RAS (WIREGUARD, OPENVPN) NO ENLAZA UN SITIO: SU /32 NO INFIERE NINGUNA LAN REMOTA
+        assertNull(Topology.vpnWindow(vpn, null, routes));
+        assertTrue(Topology.vpnPlans(vpn, routes, List.of(), List.of(), null).isEmpty());
     }
 
     private static Adapter adapter() {
         return new Adapter("vpn", "PPTP", null, "vpn", Adapter.category(23, "PPTP"), true, 23, 59, 59, 1000, 1000,
                 1400, 1400, 25, 25, false, null, "", List.of(new AssignedIp(Ip.parse("192.168.0.201"), 32, 4, 0, 0)),
                 List.of(), List.of(Ip.parse("192.168.0.1")), List.of(), Ip.ANY_V4, null, false, false);
+    }
+
+    private static Ras.Connection ras() {
+        return new Ras.Connection("vpn", null, Ip.parse("203.0.113.9"), Ip.parse("192.168.0.201"), Ip.parse("172.31.0.1"));
     }
 }

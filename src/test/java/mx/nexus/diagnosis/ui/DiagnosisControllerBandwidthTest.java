@@ -53,7 +53,6 @@ class DiagnosisControllerBandwidthTest {
             });
             fx(() -> {
                 field(controller, "bandwidthWorker").set(controller, worker);
-                monitoring.exclusive(Exclusive.TOOL, false);
                 DashboardScreen dashboard = (DashboardScreen) field(controller, "dashboard").get(controller);
                 dashboard.bwRefresh.setDisable(true);
                 dashboard.bwCancel.setDisable(false);
@@ -98,8 +97,6 @@ class DiagnosisControllerBandwidthTest {
         completed = DiagnosisController.class.getDeclaredMethod("onBandwidthDone");
         completed.setAccessible(true);
         fx(() -> {
-            // LA HERRAMIENTA MANTIENE LAS SONDAS SUSPENDIDAS; EL ANCHO DE BANDA ESTA EN CURSO
-            monitoring.exclusive(Exclusive.TOOL, true);
             monitoring.exclusive(Exclusive.BANDWIDTH, true);
             ((DashboardScreen) field(controller, "dashboard").get(controller)).bandwidthRunning(true);
             return null;
@@ -131,7 +128,7 @@ class DiagnosisControllerBandwidthTest {
         fx(() -> {
             assertEquals(Boolean.TRUE, changedOnFx.get(), "releasing the gate must update controls on FX");
             assertFalse(controller.bandwidthRunning());
-            assertTrue(monitoring.orchestrator().exclusive(Exclusive.TOOL), "the load tool keeps its own pause");
+            assertFalse(monitoring.orchestrator().exclusive(), "completion releases the bandwidth exclusivity");
             return null;
         });
     }
@@ -142,7 +139,6 @@ class DiagnosisControllerBandwidthTest {
         run.setAccessible(true);
         fx(() -> {
             Draft installed = Draft.current();
-            monitoring.exclusive(Exclusive.TOOL, false);
             monitoring.exclusive(Exclusive.BANDWIDTH, false);
             field(controller, "configInFlight").setBoolean(controller, true);
             run.invoke(controller);

@@ -28,7 +28,12 @@ class HotVisorPaneTest {
     }
 
     private static HotVisor.Row row(int n, double mean, double added, double ratio, boolean peak) {
-        return new HotVisor.Row(new HotVisor.Target(0, "", new Hop(n, Ip.parse("192.0.2." + n), "", ""), 7, null), mean, added, ratio, peak);
+        return row(n, mean, added, ratio, peak, true, false);
+    }
+
+    private static HotVisor.Row row(int n, double mean, double added, double ratio, boolean peak, boolean visible, boolean changed) {
+        return new HotVisor.Row(new HotVisor.Target(0, new Hop(n, Ip.parse("192.0.2." + n), "", List.of(1.0)), Ip.parse("198.51.100.1"), 7, null),
+                mean, added, ratio, peak, visible, changed);
     }
 
     @Test
@@ -66,15 +71,36 @@ class HotVisorPaneTest {
     }
 
     @Test
-    void silentHopShowsTheWarningWithoutABar() throws Exception {
+    void silentHopHidesTheBarAndRestrictedHopKeepsTheWarning() throws Exception {
         fx(() -> {
             HotVisorPane pane = new HotVisorPane();
-            pane.update(List.of(row(1, Double.NaN, Double.NaN, 0, false)));
+            pane.update(List.of(row(1, Double.NaN, Double.NaN, 0, false, false, false)));
             Node row = pane.getChildren().getFirst();
             Label warn = (Label) find(row, Components.I_WARN);
             assertNotNull(warn);
-            assertTrue(warn.isVisible());
+            assertTrue(warn.isVisible(), "a hop without direct echo replies shows its ICMP restriction");
             assertNotNull(find(row, "sin eco"));
+            pane.update(List.of(row(1, 4, 4, 1, true, false, false)));
+            assertTrue(warn.isVisible(), "the TTL measurement does not clear the restriction mark");
+            assertNotNull(find(row, "4.00 ms"), "a restricted hop is still measured through its TTL probes");
+            pane.update(List.of(row(1, 4, 4, 1, true, true, false)));
+            assertFalse(warn.isVisible());
+            pane.update(List.of(row(1, Double.NaN, Double.NaN, 0, false, true, true)));
+            assertNotNull(find(row, "otra IP"), "a reply from another address reports the route change");
+            return null;
+        });
+    }
+
+    @Test
+    void vpnLegsAreNumberedAsOneTrajectoryWithoutHeaders() throws Exception {
+        fx(() -> {
+            HotVisorPane pane = new HotVisorPane();
+            HotVisor.Row carrier = row(1, 2, 2, 0.5, false);
+            HotVisor.Row tunnel = new HotVisor.Row(new HotVisor.Target(1, new Hop(1, Ip.parse("10.8.0.1"), "", List.of(1.0)), Ip.parse("1.1.1.1"), 9, null),
+                    6, 4, 1, true, true, false);
+            pane.update(List.of(carrier, tunnel));
+            assertEquals(2, pane.getChildren().size(), "no header rows between legs");
+            assertNotNull(find(pane.getChildren().get(1), "2"), "the tunnel hop continues the numbering");
             return null;
         });
     }

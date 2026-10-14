@@ -95,7 +95,7 @@ import static mx.nexus.diagnosis.config.NexusConfig.WIFI;
  */
 public final class Monitoring implements AutoCloseable {
     private static final Marker IT = MarkerManager.getMarker(Monitoring.class.getSimpleName());
-    // LO QUE GENERA TRAFICO O LEE LA RED SE SUSPENDE DURANTE EL ANCHO DE BANDA Y LA HERRAMIENTA DE CARGA
+    // LO QUE GENERA TRAFICO O LEE LA RED SE SUSPENDE DURANTE EL ANCHO DE BANDA
     private static final Exclusive[] PAUSED = Exclusive.values();
     // ENRIQUECIMIENTO: SEIS EQUIPOS A LA VEZ, CADA UNO CON SU PTR, NBNS Y SERVICIOS EN PARALELO EN EL ABANICO
     private static final int ENRICH_PERMITS = 6;
@@ -114,13 +114,14 @@ public final class Monitoring implements AutoCloseable {
 
         void network(Computer snapshot);
         void ping(PingStats stats);
-        void pingTarget(String text);
+        /** Destino visible del ping; {@code override} indica una IP temporal de dispositivo en lugar de la configurada. */
+        void pingTarget(String text, boolean override);
         void pingPaused(boolean paused);
         void dualStack(DualStack.Assessment assessment, Eyeballs.Report eyeballs, long at);
         void lan(LanAnomalies lan);
-        void pathMtu(Iphlp.PathSnapshot paths, Pmtu.PathMtu measured, int mtuV4, int mtuV6, String guid, long at);
+        void pathMtu(Iphlp.PathSnapshot paths, Pmtu.PathMtu measured, int mtuV4);
         void wifi(WifiState wifi, long at);
-        void routes(Adapter.Snapshot adapters, List<Iphlp.IfStats> stats, long at);
+        void routes(Adapter.Snapshot adapters, List<Iphlp.IfStats> stats, List<Ras.Connection> tunnels, long at);
         void identity(PublicIdentity identity, String guid, String guidV6);
         void providers(Map<Ip, Asn> providers);
         void nic(SystemInfo.NicHealth primary, List<NicHardware.NicDevice> devices, int year, long at);
@@ -135,7 +136,8 @@ public final class Monitoring implements AutoCloseable {
         void hotVisor(List<HotVisor.Row> rows);
         /** Hot Visor seleccionado pero en espera: de una traza completa o del fin del ancho de banda. */
         void hotVisorPaused(boolean bandwidth);
-        void trace(List<Traceroute.Leg> legs, boolean v4Mapped, String status);
+        /** Traza en curso o terminada ({@code complete}); los tramos llegan crudos y la vista los une en un trayecto. */
+        void trace(List<Traceroute.Leg> legs, boolean v4Mapped, String status, boolean complete);
         void traceBusy(boolean busy);
     }
 
@@ -229,7 +231,7 @@ public final class Monitoring implements AutoCloseable {
         systemEvents = orchestrator.task("system events", Impact.HEAVY, 200, () -> SYSTEM_EVENTS_MS, this::systemEventsTick, PAUSED);
         // EL WI-FI SOLO LEE LA LISTA QUE YA TIENE EL SERVICIO WLAN (NO ESCANEA) Y SIGUE VIVO DURANTE EL ANCHO DE BANDA. ES
         // PESADA: ~1 ms EN REGIMEN, PERO ABRIR EL SERVICIO TARDA ~0.8 s Y UNA CONSULTA PUEDE ESPERAR A UN ESCANEO EN CURSO
-        wifi = orchestrator.task("Wi-Fi", Impact.HEAVY, 150, () -> WIFI.refreshSec * 1000L, this::wifiTick, Exclusive.TOOL);
+        wifi = orchestrator.task("Wi-Fi", Impact.HEAVY, 150, () -> WIFI.refreshSec * 1000L, this::wifiTick);
         // EL INVENTARIO SETUPAPI TARDA DECENAS DE ms: VA AL POOL PESADO; LA SEGUNDA LECTURA DE CONTADORES (3 ms) LA
         // PROGRAMA UN TEMPORIZADOR LIGERO, ASI NINGUN HILO DUERME ENTRE AMBAS
         hardware = orchestrator.task("NIC hardware", Impact.HEAVY, 4000, () -> MONITOR.nicSec * 1000L, this::hardwareTick, PAUSED);
@@ -312,7 +314,7 @@ public final class Monitoring implements AutoCloseable {
         invalidateTrace();
         lastPmtu = null;
         lastPmtuLogKey = "";
-        view.pathMtu(null, null, 0, 0, "", 0);
+        view.pathMtu(null, null, 0);
         // UN RESOLVER BORRADO DEBE DESAPARECER TAMBIEN DEL MODELO: SI NO, SEGUIA SALIENDO EN EL REPORTE PARA SIEMPRE
         Set<Ip> live = new HashSet<>();
         for (Dns resolver: DNS.resolvers) live.addAll(resolver.servers());
@@ -351,18 +353,21 @@ public final class Monitoring implements AutoCloseable {
         restartPing();
     }
 
+    /** Reinicia el ping hacia el destino de la configuración tras un ping temporal a un dispositivo. */
+    public void clearPingDevice() {
+        pingOverride = null;
+        pingInterface = -1;
+        pingGuid = "";
+        restartPing();
+    }
+
     /**
-     * Activa o libera una exclusividad: el ancho de banda o la herramienta de carga suspenden las sondas y la traza;
-     * al liberarla, la traza pendiente y las rondas perdidas se retoman.
+     * Activa o libera una exclusividad: el ancho de banda suspende las sondas y la traza; al liberarla, la traza
+     * pendiente y las rondas perdidas se retoman.
      */
     public void exclusive(Exclusive reason, boolean on) {
         if (on && tracing) invalidateTrace();
         orchestrator.exclusive(reason, on);
-        if (reason == Exclusive.TOOL) {
-            // LA HERRAMIENTA DE CARGA MIDE CON SUS PROPIAS SONDAS: NINGUNA MEDICION COMPARTIDA SOBREVIVE A SU CAMBIO DE ESTADO
-            if (on) Diagnostics.invalidate();
-            else AdapterFacts.invalidate();
-        }
         syncHotVisor();
         if (!on && tracePending && !orchestrator.exclusive()) runTrace();
     }
@@ -387,10 +392,11 @@ public final class Monitoring implements AutoCloseable {
         refreshTopologyFacts();
         Adapter.Snapshot snapshot = AdapterFacts.capture();
         List<Iphlp.IfStats> stats = AdapterFacts.stats();
+        List<Ras.Connection> tunnels = Ras.connections();
         long at = System.currentTimeMillis();
         lastAdapters = snapshot;
         lastAdaptersAt = at;
-        view.post(() -> { if (!closed) view.routes(snapshot, stats, at); });
+        view.post(() -> { if (!closed) view.routes(snapshot, stats, tunnels, at); });
     }
 
     // ===================== TAREAS =====================
@@ -420,15 +426,16 @@ public final class Monitoring implements AutoCloseable {
     // (RE)ARRANCA EL MUESTREO PERIODICO CON EL INTERVALO ACTUAL Y LA VENTANA LIMPIA
     private void restartPing() {
         Ping selected = PING.copy();
-        if (pingOverride != null) {
-            selected.host = pingOverride;
-            Ip literal = Ip.parse(pingOverride);
+        String override = pingOverride;
+        if (override != null) {
+            selected.host = override;
+            Ip literal = Ip.parse(override);
             selected.family = literal != null && literal.v6() ? Family.IPv6 : Family.IPv4;
         }
         Deque<Double> samples = new ArrayDeque<>();
         // LA GENERACION Y EL ESTADO SE REEMPLAZAN JUNTOS: NINGUN ECO ANTERIOR PUEDE REPUBLICARSE.
         synchronized (ping) {
-            int index = pingOverride == null ? -1 : pingInterface;
+            int index = override == null ? -1 : pingInterface;
             String guid = pingGuid;
             pingConfig = selected;
             ping.restart(run -> samplePing(run, selected, samples, index, guid));
@@ -436,7 +443,7 @@ public final class Monitoring implements AutoCloseable {
             lastPingAt = 0;
             events.resetPing(System.currentTimeMillis());
             String target = selected.host + (index > 0 ? " · interfaz " + index : "");
-            view.post(() -> { if (!closed) view.pingTarget(target); });
+            view.post(() -> { if (!closed) view.pingTarget(target, override != null); });
         }
     }
 
@@ -635,7 +642,7 @@ public final class Monitoring implements AutoCloseable {
         long at = System.currentTimeMillis();
         Iphlp.PathSnapshot paths = Iphlp.pathSnapshot();
         String measuredGuid = owner == null ? "" : guid;
-        int mtuV4 = owner == null ? 0 : owner.mtuV4(), mtuV6 = owner == null ? 0 : owner.mtuV6();
+        int mtuV4 = owner == null ? 0 : owner.mtuV4();
         run.publish(() -> {
             lastPmtu = measured;
             lastPmtuAt = at;
@@ -648,7 +655,7 @@ public final class Monitoring implements AutoCloseable {
                 else LOGGER.info(IT, "Link signature {}: target={} mtu={} adapter={} reason={}", measured.verdict(),
                         measured.target(), measured.mtu(), measuredGuid, measured.reason());
             }
-            ui(run, ui -> ui.pathMtu(paths, measured, mtuV4, mtuV6, measuredGuid, at));
+            ui(run, ui -> ui.pathMtu(paths, measured, mtuV4));
         });
     }
 
@@ -723,7 +730,7 @@ public final class Monitoring implements AutoCloseable {
                 lastIdentity = null;
                 lastUpstream = null;
                 ui(run, ui -> {
-                    ui.pathMtu(null, null, 0, 0, "", at);
+                    ui.pathMtu(null, null, 0);
                     ui.identity(null, "", "");
                     ui.providers(null);
                 });
@@ -733,7 +740,7 @@ public final class Monitoring implements AutoCloseable {
                 eye.request();
                 gateway.request();
             }
-            ui(run, ui -> ui.routes(snapshot, stats, at));
+            ui(run, ui -> ui.routes(snapshot, stats, tunnels, at));
             publishTopologyRound(List.of(), snapshot, tunnels, host, run::current);
         });
     }
@@ -990,7 +997,7 @@ public final class Monitoring implements AutoCloseable {
         tracing = true;
         clearTrace();
         String host = config.host;
-        view.trace(List.of(), false, "→ " + host + " · analizando…");
+        view.trace(List.of(), false, "→ " + host + " · analizando…", false);
         boolean ipv6 = config.family == Family.IPv6;
         Ip literal = Ip.parse(host);
         boolean traceV4Mapped = ipv6 && literal != null && !literal.v6();
@@ -1015,8 +1022,8 @@ public final class Monitoring implements AutoCloseable {
                         lastTraceLegs = snapshot;
                         lastTrace = traced;
                         lastTraceAt = System.currentTimeMillis();
-                        view.trace(snapshot, traceV4Mapped, "→ " + host + " · " + traced.size() + " saltos"
-                                + (snapshot.size() > 1 ? " · tramos físico y VPN independientes" : ""));
+                        view.trace(snapshot, traceV4Mapped, "→ " + host + " · "
+                                + snapshot.stream().mapToInt(leg -> (int) leg.hops().stream().filter(Hop::complete).count()).sum() + " saltos", false);
                     });
                 });
                 boolean changed = !context.equals(AdapterFacts.context(AdapterFacts.capture()));
@@ -1026,7 +1033,7 @@ public final class Monitoring implements AutoCloseable {
                     if (changed) {
                         tracePending = true;
                         clearTrace();
-                        view.trace(List.of(), false, "→ " + host + " · la conexión cambió; reintentando…");
+                        view.trace(List.of(), false, "→ " + host + " · la conexión cambió; reintentando…", false);
                     } else {
                         lastTraceLegs = List.copyOf(completed);
                         lastTrace = completed.isEmpty() ? List.of() : List.copyOf(completed.getLast().hops());
@@ -1034,7 +1041,7 @@ public final class Monitoring implements AutoCloseable {
                         hotLegs = lastTraceLegs;
                         syncHotVisor();
                         view.trace(completed, traceV4Mapped, "→ " + host + " · "
-                                + (completed.stream().allMatch(leg -> leg.hops().isEmpty()) ? "sin respuesta" : "traza completada"));
+                                + (completed.stream().allMatch(leg -> leg.hops().isEmpty()) ? "sin respuesta" : "traza completada"), true);
                     }
                 });
                 // EL INVENTARIO INICIAL NO INVALIDA UNA MEDICIÓN DE LA MISMA RED.
@@ -1047,7 +1054,7 @@ public final class Monitoring implements AutoCloseable {
                 view.post(() -> {
                     if (!closed && generation == traceGeneration) {
                         clearTrace();
-                        view.trace(List.of(), false, "→ " + host + " · error: " + Text.dash(e.getMessage()));
+                        view.trace(List.of(), false, "→ " + host + " · error: " + Text.dash(e.getMessage()), false);
                     }
                 });
             } catch (InterruptedException e) {
@@ -1055,7 +1062,7 @@ public final class Monitoring implements AutoCloseable {
                 view.post(() -> {
                     if (!closed && generation == traceGeneration) {
                         clearTrace();
-                        view.trace(List.of(), false, "→ " + host + " · interrumpida");
+                        view.trace(List.of(), false, "→ " + host + " · interrumpida", false);
                     }
                 });
             } finally {
@@ -1145,7 +1152,8 @@ public final class Monitoring implements AutoCloseable {
         boolean want = hotMode && !closed && !orchestrator.exclusive() && !targets.isEmpty();
         if (want && hotServed != hotLegs) {
             hotServed = hotLegs;
-            int timeout = TIMEOUTS.traceHopMs;
+            // LA CADENCIA DE UN SEGUNDO NO ADMITE LA ESPERA LARGA DE LA TRAZA: EL VISOR USA SU PROPIO TOPE POR SONDA
+            int timeout = Math.min(TIMEOUTS.traceHopMs, HotVisor.TIMEOUT_MS);
             hot.restart(run -> {
                 List<HotVisor.Row> rows = HotVisor.rows(HotVisor.measure(targets, timeout, hops, run::current));
                 if (run.current()) ui(run, ui -> { if (hotActive) ui.hotVisor(rows); });

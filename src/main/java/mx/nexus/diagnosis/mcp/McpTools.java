@@ -9,7 +9,6 @@ import mx.nexus.diagnosis.component.Eyeballs;
 import mx.nexus.diagnosis.component.IdentityProbe;
 import mx.nexus.diagnosis.component.LanActions;
 import mx.nexus.diagnosis.component.LanMonitor;
-import mx.nexus.diagnosis.component.LocalLoad;
 import mx.nexus.diagnosis.component.NetConfig;
 import mx.nexus.diagnosis.component.PingProbe;
 import mx.nexus.diagnosis.component.Pmtu;
@@ -40,7 +39,6 @@ import mx.nexus.diagnosis.config.NexusConfig.Ping;
 import mx.nexus.diagnosis.nativebridge.*;
 import mx.nexus.diagnosis.ui.DiagnosisController;
 import mx.nexus.diagnosis.ui.dialogs.IpConfigDialog;
-import mx.nexus.diagnosis.ui.screens.LoadTestScreen;
 import mx.nexus.diagnosis.data.Adapter;
 import java.lang.reflect.ParameterizedType;
 import java.nio.charset.StandardCharsets;
@@ -96,10 +94,6 @@ public final class McpTools implements McpServer.Toolset {
                         "host", text(), "address", text(), "guid", text(), "firstPort", integer(1, 65535), "lastPort", integer(1, 65535)), List.of("kind"));
         define("nexus_job", "Read retained jobs or poll/cancel one. Cancellation is complete only when state becomes cancelled. Failed jobs include the real error.", false,
                 Map.of("id", text(), "cancel", bool()), List.of());
-        define("nexus_mode", "Read or switch the actual window: diagnosis or load. Entering a tool pauses normal diagnostics; returning resumes them.", false,
-                Map.of("mode", choice("diagnosis", "load")), List.of());
-        define("nexus_load", "List eligible local adapters, start/stop or change the actual window's bounded broadcast load. Levels LOW/MEDIUM/HIGH/MAX. Continuous until stop/window close/link loss. Not a maximum bandwidth test.", false,
-                Map.of("action", choice("status", "plans", "start", "level", "stop"), "guid", text(), "level", choice("LOW", "MEDIUM", "HIGH", "MAX")), List.of("action"));
         define("nexus_adapter", "Inspect an adapter, read driver properties, apply validated IP/DNS changes, edit advanced driver settings with expected values, or revert the last signed IP snapshot. Writes run in the elevated helper and can interrupt connectivity. configure accepts ipv4={dhcp,address,prefix,gateway}, dns=[IP...] (empty means automatic), ipv6={observed,prefix,suffix,gateway,metric}, temporaryAddresses=boolean. driver_set accepts deviceId, changes=[{key,expected:[text],values:[text]}], restart.", false,
                 Map.of("action", choice("inspect", "driver", "configure", "driver_set", "revert"), "guid", text(), "changes", Map.of("type", "object")), List.of("action", "guid"));
         define("nexus_window", "Show, focus or minimize the Nexus window, switch the diagnosis view (network or security), or read its title, view and dimensions.", false,
@@ -125,9 +119,9 @@ public final class McpTools implements McpServer.Toolset {
         validate(args, object(definition.get("inputSchema")));
         return switch (name) {
             case "nexus_status" -> flag(args, "detail", false)
-                    ? Map.of("pid", ProcessHandle.current().pid(), "mode", fx(controller::mode), "adapters", AdapterFacts.capture(),
+                    ? Map.of("pid", ProcessHandle.current().pid(), "adapters", AdapterFacts.capture(),
                     "network", controller.computerSnapshot(), "jobs", jobs.summaries())
-                    : Map.of("pid", ProcessHandle.current().pid(), "mode", fx(controller::mode), "network",
+                    : Map.of("pid", ProcessHandle.current().pid(), "network",
                     McpNetwork.read(controller.computerSnapshot(), AdapterFacts.capture(), "summary", "", "", "", "any", false, false, 0, 200), "jobs", jobs.summaries());
             case "nexus_network" -> McpNetwork.read(controller.computerSnapshot(), AdapterFacts.capture(), string(args, "view", "summary"),
                     string(args, "guid", ""), string(args, "networkId", ""), string(args, "address", ""), string(args, "family", "any"),
@@ -162,15 +156,6 @@ public final class McpTools implements McpServer.Toolset {
                 yield jobs.start(name.equals("nexus_evaluate") ? string(args, "kind", "") : name,
                         job -> evaluate(name, args, config, job));
             }
-            case "nexus_mode" -> {
-                if (args.containsKey("mode")) {
-                    if (mutation || jobs.active()) throw new IllegalStateException("Finish/cancel active MCP jobs before switching mode");
-                    fx(() -> { controller.mode(string(args, "mode", "diagnosis")); return true; });
-                }
-                yield fx(() -> Map.of("mode", controller.mode(),
-                        "state", controller.modeController() instanceof LoadTestScreen load ? load.state() : Map.of()));
-            }
-            case "nexus_load" -> load(args);
             case "nexus_adapter" -> adapter(args);
             case "nexus_window" -> fx(() -> {
                 Stage window = (Stage) controller.node().getScene().getWindow();
@@ -446,7 +431,7 @@ public final class McpTools implements McpServer.Toolset {
                 fx(() -> {
                     if (controller.bandwidthRunning()) throw new IllegalStateException("Bandwidth is already running");
                     controller.runBandwidth();
-                    if (!controller.bandwidthRunning()) throw new IllegalStateException("Return to diagnosis mode and finish adapter changes first");
+                    if (!controller.bandwidthRunning()) throw new IllegalStateException("Finish adapter changes first");
                     return true;
                 });
                 boolean completed = false;
@@ -472,30 +457,14 @@ public final class McpTools implements McpServer.Toolset {
         };
     }
 
-    private Object load(Map<String, Object> args) throws Exception {
-        String action = string(args, "action", "status");
-        if (action.equals("plans")) return LocalLoad.plans(LocalLoad.capture());
-        if (!action.equals("status") && !action.equals("stop") && (mutation || jobs.active() || fx(controller::busy)))
-            throw new IllegalStateException("Finish active jobs before starting/changing load");
-        return fx(() -> {
-            if (action.equals("start") && !controller.mode().equals("load")) controller.mode("load");
-            if (!(controller.modeController() instanceof LoadTestScreen screen)) {
-                if (action.equals("status") || action.equals("stop")) return Map.of("running", false, "mode", controller.mode());
-                throw new IllegalStateException("Open load mode first");
-            }
-            if (!action.equals("status")) screen.control(action, string(args, "guid", ""), LocalLoad.Level.valueOf(string(args, "level", "LOW")));
-            return screen.state();
-        });
-    }
-
     private Object adapter(Map<String, Object> args) throws Exception {
         Adapter nic = nic(string(args, "guid", ""));
         Adapter.Target target = new Adapter.Target(nic.ifIndex(), nic.guid());
         String action = string(args, "action", "inspect");
         if (action.equals("inspect")) return Map.of("adapter", nic, "temporaryAddresses", NetConfig.temporaryAddressState());
         if (action.equals("driver")) return jobs.start("adapter_driver", job -> AdapterDriver.capture(target));
-        if (mutation || jobs.active() || fx(controller::busy) || !fx(controller::mode).equals("diagnosis"))
-            throw new IllegalStateException("Return to diagnosis mode and finish active work before adapter changes");
+        if (mutation || jobs.active() || fx(controller::busy))
+            throw new IllegalStateException("Finish active work before adapter changes");
         Map<String, Object> changes = object(args.getOrDefault("changes", Map.of()));
         // EL GATE COMPARTIDO IMPIDE QUE LA GUI O UN SEGUNDO CLIENTE INICIEN OTRA ESCRITURA.
         fx(() -> { if (controller.busy()) throw new IllegalStateException("Nexus is busy"); controller.configurationBusy(true); return true; });

@@ -4,7 +4,7 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import assert from 'node:assert/strict';
 
-const TOOLS = ['nexus_adapter', 'nexus_configure', 'nexus_connect', 'nexus_device', 'nexus_evaluate', 'nexus_job', 'nexus_load', 'nexus_mode',
+const TOOLS = ['nexus_adapter', 'nexus_configure', 'nexus_connect', 'nexus_device', 'nexus_evaluate', 'nexus_job',
   'nexus_network', 'nexus_ping', 'nexus_results', 'nexus_settings', 'nexus_status', 'nexus_traceroute', 'nexus_window'];
 const executable = process.argv[2];
 if (!executable) throw new Error('Pass the absolute path to codex.exe');

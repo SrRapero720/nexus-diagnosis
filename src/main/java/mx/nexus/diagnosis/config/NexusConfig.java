@@ -524,9 +524,9 @@ public final class NexusConfig {
         public volatile int adaptersSec = 5;
 
         @Spec.Field(suffix = "s")
-        @Comment("Resolución DNS")
+        @Comment("Comprobación DNS")
         @NumberConditions(minInt = 1, maxInt = 3600)
-        public volatile int dnsSec = 5;
+        public volatile int dnsSec = 15;
 
         @Spec.Field(suffix = "s")
         @Comment("Seguridad DNS")
@@ -580,7 +580,7 @@ public final class NexusConfig {
         @Spec.Field(suffix = "ms")
         @Comment("Salto de traceroute")
         @NumberConditions(minInt = 100, maxInt = 60_000)
-        public volatile int traceHopMs = 1500;
+        public volatile int traceHopMs = 5000;
 
         @Spec.Field(suffix = "ms")
         @Comment("Sonda MTU de ruta")
@@ -652,9 +652,9 @@ public final class NexusConfig {
         public volatile int tcpMs = 300;
 
         @Spec.Field(suffix = "ms")
-        @Comment("Descubrimiento ADB")
-        @NumberConditions(minInt = 100, maxInt = 5000)
-        public volatile int adbMs = 600;
+        @Comment("Descubrimiento de móviles por mDNS (ADB, Quick Share, Apple)")
+        @NumberConditions(minInt = 100, maxInt = 2000)
+        public volatile int mobileMs = 1200;
 
         @Spec.Field(suffix = "ms")
         @Comment("Identidad HTTP del router")

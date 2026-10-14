@@ -2,10 +2,8 @@
 <?import javafx.scene.control.*?>
 <?import javafx.scene.layout.*?>
 <VBox xmlns:fx="http://javafx.com/fxml/1" spacing="14" minWidth="0">
-    <!-- CABECERA: COBERTURA DEL DESCUBRIMIENTO LOCAL Y RUTAS OBSERVADAS. -->
-    <Label fx:id="caption" text="Ruta en horizontal · conexiones WAN alternativas en vertical · selecciona un segmento para ver sus dispositivos" styleClass="nx-sub" wrapText="true" visible="false" managed="false"/>
+    <!-- ESQUEMA DE RUTAS DESDE ESTA PC; LA TABLA DE DISPOSITIVOS DEL TRAMO ELEGIDO SE AÑADE DEBAJO. -->
     <ScrollPane fx:id="topologyScroll" fitToHeight="false" fitToWidth="false" pannable="true" vbarPolicy="AS_NEEDED" hbarPolicy="AS_NEEDED" minHeight="76" maxHeight="380" styleClass="nx-edge-scroll">
         <content><VBox fx:id="topology" spacing="12" minWidth="0"/></content>
     </ScrollPane>
-    <Label fx:id="coverage" styleClass="nx-sub" wrapText="true" minWidth="0" maxWidth="Infinity" />
 </VBox>

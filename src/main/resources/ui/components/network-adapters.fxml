@@ -2,13 +2,7 @@
 <?import javafx.scene.control.*?>
 <?import javafx.scene.layout.*?>
 <VBox xmlns:fx="http://javafx.com/fxml/1" spacing="12" styleClass="nx-card" minWidth="0">
-    <!-- CABECERA: FIRMA DE LA RUTA EFECTIVA Y VISIBILIDAD DE INTERFACES. -->
-    <fx:define>
-        <HBox fx:id="signature" spacing="7" alignment="CENTER_RIGHT" minWidth="-1">
-            <Label fx:id="signatureLabel" text="Firma del enlace" styleClass="nx-sub" />
-        </HBox>
-    </fx:define>
-    <!-- CUERPO: AVISOS DE RUTA Y DISPOSITIVO, SEGUIDOS DEL INVENTARIO. -->
+    <!-- CUERPO: AVISOS DE RUTA Y DISPOSITIVO, SEGUIDOS DEL SELECTOR DE ADAPTADOR Y SU PANEL. -->
     <VBox spacing="10">
         <Label fx:id="routeConflict" styleClass="nx-banner" visible="false" managed="false" />
         <Label fx:id="deviceProblem" styleClass="nx-banner" visible="false" managed="false" />

@@ -24,10 +24,12 @@ import static mx.nexus.diagnosis.ui.components.Components.*;
 /** Barras de latencia añadida por salto; actualiza solo los nodos cuyo valor cambió entre rondas. */
 public final class HotVisorPane extends VBox {
     private static final PseudoClass PEAK = PseudoClass.getPseudoClass("peak");
-    private static final String SILENT_TIP = "Este salto no responde a ping directo. Muchos routers limitan o ignoran ICMP "
-            + "al tráfico que no cruza por ellos; no es prueba de una falla.";
+    private static final String RESTRICTED_TIP = "Este salto no responde a ping directo: restringe o limita el ICMP dirigido a él. "
+            + "Su latencia se mide con sondas TTL, como en la traza; no es prueba de una falla.";
+    private static final String CHANGED_TIP = "La sonda TTL de este salto respondió desde otra dirección: balanceo por sonda "
+            + "o cambio de ruta. Si persiste, vuelve a analizar para medir el trayecto actual.";
 
-    private record Key(int leg, String label, int n, Ip ip) {}
+    private record Key(int leg, int n, Ip ip) {}
 
     private final List<Key> keys = new ArrayList<>();
     private final List<Entry> entries = new ArrayList<>();
@@ -56,7 +58,7 @@ public final class HotVisorPane extends VBox {
         List<Key> next = new ArrayList<>(rows.size());
         for (HotVisor.Row row: rows) {
             HotVisor.Target target = row.target();
-            next.add(new Key(target.leg(), target.label(), target.hop().n(), target.hop().ip()));
+            next.add(new Key(target.leg(), target.hop().n(), target.hop().ip()));
         }
         if (hint != null || !next.equals(keys)) {
             hint = null;
@@ -64,17 +66,9 @@ public final class HotVisorPane extends VBox {
             keys.addAll(next);
             entries.clear();
             List<Node> nodes = new ArrayList<>();
-            String label = null;
-            for (HotVisor.Row row: rows) {
-                HotVisor.Target target = row.target();
-                if (!target.label().isEmpty() && !target.label().equals(label)) {
-                    Label header = colored(target.label(), SCALE_LABEL, Tone.ACCENT);
-                    header.getStyleClass().add("nx-bold");
-                    header.setPadding(new Insets(10, 0, 4, 2));
-                    nodes.add(header);
-                }
-                label = target.label();
-                Entry entry = new Entry(target);
+            // EL TRAYECTO ES UNO SOLO: EL NUMERO VISIBLE ES LA POSICION, NO EL TTL DE CADA TRAMO
+            for (int index = 0; index < rows.size(); index++) {
+                Entry entry = new Entry(rows.get(index).target(), index + 1);
                 entries.add(entry);
                 nodes.add(entry.row);
             }
@@ -91,10 +85,10 @@ public final class HotVisorPane extends VBox {
         private final Label warn = icon(I_WARN, 16, Tone.WARN);
         private final DoubleProperty ratio = new SimpleDoubleProperty();
         private String addedText = "", meanText = "", color = "";
-        private boolean silent, peak, first = true;
+        private boolean silent, restricted, changed, peak, first = true;
 
-        Entry(HotVisor.Target target) {
-            Label num = colored(Integer.toString(target.hop().n()), SCALE_LABEL, Tone.ACCENT);
+        Entry(HotVisor.Target target, int position) {
+            Label num = colored(Integer.toString(position), SCALE_LABEL, Tone.ACCENT);
             num.setMinWidth(36);
             num.setAlignment(Pos.CENTER_RIGHT);
             num.getStyleClass().add("nx-bold");
@@ -109,19 +103,17 @@ public final class HotVisorPane extends VBox {
             bar.getStyleClass().add("nx-hot-bar");
             StackPane.setAlignment(bar, Pos.CENTER_LEFT);
             bar.maxWidthProperty().bind(track.widthProperty().multiply(ratio));
-            tip(warn, SILENT_TIP);
-            StackPane slot = new StackPane(track, warn);
-            slot.setAlignment(Pos.CENTER_LEFT);
-            slot.setMinWidth(60);
-            slot.setPrefWidth(150);
-            slot.setMaxWidth(260);
+            // EL AVISO DE RESTRICCION CONSERVA SU HUECO: LAS BARRAS DE TODAS LAS FILAS QUEDAN ALINEADAS
+            tip(warn, RESTRICTED_TIP);
+            warn.setMinWidth(20);
+            warn.setVisible(false);
             added.setMinWidth(78);
             added.setAlignment(Pos.CENTER_RIGHT);
             added.getStyleClass().add("nx-bold");
             mean.setMinWidth(78);
             mean.setAlignment(Pos.CENTER_RIGHT);
             mean.getStyleClass().add("nx-sub");
-            row = new HBox(12, num, names, slot, added, mean);
+            row = new HBox(12, num, names, warn, track, added, mean);
             row.setAlignment(Pos.CENTER_LEFT);
             row.setPadding(new Insets(8, 6, 8, 0));
             row.getStyleClass().addAll("nx-row-rule", "nx-hot-row");
@@ -132,9 +124,17 @@ public final class HotVisorPane extends VBox {
             if (first || quiet != silent) {
                 silent = quiet;
                 track.setVisible(!quiet);
-                warn.setVisible(quiet);
             }
-            String addedNow = quiet ? "—" : "+" + Text.ms(data.added()), meanNow = quiet ? "sin eco" : Text.ms(data.mean());
+            if (first || data.visible() == restricted) {
+                restricted = !data.visible();
+                warn.setVisible(restricted);
+            }
+            if (first || data.changed() != changed) {
+                changed = data.changed();
+                tip(mean, changed ? CHANGED_TIP : "Media de las sondas TTL que respondieron desde este salto en la ronda");
+            }
+            String addedNow = quiet ? "—" : "+" + Text.ms(data.added());
+            String meanNow = quiet ? changed ? "otra IP" : "sin eco" : Text.ms(data.mean());
             Color heat = heat(data.ratio());
             String colorNow = String.format("#%02X%02X%02X", Math.round(heat.getRed() * 255), Math.round(heat.getGreen() * 255),
                     Math.round(heat.getBlue() * 255));

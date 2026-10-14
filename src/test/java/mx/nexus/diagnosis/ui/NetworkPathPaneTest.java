@@ -2,9 +2,12 @@ package mx.nexus.diagnosis.ui;
 
 
 import mx.nexus.diagnosis.component.DeepDiagnosis;
+import mx.nexus.diagnosis.component.DualStack;
+import mx.nexus.diagnosis.component.Eyeballs;
 import mx.nexus.diagnosis.component.AdapterFacts;
 import mx.nexus.diagnosis.data.PublicIdentity;
 import mx.nexus.diagnosis.component.Pmtu;
+import mx.nexus.diagnosis.component.ProxyConfig;
 import mx.nexus.diagnosis.component.SystemInfo;
 import mx.nexus.diagnosis.data.Asn;
 import mx.nexus.diagnosis.data.Computer;
@@ -45,7 +48,10 @@ import javafx.scene.control.Label;
 import javafx.scene.control.Button;
 import javafx.scene.control.ScrollPane;
 import javafx.scene.control.ToggleButton;
+import javafx.scene.input.KeyCode;
+import javafx.scene.input.KeyEvent;
 import javafx.scene.Node;
+import javafx.scene.layout.FlowPane;
 import javafx.scene.layout.GridPane;
 import javafx.scene.layout.HBox;
 import javafx.scene.layout.Region;
@@ -57,12 +63,13 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.FutureTask;
 import java.util.concurrent.TimeUnit;
 
-import static mx.nexus.diagnosis.ui.components.Components.I_EYE;
-import static mx.nexus.diagnosis.ui.components.Components.I_EYE_SLASH;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotSame;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -72,7 +79,7 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 // VERIFICA QUE LAS FILAS PÚBLICA Y LOCAL DEL ADAPTADOR NUNCA INTERCAMBIEN SUS ALCANCES IPV6.
 class NetworkPathPaneTest {
     @Test
-    void multiWanBadgeCountsValidatedPublicIpsAndPrivateRoutesWithTheirValidationTime() throws Exception {
+    void wanValidationDetailCountsValidatedPublicIpsAndPrivateRoutesWithTheirValidationTime() throws Exception {
         try { Platform.startup(() -> {}); } catch (IllegalStateException ignored) {}
         FutureTask<Void> task = new FutureTask<>(() -> {
             AdapterHeaderModel.Row row = adapter(7, "192.168.1.20", "192.168.1.1", true);
@@ -83,14 +90,19 @@ class NetworkPathPaneTest {
                     new Wan(connection, Ip.parse("192.168.3.1"), "path:7:b", Ip.parse("9.9.9.9"), 5, 1, validated),
                     new Wan(connection, null, "", Ip.parse("1.1.1.1"), 2, 4, validated));
             NetworkPathPane view = new NetworkPathPane((id, title, state, measured, target) -> {});
+            List<Region> bodies = new ArrayList<>();
+            view.detailAction((title, body) -> bodies.add(body));
             view.reflow(1320);
-            view.updateRoutes(snap, List.of(), 1);
+            view.updateRoutes(snap, List.of(), List.of(), 1);
             view.updateNetwork(snapshot(row.health().nic(), new WanPath(connection, wans, 24, 13, 3)));
             StackPane root = new StackPane(new ScrollPane(view.adaptersNode()));
             ThemeTest.scene(root, 1320, 860);
             List<Label> labels = root.lookupAll(".label").stream().map(Label.class::cast).toList();
-            Label badge = labels.stream().filter(label -> label.getText().startsWith("MultiWAN")).findFirst().orElseThrow();
-            assertEquals("MultiWAN 3 IP públicas · 2 rutas privadas", badge.getText());
+            assertTrue(labels.stream().noneMatch(label -> label.getText().contains("MultiWAN")), "the WAN pill moved into the detail");
+            assertTrue(open(root, "#adapter-link", bodies).containsAll(List.of("3 IP públicas · 2 rutas privadas · salida múltiple",
+                    "Ruta privada 192.168.2.1 → 8.8.8.8 · 6 flujos · validada " + Text.human(validated),
+                    "Ruta privada no observada → 1.1.1.1 · 2 flujos · validada " + Text.human(validated),
+                    "13/24 flujos estables · 3 destinos STUN")), VpnUiTest.texts(bodies.getLast()).toString());
             assertTrue(labels.stream().noneMatch(label -> label.getText().contains("HISTÓRICA") || label.getText().contains("histórico")));
             Label field = root.lookupAll(".nx-ipv4-public").stream().map(HBox.class::cast)
                     .map(line -> (Label) line.getChildren().getFirst()).filter(label -> label.getText().startsWith("8.8.8.8"))
@@ -103,10 +115,10 @@ class NetworkPathPaneTest {
             assertTrue(branchless.getTooltip().getText().contains("Ruta privada no observada · validada"));
 
             view.updateNetwork(snapshot(row.health().nic(), new WanPath(connection, List.of(), 24, 3, 1)));
-            assertTrue(root.lookupAll(".label").stream().map(Label.class::cast).anyMatch(label -> label.getText().equals("MultiWAN inconcluso")));
+            assertTrue(open(root, "#adapter-link", bodies).containsAll(List.of("Inconcluso", "Sin IP públicas validadas")));
             view.updateNetwork(snapshot(row.health().nic(), new WanPath(new Wan.Connection("NIC", row.health().nic().guid(), 7, Ip.parse("192.168.1.21"),
                     Ip.parse("192.168.1.1")), wans, 24, 24, 3)));
-            assertTrue(root.lookupAll(".label").stream().map(Label.class::cast).anyMatch(label -> label.getText().equals("MultiWAN comprobando…")),
+            assertTrue(open(root, "#adapter-link", bodies).contains("Comprobando: el validador WAN aún no mide esta conexión"),
                     "WANs of another source address never belong to this row");
             return null;
         });
@@ -123,13 +135,14 @@ class NetworkPathPaneTest {
                 Adapter first = adapter(7, "192.168.1.20", "192.168.1.1", true).health().nic();
                 Adapter second = adapter(8, "192.168.2.20", "192.168.2.1", false).health().nic();
                 NetworkPathPane view = new NetworkPathPane((id, title, state, measured, target) -> {});
-                view.updateRoutes(new Adapter.Snapshot(List.of(first, second), first, List.of()), List.of(), 1);
+                view.updateRoutes(new Adapter.Snapshot(List.of(first, second), first, List.of()), List.of(), List.of(), 1);
                 ScrollPane scroll = new ScrollPane(view.adaptersNode());
                 scroll.setFitToWidth(true);
                 scroll.getStyleClass().add("nx-edge-scroll");
                 StackPane root = new StackPane(scroll);
                 Scene scene = ThemeTest.scene(root, 1320, 1000);
                 view.updateTestAdapter(second.guid());
+                options(root).get(1).fire();
                 // EL PULSO ACTUALIZA LOS PEERS DE RENDER ANTES DE CAPTURAR EL ESTADO SELECCIONADO.
                 PauseTransition wide = new PauseTransition(Duration.millis(100));
                 wide.setOnFinished(event -> {
@@ -171,23 +184,24 @@ class NetworkPathPaneTest {
                 choices.add(nic);
                 view.updateTestAdapter(nic == null ? "" : nic.guid());
             });
-            view.updateRoutes(new Adapter.Snapshot(List.of(first, second), first, List.of()), List.of(), 1);
+            view.updateRoutes(new Adapter.Snapshot(List.of(first, second), first, List.of()), List.of(), List.of(), 1);
             ScrollPane scroll = new ScrollPane(view.adaptersNode());
             scroll.setFitToWidth(true);
             scroll.getStyleClass().add("nx-edge-scroll");
             StackPane root = new StackPane(scroll);
             Scene scene = ThemeTest.scene(root, 1320, 1000);
             ThemeTest.snapshot(root, "adapter-latch-auto-1320");
-            for (Node node: root.lookupAll("#adapter-test-egress")) {
-                assertFalse(((ToggleButton) node).isSelected());
-                assertFalse(node.isDisabled());
-            }
-            ToggleButton firstButton = root.lookupAll("#adapter-test-egress").stream()
-                    .filter(node -> first.equals(node.getUserData())).map(ToggleButton.class::cast).findFirst().orElseThrow();
-            ToggleButton secondButton = root.lookupAll("#adapter-test-egress").stream()
-                    .filter(node -> second.equals(node.getUserData())).map(ToggleButton.class::cast).findFirst().orElseThrow();
+            // UN SOLO PANEL VISIBLE: EL BOTON DE SALIDA DE PRUEBAS PERTENECE AL ADAPTADOR ELEGIDO EN EL SELECTOR
+            assertEquals(1, root.lookupAll("#adapter-test-egress").size());
+            ToggleButton firstButton = (ToggleButton) root.lookup("#adapter-test-egress");
+            assertEquals(first, firstButton.getUserData());
+            assertFalse(firstButton.isSelected());
+            assertFalse(firstButton.isDisabled());
             firstButton.fire();
             assertTrue(firstButton.isSelected());
+            options(root).get(1).fire();
+            ToggleButton secondButton = (ToggleButton) root.lookup("#adapter-test-egress");
+            assertEquals(second, secondButton.getUserData());
             assertFalse(secondButton.isSelected());
             secondButton.fire();
             root.applyCss();
@@ -196,8 +210,8 @@ class NetworkPathPaneTest {
             assertFalse(firstButton.isSelected());
             assertTrue(secondButton.isSelected());
             view.reflow(560);
-            ToggleButton retained = root.lookupAll("#adapter-test-egress").stream()
-                    .filter(node -> second.equals(node.getUserData())).map(ToggleButton.class::cast).findFirst().orElseThrow();
+            ToggleButton retained = (ToggleButton) root.lookup("#adapter-test-egress");
+            assertEquals(second, retained.getUserData(), "the reflow keeps the selected adapter");
             assertTrue(retained.isSelected());
             scene.setRoot(new StackPane());
             scene = ThemeTest.scene(root, 560, 1000);
@@ -207,14 +221,17 @@ class NetworkPathPaneTest {
             root.layout();
             assertEquals(Components.C_ACCENT_300, ((Label) retained.getGraphic()).getTextFill());
             retained.fire();
-            for (Node node: root.lookupAll("#adapter-test-egress")) assertFalse(((ToggleButton) node).isSelected());
+            assertFalse(((ToggleButton) root.lookup("#adapter-test-egress")).isSelected());
+            options(root).get(0).fire();
+            assertFalse(((ToggleButton) root.lookup("#adapter-test-egress")).isSelected());
             assertEquals(first, choices.get(0));
             assertEquals(second, choices.get(1));
             assertNull(choices.get(2));
             view.updateTestAdapter(second.guid());
-            view.updateRoutes(new Adapter.Snapshot(List.of(first, second), first, List.of()), List.of(stats(8, 2)), 2);
-            assertEquals(2, root.lookupAll("#adapter-test-egress").size());
-            view.updateRoutes(new Adapter.Snapshot(List.of(first), first, List.of()), List.of(), 3);
+            view.updateRoutes(new Adapter.Snapshot(List.of(first, second), first, List.of()), List.of(stats(8, 2)), List.of(), 2);
+            assertEquals(2, options(root).size(), "a disconnected test adapter stays selectable");
+            assertEquals(1, root.lookupAll("#adapter-test-egress").size());
+            view.updateRoutes(new Adapter.Snapshot(List.of(first), first, List.of()), List.of(), List.of(), 3);
             Button automatic = (Button) root.lookup("#adapter-test-auto");
             assertTrue(automatic.isVisible());
             automatic.fire();
@@ -240,30 +257,24 @@ class NetworkPathPaneTest {
                 view.reflow(width);
                 List<Adapter> edited = new ArrayList<>(), reported = new ArrayList<>();
                 view.adapterActions(edited::add, reported::add);
-                view.updateRoutes(snapshot, List.of(), 1);
+                view.updateRoutes(snapshot, List.of(), List.of(), 1);
                 ScrollPane scroll = new ScrollPane(view.adaptersNode());
                 scroll.setFitToWidth(true);
                 scroll.getStyleClass().add("nx-edge-scroll");
                 StackPane root = new StackPane(scroll);
                 Scene scene = ThemeTest.scene(root, width, 1000);
-                assertEquals(1, root.lookupAll("#adapter-driver-settings").size());
-                assertEquals(1, root.lookupAll("#adapter-driver-report").size());
-                assertEquals(ethernet, root.lookup("#adapter-driver-settings").getUserData());
-                Button visibility = (Button) root.lookup("#adapter-visibility");
-                assertFalse(visibility.isDisabled());
-                assertEquals("Mostrar adaptadores desconectados", visibility.getTooltip().getText());
-                assertEquals(visibility.getTooltip().getText(), visibility.getAccessibleText());
-                assertEquals(I_EYE_SLASH, ((Label) visibility.getGraphic()).getText());
-                ThemeTest.snapshot(scene, "adapter-visibility-hidden-" + width);
-
-                visibility.fire();
-                assertEquals(2, root.lookupAll("#adapter-driver-settings").size());
-                assertEquals(2, root.lookupAll("#adapter-driver-report").size());
-                assertEquals("Ocultar adaptadores desconectados", visibility.getTooltip().getText());
-                assertEquals(visibility.getTooltip().getText(), visibility.getAccessibleText());
-                assertEquals(I_EYE, ((Label) visibility.getGraphic()).getText());
-                for (Node node: root.lookupAll("#adapter-driver-settings")) {
-                    Button settings = (Button) node;
+                // EL SELECTOR LISTA TAMBIEN LOS DESCONECTADOS: MARCADOR MORADO SI ESTA CONECTADO Y AMBAR SI NO
+                assertNull(root.lookup("#adapter-visibility"));
+                assertTrue(labels(root).contains("Adaptadores: 1 de 2 conectados"), labels(root).toString());
+                List<ToggleButton> options = options(root);
+                assertEquals(List.of("NIC 7", "Wi-Fi"), options.stream().map(ToggleButton::getText).toList());
+                assertEquals(List.of("nx-seg-thumb-on", "nx-seg-thumb-off"), options.stream().map(NetworkPathPaneTest::thumb).toList());
+                assertTrue(options.getFirst().isSelected(), "the effective IPv4 adapter sorts first and starts selected");
+                ThemeTest.snapshot(scene, "adapter-selector-" + width);
+                for (ToggleButton option: options) {
+                    option.fire();
+                    assertEquals(1, root.lookupAll(".nx-adapter-panel").size(), "one panel at a time");
+                    Button settings = (Button) root.lookup("#adapter-driver-settings");
                     assertFalse(settings.isDisabled());
                     settings.fire();
                     assertEquals(settings.getUserData(), edited.getLast());
@@ -271,44 +282,24 @@ class NetworkPathPaneTest {
                     HBox heading = (HBox) actions.getParent();
                     assertEquals("Adaptador", ((Label) heading.getChildren().getFirst()).getText());
                     assertEquals(heading.getChildren().getLast(), actions);
+                    assertEquals("adapter-link", ((HBox) heading.getChildren().get(1)).getChildren().getFirst().getId(),
+                            "the connection pill sits next to the Adaptador title");
                     Button report = (Button) actions.getChildren().getLast();
                     report.fire();
                     assertEquals(settings.getUserData(), reported.getLast());
                 }
-                assertTrue(edited.containsAll(List.of(ethernet, wifi)));
-                assertTrue(reported.containsAll(List.of(ethernet, wifi)));
-                NetworkPathPane shown = new NetworkPathPane((id, title, state, measured, target) -> {});
-                shown.reflow(width);
-                shown.updateRoutes(snapshot, List.of(), 1);
-                ((Button) shown.adaptersNode().lookup("#adapter-visibility")).fire();
-                ScrollPane shownScroll = new ScrollPane(shown.adaptersNode());
-                shownScroll.setFitToWidth(true);
-                shownScroll.getStyleClass().add("nx-edge-scroll");
-                StackPane shownRoot = new StackPane(shownScroll);
-                Scene shownScene = ThemeTest.scene(shownRoot, width, 1000);
-                assertEquals(2, shownRoot.lookupAll("#adapter-driver-settings").size());
-                assertEquals(I_EYE, ((Label) ((Button) shownRoot.lookup("#adapter-visibility")).getGraphic()).getText());
-                ThemeTest.snapshot(shownScene, "adapter-visibility-shown-" + width);
+                assertEquals(List.of(ethernet, wifi), edited);
+                assertEquals(List.of(ethernet, wifi), reported);
 
-                view.updateRoutes(snapshot, List.of(), 2);
-                assertEquals(2, root.lookupAll("#adapter-driver-settings").size());
-                assertEquals(2, root.lookupAll("#adapter-driver-report").size());
-                assertEquals("Ocultar adaptadores desconectados", visibility.getTooltip().getText());
-                assertEquals(I_EYE, ((Label) visibility.getGraphic()).getText());
-                visibility.fire();
-                assertEquals(1, root.lookupAll("#adapter-driver-settings").size());
-                assertEquals(1, root.lookupAll("#adapter-driver-report").size());
-                assertEquals(ethernet, root.lookup("#adapter-driver-settings").getUserData());
-                assertEquals("Mostrar adaptadores desconectados", visibility.getTooltip().getText());
-                assertEquals(visibility.getTooltip().getText(), visibility.getAccessibleText());
-                assertEquals(I_EYE_SLASH, ((Label) visibility.getGraphic()).getText());
-
-                view.updateRoutes(snapshot, List.of(stats(7, 2), stats(8, 1)), 3);
-                assertEquals(1, root.lookupAll("#adapter-driver-settings").size());
+                // MISMAS CLAVES: EL SELECTOR Y SU SELECCION SE CONSERVAN Y SOLO CAMBIAN LOS MARCADORES Y EL CONTEO
+                Node selector = root.lookup("#adapter-selector");
+                view.updateRoutes(snapshot, List.of(stats(7, 2), stats(8, 1)), List.of(), 2);
+                assertSame(selector, root.lookup("#adapter-selector"));
                 assertEquals(wifi, root.lookup("#adapter-driver-settings").getUserData());
-                view.updateRoutes(snapshot, List.of(stats(7, 0), stats(8, 0)), 4);
-                assertEquals(1, root.lookupAll("#adapter-driver-settings").size());
-                assertEquals(ethernet, root.lookup("#adapter-driver-settings").getUserData());
+                assertEquals(List.of("nx-seg-thumb-off", "nx-seg-thumb-on"), options(root).stream().map(NetworkPathPaneTest::thumb).toList());
+                assertTrue(labels(root).contains("Adaptadores: 1 de 2 conectados"));
+                view.updateRoutes(snapshot, List.of(stats(7, 1), stats(8, 1)), List.of(), 3);
+                assertTrue(labels(root).contains("Adaptadores: 2 de 2 conectados"));
             }
             return null;
         });
@@ -317,25 +308,66 @@ class NetworkPathPaneTest {
     }
 
     @Test
-    void disconnectedOnlyInventoryExplainsTheEmptyStateAndCanRevealItsAdapter() throws Exception {
+    void disconnectedOnlyInventoryShowsItsAdapterWithAnAmberThumbAndDashesForMissingValues() throws Exception {
         try { Platform.startup(() -> {}); } catch (IllegalStateException ignored) {}
         FutureTask<Void> task = new FutureTask<>(() -> {
             Adapter wifi = new Adapter("Wi-Fi", "Wi-Fi", null, "wifi",
                     Adapter.Category.WIFI, false, 71, 8, 80, 0, 0, 1500, 1500, 10, 10,
                     true, null, "", List.of(), List.of(), List.of(), List.of(), null, null, false, false);
             NetworkPathPane view = new NetworkPathPane((id, title, state, measured, target) -> {});
-            view.updateRoutes(new Adapter.Snapshot(List.of(wifi), null, List.of()), List.of(), 1);
+            view.updateRoutes(new Adapter.Snapshot(List.of(wifi), null, List.of()), List.of(), List.of(), 1);
             StackPane root = new StackPane(view.adaptersNode());
             ThemeTest.scene(root, 1320, 600);
-            assertEquals(0, root.lookupAll("#adapter-driver-settings").size());
-            assertTrue(root.lookupAll(".label").stream().map(Label.class::cast)
-                    .anyMatch(label -> "Sin adaptadores conectados. Usa el ojo para mostrar los desconectados.".equals(label.getText())));
-            Button visibility = (Button) root.lookup("#adapter-visibility");
-            assertFalse(visibility.isDisabled());
-            visibility.fire();
-            assertEquals(1, root.lookupAll("#adapter-driver-settings").size());
+            assertTrue(labels(root).contains("Adaptadores: 0 de 1 conectados"));
+            assertEquals(List.of("nx-seg-thumb-off"), options(root).stream().map(NetworkPathPaneTest::thumb).toList());
             assertEquals(wifi, root.lookup("#adapter-driver-settings").getUserData());
             assertEquals(wifi, root.lookup("#adapter-driver-report").getUserData());
+            // CADA VALOR AUSENTE ES UN GUION CON SU EXPLICACION
+            assertTrue(labels(root).stream().noneMatch("NO HAY"::equals), labels(root).toString());
+            for (Map.Entry<String, String> missing: Map.of("MAC", "Sin MAC de 48 bits", "Puerta de enlace", "No existe puerta de enlace IPv4",
+                    "Rutas por defecto", "No existe ruta por defecto IPv4", "Local", "No existe una dirección IPv4 asignada",
+                    "DNS", "Sin servidores DNS IPv4").entrySet()) {
+                Label dash = value(root, missing.getKey());
+                assertEquals("—", dash.getText(), missing.getKey());
+                assertEquals(missing.getValue(), dash.getTooltip().getText(), missing.getKey());
+            }
+            assertEquals("—", value(root, "Unicast / No unicast").getText());
+            assertTrue(labels(root).containsAll(List.of("DHCP: —", "Conflictos IP / DAD / ARP: —", "VPN / Proxy: No")), labels(root).toString());
+            return null;
+        });
+        Platform.runLater(task);
+        task.get(30, TimeUnit.SECONDS);
+    }
+
+    @Test
+    void happyEyeballsClosesTheIpv6PillsAndOnlyItsStateAndTooltipCarryTheVerdict() throws Exception {
+        try { Platform.startup(() -> {}); } catch (IllegalStateException ignored) {}
+        FutureTask<Void> task = new FutureTask<>(() -> {
+            NetworkPathPane view = new NetworkPathPane((id, title, state, measured, target) -> {});
+            StackPane root = new StackPane(view.dualNode());
+            ThemeTest.scene(root, 1320, 860);
+            Region pill = root.lookupAll(".nx-state-badge").stream().map(Region.class::cast)
+                    .filter(badge -> badge.lookupAll(".label").stream().map(Label.class::cast)
+                            .anyMatch(label -> "Happy Eyeballs".equals(label.getText()))).findFirst().orElseThrow();
+            FlowPane signals = assertInstanceOf(FlowPane.class, pill.getParent());
+            assertEquals("IPv6:", ((Label) signals.getChildren().getFirst()).getText());
+            assertEquals(pill, signals.getChildren().getLast(), "Happy Eyeballs closes the IPv6 group");
+            assertFalse(root.lookupAll(".nx-key").stream().map(Label.class::cast)
+                    .anyMatch(label -> "Happy Eyeballs".equals(label.getText())), "the key row is gone");
+            assertTrue(root.lookupAll(".nx-sub").stream().map(Label.class::cast)
+                    .anyMatch(label -> "Salud de la IPv6".equals(label.getText())));
+            assertEquals("Happy Eyeballs: Sin medir", pill.getAccessibleText());
+
+            view.updateDualStack(new DualStack.Assessment(DualStack.Verdict.DUAL_OK, true, true, true, true, Eyeballs.Verdict.V6_SLOW),
+                    new Eyeballs.Report(List.of(), Eyeballs.Verdict.V6_SLOW, 12, 85, 3, 3, 3, true), 1);
+            assertTrue(pill.getStyleClass().contains("nx-state-warn"));
+            assertTrue(pill.lookupAll(".label").stream().map(Label.class::cast).anyMatch(label -> "Happy Eyeballs".equals(label.getText())));
+            assertEquals("Happy Eyeballs: IPv6 lenta\nIPv4 12 ms · IPv6 85 ms (IPv4 correctas: 3 · IPv6 correctas: 3/3)",
+                    pill.getAccessibleText());
+
+            view.updateDualStack(null, null, 2);
+            assertTrue(pill.getStyleClass().contains("nx-state-neutral"));
+            assertEquals("Happy Eyeballs: Sin medir", pill.getAccessibleText());
             return null;
         });
         Platform.runLater(task);
@@ -352,7 +384,7 @@ class NetworkPathPaneTest {
             for (int width: new int[]{1320, 560}) {
                 NetworkPathPane view = new NetworkPathPane((id, title, state, measured, target) -> {});
                 view.reflow(width);
-                StackPane root = new StackPane(view.node());
+                StackPane root = new StackPane(view.wifiNode());
                 Scene scene = ThemeTest.scene(root, width, 860);
                 view.updateWifi(new WifiState(true, true, link, List.of(
                         new WifiScan("Alpha", link.bssid(), -70, 1, "2.4 GHz"), other)), 100);
@@ -442,7 +474,7 @@ class NetworkPathPaneTest {
             for (int width: new int[]{1320, 560}) {
                 NetworkPathPane view = new NetworkPathPane((id, title, state, measured, target) -> {});
                 view.reflow(width);
-                view.updateRoutes(snap, List.of(), 1);
+                view.updateRoutes(snap, List.of(), List.of(), 1);
                 view.updatePathMtus(pathMtus);
                 view.updateIdentity(new PublicIdentity(Ip.parse("8.8.8.8"), Ip.parse("2806:200::88"), null, null, "", ""), "ethernet", "wifi");
                 view.updateNetwork(multi);
@@ -455,18 +487,20 @@ class NetworkPathPaneTest {
                 scroll.getStyleClass().add("nx-edge-scroll");
                 StackPane root = new StackPane(scroll);
                 Scene scene = ThemeTest.scene(root, width, 860);
-                assertEquals(4, root.lookupAll(".nx-ipv4-public").size());
-                assertEquals(4, root.lookupAll(".nx-ipv6-public").size());
-                assertEquals(3, root.lookupAll(".nx-ipv4-local").size());
-                assertEquals(3, root.lookupAll(".nx-ipv6-local").size());
-                assertEquals(6, root.lookupAll(".nx-provider-row").size());
+                // UN PANEL A LA VEZ: LOS CONTEOS SUMAN EL PANEL DE CADA OPCION DEL SELECTOR
+                List<GridPane> panels = panels(root);
+                assertEquals(4, count(panels, ".nx-ipv4-public"));
+                assertEquals(4, count(panels, ".nx-ipv6-public"));
+                assertEquals(3, count(panels, ".nx-ipv4-local"));
+                assertEquals(3, count(panels, ".nx-ipv6-local"));
+                assertEquals(6, count(panels, ".nx-provider-row"));
                 Map<String, Integer> expectedMtu = Map.of("8.8.8.8", 1492, "9.9.9.9", 1492,
                         "2806:100::20", 1480, "2806:200::88", 1280, "1.1.1.1", 1492);
-                for (Map.Entry<String, String> expected: Map.of("8.8.8.8", "Provider A", "9.9.9.9", "Provider C",
-                        "2806:100::20", "Provider B", "2806:200::88", "Provider D",
+                for (Map.Entry<String, String> expected: Map.of("8.8.8.8", "Provider A · AS1", "9.9.9.9", "Provider C · AS3",
+                        "2806:100::20", "Provider B · AS2", "2806:200::88", "Provider D · AS4",
                         "1.1.1.1", "ISP no identificado").entrySet()) {
                     String shown = expected.getKey() + " / PMTU " + expectedMtu.get(expected.getKey());
-                    Label field = root.lookupAll(".nx-ip-value-row").stream().map(HBox.class::cast)
+                    Label field = panels.stream().flatMap(panel -> panel.lookupAll(".nx-ip-value-row").stream()).map(HBox.class::cast)
                             .map(line -> (Label) line.getChildren().getFirst()).filter(label -> shown.equals(label.getText()))
                             .findFirst().orElseThrow();
                     assertTrue(field.getTooltip().getText().contains(expected.getValue()), field.getTooltip().getText());
@@ -476,14 +510,20 @@ class NetworkPathPaneTest {
                         assertTrue(field.getTooltip().getText().contains("asociada solo por interfaz/familia"));
                     }
                 }
-                GridPane ethernetPanel = root.lookupAll(".nx-adapter-panel").stream().map(GridPane.class::cast)
+                // EL ISP MUESTRA SOLO EL NOMBRE; EL ASN QUEDA EN EL TOOLTIP
+                List<String> providerNames = panels.stream().flatMap(panel -> panel.lookupAll(".nx-provider-row").stream())
+                        .map(line -> ((Label) ((HBox) line).getChildren().getLast()).getText()).toList();
+                assertTrue(providerNames.containsAll(List.of("Provider A", "Provider B", "Provider C", "Provider D", "ISP no identificado")),
+                        providerNames.toString());
+                assertTrue(providerNames.stream().noneMatch(name -> name.contains("AS")), providerNames.toString());
+                GridPane ethernetPanel = panels.stream()
                         .filter(panel -> panel.lookupAll(".nx-provider-row").stream()
                                 .anyMatch(line -> ((List<?>) line.getUserData()).contains("9.9.9.9")))
                         .findFirst().orElseThrow();
                 assertFalse(ethernetPanel.lookupAll(".nx-ipv6-public").stream().map(HBox.class::cast)
                         .map(line -> ((Label) line.getChildren().getFirst()).getText())
                         .anyMatch(text -> text.startsWith("2806:200::88 / PMTU ")));
-                GridPane wifiPanel = root.lookupAll(".nx-adapter-panel").stream().map(GridPane.class::cast)
+                GridPane wifiPanel = panels.stream()
                         .filter(panel -> panel.lookupAll(".nx-provider-row").stream()
                                 .anyMatch(line -> ((List<?>) line.getUserData()).contains("1.0.0.1")))
                         .findFirst().orElseThrow();
@@ -499,10 +539,12 @@ class NetworkPathPaneTest {
                 assertEquals("ethernet", AdapterFacts.effective(snap, List.of(), false).guid());
                 ThemeTest.snapshot(scene, "adapter-multiline-" + width);
                 view.updateIdentity(new PublicIdentity(Ip.parse("8.8.8.8"), Ip.parse("2806:200:0:0:0:0:0:20"), null, null, "", ""), "ethernet", "wifi");
-                assertEquals(3, root.lookupAll(".nx-ipv6-public").size());
+                assertEquals(3, count(panels(root), ".nx-ipv6-public"));
+                // LA AUDITORIA DHCP PERTENECE AL ADAPTADOR DE LA SALIDA IPv4 (ETHERNET, LA PRIMERA OPCION)
+                options(root).getFirst().fire();
                 view.updateLan(new LanAnomalies(2, List.of(), new LanAnomalies.DhcpScan(2, true, "", false, List.of()),
                         List.of(), LanAnomalies.Level.GOOD, "", List.of()));
-                assertDhcpInStatus(root, "0 Respondedores DHCP");
+                assertDhcpInStatus(root, "DHCP: 0");
                 if (width == 560) {
                     scroll.setVvalue(0.35);
                     root.applyCss();
@@ -511,7 +553,7 @@ class NetworkPathPaneTest {
                 }
                 view.updateLan(new LanAnomalies(3, List.of(), new LanAnomalies.DhcpScan(3, true, "Acceso denegado", false, List.of()),
                         List.of(), LanAnomalies.Level.GOOD, "", List.of()));
-                assertDhcpInStatus(root, "Respondedores DHCP inmedibles");
+                assertDhcpInStatus(root, "DHCP: —");
             }
             return null;
         });
@@ -520,7 +562,7 @@ class NetworkPathPaneTest {
     }
 
     @Test
-    void conflictsFillRemainingHeightAndSingleProviderGroupsBothFamilies() throws Exception {
+    void divisionsReflowByWidthAndSingleProviderGroupsBothFamilies() throws Exception {
         try { Platform.startup(() -> {}); } catch (IllegalStateException ignored) {}
         FutureTask<Void> task = new FutureTask<>(() -> {
             List<AssignedIp> localAddresses = new ArrayList<>();
@@ -534,10 +576,12 @@ class NetworkPathPaneTest {
             Adapter.Snapshot snap = new Adapter.Snapshot(List.of(ethernet), ethernet, List.of(
                     new Route(Prefix.parse("0.0.0.0/0"), ethernet.gatewayV4(), 7, 10, false),
                     new Route(Prefix.parse("::/0"), Ip.parse("fe80::1"), 7, 10, false)));
-            for (int width: new int[]{1300, 1900}) {
+            for (int width: new int[]{1900, 1300, 900, 560}) {
                 NetworkPathPane view = new NetworkPathPane((id, title, state, measured, target) -> {});
+                List<Region> bodies = new ArrayList<>();
+                view.detailAction((title, body) -> bodies.add(body));
                 view.reflow(width);
-                view.updateRoutes(snap, List.of(), 1);
+                view.updateRoutes(snap, List.of(), List.of(), 1);
                 view.updateIdentity(new PublicIdentity(Ip.parse("8.8.8.8"), Ip.parse("2806:100::20"), null, null, "", ""), "ethernet", "ethernet");
                 Asn provider = new Asn(17072, "Shared ISP", null, "MX");
                 view.updatePublicProviders(Map.of(Ip.parse("8.8.8.8"), provider, Ip.parse("2806:100::20"), provider));
@@ -550,29 +594,41 @@ class NetworkPathPaneTest {
                 Scene scene = ThemeTest.scene(root, width, 860);
                 assertEquals(1, root.lookupAll(".nx-provider-row").size());
                 Label providerLabel = (Label) ((HBox) root.lookup(".nx-provider-row")).getChildren().getLast();
-                for (String ip: List.of("8.8.8.8", "2806:100::20"))
-                    assertTrue(providerLabel.getTooltip().getText().contains(ip));
+                assertEquals("Shared ISP", providerLabel.getText());
+                for (String text: List.of("8.8.8.8 · AS17072", "2806:100::20 · AS17072", "ISP: Shared ISP"))
+                    assertTrue(providerLabel.getTooltip().getText().contains(text), providerLabel.getTooltip().getText());
+                // TRES DIVISIONES: EN TRES COLUMNAS COMPARTEN FILA, EN DOS ESTADO OCUPA LA SEGUNDA FILA ENTERA Y EN UNA SE APILAN
                 Map<String, VBox> tiles = new HashMap<>();
                 for (Node node: root.lookupAll(".nx-adapter-metric")) {
                     VBox tile = (VBox) node;
                     tiles.put(((Label) ((HBox) tile.getChildren().getFirst()).getChildren().getFirst()).getText(), tile);
                 }
-                VBox conflicts = tiles.get("Conflictos IP / DAD / ARP"), state = tiles.get("Estado");
-                Bounds leftBounds = tiles.get("IP").localToScene(tiles.get("IP").getBoundsInLocal());
-                Bounds conflictsBounds = conflicts.localToScene(conflicts.getBoundsInLocal());
-                Bounds stateBounds = state.localToScene(state.getBoundsInLocal());
-                assertEquals(leftBounds.getMinY(), conflictsBounds.getMinY(), 1);
-                assertEquals(leftBounds.getMaxY(), stateBounds.getMaxY(), 1);
-                assertEquals(8, stateBounds.getMinY() - conflictsBounds.getMaxY(), 1);
-                assertEquals(state.prefHeight(state.getWidth()), state.getHeight(), 1);
-                assertTrue(conflicts.getHeight() > conflicts.prefHeight(conflicts.getWidth()));
-                ThemeTest.snapshot(scene, "adapter-conflicts-filled-" + width);
+                assertEquals(Set.of("Adaptador", "IP", "Estado"), tiles.keySet());
+                Bounds adapterBounds = tiles.get("Adaptador").localToScene(tiles.get("Adaptador").getBoundsInLocal());
+                Bounds ipBounds = tiles.get("IP").localToScene(tiles.get("IP").getBoundsInLocal());
+                Bounds stateBounds = tiles.get("Estado").localToScene(tiles.get("Estado").getBoundsInLocal());
+                if (width >= 1120) {
+                    assertEquals(adapterBounds.getMinY(), ipBounds.getMinY(), 1);
+                    assertEquals(adapterBounds.getMinY(), stateBounds.getMinY(), 1);
+                    assertTrue(stateBounds.getMinX() > ipBounds.getMaxX());
+                } else if (width >= 620) {
+                    assertEquals(adapterBounds.getMinY(), ipBounds.getMinY(), 1);
+                    assertTrue(stateBounds.getMinY() > ipBounds.getMaxY());
+                    assertEquals(adapterBounds.getMinX(), stateBounds.getMinX(), 1);
+                    assertEquals(ipBounds.getMaxX(), stateBounds.getMaxX(), 1);
+                } else {
+                    assertTrue(ipBounds.getMinY() > adapterBounds.getMaxY());
+                    assertTrue(stateBounds.getMinY() > ipBounds.getMaxY());
+                }
+                assertTrue(labels(root).containsAll(List.of("Conflictos IP / DAD / ARP: 0", "DHCP: 0", "VPN / Proxy: No")), labels(root).toString());
+                assertTrue(open(root, "#adapter-conflicts", bodies).contains("Sin evidencia DAD, ARP o TCPIP 4199 en este adaptador"));
+                ThemeTest.snapshot(scene, "adapter-divisions-" + width);
                 view.updatePublicProviders(Map.of(Ip.parse("2806:100::20"), new Asn(200, "Second ISP", null, "MX")));
                 assertEquals(2, root.lookupAll(".nx-provider-row").size());
                 Label ipv6 = (Label) ((HBox) root.lookup(".nx-ipv6-public")).getChildren().getFirst();
-                assertTrue(ipv6.getTooltip().getText().contains("Second ISP"));
+                assertTrue(ipv6.getTooltip().getText().contains("Second ISP · AS200"));
                 Label ipv4 = (Label) ((HBox) root.lookup(".nx-ipv4-public")).getChildren().getFirst();
-                assertTrue(ipv4.getTooltip().getText().contains("Shared ISP"));
+                assertTrue(ipv4.getTooltip().getText().contains("Shared ISP · AS17072"));
             }
             return null;
         });
@@ -597,6 +653,154 @@ class NetworkPathPaneTest {
     }
 
     @Test
+    void selectorIsRebuiltOnlyWhenItsKeysChangeAndPacketCountersRefreshInPlace() throws Exception {
+        try { Platform.startup(() -> {}); } catch (IllegalStateException ignored) {}
+        FutureTask<Void> task = new FutureTask<>(() -> {
+            Adapter first = adapter(7, "192.168.1.20", "192.168.1.1", true).health().nic();
+            Adapter second = adapter(8, "192.168.2.20", "192.168.2.1", false).health().nic();
+            Adapter third = adapter(9, "192.168.3.20", "192.168.3.1", false).health().nic();
+            NetworkPathPane view = new NetworkPathPane((id, title, state, measured, target) -> {});
+            view.updateRoutes(new Adapter.Snapshot(List.of(first, second), first, List.of()), List.of(packets(7, 0, 0), packets(8, 100, 10)),
+                    List.of(), 1);
+            StackPane root = new StackPane(view.adaptersNode());
+            ThemeTest.scene(root, 1320, 900);
+            HBox selector = (HBox) root.lookup("#adapter-selector");
+            options(root).get(1).fire();
+            Node panel = root.lookup(".nx-adapter-panel");
+            assertEquals("entrada 100/10  salida 50/5", value(root, "Unicast / No unicast").getText());
+
+            // LOS CONTADORES ACUMULADOS NO RECREAN EL PANEL NI EL SELECTOR: SOLO LA FILA UNICAST
+            view.updateRoutes(new Adapter.Snapshot(List.of(first, second), first, List.of()), List.of(packets(7, 0, 0), packets(8, 400, 30)),
+                    List.of(), 2);
+            assertSame(selector, root.lookup("#adapter-selector"));
+            assertSame(panel, root.lookup(".nx-adapter-panel"));
+            assertTrue(options(root).get(1).isSelected());
+            assertEquals("entrada 400/30  salida 200/15", value(root, "Unicast / No unicast").getText());
+            Label glyph = (Label) ((HBox) value(root, "Unicast / No unicast").getParent()).getChildren().getFirst();
+            assertTrue(glyph.getStyleClass().containsAll(List.of("nx-status-glyph-sm", "nx-neutral")), glyph.getStyleClass().toString());
+
+            // LA TORMENTA NO UNICAST DE LA VENTANA LAN COLOREA EL ICONO Y EXPLICA SUS TASAS
+            view.updateLan(new LanAnomalies(4, List.of(), null, List.of(new LanAnomalies.Traffic(8, "NIC 8", 1_000,
+                    1_000_000, 1_000, 900, 10, 0, 0, 0, 0, 0, 1.0, 0.0, false, false, false,
+                    1_200_000, 0, 50_000, 0, 600, 0, 40.0, 30.0, 90.0, LanAnomalies.Level.WARNING, LanAnomalies.Level.WARNING,
+                    "Tráfico broadcast entrante elevado (3/5 intervalos)")), LanAnomalies.Level.GOOD, "", List.of()));
+            Label storm = (Label) ((HBox) value(root, "Unicast / No unicast").getParent()).getChildren().getFirst();
+            assertTrue(storm.getStyleClass().contains("nx-warn"), storm.getStyleClass().toString());
+            assertTrue(storm.getTooltip().getText().contains("No unicast ↓/↑ 600/0 pps · 40.0% de los paquetes"), storm.getTooltip().getText());
+            Label errors = (Label) ((HBox) value(root, "Errores").getParent()).getChildren().getFirst();
+            assertTrue(errors.getStyleClass().contains("nx-status-glyph-sm"));
+
+            // UNA CLAVE NUEVA RECREA EL SELECTOR Y LA SELECCION SIGUE A SU CLAVE; SI DESAPARECE VUELVE A LA PRIMERA
+            view.updateRoutes(new Adapter.Snapshot(List.of(first, second, third), first, List.of()), List.of(), List.of(), 3);
+            assertNotSame(selector, root.lookup("#adapter-selector"));
+            assertEquals(List.of("NIC 7", "NIC 8", "NIC 9"), options(root).stream().map(ToggleButton::getText).toList());
+            assertTrue(options(root).get(1).isSelected());
+            assertEquals(second, root.lookup("#adapter-driver-settings").getUserData());
+            view.updateRoutes(new Adapter.Snapshot(List.of(first, third), first, List.of()), List.of(), List.of(), 4);
+            assertTrue(options(root).getFirst().isSelected());
+            assertEquals(first, root.lookup("#adapter-driver-settings").getUserData());
+            assertEquals(1, root.lookupAll(".nx-adapter-panel").size());
+            return null;
+        });
+        Platform.runLater(task);
+        task.get(30, TimeUnit.SECONDS);
+    }
+
+    @Test
+    void systemProxyActivatesTheVpnPillAndDetailsShowDhcpAndConflicts() throws Exception {
+        try { Platform.startup(() -> {}); } catch (IllegalStateException ignored) {}
+        FutureTask<Void> task = new FutureTask<>(() -> {
+            AdapterHeaderModel.Row row = adapter(7, "192.168.1.20", "192.168.1.1", true);
+            Adapter nic = row.health().nic();
+            NetworkPathPane view = new NetworkPathPane((id, title, state, measured, target) -> {});
+            List<Region> bodies = new ArrayList<>();
+            view.detailAction((title, body) -> bodies.add(body));
+            view.updateRoutes(new Adapter.Snapshot(List.of(nic), nic, row.routes()), List.of(), List.of(), 1);
+            StackPane root = new StackPane(new ScrollPane(view.adaptersNode()));
+            ThemeTest.scene(root, 1320, 900);
+            assertTrue(labels(root).contains("VPN / Proxy: No"));
+            assertTrue(root.lookup("#adapter-vpn").getStyleClass().contains("nx-state-neutral"), "an unmeasured proxy is not a pass");
+            view.updateProxy(new ProxyConfig.ProxyState(List.of(new ProxyConfig.Proxy("WinINET", false, "", "", null, false)), false, ""));
+            assertTrue(root.lookup("#adapter-vpn").getStyleClass().contains("nx-state-good"));
+            view.updateProxy(new ProxyConfig.ProxyState(List.of(new ProxyConfig.Proxy("WinINET", true, "proxy.corp:8080", "<local>",
+                    "http://wpad/wpad.dat", true)), true, "alcanzable: HTTP 200, 512 bytes"));
+            assertTrue(labels(root).contains("VPN / Proxy: Activo"));
+            assertTrue(root.lookup("#adapter-vpn").getStyleClass().contains("nx-state-warn"));
+            assertTrue(open(root, "#adapter-vpn", bodies).containsAll(List.of("Proxy WinINET", "Activo", "proxy.corp:8080", "<local>",
+                    "http://wpad/wpad.dat", "Detección automática activa", "alcanzable: HTTP 200, 512 bytes")),
+                    VpnUiTest.texts(bodies.getLast()).toString());
+
+            LanAnomalies.DhcpServer server = new LanAnomalies.DhcpServer(Ip.parse("192.168.1.1"), Ip.parse("192.168.1.1"),
+                    Ip.parse("192.168.1.50"), Ip.parse("255.255.255.0"), Ip.parse("192.168.1.1"), List.of(Ip.parse("1.1.1.1")),
+                    "lan", "", "", List.of(), 86_400);
+            LanAnomalies.IpConflict conflict = new LanAnomalies.IpConflict(7, "NIC 7", Ip.parse("192.168.1.20"),
+                    List.of(Mac.parse("00:11:22:33:44:55"), Mac.parse("66:77:88:99:AA:BB")), LanAnomalies.Level.DANGER,
+                    "DAD de Windows marcó la dirección como duplicada");
+            view.updateLan(new LanAnomalies(3, List.of(), new LanAnomalies.DhcpScan(3, true, "", false, List.of(server)), List.of(),
+                    LanAnomalies.Level.DANGER, conflict.evidence(), List.of(conflict)));
+            assertTrue(labels(root).containsAll(List.of("DHCP: 1", "Conflictos IP / DAD / ARP: 1")), labels(root).toString());
+            assertTrue(root.lookup("#adapter-conflicts").getStyleClass().contains("nx-state-bad"));
+            assertTrue(open(root, "#adapter-dhcp", bodies).containsAll(List.of("Una configuración DHCP observada", "192.168.1.50",
+                    "255.255.255.0", "1.1.1.1", "lan", "86400 s")), VpnUiTest.texts(bodies.getLast()).toString());
+            assertTrue(open(root, "#adapter-conflicts", bodies).containsAll(List.of("192.168.1.20", "00:11:22:33:44:55 / 66:77:88:99:AA:BB",
+                    "DAD de Windows marcó la dirección como duplicada", "Peligro", "LAN con problema detectado")),
+                    VpnUiTest.texts(bodies.getLast()).toString());
+            return null;
+        });
+        Platform.runLater(task);
+        task.get(30, TimeUnit.SECONDS);
+    }
+
+    // ABRE EL DETALLE DE UNA PILDORA CON INTRO, COMO EL TECLADO, Y DEVUELVE LOS TEXTOS DE SU CUERPO
+    private static List<String> open(Node root, String pill, List<Region> bodies) {
+        int before = bodies.size();
+        root.lookup(pill).fireEvent(new KeyEvent(KeyEvent.KEY_PRESSED, "", "", KeyCode.ENTER, false, false, false, false));
+        assertEquals(before + 1, bodies.size(), pill);
+        return VpnUiTest.texts(bodies.getLast());
+    }
+
+    private static List<ToggleButton> options(Node root) {
+        return ((HBox) root.lookup("#adapter-selector")).getChildren().stream().map(ToggleButton.class::cast).toList();
+    }
+
+    private static String thumb(ToggleButton option) {
+        return option.getGraphic().getStyleClass().stream().filter(style -> style.startsWith("nx-seg-thumb-")).findFirst().orElse("");
+    }
+
+    private static List<String> labels(Node root) {
+        return root.lookupAll(".label").stream().map(Label.class::cast).map(Label::getText).toList();
+    }
+
+    // PRIMER VALOR (NI CLAVE NI GLIFO) DE LA FILA CLAVE-VALOR CUYA CLAVE ES key
+    private static Label value(Node root, String key) {
+        Node row = root.lookupAll(".nx-key").stream().filter(label -> key.equals(((Label) label).getText())).findFirst().orElseThrow().getParent();
+        return row.lookupAll(".label").stream().filter(node -> !node.getStyleClass().contains("nx-key") && !node.getStyleClass().contains("nx-glyph"))
+                .map(Label.class::cast).findFirst().orElseThrow();
+    }
+
+    // RECORRE EL SELECTOR Y DEVUELVE EL PANEL DE CADA ADAPTADOR; SOLO UNO ESTA EN LA ESCENA A LA VEZ
+    private static List<GridPane> panels(Node root) {
+        List<GridPane> panels = new ArrayList<>();
+        for (ToggleButton option: options(root)) {
+            option.fire();
+            assertEquals(1, root.lookupAll(".nx-adapter-panel").size());
+            panels.add((GridPane) root.lookup(".nx-adapter-panel"));
+        }
+        return panels;
+    }
+
+    private static long count(List<GridPane> panels, String selector) {
+        return panels.stream().mapToLong(panel -> panel.lookupAll(selector).size()).sum();
+    }
+
+    private static Iphlp.IfStats packets(int index, long unicast, long nonUnicast) {
+        return new Iphlp.IfStats(index, "alias-" + index, "description-" + index, 0, 0,
+                1, 1, 1, 0, 1_000, 1_000,
+                0, unicast, nonUnicast, 0, 0, 0, 0, 0,
+                0, unicast / 2, nonUnicast / 2, 0, 0, 0, 0);
+    }
+
+    @Test
     void combinedWifiBandBadgesKeepSingleBandColorsAndBlendOnlyAtBandBoundaries() throws Exception {
         try { Platform.startup(() -> {}); } catch (IllegalStateException ignored) {}
         FutureTask<Void> task = new FutureTask<>(() -> {
@@ -613,7 +817,7 @@ class NetworkPathPaneTest {
                 view.updateWifi(new WifiState(true, false, null, bands), 1);
                 HBox referenceRow = new HBox(8);
                 referenceRow.getChildren().addAll(references);
-                StackPane root = new StackPane(new VBox(8, referenceRow, view.node()));
+                StackPane root = new StackPane(new VBox(8, referenceRow, view.wifiNode()));
                 Scene scene = ThemeTest.scene(root, 1320, 860);
                 Label badge = root.lookupAll(".nx-badge").stream().map(Label.class::cast)
                         .filter(label -> label.getStyleClass().stream().anyMatch(style -> style.startsWith("nx-badge-wifi-")))
@@ -735,6 +939,6 @@ class NetworkPathPaneTest {
                 List.of(), List.of(), Ip.parse(gateway), null, false, false);
         Route route = new Route(Prefix.parse("0.0.0.0/0"), Ip.parse(gateway), index, 10, false);
         return new AdapterHeaderModel.Row(new SystemInfo.NicHealth(nic, null, null, -1, -1, -1, -1), null, null, List.of(),
-                List.of(route), Adapter.Category.ETHERNET, preferred, false);
+                List.of(route), Adapter.Category.ETHERNET, preferred, false, List.of());
     }
 }

@@ -56,7 +56,7 @@ class ThemeTest {
             for (Field field: Components.class.getDeclaredFields()) {
                 if (!field.getName().startsWith("I_")) continue;
                 String code = (String) field.get(null);
-                Font font = code.equals(Components.I_BLUETOOTH) ? brands : solid;
+                Font font = Components.brandGlyph(code) ? brands : solid;
                 assertTrue(font.canDisplay(code.charAt(0)), field.getName());
                 Label glyph = Components.glyph(code, 18);
                 glyph.setId(field.getName());
@@ -93,7 +93,7 @@ class ThemeTest {
             for (Field field: Components.class.getDeclaredFields()) {
                 if (!field.getName().startsWith("I_")) continue;
                 Label glyph = (Label) root.lookup("#" + field.getName());
-                String family = field.getName().equals("I_BLUETOOTH")
+                String family = Components.brandGlyph((String) field.get(null))
                         ? "Font Awesome 5 Brands Regular" : "Font Awesome 5 Free Solid";
                 assertEquals(family, glyph.getFont().getFamily(), field.getName());
                 assertEquals(18, glyph.getFont().getSize(), field.getName());

@@ -703,7 +703,7 @@ public final class WanValidator implements AutoCloseable {
     // EL PROPIO EQUIPO, SU GATEWAY, LAS REDES LOCALES Y EL ALIAS PPP NO SON RAMAS WAN. LAS COINCIDENCIAS DEBEN FORMAR UNA
     // SOLA CADENA; LA WAN ES SU NODO WAN MAS PROFUNDO (UN ROUTER COMPARTIDO ANTES DE LA BIFURCACION NO ES LA WAN)
     static Branch correlate(NetworkMap.Frame frame, Wan.Connection connection, List<Ip> hops) {
-        if (frame == null || hops.isEmpty()) return null;
+        if (frame == null) return null;
         Set<Ip> excluded = new HashSet<>();
         excluded.add(connection.source().identity());
         if (connection.gateway() != null) excluded.add(connection.gateway().identity());
@@ -736,9 +736,18 @@ public final class WanValidator implements AutoCloseable {
                 chain.add(match);
             }
         }
-        if (chain.isEmpty()) return null;
-        return chain.reversed().stream().filter(branch -> nodes.get(branch.id()).kind() == Segment.Kind.WAN).findFirst()
-                .orElse(chain.getLast());
+        if (!chain.isEmpty()) return chain.reversed().stream().filter(branch -> nodes.get(branch.id()).kind() == Segment.Kind.WAN)
+                .findFirst().orElse(chain.getLast());
+        // SIN SALTOS TRAS LA PUERTA NI RUTAS EN EL MAPA, EL ROUTER DE LA LAN ES LA SALIDA Y SU RAIZ LLEVA LA IP PUBLICA; UNA
+        // TRAZA SIN SALTOS SOLO LO AFIRMA SI ESA PUERTA YA ES UN EQUIPO DE LA RAIZ
+        Ip gateway = connection.gateway();
+        boolean routed = frame.nodes().stream().anyMatch(node -> node.interfaceIndex() == connection.ifIndex()
+                && (node.kind() == Segment.Kind.WAN || node.kind() == Segment.Kind.ONT || node.kind() == Segment.Kind.UPSTREAM_ROUTER));
+        if (gateway == null || routed || !hops.stream().allMatch(gateway::same)) return null;
+        return frame.nodes().stream().filter(node -> node.id().startsWith("lan:") && node.interfaceIndex() == connection.ifIndex()
+                        && node.network() != null && node.network().contains(gateway)
+                        && (!hops.isEmpty() || node.devices().stream().anyMatch(host -> host.ip().same(gateway))))
+                .findFirst().map(node -> new Branch(gateway, node.id())).orElse(null);
     }
 
     /**

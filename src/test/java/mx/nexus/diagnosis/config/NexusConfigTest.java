@@ -68,7 +68,8 @@ class NexusConfigTest {
         assertEquals(List.of(resolver("Cloudflare", "1.1.1.1"), resolver("Google", "8.8.8.8"),
                 resolver("Quad9", "9.9.9.9")), defaults.dns().resolvers);
         for (int seconds: new int[]{defaults.monitor().gatewaySec, defaults.monitor().dualStackSec,
-                defaults.monitor().devicesSec, defaults.monitor().dnsSec}) assertEquals(5, seconds);
+                defaults.monitor().devicesSec}) assertEquals(5, seconds);
+        assertEquals(15, defaults.monitor().dnsSec);
         assertTrue(defaults.timeouts().dualStackBudgetMs < defaults.monitor().dualStackSec * 1000L);
     }
 

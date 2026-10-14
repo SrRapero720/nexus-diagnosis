@@ -63,7 +63,7 @@ public final class DeviceInventory {
             if (normalized != null) state.mac = normalized;
             state.router = seed.router();
             DeviceKind kind = seed.kind() != null ? seed.kind() : DeviceKind.classify(null,
-                    seed.evidence().model() + ' ' + seed.evidence().announcedName(), seed.router(), seed.evidence().android());
+                    seed.evidence().model() + ' ' + seed.evidence().announcedName(), seed.router(), seed.evidence(), seed.evidence().services());
             if (state.kind == null || kind != DeviceKind.GENERIC) state.kind = kind;
             if (state.name.isEmpty()) state.name = seed.ip().text();
             if (seed.v6() != null) state.v6 = seed.v6();

@@ -37,7 +37,7 @@ public final class DnsCheck {
     private static final ExecutorService LOOKUPS = Threads.fanout(16);
 
     private DnsCheck() {}
-    private record Query(int interfaceIndex, Ip source, Ip resolver, String name, int type, boolean dnssec, int timeoutMs) {}
+    private record Query(int interfaceIndex, Ip source, Ip resolver, String name, int type, boolean dnssec, int timeoutMs, int attempt) {}
 
     // DESENLACE DE UNA CONSULTA: LA RESPUESTA LLEGO (CUALQUIER RCODE) O NO (TIMEOUT/ERROR DE RED).
     public enum Status {OK, NXDOMAIN, SERVFAIL, REFUSED, TIMEOUT, ERROR}
@@ -98,34 +98,35 @@ public final class DnsCheck {
 
     // CONSULTA UN TIPO DE REGISTRO CONTRA UN RESOLVER (POR IP) MIDIENDO EL RTT. TIPO DESCONOCIDO DA ERROR.
     public static Result query(Ip resolver, String name, String type, int timeoutMs) {
-        return query(resolver, name, type, timeoutMs, false);
+        return query(resolver, name, type, timeoutMs, false, 0);
     }
 
     public static Result query(int interfaceIndex, Ip source, Ip resolver, String name, String type, int timeoutMs) {
-        return query(interfaceIndex, source, resolver, name, type, timeoutMs, false);
+        return query(interfaceIndex, source, resolver, name, type, timeoutMs, false, 0);
     }
 
     // IGUAL QUE #QUERY PERO CON BIT DO (DNSSEC), PARA MEDIR LA LATENCIA Y LEER AD/RRSIG.
     public static Result queryDnssec(Ip resolver, String name, String type, int timeoutMs) {
-        return query(resolver, name, type, timeoutMs, true);
+        return query(resolver, name, type, timeoutMs, true, 0);
     }
 
-    private static Result query(Ip resolver, String name, String type, int timeoutMs, boolean dnssec) {
+    private static Result query(Ip resolver, String name, String type, int timeoutMs, boolean dnssec, int attempt) {
         if (resolver != null && !Diagnostics.selectedGuid().isBlank()) {
             try {
                 Diagnostics.Source source = Diagnostics.requireRoute(resolver.inet());
-                return query(source.interfaceIndex(), Ip.of(source.address()), resolver, name, type, timeoutMs, dnssec);
+                return query(source.interfaceIndex(), Ip.of(source.address()), resolver, name, type, timeoutMs, dnssec, attempt);
             } catch (IllegalArgumentException unavailable) { return new Result(Status.ERROR, -1, false, false, List.of()); }
         }
-        return query(-1, null, resolver, name, type, timeoutMs, dnssec);
+        return query(-1, null, resolver, name, type, timeoutMs, dnssec, attempt);
     }
 
-    private static Result query(int interfaceIndex, Ip sourceIp, Ip resolverIp, String name, String type, int timeoutMs, boolean dnssec) {
+    private static Result query(int interfaceIndex, Ip sourceIp, Ip resolverIp, String name, String type, int timeoutMs, boolean dnssec,
+                                int attempt) {
         if (resolverIp == null || name == null || name.isBlank() || type == null || timeoutMs < 1)
             return new Result(Status.ERROR, -1, false, false, List.of());
         try {
             int recordType = xtype(type);
-            return Diagnostics.measure(new Query(interfaceIndex, sourceIp, resolverIp, name.toLowerCase(Locale.ROOT), recordType, dnssec, timeoutMs), Duration.ofMillis(500), () -> {
+            return Diagnostics.measure(new Query(interfaceIndex, sourceIp, resolverIp, name.toLowerCase(Locale.ROOT), recordType, dnssec, timeoutMs, attempt), Duration.ofMillis(500), () -> {
                 try {
                     SimpleResolver resolver = resolver(resolverIp, timeoutMs);
                     if (sourceIp != null) {
@@ -148,22 +149,26 @@ public final class DnsCheck {
     }
 
     public static DnsAggregate check(int interfaceIndex, Ip source, Ip resolver, String name, List<String> types, int timeoutMs) {
-        int ok = 0, total = 0;
+        int ok = 0;
         double sumMs = 0;
-        for (String type: types) {
-            total++;
-            Result r = interfaceIndex > 0 ? query(interfaceIndex, source, resolver, name, type, timeoutMs, false)
-                    : query(resolver, name, type, timeoutMs, false);
-            if (r.ok()) {
+        Result dnssec = null;
+        // UNA VUELTA POR TIPO Y LA ULTIMA CON BIT DO (DNSSEC) SOBRE EL PRIMER TIPO CONFIGURADO (A SI NO HAY NINGUNO)
+        for (int i = 0; i <= types.size(); i++) {
+            boolean signed = i == types.size();
+            String type = !signed ? types.get(i) : types.isEmpty() ? "A" : types.getFirst();
+            // UN DATAGRAMA PERDIDO NO ES UN FALLO: EL TIMEOUT SE REPITE UNA VEZ CON SU PROPIA CLAVE, PORQUE LA CACHE DE
+            // 500 ms DEVOLVERIA EL MISMO TIMEOUT A LA CONSULTA IDENTICA
+            Result r = null;
+            for (int attempt = 0; attempt < 2 && (r == null || r.status() == Status.TIMEOUT); attempt++)
+                r = interfaceIndex > 0 ? query(interfaceIndex, source, resolver, name, type, timeoutMs, signed, attempt)
+                        : query(resolver, name, type, timeoutMs, signed, attempt);
+            if (signed) dnssec = r;
+            else if (r.ok()) {
                 ok++;
                 sumMs += r.ms();
             }
         }
-        // LATENCIA DNSSEC: UNA CONSULTA CON DO SOBRE EL PRIMER TIPO CONFIGURADO (A SI NO HAY NINGUNO)
-        String firstType = types.isEmpty() ? "A" : types.get(0);
-        Result dnssec = interfaceIndex > 0 ? query(interfaceIndex, source, resolver, name, firstType, timeoutMs, true)
-                : query(resolver, name, firstType, timeoutMs, true);
-        return new DnsAggregate(ok, total, sumMs, dnssec.ok() ? dnssec.ms() : -1, dnssec.ad(),
+        return new DnsAggregate(ok, types.size(), sumMs, dnssec.ok() ? dnssec.ms() : -1, dnssec.ad(),
                 dnssec.status() == Status.SERVFAIL);
     }
 

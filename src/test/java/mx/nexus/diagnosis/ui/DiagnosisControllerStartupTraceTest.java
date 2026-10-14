@@ -10,9 +10,7 @@ import mx.nexus.diagnosis.data.Dns;
 import mx.nexus.diagnosis.data.Ip;
 import mx.nexus.diagnosis.ui.screens.DashboardScreen;
 import javafx.application.Platform;
-import javafx.scene.Node;
 import javafx.scene.control.Labeled;
-import javafx.scene.layout.Pane;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -136,7 +134,7 @@ class DiagnosisControllerStartupTraceTest {
     }
 
     @Test
-    void returningFromAnotherModeRestartsTheInterruptedTraceWithoutAClick() throws Exception {
+    void releasingAnExclusivityRestartsTheInterruptedTraceWithoutAClick() throws Exception {
         CountDownLatch entered = new CountDownLatch(1);
         AtomicInteger calls = new AtomicInteger();
         create((config, ipv6, progress) -> {
@@ -149,15 +147,10 @@ class DiagnosisControllerStartupTraceTest {
         });
         fx(() -> { controller.start(); return null; });
         assertTrue(entered.await(2, TimeUnit.SECONDS));
-        fx(() -> {
-            Method mode = DiagnosisController.class.getDeclaredMethod("showTool", Node.class, Runnable.class);
-            mode.setAccessible(true);
-            mode.invoke(controller, new Pane(), (Runnable) () -> {});
-            return null;
-        });
+        fx(() -> { monitoring.exclusive(Exclusive.BANDWIDTH, true); return null; });
         awaitTrace();
         assertEquals(1, calls.get());
-        fx(() -> { invoke("closeTool"); return null; });
+        fx(() -> { monitoring.exclusive(Exclusive.BANDWIDTH, false); return null; });
         awaitTrace();
         assertEquals(2, calls.get());
     }
@@ -247,7 +240,7 @@ class DiagnosisControllerStartupTraceTest {
 
     private static List<Traceroute.Leg> result() {
         return List.of(new Traceroute.Leg("direct", "Origen → destino", Ip.LOOPBACK, -1, null,
-                List.of(new Hop(1, Ip.LOOPBACK, "", "1 ms")), ""));
+                List.of(new Hop(1, Ip.LOOPBACK, "", List.of(1.0, 1.0, 1.0))), ""));
     }
 
     private static Field field(String name) throws Exception {

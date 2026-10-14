@@ -18,6 +18,7 @@ import mx.nexus.diagnosis.ui.screens.DashboardScreen.TraceRow;
 import mx.nexus.diagnosis.ui.screens.DashboardScreen.View;
 import java.time.Instant;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.FutureTask;
 import java.util.concurrent.TimeUnit;
 import javafx.application.Platform;
@@ -30,6 +31,7 @@ import javafx.scene.control.ScrollPane;
 import javafx.scene.control.ToggleButton;
 import javafx.scene.input.KeyCode;
 import javafx.scene.input.KeyEvent;
+import javafx.scene.layout.GridPane;
 import javafx.scene.layout.HBox;
 import javafx.scene.layout.Priority;
 import javafx.scene.layout.StackPane;
@@ -37,6 +39,7 @@ import javafx.scene.layout.VBox;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 
+import static mx.nexus.diagnosis.config.NexusConfig.PING;
 import static org.junit.jupiter.api.Assertions.*;
 
 // VERIFICA LAS VISTAS RED | SEGURIDAD: SELECTOR, DESPLAZAMIENTO PROPIO, AVISOS QUE CAMBIAN DE VISTA Y DNS SEPARADO.
@@ -113,7 +116,7 @@ class DashboardViewsTest {
             DashboardScreen dashboard = new DashboardScreen();
             StackPane root = frame(dashboard, 1320);
             dashboard.resolvers(List.of(Dns.of("Cloudflare", List.of(CLOUDFLARE))));
-            dashboard.updateResolver(CLOUDFLARE, "10 ms", "12 ms", DashboardScreen.DnsStatus.OK);
+            dashboard.updateResolver(CLOUDFLARE, "10ms/12ms", DashboardScreen.DnsStatus.OK);
             dashboard.updateDnsHealth(List.of(new DnsHealth("Cloudflare", CLOUDFLARE, false, false, false, false,
                     false, false, true, DnsHealth.Probe.UNSUPPORTED, DnsHealth.Probe.UNSUPPORTED, false, 1)));
             root.applyCss();
@@ -122,9 +125,69 @@ class DashboardViewsTest {
             assertTrue(security.getStyleClass().contains("nx-box-warn"));
             assertFalse(heads(resolution).contains("DoH"), "encryption columns moved to the security view");
             assertTrue(heads(security).containsAll(List.of("DoH", "DoT", "DNSSEC", "Canal")));
-            assertTrue(heads(resolution).containsAll(List.of("Latencia", "Latencia (DNSSEC)", "Estado")));
+            assertEquals(List.of("Servidor", "Latencia/DNSSEC", "Estado"), heads(resolution));
+            Label latency = (Label) resolution.lookup(".nx-dns-ms");
+            assertEquals("10ms/12ms", latency.getText(), "average and DNSSEC latency share one cell");
+            assertTrue(latency.getStyleClass().contains("nx-good"), "the cell keeps the resolver tone");
             assertNotNull(notice(dashboard, "Seguridad DNS"));
             assertThrows(AssertionError.class, () -> notice(dashboard, "DNS"));
+            dashboard.updateResolver(CLOUDFLARE, "10ms/—", DashboardScreen.DnsStatus.DEGRADED);
+            assertEquals("10ms/—", latency.getText());
+            assertTrue(latency.getStyleClass().contains("nx-warn") && !latency.getStyleClass().contains("nx-good"));
+            assertNotNull(notice(dashboard, "DNS"), "a degraded resolver raises the resolution notice");
+        });
+    }
+
+    @Test
+    void oneMosaicHoldsTheTestsDualStackAndWifiAndTracerouteFillsTheRightThird() throws Exception {
+        // CUARTETOS DE COLUMNA, FILA, ANCHO Y ALTO EN EL ORDEN DE titles PARA CADA ANCHO DE VENTANA
+        List<String> titles = List.of("Ping", "Ancho de banda", "Traceroute", "Comprobación DNS", "Doble pila / IPv6", "Wi-Fi");
+        Map<Integer, int[]> layouts = Map.of(
+                1300, new int[]{0, 0, 2, 1, 2, 0, 2, 1, 4, 0, 2, 3, 0, 1, 2, 1, 2, 1, 2, 1, 0, 2, 4, 1},
+                800, new int[]{0, 0, 1, 1, 1, 0, 1, 1, 0, 1, 2, 1, 0, 2, 1, 1, 1, 2, 1, 1, 0, 3, 2, 1});
+        for (Map.Entry<Integer, int[]> layout: layouts.entrySet()) fx(() -> {
+            DashboardScreen dashboard = new DashboardScreen();
+            populate(dashboard);
+            StackPane root = frame(dashboard, layout.getKey());
+            GridPane mosaic = (GridPane) root.lookup("#dns-check-card").getParent();
+            VBox content = (VBox) ((ScrollPane) root.lookup("#networkView")).getContent();
+            assertEquals(3, content.getChildren().size(), "adapters, the mosaic and devices");
+            assertSame(mosaic, content.getChildren().get(1));
+            assertEquals(titles.size(), mosaic.getChildren().size());
+            int[] spans = layout.getValue();
+            for (int i = 0; i < titles.size(); i++) {
+                Node card = card(mosaic, titles.get(i));
+                assertSame(mosaic, card.getParent());
+                assertEquals(List.of(spans[4 * i], spans[4 * i + 1], spans[4 * i + 2], spans[4 * i + 3]),
+                        List.of(GridPane.getColumnIndex(card), GridPane.getRowIndex(card), GridPane.getColumnSpan(card), GridPane.getRowSpan(card)),
+                        titles.get(i) + " at " + layout.getKey() + "px");
+            }
+            ThemeTest.snapshot(root.getScene(), "dashboard-mosaic-" + layout.getKey());
+            if (layout.getKey() < 1024) return;
+            ScrollPane dns = (ScrollPane) root.lookup("#dns-check-card").lookup(".nx-inline-scroll");
+            assertTrue(dns.getContent().minWidth(-1) <= dns.getViewportBounds().getWidth() + 0.5, "DNS fits two of six columns");
+            Bounds ping = card(mosaic, "Ping").getBoundsInParent(), trace = card(mosaic, "Traceroute").getBoundsInParent(),
+                    wifi = card(mosaic, "Wi-Fi").getBoundsInParent();
+            assertEquals(ping.getMinY(), trace.getMinY(), 0.5, "Traceroute starts with the first row");
+            assertEquals(wifi.getMaxY(), trace.getMaxY(), 0.5, "Traceroute reaches the devices card");
+        });
+    }
+
+    @Test
+    void clearButtonOnlyShowsWhileADeviceOverridesThePingTarget() throws Exception {
+        fx(() -> {
+            DashboardScreen dashboard = new DashboardScreen();
+            StackPane root = frame(dashboard, 1320);
+            Button clear = dashboard.pingClear;
+            assertSame(clear, card(root, "Ping").lookup("#ping-clear"), "Limpiar lives in the Ping header");
+            assertEquals("Limpiar", clear.getText());
+            assertFalse(clear.isVisible() || clear.isManaged());
+            assertTrue(clear.isDisabled());
+            dashboard.pingTarget("1.2.3.4 · interfaz 7", true);
+            assertTrue(clear.isVisible() && clear.isManaged() && !clear.isDisabled());
+            dashboard.pingTarget(PING.host, false);
+            assertFalse(clear.isVisible() || clear.isManaged());
+            assertTrue(clear.isDisabled());
         });
     }
 
@@ -153,6 +216,8 @@ class DashboardViewsTest {
                 ThemeTest.snapshot(card, id.substring(1) + "-" + width);
             }
             ThemeTest.snapshot(root.getScene(), "dashboard-" + view.name().toLowerCase() + "-" + width);
+            // LA CAPTURA DE LA ESCENA SOLO CUBRE LA VENTANA; EL CONTENIDO COMPLETO MUESTRA EL MOSAICO HASTA LOS DISPOSITIVOS
+            ThemeTest.snapshot(page.getContent(), "dashboard-" + view.name().toLowerCase() + "-" + width + "-full");
         });
     }
 
@@ -195,17 +260,18 @@ class DashboardViewsTest {
     private static void populate(DashboardScreen dashboard) {
         Ip google = Ip.parse("8.8.8.8");
         dashboard.resolvers(List.of(Dns.of("Cloudflare", List.of(CLOUDFLARE)), Dns.of("Google", List.of(google))));
-        dashboard.updateResolver(CLOUDFLARE, "9 ms", "14 ms", DashboardScreen.DnsStatus.OK);
-        dashboard.updateResolver(google, "21 ms", "33 ms", DashboardScreen.DnsStatus.DEGRADED);
+        dashboard.updateResolver(CLOUDFLARE, "9ms/14ms", DashboardScreen.DnsStatus.OK);
+        dashboard.updateResolver(google, "21ms/—", DashboardScreen.DnsStatus.DEGRADED);
         dashboard.updateDnsHealth(List.of(
                 new DnsHealth("Cloudflare", CLOUDFLARE, false, false, false, false, true, true, true,
                         DnsHealth.Probe.SUPPORTED, DnsHealth.Probe.SUPPORTED, false, 1),
                 new DnsHealth("Google", google, false, false, true, true, true, false, true,
                         DnsHealth.Probe.SUPPORTED, DnsHealth.Probe.TIMEOUT, false, 1)));
         dashboard.updatePing(12, 9, 12, 31, 3, 0, new double[]{10, 12, 9, 31, 11, 12});
-        dashboard.updateTrace(List.of(new TraceRow("1", Components.Tone.GOOD, "192.168.1.1", "router.local", "1 ms"),
-                new TraceRow("2–3", Components.Tone.SUBTLE, "· · ·", "sin respuesta x2", ""),
-                new TraceRow("4", Components.Tone.GOOD, "1.1.1.1", "one.one.one.one", "9 ms")), "→ 1.1.1.1 · 4 saltos");
+        dashboard.updateTrace(List.of(new TraceRow("1", State.GOOD, "192.168.1.1", "router.local", "1.00 ms · 1.10 ms · 1.00 ms", false),
+                new TraceRow("2–3", State.NEUTRAL, "· · ·", "sin respuesta x2", "", false),
+                new TraceRow("4", State.AMBER, "1.1.1.1", "one.one.one.one · posible pérdida de paquetes", "9.00 ms · * · *", false)),
+                "→ 1.1.1.1 · 4 saltos", true);
         dashboard.bandwidthResults("940 Mbps", "38 Mbps", "2 ms");
         BridgeAudit.Audit bridge = new BridgeAudit.Audit(BridgeAudit.Verdict.BRIDGE_RISK,
                 true, true, true, true, true, true, false, true, false,

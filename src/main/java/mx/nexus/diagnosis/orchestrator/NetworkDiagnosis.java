@@ -119,14 +119,15 @@ public final class NetworkDiagnosis implements AutoCloseable {
         }
         if (!services.vendor().isBlank()) vendor = services.vendor();
         if (!services.hostname().isBlank()) announced = services.hostname();
-        String adb = resolveName ? host.evidence().announcedName() : "";
-        String identity = (ptr == null ? "" : ptr) + ' ' + announced + ' ' + adb + ' ' + host.evidence().model();
-        DeviceKind kind = DeviceKind.classify(vendor, identity, host.router(), host.evidence().android(), services);
+        // EL NOMBRE QUE ANUNCIA UN MOVIL (ADB, QUICK SHARE, CONTINUITY) PESA COMO UN HOSTNAME
+        String mobile = resolveName ? host.evidence().announcedName() : "";
+        String identity = (ptr == null ? "" : ptr) + ' ' + announced + ' ' + mobile + ' ' + host.evidence().model();
+        DeviceKind kind = DeviceKind.classify(vendor, identity, host.router(), host.evidence(), services);
         String name = resolveName && host.router() ? (subnet.label().isBlank() ? "Router" : subnet.label())
                 : !services.name().isBlank() ? services.name() : !services.model().isBlank() ? services.model()
-                : ptr != null && !ptr.isBlank() ? ptr : !adb.isEmpty() ? adb : resolveName && !host.evidence().model().isEmpty() ? host.evidence().model() : "";
-        String hostname = !announced.isEmpty() ? announced : !adb.isEmpty() ? adb : ptr == null ? "" : ptr;
-        boolean named = ptr != null && !ptr.isBlank() || !hostname.isEmpty() || !adb.isEmpty();
+                : ptr != null && !ptr.isBlank() ? ptr : !mobile.isEmpty() ? mobile : resolveName && !host.evidence().model().isEmpty() ? host.evidence().model() : "";
+        String hostname = !announced.isEmpty() ? announced : !mobile.isEmpty() ? mobile : ptr == null ? "" : ptr;
+        boolean named = ptr != null && !ptr.isBlank() || !hostname.isEmpty() || !mobile.isEmpty();
         Mac reportedMac = network.mac() == null ? node.mac() : network.mac();
         if ((vendor == null || vendor.isBlank()) && reportedMac != null) vendor = Oui.vendor(reportedMac);
         return new Metadata(name, kind, vendor, hostname, services, named, !services.equals(ServiceInfo.NONE), reportedMac, network.addresses());
@@ -253,7 +254,6 @@ public final class NetworkDiagnosis implements AutoCloseable {
     }
 
     public void listen(Consumer<Computer> listener) { listeners.add(Objects.requireNonNull(listener)); }
-    public void unlisten(Consumer<Computer> listener) { listeners.remove(listener); }
 
     /**
      * Compone y publica una ronda de topología. {@code hostName} nombra la fila del propio equipo; el llamador lo lee
@@ -278,8 +278,8 @@ public final class NetworkDiagnosis implements AutoCloseable {
             frame = map.update(round, adapters, tunnels == null ? List.of() : tunnels);
             // UNA WAN VIVE MIENTRAS SU RAMA PRIVADA SIGA EN EL MAPA; EL PASO DEL TIEMPO NO LA ENVEJECE
             wanPaths = validator.retain(frame);
-            // LA FILA DEL ROUTER DE UNA RAMA WAN VIENE DE SU TRAZA, NO DE UNA RESPUESTA: SOLO UNA TRAZA QUE LO VUELVE A VER
-            // O UN ECO A ESA IP LOCAL LO MANTIENEN PRESENTE
+            // LA FILA DEL ROUTER DE UNA RAMA WAN VIENE DE SU TRAZA: SOLO UNA TRAZA O UN ECO A ESA IP LOCAL LO MANTIENEN
+            // PRESENTE; LA PUERTA DE UNA LAN PROPIA QUE LLEVA LA IP PUBLICA SIGUE EN EL BARRIDO DE SU LAN
             Set<String> wanRouters = wanPaths.stream().flatMap(path -> path.wans().stream()).filter(wan -> wan.hop() != null)
                     .map(wan -> wan.branchId() + '|' + wan.hop().identity()).collect(Collectors.toSet());
             inventory.retainScopes(frame.nodes().stream().map(Segment::id).collect(Collectors.toUnmodifiableSet()));
@@ -290,7 +290,7 @@ public final class NetworkDiagnosis implements AutoCloseable {
                 Adapter owner = adapters.nics().stream().filter(nic -> nic.ifIndex() == node.interfaceIndex()).findFirst().orElse(null);
                 List<Device> seeds = new ArrayList<>();
                 for (Device host: node.devices()) {
-                    if (host.router() && wanRouters.contains(node.id() + '|' + host.ip().identity())) continue;
+                    if (host.router() && !node.kind().local() && wanRouters.contains(node.id() + '|' + host.ip().identity())) continue;
                     boolean self = node.kind().local() && owner != null && owner.unicastV4().stream()
                             .anyMatch(address -> address.ip().same(host.ip()));
                     Mac mac = self && host.mac() == null ? owner.mac() : host.mac();
@@ -396,16 +396,6 @@ public final class NetworkDiagnosis implements AutoCloseable {
         }
         notify(snapshot);
         return snapshot;
-    }
-
-    public Computer refreshLocal(int ifIndex, BooleanSupplier current) {
-        List<Segment> selected = new ArrayList<>();
-        Topology.discoverLocal(ifIndex, selected::add, () -> !closed && current.getAsBoolean());
-        if (closed || !current.getAsBoolean()) return snapshot();
-        List<Segment> combined = new ArrayList<>();
-        for (Segment node: retained()) if (node.interfaceIndex() != ifIndex || !node.kind().local()) combined.add(node);
-        combined.addAll(selected);
-        return publish(combined, AdapterFacts.capture(), Ras.connections(), SystemInfo.hostName());
     }
 
     private void notify(Computer snapshot) {

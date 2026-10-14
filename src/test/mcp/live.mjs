@@ -8,7 +8,7 @@ const { Client } = await import(pathToFileURL(resolve(modules, 'client/index.js'
 const { StreamableHTTPClientTransport } = await import(pathToFileURL(resolve(modules, 'client/streamableHttp.js')));
 const client = new Client({ name: 'nexus-live-verification', version: '1.0.0' });
 const evidence = { at: new Date().toISOString(), checks: [] };
-const TOOLS = ['nexus_adapter', 'nexus_configure', 'nexus_connect', 'nexus_device', 'nexus_evaluate', 'nexus_job', 'nexus_load', 'nexus_mode',
+const TOOLS = ['nexus_adapter', 'nexus_configure', 'nexus_connect', 'nexus_device', 'nexus_evaluate', 'nexus_job',
   'nexus_network', 'nexus_ping', 'nexus_results', 'nexus_settings', 'nexus_status', 'nexus_traceroute', 'nexus_window'];
 const IDENTITY = { harness: 'nexus-live-verification', model: `node ${process.version}`, workspace: process.cwd() };
 const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
@@ -92,12 +92,6 @@ try {
   const driver = await completed(await call('nexus_adapter', { action: 'driver', guid: primary.guid }));
   assert.ok(driver.result.settings.length > 0);
   evidence.driverSettings = driver.result.settings.length;
-  await call('nexus_load', { action: 'plans' });
-  try {
-    assert.equal((await call('nexus_mode', { mode: 'load' })).mode, 'load');
-    assert.equal((await call('nexus_load', { action: 'status' })).running, false);
-    await call('nexus_load', { action: 'stop' });
-  } finally { await call('nexus_mode', { mode: 'diagnosis' }); }
   await call('nexus_window', { action: 'minimize' });
   await call('nexus_window', { action: 'show' });
   // EL TOKEN REABRE OTRA SESION SIN DIALOGO

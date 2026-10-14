@@ -52,6 +52,7 @@ public record LanAnomalies(long at, List<Access> access, DhcpScan dhcp, List<Tra
     }
 
     // TASAS OBSERVADAS EN UNA INTERFAZ DURANTE UNA VENTANA CORTA: CARGA TOTAL, ERRORES, DESCARTES Y TRAFICO L2.
+    // nonUnicastLevel SOLO JUZGA LA TORMENTA BROADCAST/MULTICAST; level JUZGA TODA LA PRESION DE LA INTERFAZ.
     public record Traffic(int ifIndex, String adapter, long sampleMs,
                           long inBps, long outBps, long inPps, long outPps,
                           long inErrorPps, long outErrorPps, long inDiscardPps, long outDiscardPps,
@@ -61,9 +62,10 @@ public record LanAnomalies(long at, List<Access> access, DhcpScan dhcp, List<Tra
                           long inMulticastBps, long outMulticastBps,
                           long inNonUnicastPps, long outNonUnicastPps,
                           double nonUnicastPct, double broadcastPct, double broadcastPartPct,
-                          Level level, String reason) {
+                          Level nonUnicastLevel, Level level, String reason) {
         public Traffic {
             adapter = adapter == null ? "" : adapter;
+            nonUnicastLevel = nonUnicastLevel == null ? Level.UNKNOWN : nonUnicastLevel;
             level = level == null ? Level.UNKNOWN : level;
             reason = reason == null ? "" : reason;
         }

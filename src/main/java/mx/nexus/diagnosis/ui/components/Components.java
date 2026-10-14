@@ -8,6 +8,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.function.Consumer;
 import java.util.function.Function;
 import javafx.animation.PauseTransition;
@@ -119,8 +120,10 @@ public final class Components {
             I_ADD = "\uF067", I_DELETE = "\uF2ED", I_CHECK = "\uF00C", I_STREAM = "\uF550",
             I_EDIT = "\uF044", I_POWER = "\uF011", I_PORTS = "\uF796";
 
-    public static final String I_MORE = "\uF141", I_EYE = "\uF06E", I_EYE_SLASH = "\uF070", I_TABLET = "\uF3FA";
+    public static final String I_MORE = "\uF141", I_EYE = "\uF06E";
     public static final String I_WIFI = "\uF1EB", I_BLUETOOTH = "\uF293";
+    // GLIFOS QUE VIVEN EN LA FUENTE DE MARCAS, NO EN LA SOLIDA
+    private static final Set<String> BRAND_GLYPHS = Set.of(I_BLUETOOTH);
     public static final String I_SAVE = "\uF0C7";
     public static final String I_HOPS = "\uF0CB", I_HOT = "\uF7E4", I_DOT = "\uF111";
 
@@ -195,12 +198,18 @@ public final class Components {
 
     // ===================== TEXTO E ICONOS =====================
 
+    /** Verdadero si el glifo vive en la fuente de marcas (Bluetooth) y no en la sólida. */
+    public static boolean brandGlyph(String glyph) {
+        return BRAND_GLYPHS.contains(glyph);
+    }
+
     // GLIFO SIN COLOR INLINE: EL TONO LO FIJA UNA CLASE CSS DE ESTADO (PILDORAS CONMUTABLES)
     public static Label glyph(String glyph, double size) {
         Label l = new Label(glyph);
-        l.setFont(Font.font(I_BLUETOOTH.equals(glyph) ? BRAND_FONT : ICON_FONT, size));
+        boolean brand = brandGlyph(glyph);
+        l.setFont(Font.font(brand ? BRAND_FONT : ICON_FONT, size));
         l.getStyleClass().add("nx-glyph");
-        if (I_BLUETOOTH.equals(glyph)) l.getStyleClass().add("nx-brand-glyph");
+        if (brand) l.getStyleClass().add("nx-brand-glyph");
         l.setStyle("-fx-font-size: " + size + "px;");
         return l;
     }
@@ -257,11 +266,12 @@ public final class Components {
     // ICONO SEGUN EL TIPO DE DISPOSITIVO DETECTADO POR LA HEURISTICA DeviceKind
     public static String glyphFor(DeviceKind kind) {
         return switch (kind) {
-            case ROUTER -> I_NETWORK;
+            // ROUTER U ONT CON EL MISMO GLIFO DE RUTA QUE EL BOSQUEJO; LOS PUNTOS DE ACCESO CON EL DE WI-FI
+            case ROUTER -> I_ROUTE;
+            case ACCESS_POINT -> I_WIFI;
             case LAPTOP -> I_LAPTOP;
             case DESKTOP -> I_PC;
-            case PHONE -> I_PHONE;
-            case ANDROID -> I_TABLET;
+            case PHONE, ANDROID, IPHONE -> I_PHONE;
             case WATCH -> I_WATCH;
             case TV -> I_TV;
             case PRINTER -> I_PRINT;
@@ -384,7 +394,13 @@ public final class Components {
 
     public static <T> Segmented<T> segmented(List<T> options, Function<T, String> label, Function<T, String> glyph,
                                              T selected, Consumer<T> onSelect) {
-        return new Segmented<>(options, label, glyph, selected, onSelect);
+        return new Segmented<>(options, label, glyph, null, selected, onSelect);
+    }
+
+    /** Selector segmentado de texto cuyos botones llevan un marcador gráfico antes del texto y crecen como el modo texto. */
+    public static <T> Segmented<T> markedSegmented(List<T> options, Function<T, String> label, Function<T, Node> marker,
+                                                   T selected, Consumer<T> onSelect) {
+        return new Segmented<>(options, label, null, marker, selected, onSelect);
     }
 
     public static ImageView nexusLogo() {
@@ -405,9 +421,11 @@ public final class Components {
         return tooltip("");
     }
 
+    // JAVAFX OCULTA UN TOOLTIP A LOS 5 S POR DEFECTO: AQUI SE QUEDA MIENTRAS EL PUNTERO REPOSE SOBRE EL NODO
     public static Tooltip tooltip(String text) {
         Tooltip tooltip = new Tooltip(text == null ? "" : text);
         tooltip.setShowDelay(Duration.seconds(1));
+        tooltip.setShowDuration(Duration.INDEFINITE);
         tooltip.setWrapText(true);
         tooltip.setMinWidth(0);
         tooltip.setMaxWidth(520);
@@ -722,8 +740,13 @@ public final class Components {
     }
 
     public static Label statusIcon(State state, String message) {
-        Label icon = glyph(stateGlyph(state), 18);
-        icon.getStyleClass().addAll("nx-status-glyph", stateClass(state), stateSurfaceClass(state));
+        return statusIcon(state, message, 18);
+    }
+
+    /** Glifo de estado con su tooltip; por debajo de 18 px ocupa la caja compacta de 18 × 18 de las filas clave-valor. */
+    public static Label statusIcon(State state, String message, double size) {
+        Label icon = glyph(stateGlyph(state), size);
+        icon.getStyleClass().addAll(size < 18 ? "nx-status-glyph-sm" : "nx-status-glyph", stateClass(state), stateSurfaceClass(state));
         return tip(icon, message);
     }
 
@@ -839,8 +862,8 @@ public final class Components {
         private final ToggleGroup group = new ToggleGroup();
         private T value;
 
-        private Segmented(List<T> options, Function<T, String> label, Function<T, String> glyph, T selected,
-                          Consumer<T> onSelect) {
+        private Segmented(List<T> options, Function<T, String> label, Function<T, String> glyph, Function<T, Node> marker,
+                          T selected, Consumer<T> onSelect) {
             node.getStyleClass().add("nx-seg");
             // LOS ICONOS NUNCA SE COMPRIMEN: EL SELECTOR CONSERVA SU TAMAÑO AUNQUE SUS VECINOS CREZCAN
             if (glyph != null) {
@@ -852,6 +875,10 @@ public final class Components {
                 ToggleButton button = new ToggleButton();
                 if (glyph == null) {
                     button.setText(label.apply(option));
+                    if (marker != null) {
+                        button.setGraphic(marker.apply(option));
+                        button.setContentDisplay(ContentDisplay.LEFT);
+                    }
                     button.setMaxWidth(Double.MAX_VALUE);
                     HBox.setHgrow(button, Priority.ALWAYS);
                 } else {

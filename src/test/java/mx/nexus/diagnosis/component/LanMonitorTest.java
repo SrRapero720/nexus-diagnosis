@@ -57,6 +57,7 @@ class LanMonitorTest {
         assertEquals(500, traffic.inNonUnicastPps());
         assertEquals(20.0, traffic.nonUnicastPct(), 0.0001);
         assertEquals(Level.UNKNOWN, traffic.level(), "una sola muestra no debe declarar la LAN normal");
+        assertEquals(Level.UNKNOWN, traffic.nonUnicastLevel());
     }
 
     @Test
@@ -78,6 +79,7 @@ class LanMonitorTest {
             assertEquals(i < 3 ? Level.UNKNOWN : Level.WARNING, result.traffic().getFirst().level());
         }
         assertTrue(result.traffic().getFirst().reason().contains("multicast"));
+        assertEquals(Level.WARNING, result.traffic().getFirst().nonUnicastLevel());
     }
 
     @Test
@@ -116,6 +118,7 @@ class LanMonitorTest {
         }
         assertTrue(result.traffic().getFirst().reason().contains("sostenida"));
         assertTrue(result.traffic().getFirst().reason().contains("broadcast"));
+        assertEquals(Level.DANGER, result.traffic().getFirst().nonUnicastLevel());
     }
 
     @Test
@@ -140,6 +143,7 @@ class LanMonitorTest {
         assertEquals(100.0, traffic.inUtilizationPct(), 0.0001);
         assertTrue(traffic.reason().contains("saturación"));
         assertEquals(0, traffic.inNonUnicastPps());
+        assertEquals(Level.GOOD, traffic.nonUnicastLevel(), "la saturación unicast no es una tormenta no unicast");
     }
 
     @Test

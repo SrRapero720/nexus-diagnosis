@@ -12,10 +12,14 @@ import java.io.DataOutputStream;
 import java.io.IOException;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
+import java.net.Socket;
 import java.net.URI;
 import java.net.http.HttpRequest;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
+import java.security.GeneralSecurityException;
+import java.security.cert.Certificate;
+import java.security.cert.X509Certificate;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -23,7 +27,17 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.*;
+import javax.naming.InvalidNameException;
+import javax.naming.ldap.LdapName;
+import javax.naming.ldap.Rdn;
+import javax.net.ssl.SSLContext;
+import javax.net.ssl.SSLSocket;
+import javax.net.ssl.SSLSocketFactory;
+import javax.net.ssl.TrustManager;
+import javax.net.ssl.X509TrustManager;
+import javax.security.auth.x500.X500Principal;
 import org.xbill.DNS.DClass;
 import org.xbill.DNS.Message;
 import org.xbill.DNS.Name;
@@ -34,10 +48,18 @@ import org.xbill.DNS.TXTRecord;
 import org.xbill.DNS.Type;
 import static mx.nexus.diagnosis.config.NexusConfig.LAN;
 
-// CONSULTAS DE IDENTIDAD SIN AUTENTICACION: IPP GET-PRINTER-ATTRIBUTES, SNMP GET Y TITULO WEB; NUNCA ENVIA IMPRESIONES.
+// CONSULTAS DE IDENTIDAD SIN AUTENTICACION: IPP GET-PRINTER-ATTRIBUTES, SNMP GET, TITULO WEB Y CERTIFICADO TLS; NUNCA
+// ENVIA IMPRESIONES NI DATOS POR UN TLS SIN VALIDAR.
 public final class ServiceProbe {
     private static final int BODY_LIMIT = 65_536;
     private static final int[] PORTS = {443, 80, 8006, 5001, 5000, 8080, 8081, 8001, 8000, 8181, 631};
+    private static final Set<Integer> TLS_PORTS = Set.of(443, 8006, 5001, 8081, 8001);
+    // SUJETOS DE RELLENO DE OPENSSL Y CA PUBLICAS: NUNCA NOMBRAN AL EQUIPO NI A SU FABRICANTE
+    private static final Set<String> CERTIFICATE_NOISE = Set.of("internet widgits pty ltd", "default company ltd", "some-state",
+            "localhost", "localhost.localdomain", "example.com", "example", "unknown", "none", "n/a", "self-signed", "selfsigned",
+            "let's encrypt", "digicert inc", "sectigo limited", "globalsign nv-sa", "zerossl", "cloudflare, inc.");
+    // SOLO LEE LA CADENA QUE PRESENTA EL EQUIPO: NO CONFIA EN ELLA NI ENVIA NADA TRAS EL SALUDO
+    private static final SSLSocketFactory CAPTURE_TLS = captureFactory();
     // OID SNMP: sysDescr, sysName, TIPO Y DESCRIPCION DEL PRIMER DISPOSITIVO (HOST-RESOURCES) Y NOMBRE DE IMPRESORA
     private static final List<String> OIDS = List.of("1.3.6.1.2.1.1.1.0", "1.3.6.1.2.1.1.5.0",
             "1.3.6.1.2.1.25.3.2.1.2.1", "1.3.6.1.2.1.25.3.2.1.3.1", "1.3.6.1.2.1.43.5.1.1.16.1");
@@ -139,6 +161,14 @@ public final class ServiceProbe {
             for (int port: PORTS) if (answered.contains(port)) open.add(port);
             List<String> portals = new ArrayList<>();
             for (int port: open) if (port != 631) portals.add(portal(ip, port));
+            // EL CERTIFICADO DE UN PORTAL HTTPS NOMBRA AL EQUIPO Y A SU FABRICANTE (PROXMOX, iDRAC, NAS, CAMARAS) AUNQUE
+            // NO HAYA MAC NI SNMP: UNICA IDENTIDAD DE MUCHOS EQUIPOS DETRAS DE UNA VPN
+            List<Future<ServiceInfo>> certificates = new ArrayList<>();
+            for (int port: open) if (TLS_PORTS.contains(port)) {
+                Future<ServiceInfo> certificate = workers.submit(() -> certificate(local, target, port, timeout));
+                certificates.add(certificate);
+                launched.add(certificate);
+            }
             Future<ServiceInfo> ipp = open.contains(631) ? workers.submit(() -> {
                 for (String path: List.of("/ipp/print", "/")) {
                     try {
@@ -156,6 +186,8 @@ public final class ServiceProbe {
             Future<String> title = workers.submit(() -> landing(ip, local, target, portals, timeout));
             launched.add(title);
             ServiceInfo found = service(snmp, timeout + 500L).merge(service(mdns, timeout + 500L));
+            // EL CERTIFICADO VA DEBAJO DE SNMP Y mDNS: UN NOMBRE ANUNCIADO POR EL PROPIO SISTEMA PESA MAS QUE UN CN
+            for (Future<ServiceInfo> certificate: certificates) found = service(certificate, timeout + 500L).merge(found);
             if (ipp != null) found = found.merge(service(ipp, 2L * timeout + 500));
             String landing = "";
             try { landing = title.get(2L * timeout + 500, TimeUnit.MILLISECONDS); }
@@ -464,6 +496,63 @@ public final class ServiceProbe {
         int number = 0;
         while (value.hasRemaining()) number = number * 256 + (value.get() & 255);
         return number;
+    }
+
+    // SALUDO TLS SIN VALIDAR NI SNI (IP LITERAL) PARA LEER EL CERTIFICADO DE HOJA; SE CIERRA SIN ENVIAR DATOS
+    private static ServiceInfo certificate(InetAddress source, InetAddress target, int port, int timeout) {
+        if (CAPTURE_TLS == null) return ServiceInfo.NONE;
+        try (Socket plain = new Socket()) {
+            if (source != null) plain.bind(new InetSocketAddress(source, 0));
+            plain.connect(new InetSocketAddress(target, port), timeout);
+            plain.setSoTimeout(timeout);
+            try (SSLSocket secure = (SSLSocket) CAPTURE_TLS.createSocket(plain, target.getHostAddress(), port, true)) {
+                secure.setSoTimeout(timeout);
+                secure.startHandshake();
+                Certificate[] chain = secure.getSession().getPeerCertificates();
+                return chain.length > 0 && chain[0] instanceof X509Certificate leaf ? certificateInfo(leaf) : ServiceInfo.NONE;
+            }
+        } catch (IOException | RuntimeException unavailable) { /* UN PORTAL SIN TLS LEGIBLE NO INVALIDA LAS OTRAS FUENTES. */ }
+        return ServiceInfo.NONE;
+    }
+
+    // SUJETO: O NOMBRA AL FABRICANTE Y CN AL EQUIPO; EN UN AUTOFIRMADO SIN O VALE EL DEL EMISOR, NUNCA EL DE UNA CA PUBLICA
+    static ServiceInfo certificateInfo(X509Certificate leaf) {
+        Map<String, String> subject = rdns(leaf.getSubjectX500Principal()), issuer = rdns(leaf.getIssuerX500Principal());
+        boolean selfSigned = leaf.getSubjectX500Principal().equals(leaf.getIssuerX500Principal());
+        String vendor = useful(subject.get("O")) ? subject.get("O") : selfSigned && useful(issuer.get("O")) ? issuer.get("O") : "";
+        String cn = subject.getOrDefault("CN", "");
+        // UN CN QUE REPITE AL FABRICANTE O ES UNA IP NO NOMBRA AL EQUIPO; UNO CON FORMA DE HOST SIRVE TAMBIEN COMO HOST
+        boolean named = useful(cn) && Ip.parse(cn) == null && !cn.equalsIgnoreCase(vendor) && cn.length() <= 64;
+        if (vendor.isEmpty() && !named) return ServiceInfo.NONE;
+        String hostname = named && cn.matches("[A-Za-z0-9._-]+") ? cn : "";
+        return new ServiceInfo(named ? cn : "", hostname, "", vendor, false, List.of(), "TLS");
+    }
+
+    private static boolean useful(String value) {
+        return value != null && !value.isBlank() && !CERTIFICATE_NOISE.contains(value.trim().toLowerCase(Locale.ROOT));
+    }
+
+    private static Map<String, String> rdns(X500Principal principal) {
+        Map<String, String> out = new LinkedHashMap<>();
+        try {
+            for (Rdn rdn: new LdapName(principal.getName(X500Principal.RFC2253)).getRdns())
+                out.putIfAbsent(rdn.getType().toUpperCase(Locale.ROOT), String.valueOf(rdn.getValue()).strip());
+        } catch (RuntimeException | InvalidNameException malformed) { /* UN SUJETO ILEGIBLE NO APORTA IDENTIDAD. */ }
+        return out;
+    }
+
+    private static SSLSocketFactory captureFactory() {
+        try {
+            SSLContext context = SSLContext.getInstance("TLS");
+            context.init(null, new TrustManager[]{new X509TrustManager() {
+                public void checkClientTrusted(X509Certificate[] chain, String authType) {}
+                public void checkServerTrusted(X509Certificate[] chain, String authType) {}
+                public X509Certificate[] getAcceptedIssuers() { return new X509Certificate[0]; }
+            }}, null);
+            return context.getSocketFactory();
+        } catch (GeneralSecurityException unavailable) {
+            return null;
+        }
     }
 
     private static String vendor(String model) {

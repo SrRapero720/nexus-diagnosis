@@ -39,8 +39,9 @@ class DashboardTopologyTest {
             DashboardScreen view = new DashboardScreen();
             try {
                 for (String ip: List.of("192.168.1.20", "192.168.1.40")) {
+                    String host = ip.equals("192.168.1.20") ? "Known laptop" : "";
                     var row = new Device("", Ip.parse(ip), Mac.parse("02:11:22:33:44:55"), false, null, null, List.of(),
-                            ip.equals("192.168.1.20") ? "Known laptop" : ip, null, "", "", HostEvidence.NONE, Device.Presence.OBSERVED, 0, 0);
+                            host.isEmpty() ? ip : host, null, host, "", HostEvidence.NONE, Device.Presence.OBSERVED, 0, 0);
                     view.subnets(List.of(subnet("lan", "", "192.168.1.0/24", "Router",
                             Segment.Kind.PRIMARY_DHCP, Segment.Layout.CHAIN, 0, List.of(row))));
                 }
@@ -155,7 +156,8 @@ class DashboardTopologyTest {
                     root.layout();
                     assertTrue(root.lookupAll(".nx-route-branches").stream().map(VBox.class::cast)
                             .allMatch(routes -> routes.getChildren().size() == 1));
-                    assertFalse(root.lookup("#caption").isVisible());
+                    assertTrue(root.lookupAll(".label").stream().map(Label.class::cast).noneMatch(label -> label.getText().startsWith("Ruta en horizontal")
+                            || label.getText().contains("Rutas WAN observadas")), "the card shows no description or coverage text");
                     // UNA ESCENA NUEVA DA UNA CAPTURA INDEPENDIENTE DEL ARBOL ANTERIOR SIN ESPERAR PULSOS EN EL HILO FX.
                     DashboardScreen single = new DashboardScreen();
                     try {
@@ -202,6 +204,52 @@ class DashboardTopologyTest {
         });
     }
 
+    @Test
+    void thisPcIsTheFixedOriginOfEveryRouteAndOfThePlaceholder() throws Exception {
+        runFx(() -> {
+            DashboardScreen view = new DashboardScreen();
+            try {
+                StackPane root = new StackPane(view.node());
+                ThemeTest.scene(root, 1300, 900);
+                Node origin = root.lookup("#topology-origin");
+                assertTrue(origin.isMouseTransparent());
+                assertFalse(origin.isFocusTraversable());
+                assertTrue(origin.getStyleClass().containsAll(List.of("nx-subnet-tab", "nx-subnet-tab-origin")));
+                assertTrue(hasLabel(origin, "Esta PC"));
+                assertTrue(origin.lookupAll(".nx-tag").stream().noneMatch(Node::isVisible), "the origin has no count tag");
+                assertEquals(1, routes(root).getChildren().size());
+                assertTrue(x(tab(root, "Buscando…")) > x(origin), "the placeholder hangs from this PC");
+
+                view.subnets(List.of(subnet(ROUTER, "", "192.168.1.0/24", "Router", Segment.Kind.PRIMARY_DHCP, Segment.Layout.CHAIN, 0, List.of()),
+                        subnet("wifi", "", "10.0.0.0/24", "Wi-Fi", Segment.Kind.SECONDARY_ROUTER, Segment.Layout.BRANCH, 1, List.of()),
+                        subnet("wan-a", ROUTER, "192.168.2.0/24", "WAN0", Segment.Kind.WAN, Segment.Layout.CHAIN, 2, List.of())));
+                root.applyCss();
+                root.layout();
+                VBox routes = routes(root);
+                assertEquals(2, routes.getChildren().size(), "every root path is a branch of this PC");
+                assertTrue(((StackPane) routes.getParent()).getChildren().getFirst().getStyleClass().contains("nx-topology-spine"));
+                assertEquals(x(tab(root, ROUTER)), x(tab(root, "wifi")), .1);
+                assertTrue(y(tab(root, "wifi")) > y(tab(root, ROUTER)));
+                assertTrue(x(tab(root, ROUTER)) > x(origin));
+                assertEquals(y(origin), y(tab(root, ROUTER)), .1);
+                view.selectSubnet("pc");
+                assertEquals(ROUTER, view.selectedSubnetId(), "this PC is never a selectable network");
+            } finally {
+                view.close();
+            }
+            return null;
+        });
+    }
+
+    private static VBox routes(Node root) {
+        return root.lookupAll(".nx-route-branches").stream().filter(node -> "pc".equals(node.getUserData())).map(VBox.class::cast)
+                .findFirst().orElseThrow();
+    }
+
+    private static double x(Node node) { return node.localToScene(node.getBoundsInLocal()).getMinX(); }
+
+    private static double y(Node node) { return node.localToScene(node.getBoundsInLocal()).getMinY(); }
+
     private static Label title(Node tab, String text) {
         return tab.lookupAll(".label").stream().map(Label.class::cast).filter(label -> text.equals(label.getText())).findFirst().orElseThrow();
     }
@@ -213,7 +261,7 @@ class DashboardTopologyTest {
     }
 
     private static Device device(String name, String address) {
-        return new Device("", Ip.parse(address), null, false, null, null, List.of(), name, null, "", "", HostEvidence.NONE,
+        return new Device("", Ip.parse(address), null, false, null, null, List.of(), name, null, name, "", HostEvidence.NONE,
                 Device.Presence.OBSERVED, 0, 0);
     }
 

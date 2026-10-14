@@ -45,7 +45,7 @@ public final class ConnectionEvents {
     public synchronized void configure(boolean reset) {
         long cycle = Math.max(MONITOR.gatewaySec, MONITOR.adaptersSec) * 1000L;
         cycle = Math.max(cycle, MONITOR.dualStackSec * 1000L + TIMEOUTS.dualStackBudgetMs);
-        cycle = Math.max(cycle, MONITOR.dnsSec * 1000L + (DNS.records.size() + 1L) * TIMEOUTS.dnsMs);
+        cycle = Math.max(cycle, MONITOR.dnsSec * 1000L + 2 * (DNS.records.size() + 1L) * TIMEOUTS.dnsMs);
         log.correlation(Math.min(30_000, cycle));
         if (reset) {
             epoch++;

@@ -100,7 +100,7 @@ class DiagnosisControllerHotVisorTest {
     }
 
     @Test
-    void bandwidthToolsAndTraceInvalidationSuspendHotVisorAndResumeThePing() throws Exception {
+    void bandwidthAndTraceInvalidationSuspendHotVisorAndResumeThePing() throws Exception {
         fx(() -> { controller.start(); return null; });
         awaitTrace();
         fx(() -> {
@@ -111,10 +111,6 @@ class DiagnosisControllerHotVisorTest {
             assertFalse(dashboard.pingChart.isDisable());
             monitoring.exclusive(Exclusive.BANDWIDTH, false);
             assertTrue(active(), "a completed trace survives the bandwidth test and arms Hot visor again");
-            monitoring.exclusive(Exclusive.TOOL, true);
-            assertFalse(active());
-            monitoring.exclusive(Exclusive.TOOL, false);
-            assertTrue(active());
             Method invalidate = Monitoring.class.getDeclaredMethod("invalidateTrace");
             invalidate.setAccessible(true);
             invalidate.invoke(monitoring);
@@ -168,7 +164,7 @@ class DiagnosisControllerHotVisorTest {
 
     private static List<Traceroute.Leg> result() {
         return List.of(new Traceroute.Leg("direct", "Origen → destino", Ip.LOOPBACK, -1, null,
-                List.of(new Hop(1, Ip.LOOPBACK, "", "1 ms")), ""));
+                List.of(new Hop(1, Ip.LOOPBACK, "", List.of(1.0, 1.0, 1.0))), ""));
     }
 
     private static Field field(String name) throws Exception {

@@ -7,8 +7,5 @@
         <FlowPane fx:id="signals" hgap="6" vgap="6" alignment="CENTER_LEFT">
             <Label text="IPv6:" styleClass="nx-sub" />
         </FlowPane>
-        <HBox fx:id="eyeballs" spacing="8" alignment="CENTER_LEFT">
-            <Label text="Happy Eyeballs" styleClass="nx-key" />
-        </HBox>
     </VBox>
 </VBox>

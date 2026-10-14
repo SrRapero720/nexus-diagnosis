@@ -163,7 +163,7 @@ class ConnectionEventsTest {
         return new LanAnomalies.Traffic(12, "Ethernet", 1_000,
                 950_000_000, 100_000_000, 100_000, 10_000,
                 0, 0, 100, 0, 0, 95.0, 10.0, false, false, false,
-                0, 0, 0, 0, 0, 0, 0, 0, 0, level,
+                0, 0, 0, 0, 0, 0, 0, 0, 0, LanAnomalies.Level.GOOD, level,
                 level == LanAnomalies.Level.GOOD ? "Carga normal" : "Saturación entrante");
     }
 

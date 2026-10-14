@@ -59,10 +59,6 @@ public final class InterfaceDatagram implements AutoCloseable {
     }
 
     public InterfaceDatagram(int ifIndex, InetAddress source, InetSocketAddress destination, boolean broadcast) throws IOException {
-        this(ifIndex, source, destination, broadcast, 0);
-    }
-
-    public InterfaceDatagram(int ifIndex, InetAddress source, InetSocketAddress destination, boolean broadcast, int hopLimit) throws IOException {
         try {
             boolean v6 = source instanceof Inet6Address;
             ipv6 = v6;
@@ -78,12 +74,6 @@ public final class InterfaceDatagram implements AutoCloseable {
             option.set(JAVA_INT.withOrder(v6 ? ByteOrder.nativeOrder() : ByteOrder.BIG_ENDIAN), 0, ifIndex);
             if ((int) SET_OPT.invokeExact(state, socket, v6 ? IPPROTO_IPV6 : IPPROTO_IP, UNICAST_IF, option, 4) != 0)
                 throw error("UNICAST_IF");
-            if (hopLimit < 0 || hopLimit > 255) throw new IOException("Invalid hop limit");
-            if (hopLimit > 0) {
-                option.set(JAVA_INT, 0, hopLimit);
-                if ((int) SET_OPT.invokeExact(state, socket, v6 ? IPPROTO_IPV6 : IPPROTO_IP, HOP_LIMIT, option, 4) != 0)
-                    throw error("HOP_LIMIT");
-            }
             if (broadcast) {
                 if (v6) throw new IOException("IPv6 does not support broadcast");
                 option.set(JAVA_INT, 0, 1);

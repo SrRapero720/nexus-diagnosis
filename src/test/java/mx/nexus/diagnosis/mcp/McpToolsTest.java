@@ -70,7 +70,7 @@ class McpToolsTest {
 
     @Test void everyToolRejectsUndeclaredArgumentsAndRequiredValuesAreRequired() {
         try (McpTools tools = new McpTools(null)) {
-            assertEquals(14, tools.list().size());
+            assertEquals(12, tools.list().size());
             for (Map<String, Object> tool: tools.list()) {
                 Map<String, Object> schema = McpServer.object(tool.get("inputSchema"));
                 assertThrows(IllegalArgumentException.class, () -> McpTools.validate(Map.of("unrecognized", true), schema));

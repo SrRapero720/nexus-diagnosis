@@ -194,7 +194,8 @@ public final class NetworkMap {
             Segment main = lans.stream().filter(node -> nic.unicastV4().stream().anyMatch(ip -> contains(node, ip.ip()))
                     || nic.unicastV6().stream().anyMatch(ip -> contains(node, ip.ip())))
                     .findFirst().orElse(lans.size() == 1 ? lans.getFirst() : null);
-            Anchor anchor = vpn.anchor();
+            // ANTES DEL PRIMER BARRIDO LA VENTANA INFERIDA YA HACE DE LA LAN REMOTA TEJIDO LOCAL, NO UNA RAMA VPN-WAN
+            Anchor anchor = vpn.anchor() != null ? vpn.anchor() : Topology.vpnWindow(nic, knownTunnels.get(nic.guid()), adapters.routes());
             String detail = vpn.detail(), coverage = vpn.coverage();
             Map<Ip, Device> hosts = new LinkedHashMap<>();
             for (Device host: vpn.devices()) hosts.put(host.ip(), host);

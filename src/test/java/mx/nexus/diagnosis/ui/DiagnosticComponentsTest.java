@@ -4,9 +4,13 @@ import mx.nexus.diagnosis.data.Route;
 import mx.nexus.diagnosis.data.AssignedIp;
 import mx.nexus.diagnosis.data.Ip;
 import mx.nexus.diagnosis.data.Prefix;
+import mx.nexus.diagnosis.ui.components.Components;
 import mx.nexus.diagnosis.ui.components.LatencyChart;
 import mx.nexus.diagnosis.ui.components.NetworkPathPane;
 import mx.nexus.diagnosis.ui.components.SpeedGauge;
+import javafx.scene.control.Label;
+import javafx.scene.control.Tooltip;
+import javafx.util.Duration;
 import mx.nexus.diagnosis.nativebridge.Iphlp;
 import mx.nexus.diagnosis.data.Adapter;
 import javafx.application.Platform;
@@ -109,13 +113,28 @@ class DiagnosticComponentsTest {
             NetworkPathPane view = new NetworkPathPane((id, title, state, measured, target) -> {});
             StackPane root = new StackPane(view.adaptersNode());
             new Scene(root, 1300, 900);
-            view.updateRoutes(snapshot, List.of(stats(0, 0)), 1);
+            view.updateRoutes(snapshot, List.of(stats(0, 0)), List.of(), 1);
             Node first = root.lookup("#adapter-driver-settings");
             assertTrue(first != null);
-            view.updateRoutes(snapshot, List.of(stats(5000, 0)), 2);
+            view.updateRoutes(snapshot, List.of(stats(5000, 0)), List.of(), 2);
             assertSame(first, root.lookup("#adapter-driver-settings"));
-            view.updateRoutes(snapshot, List.of(stats(6000, 2)), 3);
+            view.updateRoutes(snapshot, List.of(stats(6000, 2)), List.of(), 3);
             assertNotSame(first, root.lookup("#adapter-driver-settings"));
+            return null;
+        });
+    }
+
+    @Test
+    void tooltipsStayWhileThePointerRestsOnTheNode() throws Exception {
+        runFx(() -> {
+            Tooltip tooltip = Components.tooltip("Latencia medida");
+            assertEquals(Duration.seconds(1), tooltip.getShowDelay());
+            assertEquals(Duration.INDEFINITE, tooltip.getShowDuration(), "JavaFX would hide it after five seconds");
+            // tip REUTILIZA LA INSTANCIA: EL CAMBIO DE TEXTO NO CREA UN TOOLTIP CON OTRA DURACION
+            Label label = Components.tip(new Label("12 ms"), "primero");
+            Components.tip(label, "segundo");
+            assertSame(tooltip.getShowDuration(), label.getTooltip().getShowDuration());
+            assertEquals("segundo", label.getTooltip().getText());
             return null;
         });
     }
