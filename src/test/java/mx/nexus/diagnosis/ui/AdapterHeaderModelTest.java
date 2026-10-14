@@ -156,6 +156,33 @@ class AdapterHeaderModelTest {
         assertFalse(source.defaultRouteConflictV4());
     }
 
+    @Test
+    void backupDefaultRouteWithWorseMetricDoesNotCreateAConflict() {
+        // ZEROTIER: PUERTO VIRTUAL ETHERNET CON RUTA /0 DE METRICA 9999 QUE NUNCA GANA A LA DEL WI-FI
+        Adapter wifi = nic("Wi-Fi", "wifi", 16, Adapter.Category.WIFI, true, 10);
+        Adapter zeroTier = nic("ZeroTier One", "zerotier", 42, Adapter.Category.ETHERNET, true, 10);
+        Adapter.Snapshot source = new Adapter.Snapshot(List.of(wifi, zeroTier), wifi, List.of(
+                new Route(Prefix.parse("0.0.0.0/0"), Ip.parse("192.168.0.1"), 16, 0, false),
+                new Route(Prefix.parse("0.0.0.0/0"), Ip.parse("25.255.255.254"), 42, 9999, false)));
+
+        assertFalse(source.defaultRouteConflictV4());
+    }
+
+    @Test
+    void tiedDefaultRoutesWithDistinctGatewaysConflict() {
+        Adapter ethernet = nic("Ethernet", "ethernet", 7, Adapter.Category.ETHERNET, true, 10);
+        Adapter wifi = nic("Wi-Fi", "wifi", 8, Adapter.Category.WIFI, true, 10);
+        Adapter.Snapshot source = new Adapter.Snapshot(List.of(ethernet, wifi), ethernet, List.of(
+                new Route(Prefix.parse("0.0.0.0/0"), Ip.parse("192.168.1.1"), 7, 256, false),
+                new Route(Prefix.parse("0.0.0.0/0"), Ip.parse("192.168.2.1"), 8, 256, false)));
+
+        assertTrue(source.defaultRouteConflictV4());
+        // LA MISMA PUERTA DE ENLACE POR DOS ADAPTADORES ES UN SOLO CAMINO, NO UN CONFLICTO
+        assertFalse(new Adapter.Snapshot(List.of(ethernet, wifi), ethernet, List.of(
+                new Route(Prefix.parse("0.0.0.0/0"), Ip.parse("192.168.1.1"), 7, 256, false),
+                new Route(Prefix.parse("0.0.0.0/0"), Ip.parse("192.168.1.1"), 8, 256, false))).defaultRouteConflictV4());
+    }
+
     private static List<AdapterHeaderModel.Row> map(List<Adapter> nics, List<Iphlp.IfStats> stats,
                                                    List<NicHardware.NicDevice> devices, LanAnomalies anomalies,
                                                    List<Route> routes) {

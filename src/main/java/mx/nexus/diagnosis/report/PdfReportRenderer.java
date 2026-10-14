@@ -191,7 +191,7 @@ public final class PdfReportRenderer {
         d.field("Puerta de enlace", primary == null ? "—" : join(text(primary.gatewayV4()), text(primary.gatewayV6()), " · "), INK);
         d.field("MTU (v4 / v6)", primary == null ? "0 / 0" : primary.mtuV4() + " / " + primary.mtuV6(), INK);
         d.field("DNS", primary == null ? "—" : list(primary.dns()), INK);
-        if (s.defaultRouteConflictV4()) d.field("Ruta por defecto", "conflicto: varias v4 con distinto salto", AMBER);
+        if (s.defaultRouteConflictV4()) d.field("Ruta por defecto", "conflicto: varias v4 empatadas en métrica", AMBER);
 
         d.heading2("Adaptadores");
         List<String[]> rows = new ArrayList<>();

@@ -192,14 +192,27 @@ public record Adapter(String friendly, String description, Mac mac, String guid,
             routes = List.copyOf(routes);
         }
 
-        /** Verdadero si dos o más rutas predeterminadas IPv4 de adaptadores activos no túnel usan saltos distintos. */
+        /**
+         * Verdadero si Windows no puede elegir una puerta de enlace IPv4: dos o más rutas predeterminadas de adaptadores
+         * activos no túnel empatan en la mejor métrica efectiva (ruta + interfaz) con saltos distintos. Una ruta con peor
+         * métrica es un respaldo (ZeroTier, Hamachi, una segunda NIC) que nunca compite con la ganadora.
+         */
         public boolean defaultRouteConflictV4() {
             List<Ip> hops = new ArrayList<>();
+            long best = Long.MAX_VALUE;
             for (Route route: routes) {
-                boolean active = nics.stream().anyMatch(nic -> nic.ifIndex() == route.ifIndex() && nic.up()
-                        && nic.category() != Category.TUNNEL);
-                if (active && route.isDefault() && !route.v6() && route.nextHop() != null && !hops.contains(route.nextHop()))
-                    hops.add(route.nextHop());
+                if (!route.isDefault() || route.v6() || route.nextHop() == null) continue;
+                Adapter owner = null;
+                for (Adapter nic: nics) if (nic.ifIndex() == route.ifIndex()) { owner = nic; break; }
+                if (owner == null || !owner.up() || owner.category() == Category.TUNNEL || owner.defaultV4Disabled()) continue;
+                // SOLO LAS RUTAS EMPATADAS EN LA MEJOR METRICA COMPITEN; UNA MEJOR NUEVA DESCARTA LAS ANTERIORES
+                long metric = Math.max(0, route.metric()) + Math.max(0, owner.ipv4Metric());
+                if (metric > best) continue;
+                if (metric < best) {
+                    best = metric;
+                    hops.clear();
+                }
+                if (!hops.contains(route.nextHop())) hops.add(route.nextHop());
             }
             return hops.size() > 1;
         }

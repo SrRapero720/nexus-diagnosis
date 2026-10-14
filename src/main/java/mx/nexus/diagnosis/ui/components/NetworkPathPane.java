@@ -815,7 +815,7 @@ public final class NetworkPathPane {
             return;
         }
         boolean conflict = snap.defaultRouteConflictV4();
-        routeConflict.setText(conflict ? "Conflicto: varias rutas por defecto IPv4 con distinto salto (varias puertas de enlace)" : "");
+        routeConflict.setText(conflict ? "Conflicto: varias puertas de enlace IPv4 con la misma métrica; Windows no puede elegir una" : "");
         show(routeConflict, conflict);
         boolean hasDefault = AdapterFacts.owner(snap, ifStats, false) != null || AdapterFacts.owner(snap, ifStats, true) != null;
         routesState = conflict || !hasDefault ? State.BAD : State.GOOD;
