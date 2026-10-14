@@ -1,5 +1,6 @@
 package mx.nexus.diagnosis.ui.screens;
 
+import mx.nexus.diagnosis.component.DeepDiagnosis;
 import mx.nexus.diagnosis.component.HotVisor;
 import mx.nexus.diagnosis.data.Adapter;
 import mx.nexus.diagnosis.data.BufferbloatResult;
@@ -14,6 +15,11 @@ import mx.nexus.diagnosis.data.Segment;
 import mx.nexus.diagnosis.data.State;
 import mx.nexus.diagnosis.data.TopologyUpstream;
 import mx.nexus.diagnosis.data.Wan;
+import mx.nexus.diagnosis.nativebridge.BridgeAudit;
+import mx.nexus.diagnosis.nativebridge.Etw;
+import mx.nexus.diagnosis.nativebridge.Wfp;
+import mx.nexus.diagnosis.report.DnsVerdict;
+import mx.nexus.diagnosis.report.InterferenceVerdict;
 import mx.nexus.diagnosis.report.PathVerdict;
 import mx.nexus.diagnosis.ui.components.DeviceTable;
 import mx.nexus.diagnosis.ui.components.FxmlView;
@@ -55,12 +61,16 @@ public final class DashboardScreen {
     private static final PseudoClass PAUSED = PseudoClass.getPseudoClass("paused");
     public static final String HOT_WAITING = "Hot visor espera un traceroute completado…";
 
-    // ESQUEMA DE COLUMNAS DE LA RESOLUCION DNS: NOMBRE E IP APILADOS Y LATENCIAS EN UNA CELDA PARA QUE LA TABLA QUEPA
-    // EN DOS DE SEIS COLUMNAS A 1300 px Y APILADA A 560 px SIN DESPLAZARSE
+    // ESQUEMA DE COLUMNAS DE LA COMPROBACION DNS: NOMBRE E IP APILADOS, LATENCIAS EN UNA CELDA Y UN GLIFO POR SEÑAL DE
+    // SEGURIDAD. CADA ANCHO FIJO ES SU CABECERA MAS 4 px: LA FILA MIDE 426 px Y ES LA QUE FIJA LOS UMBRALES DEL MOSAICO
     private static final TableColumnSpec[] DNS_COLS = {
-            new TableColumnSpec("Servidor", 118, Pos.CENTER_LEFT, true),
-            new TableColumnSpec("Latencia/DNSSEC", 110, Pos.CENTER_RIGHT, false),
-            new TableColumnSpec("Estado", 50, Pos.CENTER, false)
+            new TableColumnSpec("Servidor", 96, Pos.CENTER_LEFT, true),
+            new TableColumnSpec("Latencia/DNSSEC", 98, Pos.CENTER_RIGHT, false),
+            new TableColumnSpec("Estado", 40, Pos.CENTER, false),
+            new TableColumnSpec("DoH", 28, Pos.CENTER, false),
+            new TableColumnSpec("DoT", 26, Pos.CENTER, false),
+            new TableColumnSpec("DNSSEC", 48, Pos.CENTER, false),
+            new TableColumnSpec("Canal", 34, Pos.CENTER, false)
     };
 
     // VISTAS: CADA UNA CON SU PROPIO DESPLAZAMIENTO; EL SELECTOR DE LA CABECERA ELIGE LA VISIBLE
@@ -100,14 +110,23 @@ public final class DashboardScreen {
     private Label traceSub, bwSub;
     private Label bwCenterLabel, bwCenterNum, bwCenterUnit, bwPingLine, bwDl, bwUl, bwJitter, bwReposo, bwP95, bwGrade;
     private Label deviceCount;
-    // LATENCIA Y ESTADO DNS EMPAREJADOS POR IP DE RESOLVER: UN BARRIDO TARDIO NUNCA ESCRIBE EN LA FILA EQUIVOCADA
+    // LATENCIA, ESTADO Y PILDORAS DE SEGURIDAD DNS EMPAREJADOS POR IP DE RESOLVER: UN BARRIDO TARDIO NUNCA ESCRIBE EN
+    // LA FILA EQUIVOCADA
     private final Map<Ip, Label> dnsMs = new LinkedHashMap<>();
     private final Map<Ip, StatePill> dnsState = new LinkedHashMap<>();
     private final Map<Ip, DnsStatus> resolverStates = new LinkedHashMap<>();
+    private final Map<Ip, DnsPills> dnsPills = new LinkedHashMap<>();
+    // LA TARJETA DNS PINTA EL PEOR DE DOS JUICIOS INDEPENDIENTES: RESOLUCION (ESTADO POR FILA) Y SEGURIDAD (CIFRADO,
+    // DNSSEC Y CANAL), CADA UNO CON SU PROPIO AVISO
+    private VerdictRow dnsSecurityV;
+    private State dnsResolution = State.NEUTRAL, dnsSecurity = State.NEUTRAL;
+    // DIAGNOSTICO PROFUNDO: PROGRESO, MOTOR WFP, PUENTE/REENVIO, FILTROS ALE, MUESTRA ETW Y EVENTOS ETW
+    private Label deepProgress;
+    private VerdictRow deepV, bridgeV, filtersV, etwSampleV, etwEventsV;
 
     // MOSAICO DE PRUEBAS QUE SE REFLUYE SEGUN EL ANCHO
     private final ResponsiveGrid mosaic;
-    private final VBox cardPing, cardBw, cardTrace, cardDns;
+    private final VBox cardPing, cardBw, cardTrace, cardDeep, cardDns;
 
     // SUBREDES DESCUBIERTAS: PESTAÑAS CLICABLES, CADA UNA CON SUS DISPOSITIVOS; TODAS CUELGAN DEL NODO FIJO "ESTA PC"
     private VBox topologyRoots;
@@ -145,14 +164,15 @@ public final class DashboardScreen {
         cardPing = pingCard();
         cardBw = bwCard();
         cardTrace = traceCard();
+        cardDeep = deepCard();
         cardDns = dnsCard();
-        // ANCHO: TRACEROUTE LLENA EL TERCIO DERECHO HASTA LOS DISPOSITIVOS, DOBLE PILA VA JUNTO A DNS Y WI-FI CIERRA LA
-        // IZQUIERDA; MEDIO: DOS COLUMNAS; ESTRECHO: APILADO. CADA CUARTETO ES COLUMNA, FILA, ANCHO Y ALTO DE UNA TARJETA
-        mosaic = ResponsiveGrid.cards(cardPing, cardBw, cardTrace, cardDns, path.dualNode(), path.wifiNode())
-                .layout(1024, 6, 0, 0, 2, 1, 2, 0, 2, 1, 4, 0, 2, 3, 0, 1, 2, 1, 2, 1, 2, 1, 0, 2, 4, 1)
-                .layout(680, 2, 0, 0, 1, 1, 1, 0, 1, 1, 0, 1, 2, 1, 0, 2, 1, 1, 1, 2, 1, 1, 0, 3, 2, 1)
+        // ANCHO: TRACEROUTE OCUPA DOS FILAS A LA DERECHA CON DIAGNOSTICO PROFUNDO DEBAJO; DNS Y DOBLE PILA VAN BAJO PING Y ANCHO DE
+        // BANDA. LOS UMBRALES GARANTIZAN QUE LA TABLA DNS QUEPA EN SU CELDA. CADA CUARTETO ES COLUMNA, FILA, ANCHO Y ALTO
+        mosaic = ResponsiveGrid.cards(cardPing, cardBw, cardTrace, cardDeep, cardDns, path.dualNode(), path.wifiNode())
+                .layout(1200, 12, 0, 0, 4, 1, 4, 0, 4, 1, 8, 0, 4, 2, 8, 2, 4, 1, 0, 1, 5, 1, 5, 1, 3, 1, 0, 2, 8, 1)
+                .layout(1000, 2, 0, 0, 1, 1, 1, 0, 1, 1, 0, 1, 2, 1, 0, 2, 2, 1, 0, 3, 1, 1, 1, 3, 1, 1, 0, 4, 2, 1)
+                .layout(680, 2, 0, 0, 1, 1, 1, 0, 1, 1, 0, 1, 2, 1, 0, 2, 1, 1, 0, 3, 2, 1, 1, 2, 1, 1, 0, 4, 2, 1)
                 .layout(0, 1);
-        GridPane.setVgrow(cardTrace, Priority.ALWAYS);
         mosaic.reflow(1300);
         resolvers(DNS.resolvers);
         view.<VBox>node("networkContent").getChildren().setAll(path.adaptersNode(), mosaic.node(), devicesCard());
@@ -213,6 +233,11 @@ public final class DashboardScreen {
 
     public SecurityPane security() {
         return security;
+    }
+
+    /** Etiqueta de progreso de la sonda elevada dentro de su tarjeta; vacía se oculta. */
+    public Label deepProgress() {
+        return deepProgress;
     }
 
     public void ipEditAction(Consumer<Adapter> action) {
@@ -309,7 +334,7 @@ public final class DashboardScreen {
             Node content = page.getContent();
             Bounds bounds = content.sceneToLocal(target.localToScene(target.getBoundsInLocal()));
             double range = Math.max(1, content.getBoundsInLocal().getHeight() - page.getViewportBounds().getHeight());
-            page.setVvalue(Math.max(0, Math.min(1, (bounds.getMinY() - 12) / range)));
+            page.setVvalue(Math.clamp((bounds.getMinY() - 12) / range, 0, 1));
             target.getStyleClass().remove("nx-jump-target");
             target.getStyleClass().add("nx-jump-target");
             PauseTransition pulse = new PauseTransition(Duration.seconds(1.2));
@@ -320,8 +345,7 @@ public final class DashboardScreen {
 
     private static int priority(String id) {
         if (id.startsWith("connection-") || id.equals("routes") || id.equals("nic")) return 0;
-        if (id.equals("dns") || id.equals("dns-security") || id.equals("roots") || id.equals("services")
-                || id.equals("wpad")) return 1;
+        if (id.equals("dns") || id.equals("dns-security") || id.equals("roots") || id.equals("services")) return 1;
         return 2;
     }
 
@@ -391,6 +415,24 @@ public final class DashboardScreen {
         return row;
     }
 
+    private VBox deepCard() {
+        FxmlView view = new FxmlView("/ui/screens/dashboard-deep.fxml");
+        deepProgress = collapseEmpty(view.node("progress"));
+        deepV = verdictRow();
+        updateVerdict(deepV, State.NEUTRAL, "Sin ejecutar", "El diagnóstico profundo automático requiere permisos de administrador");
+        filtersV = verdictRow();
+        bridgeV = verdictRow();
+        etwSampleV = verdictRow();
+        etwEventsV = verdictRow();
+        view.<VBox>node("body").getChildren().add(1, deepV.pill().node);
+        view.<HBox>node("filters").getChildren().add(filtersV.pill().node);
+        view.<HBox>node("bridge").getChildren().add(bridgeV.pill().node);
+        view.<HBox>node("sample").getChildren().add(etwSampleV.pill().node);
+        view.<HBox>node("events").getChildren().add(etwEventsV.pill().node);
+        return card(view.root(), I_UNLOCK, "Diagnóstico profundo",
+                styled("Sonda elevada: puente/ICS, motor WFP, filtros ALE y ETW", "nx-sub"), null);
+    }
+
     private VBox bwCard() {
         FxmlView view = new FxmlView("/ui/screens/dashboard-bandwidth.fxml");
         bwSub = styled("Listo", "nx-sub");
@@ -425,31 +467,40 @@ public final class DashboardScreen {
     private VBox dnsCard() {
         Table table = table(DNS_COLS);
         dnsRows = table.rows();
-        VBox card = card(card(12, table.node()), I_GLOBE, "Comprobación DNS", styled("Resolución y latencia por servidor", "nx-sub"), null);
+        // EL TITULO YA NOMBRA LA COMPROBACION: EL VEREDICTO DE SEGURIDAD ES SOLO ICONO Y SU RESUMEN VIVE EN EL TOOLTIP
+        dnsSecurityV = verdictRow();
+        show(dnsSecurityV.value(), false);
+        dnsSecurityV.pill().node.getStyleClass().add("nx-icon-only");
+        VBox card = card(card(12, table.node()), I_GLOBE, "Comprobación DNS",
+                styled("Resolución, latencia y seguridad por servidor", "nx-sub"), dnsSecurityV.pill().node);
         card.setId("dns-check-card");
         return card;
     }
 
-    // RECONSTRUYE LAS DOS TABLAS DNS DESDE LOS RESOLVERS CONFIGURADOS; LOS VALORES SE RELLENAN AL SONDEAR
+    // RECONSTRUYE LA TABLA DNS DESDE LOS RESOLVERS CONFIGURADOS; LATENCIA, ESTADO Y PILDORAS SE RELLENAN AL SONDEAR
     public void resolvers(List<Dns> list) {
-        security.resolvers(list);
         if (configuredResolvers.equals(list)) return;
         configuredResolvers = List.copyOf(list);
         dnsMs.clear();
         dnsState.clear();
         resolverStates.clear();
+        dnsPills.clear();
         List<Node> rows = new ArrayList<>();
         for (Dns resolver: list) for (Ip server: resolver.servers()) {
             Label ms = styled("…", "nx-dns-ms");
-            Label glyph = glyph(stateGlyph(State.NEUTRAL), 18);
-            StatePill state = new StatePill(glyph, glyph, glyph);
-            state.set(State.NEUTRAL, "Sin sondear");
+            StatePill state = gridPill();
+            DnsPills pills = new DnsPills(gridPill(), gridPill(), gridPill(), gridPill());
             dnsMs.put(server, ms);
             dnsState.put(server, state);
+            dnsPills.put(server, pills);
             rows.add(columnRow(true, DNS_COLS, iconCell(I_GLOBE, colored(resolver.name(), SCALE_VALUE, Tone.TEXT),
-                    copyCell(server.text(), SCALE_TAG, Tone.SOFT)), ms, state.node));
+                    copyCell(server.text(), SCALE_TAG, Tone.SOFT)), ms, state.node,
+                    pills.doh().node, pills.dot().node, pills.dnssec().node, pills.leaks().node));
         }
         dnsRows.getChildren().setAll(rows);
+        dnsSecurity = State.NEUTRAL;
+        updateVerdict(dnsSecurityV, State.NEUTRAL, "Sin sondear", "Seguridad DNS sin sondear");
+        updateNotice("dns-security", "Seguridad DNS", State.NEUTRAL, false, cardDns);
         refreshDnsOverview();
     }
 
@@ -770,23 +821,97 @@ public final class DashboardScreen {
         refreshDnsOverview();
     }
 
-    /** Entrega el barrido de seguridad DNS a su tarjeta en la vista de seguridad. */
+    // RESUMEN (PEOR CASO) Y PILDORAS POR IP DE UN BARRIDO DnsHealth; UN RESOLVER EDITADO FUERA YA NO TIENE FILA
     public void updateDnsHealth(List<DnsHealth> batch) {
-        security.updateDnsHealth(batch);
+        State doh = DnsVerdict.aggregate(batch, DnsVerdict::doh);
+        State dot = DnsVerdict.aggregate(batch, DnsVerdict::dot);
+        State dnssec = DnsVerdict.aggregate(batch, DnsVerdict::dnssec);
+        State leaks = DnsVerdict.aggregate(batch, DnsVerdict::leaks);
+        State overall = State.worst(true, doh, dot, dnssec, leaks);
+        boolean complete = !batch.isEmpty() && doh != State.NEUTRAL && dot != State.NEUTRAL
+                && dnssec != State.NEUTRAL && leaks != State.NEUTRAL;
+        // LA FALTA DE CIFRADO O VALIDACION NO CORTA LA CONEXION: COMO MUCHO ES UNA ADVERTENCIA
+        State state = overall == State.BAD ? State.AMBER : overall;
+        boolean measured = complete || state == State.AMBER;
+        for (DnsHealth h: batch) {
+            DnsPills p = dnsPills.get(h.ip());
+            if (p == null) continue;
+            p.doh().set(DnsVerdict.doh(h), "DoH: " + probeText(h.doh()));
+            p.dot().set(DnsVerdict.dot(h), "DoT: " + probeText(h.dot()));
+            p.dnssec().set(DnsVerdict.dnssec(h), "DNSSEC: " + dnssecText(h));
+            p.leaks().set(DnsVerdict.leaks(h), "Canal DNS: " + channelText(h));
+        }
+        String summary = !measured ? "Sondeando…" : switch (state) {
+            case GOOD -> "Cifrado y validación correctos";
+            case AMBER, BAD -> "Con observaciones";
+            case NEUTRAL -> "Inconcluso";
+        };
+        dnsSecurity = measured ? state : State.NEUTRAL;
+        updateVerdict(dnsSecurityV, dnsSecurity, summary, "Seguridad DNS: " + summary + " · DoH " + word(doh) + " · DoT "
+                + word(dot) + " · DNSSEC " + word(dnssec) + " · Canal " + word(leaks));
+        boxState(cardDns, State.worst(false, dnsResolution, dnsSecurity));
+        updateNotice("dns-security", "Seguridad DNS", state, measured, cardDns);
     }
 
-    // LA TARJETA DNS SOLO JUZGA LA RESOLUCION: TODOS LOS SERVIDORES FALLAN = ERROR; ALGUNO FALLA O DEGRADA = AVISO
+    // LA RESOLUCION JUZGA LAS FILAS: TODOS LOS SERVIDORES FALLAN = ERROR; ALGUNO FALLA O DEGRADA = AVISO
     private void refreshDnsOverview() {
         boolean complete = !dnsState.isEmpty() && resolverStates.size() == dnsState.size()
                 && resolverStates.values().stream().anyMatch(status -> status != DnsStatus.DISABLED);
-        State resolution = State.NEUTRAL;
+        dnsResolution = State.NEUTRAL;
         if (complete) {
             long errors = resolverStates.values().stream().filter(status -> status == DnsStatus.ERROR).count();
             boolean degraded = resolverStates.values().stream().anyMatch(status -> status == DnsStatus.DEGRADED);
-            resolution = errors == resolverStates.size() ? State.BAD : errors > 0 || degraded ? State.AMBER : State.GOOD;
+            dnsResolution = errors == resolverStates.size() ? State.BAD : errors > 0 || degraded ? State.AMBER : State.GOOD;
         }
-        boxState(cardDns, resolution);
-        updateNotice("dns", "DNS", resolution, complete, cardDns);
+        boxState(cardDns, State.worst(false, dnsResolution, dnsSecurity));
+        updateNotice("dns", "DNS", dnsResolution, complete, cardDns);
+    }
+
+    // PILDORA DE CELDA DNS: UN GLIFO CONMUTABLE QUE INICIA NEUTRAL (SIN SONDEAR)
+    private static StatePill gridPill() {
+        Label g = glyph(stateGlyph(State.NEUTRAL), 18);
+        StatePill p = new StatePill(g, g, g);
+        p.set(State.NEUTRAL, "Sin sondear");
+        return p;
+    }
+
+    private static String word(State state) {
+        return switch (state) {
+            case GOOD -> "correcto";
+            case AMBER -> "con observaciones";
+            case BAD -> "con fallas";
+            case NEUTRAL -> "sin sondear";
+        };
+    }
+
+    private static String probeText(DnsHealth.Probe p) {
+        return switch (p) {
+            case SUPPORTED -> "compatible";
+            case REFUSED -> "rechazado";
+            case UNSUPPORTED -> "no compatible";
+            case TIMEOUT -> "sin respuesta";
+            case UNKNOWN -> "sin sondear";
+        };
+    }
+
+    private static String dnssecText(DnsHealth h) {
+        return switch (DnsVerdict.dnssec(h)) {
+            case GOOD -> "valida y exige";
+            case AMBER -> h.dnssecValidates() ? "valida, no exige"
+                    : h.dnssecEnforces() ? "exige, no valida" : "sin protección DNSSEC";
+            case BAD -> "sin protección DNSSEC";
+            case NEUTRAL -> h.dns53Untrusted() ? "inconcluso: canal DNS/53 alterado" : "sin sondear";
+        };
+    }
+
+    private static String channelText(DnsHealth h) {
+        List<String> f = new ArrayList<>();
+        if (h.hijack()) f.add("Redirección NXDOMAIN del ISP");
+        if (h.divergent()) f.add("Respuesta divergente");
+        if (h.dns53Intercepted()) f.add("DNS/53 redirigido por la red o el ISP");
+        if (h.dns53Untrusted() && !h.dns53Intercepted()) f.add("Canal DNS/53 no atribuible");
+        if (h.hostsShadowed()) f.add("Sombreado por hosts");
+        return f.isEmpty() ? "directo" : String.join(" · ", f);
     }
 
     /** Muestra el nuevo destino del ping sin medidas; {@code override} indica una IP temporal que Limpiar descarta. */
@@ -867,6 +992,28 @@ public final class DashboardScreen {
         updateNotice("trace", "Traceroute", state, complete, cardTrace);
     }
 
+    // DIAGNOSTICO PROFUNDO: RESULTADO DE LA SONDA ELEVADA (MOTOR + FILTROS + ETW) O ESTADO HONESTO
+    public void updateDeepDiagnosis(DeepDiagnosis.DeepResult r) {
+        State deepState = InterferenceVerdict.deepState(r);
+        updateVerdict(deepV, deepState, InterferenceVerdict.deepText(r), InterferenceVerdict.deepText(r));
+        Wfp.FilterSummary f = r != null ? r.filters() : null;
+        State filtersState = InterferenceVerdict.filtersState(f);
+        updateVerdict(filtersV, filtersState, InterferenceVerdict.filtersText(f), InterferenceVerdict.filtersText(f));
+        BridgeAudit.Audit bridge = r != null ? r.bridgeAudit() : null;
+        State bridgeState = InterferenceVerdict.bridgeState(bridge);
+        updateVerdict(bridgeV, bridgeState, InterferenceVerdict.bridgeText(bridge), InterferenceVerdict.bridgeDetail(bridge));
+        Etw.Sample s = r != null ? r.etw() : null;
+        State sampleState = InterferenceVerdict.etwSampleState(s);
+        updateVerdict(etwSampleV, sampleState, InterferenceVerdict.etwSampleText(s), InterferenceVerdict.etwSampleText(s));
+        // RESUMEN POR EVENTO: RETRANSMISIONES, RST Y FALLOS DE CONEXION DE LA VENTANA MUESTREADA
+        Etw.Events ev = r != null ? r.etwEvents() : null;
+        State eventsState = InterferenceVerdict.etwEventsState(ev);
+        updateVerdict(etwEventsV, eventsState, InterferenceVerdict.etwEventsText(ev), InterferenceVerdict.etwEventsText(ev));
+        State overall = State.worst(false, deepState, bridgeState, filtersState, sampleState, eventsState);
+        boxState(cardDeep, overall);
+        updateNotice("deep", "Diagnóstico profundo", overall, r != null, cardDeep);
+    }
+
     public void updateBandwidth(double mbps, boolean upload, String centerLabel, String pingLine, String phaseSub) {
         bwCenterNum.pseudoClassStateChanged(UPLOAD, upload);
         gauge.value(mbps, upload);
@@ -920,6 +1067,9 @@ public final class DashboardScreen {
     private record TopologyLink(String id, String parentId, Segment.Layout layout, int order, String transit) {}
 
     private record Notice(String id, String title, State state, boolean measured, Node target) {}
+
+    // CUATRO PILDORAS DE SEGURIDAD DE UNA FILA DNS (DoH, DoT, DNSSEC, CANAL), REPINTADAS POR IP AL LLEGAR CADA BARRIDO
+    private record DnsPills(StatePill doh, StatePill dot, StatePill dnssec, StatePill leaks) {}
 
     /** Fila visible de traceroute: posición en el trayecto, estado, dirección, detalle, tupla de latencias y si aún mide. */
     public record TraceRow(String number, State state, String address, String detail, String ms, boolean pending) {}

@@ -34,6 +34,7 @@ import javafx.scene.input.KeyEvent;
 import javafx.scene.layout.GridPane;
 import javafx.scene.layout.HBox;
 import javafx.scene.layout.Priority;
+import javafx.scene.layout.Region;
 import javafx.scene.layout.StackPane;
 import javafx.scene.layout.VBox;
 import org.junit.jupiter.api.BeforeAll;
@@ -42,7 +43,8 @@ import org.junit.jupiter.api.Test;
 import static mx.nexus.diagnosis.config.NexusConfig.PING;
 import static org.junit.jupiter.api.Assertions.*;
 
-// VERIFICA LAS VISTAS RED | SEGURIDAD: SELECTOR, DESPLAZAMIENTO PROPIO, AVISOS QUE CAMBIAN DE VISTA Y DNS SEPARADO.
+// VERIFICA LAS VISTAS RED | SEGURIDAD: SELECTOR, DESPLAZAMIENTO PROPIO, AVISOS QUE CAMBIAN DE VISTA, LA TARJETA DNS
+// UNIFICADA Y EL DIAGNOSTICO PROFUNDO BAJO EL TRACEROUTE.
 class DashboardViewsTest {
     private static final Ip CLOUDFLARE = Ip.parse("1.1.1.1");
 
@@ -96,37 +98,40 @@ class DashboardViewsTest {
         fx(() -> {
             holder[0] = new DashboardScreen();
             roots[0] = frame(holder[0], 1320);
-            holder[0].security().updateDeepDiagnosis(new DeepDiagnosis.DeepResult(DeepDiagnosis.State.FAILED, false, 5));
+            // UN BFE DETENIDO ES EL AVISO MAS GRAVE QUE PUEDE DAR LA VISTA DE SEGURIDAD
+            holder[0].security().updateInterference(new Interference(null, null, null,
+                    List.of(new NetServices.Service("BFE", "Motor de filtrado de base", 1, 2)), new Etw.EtwCapability(true, "")), false);
             assertTrue(holder[0].overviewNode().isVisible());
-            notice(holder[0], "Diagnóstico profundo").fire();
+            notice(holder[0], "Servicios de red").fire();
         });
         fx(() -> {
             assertEquals(View.SECURITY, holder[0].view());
-            Node deep = card(roots[0], "Diagnóstico profundo");
-            assertTrue(deep.getStyleClass().contains("nx-jump-target"), "the revealed card pulses");
-            holder[0].updatePing(10, 10, 10, 10, 0, 10, new double[]{10, 10});
-            notice(holder[0], "Pérdida de paquetes").fire();
+            assertTrue(card(roots[0], "Servicios de red").getStyleClass().contains("nx-jump-target"), "the revealed card pulses");
+            holder[0].updateDeepDiagnosis(new DeepDiagnosis.DeepResult(DeepDiagnosis.State.FAILED, false, 5));
+            notice(holder[0], "Diagnóstico profundo").fire();
         });
-        fx(() -> assertEquals(View.NETWORK, holder[0].view()));
+        fx(() -> {
+            assertEquals(View.NETWORK, holder[0].view(), "deep diagnosis lives in the network view");
+            assertTrue(card(roots[0], "Diagnóstico profundo").getStyleClass().contains("nx-jump-target"));
+        });
     }
 
     @Test
-    void dnsResolutionAndDnsSecurityRaiseSeparateNotices() throws Exception {
+    void dnsResolutionAndDnsSecurityShareOneCardButRaiseSeparateNotices() throws Exception {
         fx(() -> {
             DashboardScreen dashboard = new DashboardScreen();
             StackPane root = frame(dashboard, 1320);
             dashboard.resolvers(List.of(Dns.of("Cloudflare", List.of(CLOUDFLARE))));
             dashboard.updateResolver(CLOUDFLARE, "10ms/12ms", DashboardScreen.DnsStatus.OK);
+            root.applyCss();
+            VBox card = (VBox) root.lookup("#dns-check-card");
+            assertNull(root.lookup("#dns-security-card"), "the security view no longer has its own DNS table");
+            assertEquals(List.of("Servidor", "Latencia/DNSSEC", "Estado", "DoH", "DoT", "DNSSEC", "Canal"), heads(card));
+            assertTrue(card.getStyleClass().contains("nx-box-good"), "resolution alone paints the card");
             dashboard.updateDnsHealth(List.of(new DnsHealth("Cloudflare", CLOUDFLARE, false, false, false, false,
                     false, false, true, DnsHealth.Probe.UNSUPPORTED, DnsHealth.Probe.UNSUPPORTED, false, 1)));
-            root.applyCss();
-            VBox resolution = (VBox) root.lookup("#dns-check-card"), security = (VBox) root.lookup("#dns-security-card");
-            assertTrue(resolution.getStyleClass().contains("nx-box-good"));
-            assertTrue(security.getStyleClass().contains("nx-box-warn"));
-            assertFalse(heads(resolution).contains("DoH"), "encryption columns moved to the security view");
-            assertTrue(heads(security).containsAll(List.of("DoH", "DoT", "DNSSEC", "Canal")));
-            assertEquals(List.of("Servidor", "Latencia/DNSSEC", "Estado"), heads(resolution));
-            Label latency = (Label) resolution.lookup(".nx-dns-ms");
+            assertTrue(card.getStyleClass().contains("nx-box-warn"), "unencrypted DNS turns the shared card amber");
+            Label latency = (Label) card.lookup(".nx-dns-ms");
             assertEquals("10ms/12ms", latency.getText(), "average and DNSSEC latency share one cell");
             assertTrue(latency.getStyleClass().contains("nx-good"), "the cell keeps the resolver tone");
             assertNotNull(notice(dashboard, "Seguridad DNS"));
@@ -135,16 +140,58 @@ class DashboardViewsTest {
             assertEquals("10ms/—", latency.getText());
             assertTrue(latency.getStyleClass().contains("nx-warn") && !latency.getStyleClass().contains("nx-good"));
             assertNotNull(notice(dashboard, "DNS"), "a degraded resolver raises the resolution notice");
+            dashboard.updateResolver(CLOUDFLARE, "—/—", DashboardScreen.DnsStatus.ERROR);
+            assertTrue(card.getStyleClass().contains("nx-box-bad"), "a failed resolution outranks the security warning");
         });
     }
 
     @Test
-    void oneMosaicHoldsTheTestsDualStackAndWifiAndTracerouteFillsTheRightThird() throws Exception {
-        // CUARTETOS DE COLUMNA, FILA, ANCHO Y ALTO EN EL ORDEN DE titles PARA CADA ANCHO DE VENTANA
-        List<String> titles = List.of("Ping", "Ancho de banda", "Traceroute", "Comprobación DNS", "Doble pila / IPv6", "Wi-Fi");
+    void backgroundEtwCapabilityDoesNotOverwriteTheDeepDiagnosisResult() throws Exception {
+        fx(() -> {
+            DashboardScreen dashboard = new DashboardScreen();
+            StackPane root = frame(dashboard, 1320);
+            dashboard.updateDeepDiagnosis(new DeepDiagnosis.DeepResult(DeepDiagnosis.State.FAILED, false, 5));
+            Node deep = card(root, "Diagnóstico profundo");
+            assertTrue(deep.getStyleClass().contains("nx-box-bad"));
+            dashboard.security().updateInterference(new Interference(null, null, null, List.of(), new Etw.EtwCapability(true, "")), false);
+            assertTrue(deep.getStyleClass().contains("nx-box-bad"));
+            assertFalse(deep.lookupAll(".label").stream().map(Label.class::cast).anyMatch(label -> "Capacidad ETW".equals(label.getText())));
+        });
+    }
+
+    @Test
+    void deepDiagnosisShowsBridgeRiskBadgeAndEscalatesItsCard() throws Exception {
+        fx(() -> {
+            DashboardScreen dashboard = new DashboardScreen();
+            StackPane root = frame(dashboard, 1320);
+            BridgeAudit.Audit bridge = new BridgeAudit.Audit(BridgeAudit.Verdict.BRIDGE_RISK,
+                    true, true, true, true, true, true, false, true, false,
+                    List.of("Ethernet"), List.of("Wi-Fi"), List.of("{bridge}"), List.of(), List.of(),
+                    "Puente de Windows presente con Ethernet y Wi-Fi activos · Ethernet=Ethernet [if=7]"
+                            + " · Wi-Fi=Wi-Fi [if=8] · puente={bridge}");
+            dashboard.updateDeepDiagnosis(new DeepDiagnosis.DeepResult(DeepDiagnosis.State.OK, true, 0, null, null, null, null, bridge));
+            Node deep = card(root, "Diagnóstico profundo");
+            assertTrue(deep.getStyleClass().contains("nx-box-bad"));
+            List<String> labels = deep.lookupAll(".label").stream().map(Label.class::cast).map(Label::getText).toList();
+            assertTrue(labels.containsAll(List.of("Puente / reenvío", "Puente activo con Ethernet y Wi-Fi")), labels.toString());
+            Region badge = deep.lookupAll(".nx-state-badge").stream().map(Region.class::cast)
+                    .filter(candidate -> candidate.lookupAll(".label").stream().map(Label.class::cast)
+                            .anyMatch(label -> "Puente activo con Ethernet y Wi-Fi".equals(label.getText())))
+                    .findFirst().orElseThrow();
+            assertTrue(badge.getAccessibleText().contains("\nEthernet=Ethernet [if=7]"));
+            assertTrue(badge.getAccessibleText().contains("\nWi-Fi=Wi-Fi [if=8]"));
+        });
+    }
+
+    @Test
+    void oneMosaicPutsTracerouteOverDeepDiagnosisAndDualStackBesideDns() throws Exception {
+        // CUARTETOS DE COLUMNA, FILA, ANCHO Y ALTO EN EL ORDEN DE titles; 1210 Y 1010 SON LOS ANCHOS MINIMOS DE SU DISPOSICION
+        List<String> titles = List.of("Ping", "Ancho de banda", "Traceroute", "Diagnóstico profundo", "Comprobación DNS",
+                "Doble pila / IPv6", "Wi-Fi");
         Map<Integer, int[]> layouts = Map.of(
-                1300, new int[]{0, 0, 2, 1, 2, 0, 2, 1, 4, 0, 2, 3, 0, 1, 2, 1, 2, 1, 2, 1, 0, 2, 4, 1},
-                800, new int[]{0, 0, 1, 1, 1, 0, 1, 1, 0, 1, 2, 1, 0, 2, 1, 1, 1, 2, 1, 1, 0, 3, 2, 1});
+                1210, new int[]{0, 0, 4, 1, 4, 0, 4, 1, 8, 0, 4, 2, 8, 2, 4, 1, 0, 1, 5, 1, 5, 1, 3, 1, 0, 2, 8, 1},
+                1010, new int[]{0, 0, 1, 1, 1, 0, 1, 1, 0, 1, 2, 1, 0, 2, 2, 1, 0, 3, 1, 1, 1, 3, 1, 1, 0, 4, 2, 1},
+                800, new int[]{0, 0, 1, 1, 1, 0, 1, 1, 0, 1, 2, 1, 0, 2, 1, 1, 0, 3, 2, 1, 1, 2, 1, 1, 0, 4, 2, 1});
         for (Map.Entry<Integer, int[]> layout: layouts.entrySet()) fx(() -> {
             DashboardScreen dashboard = new DashboardScreen();
             populate(dashboard);
@@ -163,13 +210,24 @@ class DashboardViewsTest {
                         titles.get(i) + " at " + layout.getKey() + "px");
             }
             ThemeTest.snapshot(root.getScene(), "dashboard-mosaic-" + layout.getKey());
-            if (layout.getKey() < 1024) return;
+            if (layout.getKey() < 1000) return;
+            // DESDE 1010 LA TABLA DNS DE SIETE COLUMNAS CABE JUNTO A DOBLE PILA SIN DESPLAZAMIENTO HORIZONTAL
             ScrollPane dns = (ScrollPane) root.lookup("#dns-check-card").lookup(".nx-inline-scroll");
-            assertTrue(dns.getContent().minWidth(-1) <= dns.getViewportBounds().getWidth() + 0.5, "DNS fits two of six columns");
-            Bounds ping = card(mosaic, "Ping").getBoundsInParent(), trace = card(mosaic, "Traceroute").getBoundsInParent(),
+            assertTrue(dns.getContent().minWidth(-1) <= dns.getViewportBounds().getWidth() + 0.5,
+                    "DNS fits beside the dual stack at " + layout.getKey() + "px");
+            Bounds ping = card(mosaic, "Ping").getBoundsInParent(), bw = card(mosaic, "Ancho de banda").getBoundsInParent(),
+                    trace = card(mosaic, "Traceroute").getBoundsInParent(), deep = card(mosaic, "Diagnóstico profundo").getBoundsInParent(),
+                    check = card(mosaic, "Comprobación DNS").getBoundsInParent(), dual = card(mosaic, "Doble pila / IPv6").getBoundsInParent(),
                     wifi = card(mosaic, "Wi-Fi").getBoundsInParent();
+            assertEquals(check.getMinY(), dual.getMinY(), 0.5, "Dual stack shares the row of the DNS check");
+            assertTrue(dual.getMinY() > bw.getMaxY() && dual.getMinX() >= bw.getMinX() - 0.5 && dual.getMaxX() <= bw.getMaxX() + 0.5,
+                    "Dual stack sits below Ancho de banda");
+            assertTrue(deep.getMinY() > trace.getMaxY(), "Deep diagnosis sits right below Traceroute");
+            if (layout.getKey() < 1200) return;
             assertEquals(ping.getMinY(), trace.getMinY(), 0.5, "Traceroute starts with the first row");
-            assertEquals(wifi.getMaxY(), trace.getMaxY(), 0.5, "Traceroute reaches the devices card");
+            assertEquals(dual.getMaxY(), trace.getMaxY(), 0.5, "Traceroute spans the first two rows instead of reaching the devices");
+            assertEquals(trace.getMinX(), deep.getMinX(), 0.5, "Deep diagnosis shares the Traceroute column");
+            assertEquals(wifi.getMinY(), deep.getMinY(), 0.5, "Wi-Fi and the deep diagnosis share the last row");
         });
     }
 
@@ -193,7 +251,7 @@ class DashboardViewsTest {
 
     @Test
     void populatedViewsFitWideAndNarrowWindows() throws Exception {
-        for (int width: new int[]{1320, 560}) for (View view: View.values()) fx(() -> {
+        for (int width: new int[]{1320, 1010, 560}) for (View view: View.values()) fx(() -> {
             DashboardScreen dashboard = new DashboardScreen();
             populate(dashboard);
             dashboard.view(view);
@@ -206,14 +264,13 @@ class DashboardViewsTest {
                 assertTrue(bounds.getMaxX() <= content.getMinX() + viewport + 0.5,
                         view + " card overflows at " + width + "px: " + bounds);
             }
-            // LAS TABLAS DNS CABEN EN SU TARJETA: NINGUNA COLUMNA QUEDA OCULTA TRAS UN DESPLAZAMIENTO HORIZONTAL
-            for (String id: List.of("#dns-check-card", "#dns-security-card")) {
-                Node card = page.getContent().lookup(id);
-                if (card == null) continue;
+            // LA TABLA DNS CABE EN SU TARJETA: NINGUNA COLUMNA QUEDA OCULTA TRAS UN DESPLAZAMIENTO HORIZONTAL
+            if (view == View.NETWORK) {
+                Node card = page.getContent().lookup("#dns-check-card");
                 ScrollPane table = (ScrollPane) card.lookup(".nx-inline-scroll");
                 assertTrue(table.getContent().minWidth(-1) <= table.getViewportBounds().getWidth() + 0.5,
-                        id + " needs horizontal scrolling at " + width + "px");
-                ThemeTest.snapshot(card, id.substring(1) + "-" + width);
+                        "the DNS table needs horizontal scrolling at " + width + "px");
+                ThemeTest.snapshot(card, "dns-check-card-" + width);
             }
             ThemeTest.snapshot(root.getScene(), "dashboard-" + view.name().toLowerCase() + "-" + width);
             // LA CAPTURA DE LA ESCENA SOLO CUBRE LA VENTANA; EL CONTENIDO COMPLETO MUESTRA EL MOSAICO HASTA LOS DISPOSITIVOS
@@ -277,8 +334,7 @@ class DashboardViewsTest {
                 true, true, true, true, true, true, false, true, false,
                 List.of("Ethernet"), List.of("Wi-Fi"), List.of("{bridge}"), List.of(), List.of(),
                 "Puente de Windows presente con Ethernet y Wi-Fi activos");
-        dashboard.security().updateDeepDiagnosis(new DeepDiagnosis.DeepResult(DeepDiagnosis.State.OK, true, 0,
-                null, null, null, null, bridge));
+        dashboard.updateDeepDiagnosis(new DeepDiagnosis.DeepResult(DeepDiagnosis.State.OK, true, 0, null, null, null, null, bridge));
         Instant now = Instant.now();
         TlsInspect.Chain clean = new TlsInspect.Chain("www.google.com", TlsInspect.State.CLEAN, "Cadena pública válida",
                 "CN=www.google.com", "CN=WR2", "Google Trust Services", 3, "GTS Root R1", "GTS Root R1",

@@ -4,13 +4,13 @@
 <?import javafx.scene.layout.VBox?>
 <!-- CUERPO: DOS VISTAS CON SU PROPIO DESPLAZAMIENTO; EL SELECTOR DE LA CABECERA ELIGE CUÁL SE MUESTRA. -->
 <StackPane xmlns:fx="http://javafx.com/fxml/1" minWidth="0" minHeight="0">
-    <!-- VISTA RED: ADAPTADORES, PRUEBAS, RUTA Y DISPOSITIVOS. -->
+    <!-- VISTA RED: ADAPTADORES, PRUEBAS, RUTA, DIAGNÓSTICO PROFUNDO Y DISPOSITIVOS. -->
     <ScrollPane fx:id="networkView" fitToWidth="true" styleClass="nx-edge-scroll">
         <content>
             <VBox fx:id="networkContent" styleClass="nx-view" />
         </content>
     </ScrollPane>
-    <!-- VISTA SEGURIDAD: DIAGNÓSTICO PROFUNDO, TLS, DNS, RAÍCES, PROXY Y SERVICIOS. -->
+    <!-- VISTA SEGURIDAD: TLS, RAÍCES Y SERVICIOS. -->
     <ScrollPane fx:id="securityView" fitToWidth="true" styleClass="nx-edge-scroll" visible="false" managed="false">
         <content>
             <VBox fx:id="securityContent" styleClass="nx-view" />

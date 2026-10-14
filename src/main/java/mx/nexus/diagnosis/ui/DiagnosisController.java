@@ -145,7 +145,7 @@ public final class DiagnosisController {
         dashboard.path().detailAction((title, body) -> dialog(root, I_NETWORK, title, "Detalle del sondeo y la conexión", body,
                 620, 480, () -> {}, button("Cerrar", null, false)));
         dashboard.security().rootsAction(audit -> SecurityPane.showRoots(root, audit));
-        deepResult = dashboard.security().deepProgress();
+        deepResult = dashboard.deepProgress();
         DashboardScreen.DeviceActions deviceActions = new DashboardScreen.DeviceActions() {
             @Override
             public void portal(String connection, Device device, String url) {
@@ -1175,7 +1175,7 @@ public final class DiagnosisController {
         // LAS PILDORAS YA CUENTAN EL RESULTADO; LA ETIQUETA DE PROGRESO SOLO VIVE DURANTE LA CORRIDA
         @Override public void deep(DeepDiagnosis.DeepResult result) {
             deepResult.setText("");
-            dashboard.security().updateDeepDiagnosis(result);
+            dashboard.updateDeepDiagnosis(result);
         }
         @Override public void deepProgress(String text) { deepResult.setText(text); }
         @Override public void cgnat(TopologyUpstream.CgnatCriterion criterion) { dashboard.cgnat(criterion); }

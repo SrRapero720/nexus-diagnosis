@@ -1,7 +1,6 @@
 package mx.nexus.diagnosis.ui;
 
 
-import mx.nexus.diagnosis.component.DeepDiagnosis;
 import mx.nexus.diagnosis.component.DualStack;
 import mx.nexus.diagnosis.component.Eyeballs;
 import mx.nexus.diagnosis.component.AdapterFacts;
@@ -13,7 +12,6 @@ import mx.nexus.diagnosis.data.Asn;
 import mx.nexus.diagnosis.data.Computer;
 import mx.nexus.diagnosis.data.Wan;
 import mx.nexus.diagnosis.data.WanPath;
-import mx.nexus.diagnosis.component.Interference;
 import mx.nexus.diagnosis.data.CachedMtu;
 import mx.nexus.diagnosis.data.Route;
 import mx.nexus.diagnosis.data.AssignedIp;
@@ -25,7 +23,6 @@ import mx.nexus.diagnosis.data.WifiLink;
 import mx.nexus.diagnosis.data.WifiScan;
 import mx.nexus.diagnosis.data.WifiState;
 import mx.nexus.diagnosis.support.Text;
-import mx.nexus.diagnosis.ui.components.SecurityPane;
 
 import mx.nexus.diagnosis.ui.components.AdapterHeaderModel;
 
@@ -33,8 +30,6 @@ import mx.nexus.diagnosis.ui.components.NetworkPathPane;
 
 import mx.nexus.diagnosis.ui.components.Components;
 
-import mx.nexus.diagnosis.nativebridge.Etw;
-import mx.nexus.diagnosis.nativebridge.BridgeAudit;
 import mx.nexus.diagnosis.nativebridge.Iphlp;
 import mx.nexus.diagnosis.data.Adapter;
 import org.junit.jupiter.api.Test;
@@ -843,63 +838,6 @@ class NetworkPathPaneTest {
                 }
                 ThemeTest.snapshot(scene, "wifi-gradient-" + selection.toString().replaceAll("[^0-9]", ""));
             }
-            return null;
-        });
-        Platform.runLater(task);
-        task.get(30, TimeUnit.SECONDS);
-    }
-
-    @Test
-    void backgroundEtwCapabilityDoesNotOverwriteTheDeepDiagnosisResult() throws Exception {
-        try { Platform.startup(() -> {}); } catch (IllegalStateException ignored) {}
-        FutureTask<Void> task = new FutureTask<>(() -> {
-            SecurityPane view = new SecurityPane((id, title, state, measured, target) -> {});
-            StackPane root = new StackPane(view.node());
-            ThemeTest.scene(root, 1320, 860);
-            view.updateDeepDiagnosis(new DeepDiagnosis.DeepResult(DeepDiagnosis.State.FAILED, false, 5));
-            VBox deep = root.lookupAll(".nx-card").stream().map(VBox.class::cast)
-                    .filter(card -> card.lookupAll(".label").stream().map(Label.class::cast)
-                            .anyMatch(label -> "Diagnóstico profundo".equals(label.getText()))).findFirst().orElseThrow();
-            assertTrue(deep.getStyleClass().contains("nx-box-bad"));
-            view.updateInterference(new Interference(null, null, null, List.of(), new Etw.EtwCapability(true, "")), false);
-            assertTrue(deep.getStyleClass().contains("nx-box-bad"));
-            assertFalse(deep.lookupAll(".label").stream().map(Label.class::cast)
-                    .anyMatch(label -> "Capacidad ETW".equals(label.getText())));
-            return null;
-        });
-        Platform.runLater(task);
-        task.get(30, TimeUnit.SECONDS);
-    }
-
-    @Test
-    void deepDiagnosisShowsBridgeRiskBadgeAndEscalatesItsCard() throws Exception {
-        try { Platform.startup(() -> {}); } catch (IllegalStateException ignored) {}
-        FutureTask<Void> task = new FutureTask<>(() -> {
-            SecurityPane view = new SecurityPane((id, title, state, measured, target) -> {});
-            StackPane root = new StackPane(view.node());
-            ThemeTest.scene(root, 1320, 860);
-            BridgeAudit.Audit bridge = new BridgeAudit.Audit(BridgeAudit.Verdict.BRIDGE_RISK,
-                    true, true, true, true, true, true, false, true, false,
-                    List.of("Ethernet"), List.of("Wi-Fi"), List.of("{bridge}"), List.of(), List.of(),
-                    "Puente de Windows presente con Ethernet y Wi-Fi activos · Ethernet=Ethernet [if=7]"
-                            + " · Wi-Fi=Wi-Fi [if=8] · puente={bridge}");
-            view.updateDeepDiagnosis(new DeepDiagnosis.DeepResult(DeepDiagnosis.State.OK, true, 0,
-                    null, null, null, null, bridge));
-            VBox deep = root.lookupAll(".nx-card").stream().map(VBox.class::cast)
-                    .filter(card -> card.lookupAll(".label").stream().map(Label.class::cast)
-                            .anyMatch(label -> "Diagnóstico profundo".equals(label.getText()))).findFirst().orElseThrow();
-
-            assertTrue(deep.getStyleClass().contains("nx-box-bad"));
-            assertTrue(deep.lookupAll(".label").stream().map(Label.class::cast)
-                    .anyMatch(label -> "Puente / reenvío".equals(label.getText())));
-            assertTrue(deep.lookupAll(".label").stream().map(Label.class::cast)
-                    .anyMatch(label -> "Puente activo con Ethernet y Wi-Fi".equals(label.getText())));
-            Region bridgeBadge = deep.lookupAll(".nx-state-badge").stream().map(Region.class::cast)
-                    .filter(badge -> badge.lookupAll(".label").stream().map(Label.class::cast)
-                            .anyMatch(label -> "Puente activo con Ethernet y Wi-Fi".equals(label.getText())))
-                    .findFirst().orElseThrow();
-            assertTrue(bridgeBadge.getAccessibleText().contains("\nEthernet=Ethernet [if=7]"));
-            assertTrue(bridgeBadge.getAccessibleText().contains("\nWi-Fi=Wi-Fi [if=8]"));
             return null;
         });
         Platform.runLater(task);
