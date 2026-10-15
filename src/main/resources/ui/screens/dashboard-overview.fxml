@@ -1,12 +1,15 @@
 <?xml version="1.0" encoding="utf-8"?>
-<?import javafx.geometry.Insets?>
 <?import javafx.scene.control.*?>
 <?import javafx.scene.layout.*?>
-<!-- CABECERA: RESUMEN DE AVISOS Y ACCESO A SUS BLOQUES. -->
-<HBox xmlns:fx="http://javafx.com/fxml/1" fx:id="overview" spacing="7" alignment="CENTER_LEFT" styleClass="nx-card,nx-overview" minWidth="0" prefWidth="650" maxWidth="650" visible="false" managed="false">
-    <StackPane fx:id="icon" styleClass="nx-overview-icon,nx-overview-warn" />
-    <Label fx:id="kicker" text="ESTADO GENERAL" styleClass="nx-kicker" />
-    <Label fx:id="state" styleClass="nx-overview-state" />
-    <Region HBox.hgrow="ALWAYS" />
-    <HBox fx:id="warnings" spacing="6" alignment="CENTER_LEFT" styleClass="nx-overview-notices" />
-</HBox>
+<!-- CAJÓN DE AVISOS: RESUMEN DE ESTADO, ACCESO A SUS BLOQUES Y EL BORDE QUE ASOMA BAJO LA CABECERA. -->
+<VBox xmlns:fx="http://javafx.com/fxml/1" fx:id="overview" alignment="TOP_CENTER" styleClass="nx-card,nx-overview" minWidth="0" maxWidth="812" visible="false">
+    <HBox spacing="7" alignment="CENTER_LEFT" styleClass="nx-overview-strip">
+        <StackPane fx:id="icon" styleClass="nx-overview-icon,nx-overview-warn" />
+        <Label text="ESTADO GENERAL" styleClass="nx-kicker" />
+        <Label fx:id="state" styleClass="nx-overview-state" />
+        <Region HBox.hgrow="ALWAYS" />
+        <HBox fx:id="warnings" spacing="6" alignment="CENTER_LEFT" styleClass="nx-overview-notices" />
+    </HBox>
+    <!-- ZONA ALCANZABLE MIENTRAS EL CAJÓN ESTÁ RECOGIDO: ENTRAR CON EL PUNTERO LO DESPLIEGA -->
+    <Region fx:id="edge" styleClass="nx-overview-edge" />
+</VBox>

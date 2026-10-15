@@ -66,7 +66,7 @@ public final class NetworkPathPane {
     private static final List<String> WIFI_BANDS = List.of("2.4 GHz", "5 GHz", "6 GHz");
 
     private final NoticeSink notices;
-    private int adapterCols = 3;
+    private int adapterCols = 2;
     private final VBox cardDual;
     private final VBox cardAdapters;
     private final VBox cardWifi;
@@ -102,6 +102,7 @@ public final class NetworkPathPane {
     // UN PANEL A LA VEZ: EL SELECTOR LISTA LAS FILAS POR CLAVE guid|ifIndex Y CADA PANEL SE CONSERVA MIENTRAS NO CAMBIE
     private Label adapterSummary;
     private Segmented<String> adapterSelector;
+    private boolean showDisconnected;
     private List<String> selectorKeys = List.of();
     private Map<String, AdapterHeaderModel.Row> rowsByKey = Map.of();
     private AdapterContext adapterContext;
@@ -116,7 +117,7 @@ public final class NetworkPathPane {
     private final EnumSet<TopologyUpstream.CgnatCriterion> cgnatReasons = EnumSet.noneOf(TopologyUpstream.CgnatCriterion.class);
     private Computer networkSnapshot = new Computer(0, 0, List.of());
     private String testAdapterGuid = "";
-    private Button automaticTests;
+    private Button automaticTests, adapterVisibility;
     private Consumer<Adapter> testAdapterAction = nic -> {};
     private Consumer<Adapter> ipEditAction = nic -> {};
     private Consumer<Adapter> adapterSettingsAction = nic -> {}, adapterReportAction = nic -> {};
@@ -165,7 +166,9 @@ public final class NetworkPathPane {
 
     // LA SELECCION ES GLOBAL; LOS PANELES CONSERVAN SUS NODOS AL ACTUALIZAR EL ESTADO DEL LATCH.
     public void updateTestAdapter(String guid) {
-        testAdapterGuid = guid == null ? "" : guid;
+        String nextGuid = guid == null ? "" : guid;
+        boolean changed = !testAdapterGuid.equals(nextGuid);
+        testAdapterGuid = nextGuid;
         show(automaticTests, !testAdapterGuid.isBlank());
         for (AdapterRowView row: adapterRows.values()) {
             ToggleButton button = (ToggleButton) row.node().lookup("#adapter-test-egress");
@@ -176,11 +179,12 @@ public final class NetworkPathPane {
             tip(button, selected ? "Interfaz de salida de las pruebas: " + Text.dash(nic.friendly()) + " · clic para volver a automático"
                     : "Usar " + Text.dash(nic.friendly()) + " como interfaz de salida de las pruebas");
         }
+        if (changed) rebuildAdapterTable();
     }
 
-    // LAS DIVISIONES DEL PANEL VISIBLE REFLUYEN EN 3, 2 O 1 COLUMNAS SOLO AL CRUZAR UN UMBRAL
+    // LAS DIVISIONES DEL PANEL VISIBLE REFLUYEN EN 2 O 1 COLUMNAS SOLO AL CRUZAR EL UMBRAL
     public void reflow(double width) {
-        int nextAdapterCols = width >= 1120 ? 3 : (width >= 620 ? 2 : 1);
+        int nextAdapterCols = width >= 620 ? 2 : 1;
         if (adapterCols == nextAdapterCols) return;
         adapterCols = nextAdapterCols;
         if (lastSnap != null) rebuildAdapterTable();
@@ -229,7 +233,14 @@ public final class NetworkPathPane {
                 () -> testAdapterAction.accept(null));
         automaticTests.setId("adapter-test-auto");
         show(automaticTests, false);
-        return card(view.root(), I_NETWORK, "Conexión y adaptadores", adapterSummary, automaticTests);
+        adapterVisibility = iconButton(I_EYE_SLASH, "Mostrar adaptadores desconectados", () -> {
+            showDisconnected = !showDisconnected;
+            ((Label) adapterVisibility.getGraphic()).setText(showDisconnected ? I_EYE : I_EYE_SLASH);
+            tip(adapterVisibility, showDisconnected ? "Ocultar adaptadores desconectados" : "Mostrar adaptadores desconectados");
+            rebuildAdapterTable();
+        });
+        adapterVisibility.setId("adapter-visibility");
+        return card(view.root(), I_NETWORK, "Conexión y adaptadores", adapterSummary, new HBox(6, automaticTests, adapterVisibility));
     }
 
     private VBox wifiCard() {
@@ -857,24 +868,31 @@ public final class NetworkPathPane {
             return;
         }
         // EL SELECTOR SOLO SE RECREA SI CAMBIAN LAS CLAVES; LA SELECCION SIGUE A SU CLAVE O VUELVE A LA PRIMERA (SALIDA IPv4)
-        List<String> keys = List.copyOf(rows.keySet());
+        List<String> keys = rows.keySet().stream().filter(key -> showDisconnected || online.isEmpty()
+                || online.contains(key) || rows.get(key).owns(testAdapterGuid)).toList();
+        boolean marked = showDisconnected || keys.stream().anyMatch(key -> !online.contains(key));
         if (!keys.equals(selectorKeys)) {
             String kept = adapterSelector == null ? null : adapterSelector.value();
             selectorKeys = keys;
-            adapterSelector = markedSegmented(keys, key -> Text.dash(rows.get(key).health().nic().friendly()), key -> {
-                Circle thumb = new Circle(4);
-                thumb.getStyleClass().add("nx-seg-thumb");
-                return thumb;
-            }, keys.stream().filter(key -> key.equals(kept)).findFirst().orElse(keys.getFirst()), key -> showAdapter());
+            adapterSelector = segmented(keys, key -> Text.dash(rows.get(key).health().nic().friendly()), null,
+                    keys.stream().filter(key -> key.equals(kept)).findFirst().orElse(keys.getFirst()), key -> showAdapter());
             adapterSelector.node().setId("adapter-selector");
         }
-        // NOMBRE Y MARCADOR SE ACTUALIZAN EN SITIO: MORADO SI ESTA CONECTADO, AMBAR SI NO
+        show(adapterSelector.node(), selectorKeys.size() > 1);
+        // LOS MARCADORES SOLO APARECEN AL MOSTRAR DESCONECTADOS; SE REFRESCAN AUN SI LAS CLAVES NO CAMBIAN
         for (String key: selectorKeys) {
             ToggleButton option = adapterSelector.button(key);
             String name = Text.dash(rows.get(key).health().nic().friendly());
             boolean on = online.contains(key);
             option.setText(name);
-            tip(option, name + (on ? " · conectado" : " · desconectado"));
+            tip(option, name + (marked ? on ? " · conectado" : " · desconectado" : ""));
+            if (!marked) option.setGraphic(null);
+            else if (option.getGraphic() == null) {
+                Circle thumb = new Circle(4);
+                thumb.getStyleClass().add("nx-seg-thumb");
+                option.setGraphic(thumb);
+            }
+            if (option.getGraphic() == null) continue;
             List<String> thumb = option.getGraphic().getStyleClass();
             String wanted = on ? "nx-seg-thumb-on" : "nx-seg-thumb-off";
             if (!thumb.contains(wanted)) {
@@ -924,7 +942,7 @@ public final class NetworkPathPane {
                 && before.outDiscards() == after.outDiscards();
     }
 
-    // UN PANEL POR ADAPTADOR CON TRES DIVISIONES (ADAPTADOR, IP Y ESTADO). LOS TUNELES EMBEBIDOS SUMAN SUS IP, DEGRADAN LA MTU
+    // UN PANEL POR ADAPTADOR CON DOS DIVISIONES (ADAPTADOR E IP). LOS TUNELES EMBEBIDOS SUMAN SUS IP, DEGRADAN LA MTU
     // Y, SI LLEVAN LA SALIDA, SOBRESCRIBEN PUERTAS DE ENLACE Y RUTAS; MEDIO, BUS, ENLACE Y CONTADORES SON DEL PORTADOR
     private AdapterRowView adapterRow(AdapterHeaderModel.Row row, String key) {
         FxmlView view = new FxmlView("/ui/components/adapter-panel.fxml");
@@ -1010,11 +1028,13 @@ public final class NetworkPathPane {
             view.<HBox>node(fields[i]).getChildren().add(value);
         }
 
-        // ESTADO: CADA PILDORA ABRE SU DETALLE CON LA FILA VIGENTE DE ESTA CLAVE (EL PANEL SE REUTILIZA ENTRE MUESTRAS)
+        // ESTADO: CADA PILDORA ABRE SU DETALLE CON LA FILA VIGENTE DE ESTA CLAVE (EL PANEL SE REUTILIZA ENTRE MUESTRAS).
+        // LAS CUATRO VAN EN SU PROPIA TIRA AL PIE DE LA DIVISION Y ENVUELVEN SEGUN EL ANCHO DISPONIBLE.
         boolean routed = row.effectiveV4() || row.effectiveV6();
         String role = routed ? "Windows prefiere este adaptador para al menos una familia"
                 : n.up() ? "Otro adaptador ya cumple el rol de ruta predeterminada" : "El adaptador no está operativo";
-        view.<HBox>node("link").getChildren().add(detailPill("adapter-link", routed ? mediaState : State.NEUTRAL,
+        FlowPane status = view.node("status");
+        status.getChildren().add(detailPill("adapter-link", routed ? mediaState : State.NEUTRAL,
                 routed ? mediaText : mediaText + " · secundario", role
                         + "\nEste estado describe la ruta automática de Windows; el botón de pruebas selecciona su interfaz de salida.",
                 "Conexión · " + name, () -> linkDetail(rowsByKey.getOrDefault(key, row))));
@@ -1046,7 +1066,7 @@ public final class NetworkPathPane {
             }
             conflictTip = lines.isEmpty() ? "Sin evidencia DAD, ARP o TCPIP 4199 en este adaptador" : String.join("\n", lines);
         }
-        view.<FlowPane>node("status").getChildren().addAll(
+        status.getChildren().addAll(
                 detailPill("adapter-vpn", vpn ? State.AMBER : routed && proxy != null ? State.GOOD : State.NEUTRAL,
                         "VPN / Proxy: " + (vpn ? "Activo" : "No"), String.join("\n", vpnTip), "VPN y proxy · " + name,
                         () -> vpnDetail(rowsByKey.getOrDefault(key, row))),
@@ -1070,12 +1090,12 @@ public final class NetworkPathPane {
         view.<HBox>node("actions").getChildren().addAll(egress, settings, report);
         view.<HBox>node("addressHeader").getChildren().add(edit);
         view.<VBox>node("addressMetric").getChildren().add(addresses(row, identityOwner, publicAddresses));
-        // 3, 2 O 1 COLUMNAS; LA ULTIMA DIVISION OCUPA LO QUE QUEDA DE SU FILA PARA NO DEJAR UN HUECO A SU DERECHA
+        // DOS COLUMNAS IGUALES O UNA SOLA COLUMNA CON AMBAS DIVISIONES APILADAS
         GridPane panel = view.root();
-        Node[] metrics = {view.node("identityMetric"), view.node("addressMetric"), view.node("stateMetric")};
+        Node[] metrics = {view.node("identityMetric"), view.node("addressMetric")};
         applyGridColumns(panel, adapterCols);
         for (int i = 0; i < metrics.length; i++)
-            panel.add(metrics[i], i % adapterCols, i / adapterCols, i == metrics.length - 1 ? adapterCols - i % adapterCols : 1, 1);
+            panel.add(metrics[i], i % adapterCols, i / adapterCols);
         return new AdapterRowView(row, adapterContext, panel, view.node("unicast"));
     }
 

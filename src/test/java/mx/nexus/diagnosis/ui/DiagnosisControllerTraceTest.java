@@ -148,7 +148,7 @@ class DiagnosisControllerTraceTest {
             hops = List.of(hop(1, "192.0.2.1"), timeout(2), timeout(3), new Hop(4, Ip.parse("192.0.2.4"), "", List.of(-1.0, 7.0, -1.0)));
             view.updateTrace(DiagnosisController.displayHops(hops, false, 0), "traza", true);
             assertEquals(3, view.traceHops.getChildren().size());
-            assertTrue(text(view.header()).contains("Traceroute"), "a lossy hop raises the Traceroute notice in the overview banner");
+            assertTrue(text(view.overviewNode()).contains("Traceroute"), "a lossy hop raises the Traceroute notice in the notice drawer");
 
             view.updateTrace(List.of(), "reinicio", false);
             view.updateTrace(DiagnosisController.displayHops(List.of(timeout(1)), false, 0), "traza nueva", false);

@@ -11,7 +11,6 @@ import javafx.geometry.Bounds;
 import javafx.scene.Node;
 import javafx.scene.Scene;
 import javafx.scene.control.Label;
-import javafx.scene.layout.HBox;
 import javafx.scene.layout.Priority;
 import javafx.scene.layout.StackPane;
 import javafx.scene.layout.VBox;
@@ -31,8 +30,7 @@ class HighlightLayoutTest {
         runFx(() -> {
             for (int width: new int[]{1320, 800, 560}) {
                 DashboardScreen dashboard = new DashboardScreen();
-                dashboard.overviewCompact(width < 800);
-                HBox toolbar = Components.toolbar(dashboard.header(),
+                StackPane toolbar = Components.toolbar(dashboard.header(),
                         Components.iconButton(Components.I_SAVE, "Report", () -> {}),
                         Components.iconButton(Components.I_NETWORK, "Nexus", () -> {}),
                         Components.iconButton(Components.I_SHIELD, "Diagnosis", () -> {}),
@@ -59,7 +57,7 @@ class HighlightLayoutTest {
                     assertEquals(toolbarHeight, toolbar.getHeight(), 0.01, "Header changed at " + width + "px / loss " + loss);
                     assertEquals(original, dashboard.node().localToScene(dashboard.node().getLayoutBounds()));
                     assertEquals(selectorBounds, selector.localToScene(selector.getLayoutBounds()), "View selector moved at " + width + "px");
-                    assertEquals(loss == 0, !dashboard.overviewNode().isVisible());
+                    assertEquals(loss == 0, dashboard.drawer() == DashboardScreen.Drawer.HIDDEN);
                 }
             }
         });

@@ -16,4 +16,6 @@
             <VBox fx:id="securityContent" styleClass="nx-view" />
         </content>
     </ScrollPane>
+    <!-- CAJÓN DE AVISOS: FLOTA BAJO LA CABECERA SOBRE LA VISTA ACTIVA; SU RECORTE LO ESCONDE TRAS ELLA SIN MOVER NADA. -->
+    <StackPane fx:id="notices" alignment="TOP_CENTER" styleClass="nx-notice-host" pickOnBounds="false" maxHeight="-Infinity" StackPane.alignment="TOP_CENTER" />
 </StackPane>

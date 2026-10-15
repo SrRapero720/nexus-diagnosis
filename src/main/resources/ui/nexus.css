@@ -43,7 +43,30 @@
 .nx-card.nx-box-bad { -fx-background-color: -nx-bad-surface; -fx-border-color: -nx-bad-border; }
 .nx-card.nx-box-neutral { -fx-border-color: -nx-border; }
 .nx-card.nx-jump-target { -fx-border-color: -nx-accent; }
-.nx-overview { -fx-padding: 5 9; -fx-background-radius: 8; -fx-border-radius: 8; -fx-max-height: 44; }
+/* CAJON DE AVISOS: CUELGA DE LA CABECERA SIN RADIO ARRIBA; RECOGIDO SOLO ASOMA SU BORDE INFERIOR CON EL ASA.
+   EL ANFITRION DEJA SITIO ABAJO PARA LA SOMBRA Y EL TINTE DE ESTADO VA SOBRE UNA BASE OPACA: NO TRANSPARENTA LAS TARJETAS. */
+.nx-notice-host { -fx-padding: 0 0 18 0; }
+.nx-overview {
+    -fx-padding: 0;
+    -fx-background-radius: 0 0 10 10;
+    -fx-border-radius: 0 0 10 10;
+    -fx-border-width: 0 1 1 1;
+    -fx-effect: dropshadow(gaussian, rgba(0,0,0,0.5), 14, 0, 0, 4);
+}
+.nx-overview.nx-box-warn { -fx-background-color: -nx-bg-modal, -nx-warn-surface; }
+.nx-overview.nx-box-bad { -fx-background-color: -nx-bg-modal, -nx-bad-surface; }
+.nx-overview-strip { -fx-padding: 5 9; }
+.nx-overview-edge {
+    -fx-min-height: 14;
+    -fx-pref-height: 14;
+    -fx-max-height: 14;
+    -fx-max-width: 40;
+    -fx-background-color: -nx-text-subtle;
+    -fx-background-insets: 5 0 6 0;
+    -fx-background-radius: 2;
+}
+/* SELECTOR DE VISTAS: ICONO Y TEXTO POR OPCION. */
+#dashboard-view .toggle-button { -fx-graphic-text-gap: 7; -fx-padding: 6 14 6 12; }
 .nx-overview-icon, .nx-status-glyph {
     -fx-min-width: 24;
     -fx-min-height: 24;

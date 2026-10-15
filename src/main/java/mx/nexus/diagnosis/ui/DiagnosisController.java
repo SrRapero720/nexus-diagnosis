@@ -193,7 +193,7 @@ public final class DiagnosisController {
         dashboard.deviceActions(deviceActions);
         window.<StackPane>node("screenHost").getChildren().add(dashboard.node());
 
-        // CABECERA: NAVEGACIÓN Y AVISOS DEL DIAGNÓSTICO
+        // CABECERA: NAVEGACIÓN DEL DIAGNÓSTICO; LOS AVISOS CUELGAN DE ELLA DESDE EL PROPIO DASHBOARD
         VBox frame = window.node("frame");
         frame.getChildren().addFirst(titleBar());
 
@@ -297,7 +297,7 @@ public final class DiagnosisController {
         });
     }
 
-    // BARRA DE TITULO: SELECTOR RED | SEGURIDAD Y ESTADO GENERAL A LA IZQUIERDA, HERRAMIENTAS A LA DERECHA
+    // BARRA DE TITULO: SELECTOR RED | SEGURIDAD A LA IZQUIERDA, MARCA AL CENTRO Y HERRAMIENTAS A LA DERECHA
     private Region titleBar() {
         Button nexusBtn = iconButton(nexusLogo(), "Herramientas NeXus", this::chooseTool);
         nexusBtn.setId("nexus-tools-button");
@@ -305,10 +305,7 @@ public final class DiagnosisController {
         eventsBtn.setId("event-log-button");
         Button configBtn = iconButton(I_SETTING, "Configuración", this::openConfig);
         configBtn.setId("config-button");
-        HBox header = toolbar(dashboard.header(), nexusBtn, eventsBtn, configBtn);
-        header.widthProperty().addListener((observable, oldWidth, newWidth) ->
-                dashboard.overviewCompact(newWidth.doubleValue() < 800));
-        return header;
+        return toolbar(dashboard.header(), nexusBtn, eventsBtn, configBtn);
     }
 
     /** Vista visible del diagnóstico: network o security. */

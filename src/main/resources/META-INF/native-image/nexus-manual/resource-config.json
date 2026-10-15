@@ -10,7 +10,7 @@
       {"pattern": "fonts/.*\\.txt"},
       {"pattern": "ui/icon\\.png"},
       {"pattern": "ui/logo\\.png"},
-      {"pattern": "ui/banner-(diagnosis|telecomm)\\.png"},
+      {"pattern": "ui/banner-(diagnosis|diagnosis-wide-alpha|telecomm)\\.png"},
       {"pattern": "ui/.*\\.fxml"},
       {"pattern": "com/sun/javafx/scene/control/skin/modena/.*"},
       {"pattern": "com/sun/prism/d3d/hlsl/.*\\.obj"},

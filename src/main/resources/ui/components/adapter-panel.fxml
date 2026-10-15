@@ -6,7 +6,6 @@
     <VBox fx:id="identityMetric" spacing="7" styleClass="nx-adapter-metric" minWidth="0" maxWidth="Infinity" maxHeight="Infinity" GridPane.hgrow="ALWAYS" GridPane.vgrow="ALWAYS">
         <HBox spacing="6" alignment="CENTER_LEFT">
             <Label text="Adaptador" styleClass="nx-table-head" />
-            <HBox fx:id="link" alignment="CENTER_LEFT" />
             <Region HBox.hgrow="ALWAYS" />
             <HBox fx:id="actions" spacing="4" alignment="CENTER_RIGHT" />
         </HBox>
@@ -36,17 +35,14 @@
                 <Label text="Rutas por defecto" styleClass="nx-key" />
             </HBox>
         </VBox>
+        <Region VBox.vgrow="ALWAYS" />
+        <!-- TIRA DE ESTADO AL PIE DE LA DIVISION: CONEXION, VPN / PROXY, DHCP Y CONFLICTOS ENVUELVEN A LO ANCHO DISPONIBLE. -->
+        <FlowPane fx:id="status" hgap="6" vgap="6" alignment="CENTER_LEFT" />
     </VBox>
     <VBox fx:id="addressMetric" spacing="7" styleClass="nx-adapter-metric" minWidth="0" maxWidth="Infinity" maxHeight="Infinity" GridPane.hgrow="ALWAYS" GridPane.vgrow="ALWAYS">
         <HBox fx:id="addressHeader" spacing="6" alignment="CENTER_LEFT">
             <Label text="IP" styleClass="nx-table-head" />
             <Region HBox.hgrow="ALWAYS" />
         </HBox>
-    </VBox>
-    <VBox fx:id="stateMetric" spacing="7" styleClass="nx-adapter-metric" minWidth="0" maxWidth="Infinity" maxHeight="Infinity" GridPane.hgrow="ALWAYS" GridPane.vgrow="ALWAYS">
-        <HBox spacing="6" alignment="CENTER_LEFT">
-            <Label text="Estado" styleClass="nx-table-head" />
-        </HBox>
-        <FlowPane fx:id="status" hgap="6" vgap="6" alignment="CENTER_LEFT" />
     </VBox>
 </GridPane>

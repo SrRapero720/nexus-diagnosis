@@ -14,6 +14,7 @@ import mx.nexus.diagnosis.nativebridge.NetServices;
 import mx.nexus.diagnosis.nativebridge.RootStore;
 import mx.nexus.diagnosis.ui.components.Components;
 import mx.nexus.diagnosis.ui.screens.DashboardScreen;
+import mx.nexus.diagnosis.ui.screens.DashboardScreen.Drawer;
 import mx.nexus.diagnosis.ui.screens.DashboardScreen.TraceRow;
 import mx.nexus.diagnosis.ui.screens.DashboardScreen.View;
 import java.time.Instant;
@@ -22,6 +23,8 @@ import java.util.Map;
 import java.util.concurrent.FutureTask;
 import java.util.concurrent.TimeUnit;
 import javafx.application.Platform;
+import javafx.event.Event;
+import javafx.event.EventType;
 import javafx.geometry.Bounds;
 import javafx.scene.Node;
 import javafx.scene.Scene;
@@ -31,6 +34,8 @@ import javafx.scene.control.ScrollPane;
 import javafx.scene.control.ToggleButton;
 import javafx.scene.input.KeyCode;
 import javafx.scene.input.KeyEvent;
+import javafx.scene.input.MouseButton;
+import javafx.scene.input.MouseEvent;
 import javafx.scene.layout.GridPane;
 import javafx.scene.layout.HBox;
 import javafx.scene.layout.Priority;
@@ -65,7 +70,9 @@ class DashboardViewsTest {
             assertEquals(View.NETWORK, dashboard.view());
             assertTrue(network.isVisible() && network.isManaged());
             assertFalse(security.isVisible() || security.isManaged());
-            assertEquals("Seguridad", securityButton.getAccessibleText());
+            // CADA OPCION LLEVA SU ICONO Y SU TEXTO
+            assertEquals(List.of("Red", "Seguridad"), List.of(networkButton.getText(), securityButton.getText()));
+            assertEquals(Components.I_SHIELD, ((Label) securityButton.getGraphic()).getText());
 
             securityButton.fire();
             assertEquals(View.SECURITY, dashboard.view());
@@ -113,6 +120,65 @@ class DashboardViewsTest {
         fx(() -> {
             assertEquals(View.NETWORK, holder[0].view(), "deep diagnosis lives in the network view");
             assertTrue(card(roots[0], "Diagnóstico profundo").getStyleClass().contains("nx-jump-target"));
+        });
+    }
+
+    @Test
+    void noticeDrawerHangsBelowTheHeaderAndOpensUnderThePointer() throws Exception {
+        DashboardScreen[] holder = new DashboardScreen[1];
+        StackPane[] roots = new StackPane[1];
+        fx(() -> {
+            holder[0] = new DashboardScreen();
+            roots[0] = frame(holder[0], 1320);
+            VBox drawer = (VBox) holder[0].overviewNode();
+            StackPane host = (StackPane) drawer.getParent();
+            Node toolbar = roots[0].lookup(".nx-toolbar");
+            assertEquals(Drawer.HIDDEN, holder[0].drawer());
+            assertFalse(drawer.isVisible());
+            assertNotNull(host.getClip(), "the host clips the drawer behind the header");
+            assertEquals(-drawer.getHeight(), drawer.getTranslateY(), 0.5, "hidden: the whole drawer sits behind the header");
+            assertEquals(toolbar.localToScene(toolbar.getLayoutBounds()).getMaxY(), host.localToScene(host.getLayoutBounds()).getMinY(), 0.5,
+                    "the drawer hangs from the bottom edge of the title bar");
+            assertNull(toolbar.lookup(".nx-overview"), "the title bar no longer holds the warnings");
+            holder[0].updatePing(10, 10, 10, 10, 0, 10, new double[]{10, 10});
+            assertEquals(Drawer.PEEK, holder[0].drawer());
+            assertTrue(drawer.isVisible());
+        });
+        Thread.sleep(500);
+        fx(() -> {
+            VBox drawer = (VBox) holder[0].overviewNode();
+            Region edge = (Region) drawer.lookup(".nx-overview-edge");
+            assertEquals(-edge.getLayoutY(), drawer.getTranslateY(), 0.5, "peek: only the edge shows below the header");
+            ThemeTest.snapshot(roots[0].getScene(), "notice-drawer-peek");
+            Event.fireEvent(drawer, mouse(MouseEvent.MOUSE_ENTERED));
+            assertEquals(Drawer.OPEN, holder[0].drawer());
+        });
+        Thread.sleep(500);
+        fx(() -> {
+            VBox drawer = (VBox) holder[0].overviewNode();
+            assertEquals(0, drawer.getTranslateY(), 0.5, "open: the whole strip is visible");
+            ThemeTest.snapshot(roots[0].getScene(), "notice-drawer-open");
+            Event.fireEvent(drawer, mouse(MouseEvent.MOUSE_EXITED));
+            assertEquals(Drawer.PEEK, holder[0].drawer(), "leaving the drawer retracts it");
+        });
+        Thread.sleep(500);
+        fx(() -> {
+            VBox drawer = (VBox) holder[0].overviewNode();
+            Event.fireEvent(drawer, mouse(MouseEvent.MOUSE_ENTERED));
+            assertEquals(Drawer.OPEN, holder[0].drawer());
+            notice(holder[0], "Pérdida de paquetes").fire();
+            assertEquals(Drawer.PEEK, holder[0].drawer(), "activating a notice retracts the drawer");
+            // EL BORDE PASA BAJO EL PUNTERO MIENTRAS SE RECOGE: NO VUELVE A ABRIRSE SOLO
+            Event.fireEvent(drawer, mouse(MouseEvent.MOUSE_ENTERED));
+            assertEquals(Drawer.PEEK, holder[0].drawer(), "re-entering while it retracts does not reopen it");
+            holder[0].updatePing(10, 10, 10, 10, 0, 0, new double[]{10, 10});
+            assertEquals(Drawer.HIDDEN, holder[0].drawer(), "a resolved warning hides the drawer");
+        });
+        Thread.sleep(500);
+        fx(() -> {
+            VBox drawer = (VBox) holder[0].overviewNode();
+            assertFalse(drawer.isVisible());
+            assertEquals(-drawer.getHeight(), drawer.getTranslateY(), 0.5);
         });
     }
 
@@ -185,11 +251,11 @@ class DashboardViewsTest {
 
     @Test
     void oneMosaicPutsTracerouteOverDeepDiagnosisAndDualStackBesideDns() throws Exception {
-        // CUARTETOS DE COLUMNA, FILA, ANCHO Y ALTO EN EL ORDEN DE titles; 1210 Y 1010 SON LOS ANCHOS MINIMOS DE SU DISPOSICION
+        // CUARTETOS DE COLUMNA, FILA, ANCHO Y ALTO EN EL ORDEN DE titles; 1500 Y 1010 SON LOS ANCHOS MINIMOS DE SU DISPOSICION
         List<String> titles = List.of("Ping", "Ancho de banda", "Traceroute", "Diagnóstico profundo", "Comprobación DNS",
                 "Doble pila / IPv6", "Wi-Fi");
         Map<Integer, int[]> layouts = Map.of(
-                1210, new int[]{0, 0, 4, 1, 4, 0, 4, 1, 8, 0, 4, 2, 8, 2, 4, 1, 0, 1, 5, 1, 5, 1, 3, 1, 0, 2, 8, 1},
+                1500, new int[]{0, 0, 2, 1, 2, 0, 2, 1, 4, 0, 2, 2, 4, 2, 2, 1, 0, 1, 2, 1, 2, 1, 2, 1, 0, 2, 4, 1},
                 1010, new int[]{0, 0, 1, 1, 1, 0, 1, 1, 0, 1, 2, 1, 0, 2, 2, 1, 0, 3, 1, 1, 1, 3, 1, 1, 0, 4, 2, 1},
                 800, new int[]{0, 0, 1, 1, 1, 0, 1, 1, 0, 1, 2, 1, 0, 2, 1, 1, 0, 3, 2, 1, 1, 2, 1, 1, 0, 4, 2, 1});
         for (Map.Entry<Integer, int[]> layout: layouts.entrySet()) fx(() -> {
@@ -223,7 +289,7 @@ class DashboardViewsTest {
             assertTrue(dual.getMinY() > bw.getMaxY() && dual.getMinX() >= bw.getMinX() - 0.5 && dual.getMaxX() <= bw.getMaxX() + 0.5,
                     "Dual stack sits below Ancho de banda");
             assertTrue(deep.getMinY() > trace.getMaxY(), "Deep diagnosis sits right below Traceroute");
-            if (layout.getKey() < 1200) return;
+            if (layout.getKey() < 1490) return;
             assertEquals(ping.getMinY(), trace.getMinY(), 0.5, "Traceroute starts with the first row");
             assertEquals(dual.getMaxY(), trace.getMaxY(), 0.5, "Traceroute spans the first two rows instead of reaching the devices");
             assertEquals(trace.getMinX(), deep.getMinX(), 0.5, "Deep diagnosis shares the Traceroute column");
@@ -251,7 +317,7 @@ class DashboardViewsTest {
 
     @Test
     void populatedViewsFitWideAndNarrowWindows() throws Exception {
-        for (int width: new int[]{1320, 1010, 560}) for (View view: View.values()) fx(() -> {
+        for (int width: new int[]{1500, 1010, 560}) for (View view: View.values()) fx(() -> {
             DashboardScreen dashboard = new DashboardScreen();
             populate(dashboard);
             dashboard.view(view);
@@ -280,10 +346,9 @@ class DashboardViewsTest {
 
     // ===================== AUXILIARES =====================
 
-    // MISMA COMPOSICION QUE LA VENTANA: BARRA DE TITULO CON EL ENCABEZADO DEL DASHBOARD Y LAS VISTAS DEBAJO
+    // MISMA COMPOSICION QUE LA VENTANA: BARRA DE TITULO CON EL SELECTOR DEL DASHBOARD Y LAS VISTAS DEBAJO
     private static StackPane frame(DashboardScreen dashboard, int width) {
-        dashboard.overviewCompact(width < 800);
-        HBox toolbar = Components.toolbar(dashboard.header(),
+        StackPane toolbar = Components.toolbar(dashboard.header(),
                 Components.iconButton(Components.I_NETWORK, "Herramientas NeXus", () -> {}),
                 Components.iconButton(Components.I_STREAM, "Registro de eventos", () -> {}),
                 Components.iconButton(Components.I_SETTING, "Configuración", () -> {}));
@@ -307,6 +372,10 @@ class DashboardViewsTest {
     private static Node card(Node root, String title) {
         return root.lookupAll(".nx-card").stream().filter(card -> card.lookupAll(".nx-card-title").stream()
                 .anyMatch(label -> title.equals(((Label) label).getText()))).findFirst().orElseThrow();
+    }
+
+    private static MouseEvent mouse(EventType<MouseEvent> type) {
+        return new MouseEvent(type, 0, 0, 0, 0, MouseButton.NONE, 0, false, false, false, false, false, false, false, false, false, false, null);
     }
 
     private static List<String> heads(Node card) {

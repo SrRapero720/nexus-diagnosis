@@ -120,7 +120,7 @@ public final class Components {
             I_ADD = "\uF067", I_DELETE = "\uF2ED", I_CHECK = "\uF00C", I_STREAM = "\uF550",
             I_EDIT = "\uF044", I_POWER = "\uF011", I_PORTS = "\uF796";
 
-    public static final String I_MORE = "\uF141", I_EYE = "\uF06E";
+    public static final String I_MORE = "\uF141", I_EYE = "\uF06E", I_EYE_SLASH = "\uF070";
     public static final String I_WIFI = "\uF1EB", I_BLUETOOTH = "\uF293";
     // GLIFOS QUE VIVEN EN LA FUENTE DE MARCAS, NO EN LA SOLIDA
     private static final Set<String> BRAND_GLYPHS = Set.of(I_BLUETOOTH);
@@ -407,12 +407,30 @@ public final class Components {
         return new ImageView(new Image(Components.class.getResource("/ui/icon.png").toExternalForm(), 28, 28, true, true));
     }
 
-    public static HBox toolbar(Node leading, Node... options) {
+    /** Barra de título: el nodo principal a la izquierda, las acciones a la derecha y la marca centrada en la ventana. */
+    public static StackPane toolbar(Node leading, Node... options) {
         FxmlView view = new FxmlView("/ui/components/toolbar.fxml");
-        view.<HBox>node("actions").getChildren().setAll(options);
-        HBox bar = view.root();
+        HBox actions = view.node("actions");
+        actions.getChildren().setAll(options);
+        HBox bar = view.node("bar");
         bar.getChildren().addFirst(leading);
-        return bar;
+        StackPane root = view.root();
+        // LA MARCA SE CARGA AL DOBLE DE SU ALTO PARA PANTALLAS HiDPI Y SE ENCOGE ANTES QUE PISAR EL NODO PRINCIPAL O
+        // LAS ACCIONES: SU ANCHO ES LO QUE SOBRA DESDE EL CENTRO HASTA EL MAYOR DE LOS DOS LADOS
+        ImageView brand = new ImageView(new Image(Components.class.getResource("/ui/banner-diagnosis-wide-alpha.png").toExternalForm(),
+                0, 88, true, true));
+        brand.setPreserveRatio(true);
+        brand.setSmooth(true);
+        brand.setMouseTransparent(true);
+        brand.setFitHeight(44);
+        brand.fitWidthProperty().bind(Bindings.createDoubleBinding(() -> {
+            Insets padding = root.getInsets();
+            double side = Math.max(leading.getLayoutBounds().getWidth(), actions.getWidth()) + bar.getSpacing();
+            return Math.max(1, root.getWidth() - padding.getLeft() - padding.getRight() - 2 * side);
+        }, root.widthProperty(), root.insetsProperty(), leading.layoutBoundsProperty(), actions.widthProperty()));
+        StackPane.setAlignment(brand, Pos.CENTER);
+        root.getChildren().add(brand);
+        return root;
     }
 
     // ===================== TOOLTIPS Y VISIBILIDAD =====================

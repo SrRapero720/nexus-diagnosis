@@ -31,7 +31,10 @@ import mx.nexus.diagnosis.ui.components.SpeedGauge;
 import mx.nexus.diagnosis.ui.components.TraceMode;
 import java.util.*;
 import java.util.function.Consumer;
+import javafx.animation.Animation;
+import javafx.animation.Interpolator;
 import javafx.animation.PauseTransition;
+import javafx.animation.TranslateTransition;
 import javafx.application.Platform;
 import javafx.css.PseudoClass;
 import javafx.geometry.Bounds;
@@ -45,6 +48,7 @@ import javafx.scene.layout.*;
 import javafx.scene.Node;
 import javafx.scene.shape.Circle;
 import javafx.scene.shape.Line;
+import javafx.scene.shape.Rectangle;
 import javafx.util.Duration;
 
 import static mx.nexus.diagnosis.config.NexusConfig.DNS;
@@ -77,17 +81,20 @@ public final class DashboardScreen {
     private final StackPane views;
     private final Map<View, ScrollPane> pages = new EnumMap<>(View.class);
     private final Segmented<View> viewSelector;
-    private final HBox header;
     private View shownView = View.NETWORK;
     private final NetworkPathPane path;
     private final SecurityPane security;
 
-    // RESUMEN GENERAL: RETIENE EL ULTIMO ESTADO MEDIDO POR DOMINIO Y APUNTA AL BLOQUE QUE EXPLICA CADA AVISO
+    // RESUMEN GENERAL: RETIENE EL ULTIMO ESTADO MEDIDO POR DOMINIO Y APUNTA AL BLOQUE QUE EXPLICA CADA AVISO.
+    // EL CAJON CUELGA BAJO LA CABECERA: OCULTO SIN AVISOS, ASOMA SU BORDE CON ELLOS Y SE DESPLIEGA BAJO EL PUNTERO
     private final Map<String, Notice> notices = new LinkedHashMap<>();
     private StackPane overviewIcon;
-    private HBox overviewCard, overviewWarnings;
-    private Label overviewGlyph, overviewKicker, overviewState;
-    private boolean overviewCompact;
+    private VBox overviewCard;
+    private HBox overviewWarnings;
+    private Region overviewEdge;
+    private Label overviewGlyph, overviewState;
+    private Drawer drawer = Drawer.HIDDEN;
+    private TranslateTransition motion;
     private final Map<String, Button> overviewButtons = new HashMap<>();
 
     // GRAFICAS Y CONTENEDORES DINAMICOS
@@ -152,13 +159,12 @@ public final class DashboardScreen {
         views = view.root();
         pages.put(View.NETWORK, view.node("networkView"));
         pages.put(View.SECURITY, view.node("securityView"));
-        overviewBanner();
-        // EL SELECTOR VA PRIMERO: UN AVISO QUE APARECE A SU DERECHA NUNCA LO DESPLAZA
-        viewSelector = segmented(List.of(View.values()), View::label, View::glyph, View.NETWORK, this::view);
+        overviewDrawer(view.node("notices"));
+        // ICONO Y TEXTO POR VISTA; EL SELECTOR NUNCA SE COMPRIME: LA MARCA DE LA BARRA DE TITULO CEDE ANTES QUE EL
+        viewSelector = markedSegmented(List.of(View.values()), View::label, next -> glyph(next.glyph(), 15), View.NETWORK, this::view);
         viewSelector.node().setId("dashboard-view");
-        header = new HBox(12, viewSelector.node(), overviewCard);
-        header.setAlignment(Pos.CENTER_LEFT);
-        header.setMinWidth(0);
+        viewSelector.node().setMinSize(Region.USE_PREF_SIZE, Region.USE_PREF_SIZE);
+        viewSelector.node().setMaxSize(Region.USE_PREF_SIZE, Region.USE_PREF_SIZE);
         path = new NetworkPathPane(this::updateNotice);
         security = new SecurityPane(this::updateNotice);
         cardPing = pingCard();
@@ -166,10 +172,10 @@ public final class DashboardScreen {
         cardTrace = traceCard();
         cardDeep = deepCard();
         cardDns = dnsCard();
-        // ANCHO: TRACEROUTE OCUPA DOS FILAS A LA DERECHA CON DIAGNOSTICO PROFUNDO DEBAJO; DNS Y DOBLE PILA VAN BAJO PING Y ANCHO DE
-        // BANDA. LOS UMBRALES GARANTIZAN QUE LA TABLA DNS QUEPA EN SU CELDA. CADA CUARTETO ES COLUMNA, FILA, ANCHO Y ALTO
+        // ANCHO: TRACEROUTE OCUPA DOS FILAS A LA DERECHA CON DIAGNOSTICO PROFUNDO DEBAJO; DNS Y DOBLE PILA, A MITADES IGUALES, VAN BAJO
+        // PING Y ANCHO DE BANDA. LOS UMBRALES GARANTIZAN QUE LA TABLA DNS QUEPA EN SU CELDA. CUARTETO: COLUMNA, FILA, ANCHO Y ALTO
         mosaic = ResponsiveGrid.cards(cardPing, cardBw, cardTrace, cardDeep, cardDns, path.dualNode(), path.wifiNode())
-                .layout(1200, 12, 0, 0, 4, 1, 4, 0, 4, 1, 8, 0, 4, 2, 8, 2, 4, 1, 0, 1, 5, 1, 5, 1, 3, 1, 0, 2, 8, 1)
+                .layout(1490, 6, 0, 0, 2, 1, 2, 0, 2, 1, 4, 0, 2, 2, 4, 2, 2, 1, 0, 1, 2, 1, 2, 1, 2, 1, 0, 2, 4, 1)
                 .layout(1000, 2, 0, 0, 1, 1, 1, 0, 1, 1, 0, 1, 2, 1, 0, 2, 2, 1, 0, 3, 1, 1, 1, 3, 1, 1, 0, 4, 2, 1)
                 .layout(680, 2, 0, 0, 1, 1, 1, 0, 1, 1, 0, 1, 2, 1, 0, 2, 1, 1, 0, 3, 2, 1, 1, 2, 1, 1, 0, 4, 2, 1)
                 .layout(0, 1);
@@ -193,13 +199,18 @@ public final class DashboardScreen {
         return views;
     }
 
-    /** Selector de vistas y resumen de avisos que la ventana coloca en su barra de título. */
+    /** Selector de vistas que la ventana coloca en su barra de título. */
     public Node header() {
-        return header;
+        return viewSelector.node();
     }
 
     public Node overviewNode() {
         return overviewCard;
+    }
+
+    /** Estado del cajón de avisos: oculto sin avisos, asomando su borde bajo la cabecera o desplegado bajo el puntero. */
+    public Drawer drawer() {
+        return drawer;
     }
 
     public View view() {
@@ -211,12 +222,6 @@ public final class DashboardScreen {
         shownView = next;
         viewSelector.select(next);
         for (Map.Entry<View, ScrollPane> page: pages.entrySet()) show(page.getValue(), page.getKey() == next);
-    }
-
-    public void overviewCompact(boolean compact) {
-        overviewCompact = compact;
-        show(overviewKicker, !compact);
-        show(overviewWarnings, !compact);
     }
 
     public void testAdapterAction(Consumer<Adapter> action) {
@@ -254,22 +259,82 @@ public final class DashboardScreen {
 
     // ===================== ESTADO GENERAL =====================
 
-    // CABECERA: ESTADO GLOBAL Y AVISOS QUE REVELAN SU BLOQUE DE ORIGEN.
-    private void overviewBanner() {
+    // CAJON DE AVISOS: ESTADO GLOBAL Y BOTONES QUE REVELAN SU BLOQUE; EL RECORTE DEL ANFITRION LO ESCONDE TRAS LA CABECERA
+    private void overviewDrawer(StackPane host) {
         FxmlView view = new FxmlView("/ui/screens/dashboard-overview.fxml");
         overviewCard = view.root();
         overviewIcon = view.node("icon");
         overviewGlyph = glyph(I_WARN, 18);
         overviewIcon.getChildren().add(overviewGlyph);
-        overviewKicker = view.node("kicker");
         overviewState = view.node("state");
         overviewWarnings = view.node("warnings");
+        overviewEdge = view.node("edge");
         boxState(overviewCard, State.NEUTRAL);
+        Rectangle clip = new Rectangle();
+        clip.widthProperty().bind(host.widthProperty());
+        clip.heightProperty().bind(host.heightProperty());
+        host.setClip(clip);
+        StackPane.setMargin(overviewCard, new Insets(0, 20, 0, 20));
+        host.getChildren().add(overviewCard);
+        motion = new TranslateTransition(Duration.millis(260), overviewCard);
+        motion.setOnFinished(event -> overviewCard.setVisible(drawer != Drawer.HIDDEN));
+        // RECOGIDO SOLO SU BORDE ES ALCANZABLE: ENTRAR CON EL PUNTERO LO DESPLIEGA Y SALIR LO RECOGE. MIENTRAS SE RECOGE
+        // TRAS ELEGIR UN AVISO, EL BORDE PASA BAJO EL PUNTERO QUIETO Y NO DEBE VOLVER A ABRIRLO
+        overviewCard.setOnMouseEntered(event -> {
+            if (drawer == Drawer.PEEK && motion.getStatus() != Animation.Status.RUNNING) slide(Drawer.OPEN);
+        });
+        overviewCard.setOnMouseExited(event -> {
+            if (drawer == Drawer.OPEN) slide(Drawer.PEEK);
+        });
+        // LA ALTURA Y LA POSICION DEL BORDE SOLO SE CONOCEN AL DISPONER Y CAMBIAN CON LOS AVISOS: EL DESTINO SE RECALCULA
+        // SIN ANIMAR; EL BORDE SE COLOCA DESPUES DE MEDIR EL CAJON, POR ESO AMBOS AVISAN
+        overviewCard.heightProperty().addListener((observable, previous, height) -> settle());
+        overviewEdge.layoutYProperty().addListener((observable, previous, layoutY) -> settle());
+    }
+
+    private void settle() {
+        double target = target();
+        if (Double.isNaN(target)) return;
+        if (motion.getStatus() == Animation.Status.RUNNING) {
+            motion.stop();
+            motion.setToY(target);
+            motion.playFromStart();
+        } else {
+            overviewCard.setTranslateY(target);
+            overviewCard.setVisible(drawer != Drawer.HIDDEN);
+        }
+    }
+
+    // BAJA CON ease-out (ASOMAR, DESPLEGAR) Y SUBE CON ease-in (RECOGER, ESCONDER); SIN MEDIR, EL OYENTE DE ALTURA LO COLOCA
+    private void slide(Drawer next) {
+        boolean lowering = next.ordinal() > drawer.ordinal();
+        drawer = next;
+        double target = target();
+        if (Double.isNaN(target)) {
+            overviewCard.setVisible(next != Drawer.HIDDEN);
+            return;
+        }
+        overviewCard.setVisible(true);
+        motion.stop();
+        motion.setToY(target);
+        motion.setInterpolator(lowering ? Interpolator.EASE_OUT : Interpolator.EASE_IN);
+        motion.playFromStart();
+    }
+
+    // DESTINO VERTICAL DEL ESTADO: TODO EL CAJON TRAS LA CABECERA, SOLO SU BORDE A LA VISTA O DESPLEGADO; NaN SIN MEDIR
+    private double target() {
+        double height = overviewCard.getHeight();
+        if (height <= 0) return Double.NaN;
+        return switch (drawer) {
+            case HIDDEN -> -height;
+            case PEEK -> -overviewEdge.getLayoutY();
+            case OPEN -> 0;
+        };
     }
 
     private void updateNotice(String id, String title, State state, boolean measured, Node target) {
         Notice notice = new Notice(id, title, state, measured, target);
-        // LAS SONDAS REPITEN EL MISMO AVISO VARIAS VECES POR SEGUNDO; SIN CAMBIOS NO SE RECONSTRUYE LA CABECERA
+        // LAS SONDAS REPITEN EL MISMO AVISO VARIAS VECES POR SEGUNDO; SIN CAMBIOS NO SE RECONSTRUYE LA TIRA
         if (notice.equals(notices.put(id, notice))) return;
         List<Notice> problems = notices.values().stream()
                 .filter(n -> n.measured() && (n.state() == State.BAD || n.state() == State.AMBER))
@@ -279,23 +344,22 @@ public final class DashboardScreen {
                 })
                 .toList();
         overviewIcon.getStyleClass().removeAll("nx-overview-warn", "nx-overview-bad");
-        if (!problems.isEmpty()) {
-            boolean bad = problems.stream().anyMatch(n -> n.state() == State.BAD);
-            boxState(overviewCard, bad ? State.BAD : State.AMBER);
-            overviewIcon.getStyleClass().add(bad ? "nx-overview-bad" : "nx-overview-warn");
-            overviewGlyph.setText(bad ? I_X_C : I_WARN);
-            overviewState.setText(problems.size() + (problems.size() == 1 ? " aviso" : " avisos"));
-            int visible = Math.min(2, problems.size());
-            List<Node> buttons = new ArrayList<>(visible + 1);
-            for (int i = 0; i < visible; i++) buttons.add(overviewButton(problems.get(i)));
-            if (problems.size() > visible) buttons.add(tag("+" + (problems.size() - visible), "nx-tag-neutral"));
-            overviewWarnings.getChildren().setAll(buttons);
-            overviewCompact(overviewCompact);
-            show(overviewCard, true);
-        } else {
+        if (problems.isEmpty()) {
             overviewWarnings.getChildren().clear();
-            show(overviewCard, false);
+            if (drawer != Drawer.HIDDEN) slide(Drawer.HIDDEN);
+            return;
         }
+        boolean bad = problems.stream().anyMatch(n -> n.state() == State.BAD);
+        boxState(overviewCard, bad ? State.BAD : State.AMBER);
+        overviewIcon.getStyleClass().add(bad ? "nx-overview-bad" : "nx-overview-warn");
+        overviewGlyph.setText(bad ? I_X_C : I_WARN);
+        overviewState.setText(problems.size() + (problems.size() == 1 ? " aviso" : " avisos"));
+        int visible = Math.min(2, problems.size());
+        List<Node> buttons = new ArrayList<>(visible + 1);
+        for (int i = 0; i < visible; i++) buttons.add(overviewButton(problems.get(i)));
+        if (problems.size() > visible) buttons.add(tag("+" + (problems.size() - visible), "nx-tag-neutral"));
+        overviewWarnings.getChildren().setAll(buttons);
+        if (drawer == Drawer.HIDDEN) slide(Drawer.PEEK);
     }
 
     // CADA AVISO CONSERVA SU BOTON, SU GLIFO Y SU TOOLTIP; UNA ACTUALIZACION SOLO CAMBIA TEXTO Y CLASES DE ESTADO
@@ -306,7 +370,7 @@ public final class DashboardScreen {
             Button created = button("Aviso", glyph, null, false);
             created.getStyleClass().add("nx-overview-notice");
             created.setMinWidth(0);
-            created.setMaxWidth(132);
+            created.setMaxWidth(165);
             return created;
         });
         Label glyph = (Label) button.getGraphic();
@@ -314,7 +378,11 @@ public final class DashboardScreen {
         tint(glyph, notice.state());
         button.setText(notice.title());
         surface(button, notice.state());
-        button.setOnAction(e -> reveal(notice.target()));
+        // ELEGIR UN AVISO RECOGE EL CAJON ANTES DE SALTAR A SU BLOQUE
+        button.setOnAction(e -> {
+            slide(Drawer.PEEK);
+            reveal(notice.target());
+        });
         return tip(button, "Ir a " + notice.title());
     }
 
@@ -334,7 +402,8 @@ public final class DashboardScreen {
             Node content = page.getContent();
             Bounds bounds = content.sceneToLocal(target.localToScene(target.getBoundsInLocal()));
             double range = Math.max(1, content.getBoundsInLocal().getHeight() - page.getViewportBounds().getHeight());
-            page.setVvalue(Math.clamp((bounds.getMinY() - 12) / range, 0, 1));
+            // EL BLOQUE QUEDA BAJO EL BORDE DEL CAJON RECOGIDO, NUNCA TAPADO POR EL
+            page.setVvalue(Math.clamp((bounds.getMinY() - 24) / range, 0, 1));
             target.getStyleClass().remove("nx-jump-target");
             target.getStyleClass().add("nx-jump-target");
             PauseTransition pulse = new PauseTransition(Duration.seconds(1.2));
@@ -1082,6 +1151,11 @@ public final class DashboardScreen {
         DnsStatus(State state) {
             this.state = state;
         }
+    }
+
+    /** Posiciones del cajón de avisos: tras la cabecera, asomando su borde o desplegado. */
+    public enum Drawer {
+        HIDDEN, PEEK, OPEN
     }
 
     /** Vistas del diagnóstico con su icono; el orden define el del selector de la cabecera. */
