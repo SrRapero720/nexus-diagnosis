@@ -10,10 +10,10 @@
             <VBox fx:id="networkContent" styleClass="nx-view" />
         </content>
     </ScrollPane>
-    <!-- VISTA SEGURIDAD: TLS, RAÍCES Y SERVICIOS. -->
-    <ScrollPane fx:id="securityView" fitToWidth="true" styleClass="nx-edge-scroll" visible="false" managed="false">
+    <!-- VISTA HERRAMIENTAS: UTILIDADES DE RED LOCAL. -->
+    <ScrollPane fx:id="toolsView" fitToWidth="true" styleClass="nx-edge-scroll" visible="false" managed="false">
         <content>
-            <VBox fx:id="securityContent" styleClass="nx-view" />
+            <VBox fx:id="toolsContent" styleClass="nx-view" />
         </content>
     </ScrollPane>
     <!-- CAJÓN DE AVISOS: FLOTA BAJO LA CABECERA SOBRE LA VISTA ACTIVA; SU RECORTE LO ESCONDE TRAS ELLA SIN MOVER NADA. -->

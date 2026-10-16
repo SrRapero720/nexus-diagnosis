@@ -2,6 +2,8 @@ package mx.nexus.diagnosis.ui.screens;
 
 import mx.nexus.diagnosis.component.DeepDiagnosis;
 import mx.nexus.diagnosis.component.HotVisor;
+import mx.nexus.diagnosis.component.Interference;
+import mx.nexus.diagnosis.component.TlsInspect;
 import mx.nexus.diagnosis.data.Adapter;
 import mx.nexus.diagnosis.data.BufferbloatResult;
 import mx.nexus.diagnosis.data.Computer;
@@ -15,18 +17,15 @@ import mx.nexus.diagnosis.data.Segment;
 import mx.nexus.diagnosis.data.State;
 import mx.nexus.diagnosis.data.TopologyUpstream;
 import mx.nexus.diagnosis.data.Wan;
-import mx.nexus.diagnosis.nativebridge.BridgeAudit;
-import mx.nexus.diagnosis.nativebridge.Etw;
-import mx.nexus.diagnosis.nativebridge.Wfp;
 import mx.nexus.diagnosis.report.DnsVerdict;
 import mx.nexus.diagnosis.report.InterferenceVerdict;
 import mx.nexus.diagnosis.report.PathVerdict;
+import mx.nexus.diagnosis.ui.components.DeepPane;
 import mx.nexus.diagnosis.ui.components.DeviceTable;
 import mx.nexus.diagnosis.ui.components.FxmlView;
 import mx.nexus.diagnosis.ui.components.HotVisorPane;
 import mx.nexus.diagnosis.ui.components.LatencyChart;
 import mx.nexus.diagnosis.ui.components.NetworkPathPane;
-import mx.nexus.diagnosis.ui.components.SecurityPane;
 import mx.nexus.diagnosis.ui.components.SpeedGauge;
 import mx.nexus.diagnosis.ui.components.TraceMode;
 import java.util.*;
@@ -55,7 +54,7 @@ import static mx.nexus.diagnosis.config.NexusConfig.DNS;
 import static mx.nexus.diagnosis.config.NexusConfig.PING;
 import static mx.nexus.diagnosis.ui.components.Components.*;
 
-// VISTA PRINCIPAL: CABECERA DE VISTAS Y AVISOS, VISTA DE RED Y VISTA DE SEGURIDAD; CONSTRUYE EL ÁRBOL UNA VEZ.
+// VISTA PRINCIPAL: CABECERA DE VISTAS Y AVISOS, VISTA DE RED Y VISTA DE HERRAMIENTAS; CONSTRUYE EL ÁRBOL UNA VEZ.
 // EL CONTROLADOR ACTUALIZA LOS NODOS MUTABLES CON DATOS EN VIVO.
 public final class DashboardScreen {
     private static final PseudoClass ACTIVE = PseudoClass.getPseudoClass("active");
@@ -76,6 +75,15 @@ public final class DashboardScreen {
             new TableColumnSpec("DNSSEC", 48, Pos.CENTER, false),
             new TableColumnSpec("Canal", 34, Pos.CENTER, false)
     };
+    // COLUMNAS DE LA INSPECCION TLS, LA CARA DE SEGURIDAD DEL BLOQUE DNS: HOST, ESTADO, EMISOR DE LA HOJA Y PROTOCOLO
+    private static final TableColumnSpec[] TLS_COLS = {
+            new TableColumnSpec("Host", 140, Pos.CENTER_LEFT, true),
+            new TableColumnSpec("Estado", 44, Pos.CENTER, false),
+            new TableColumnSpec("Emisor hoja", 120, Pos.CENTER_LEFT, false),
+            new TableColumnSpec("Protocolo", 65, Pos.CENTER_LEFT, false)
+    };
+    // MARCA DE UN CUERPO DE CARA: GUARDA COMO ELEGIR SU CARA PARA QUE reveal LA MUESTRE AL SALTAR A UN AVISO
+    private static final Object FACE = new Object();
 
     // VISTAS: CADA UNA CON SU PROPIO DESPLAZAMIENTO; EL SELECTOR DE LA CABECERA ELIGE LA VISIBLE
     private final StackPane views;
@@ -83,7 +91,7 @@ public final class DashboardScreen {
     private final Segmented<View> viewSelector;
     private View shownView = View.NETWORK;
     private final NetworkPathPane path;
-    private final SecurityPane security;
+    private final DeepPane deep;
 
     // RESUMEN GENERAL: RETIENE EL ULTIMO ESTADO MEDIDO POR DOMINIO Y APUNTA AL BLOQUE QUE EXPLICA CADA AVISO.
     // EL CAJON CUELGA BAJO LA CABECERA: OCULTO SIN AVISOS, ASOMA SU BORDE CON ELLOS Y SE DESPLIEGA BAJO EL PUNTERO
@@ -127,9 +135,11 @@ public final class DashboardScreen {
     // DNSSEC Y CANAL), CADA UNO CON SU PROPIO AVISO
     private VerdictRow dnsSecurityV;
     private State dnsResolution = State.NEUTRAL, dnsSecurity = State.NEUTRAL;
-    // DIAGNOSTICO PROFUNDO: PROGRESO, MOTOR WFP, PUENTE/REENVIO, FILTROS ALE, MUESTRA ETW Y EVENTOS ETW
-    private Label deepProgress;
-    private VerdictRow deepV, bridgeV, filtersV, etwSampleV, etwEventsV;
+    // CARA DE SEGURIDAD DEL BLOQUE DNS: LA INSPECCION TLS CON SU VEREDICTO EN LA CABECERA Y SU TABLA POR HOST
+    private VerdictRow tlsV;
+    private Table tlsTable;
+    private List<TlsInspect.Chain> displayedChains;
+    private State tlsState = State.NEUTRAL;
 
     // MOSAICO DE PRUEBAS QUE SE REFLUYE SEGUN EL ANCHO
     private final ResponsiveGrid mosaic;
@@ -158,7 +168,7 @@ public final class DashboardScreen {
         FxmlView view = new FxmlView("/ui/screens/dashboard.fxml");
         views = view.root();
         pages.put(View.NETWORK, view.node("networkView"));
-        pages.put(View.SECURITY, view.node("securityView"));
+        pages.put(View.TOOLS, view.node("toolsView"));
         overviewDrawer(view.node("notices"));
         // ICONO Y TEXTO POR VISTA; EL SELECTOR NUNCA SE COMPRIME: LA MARCA DE LA BARRA DE TITULO CEDE ANTES QUE EL
         viewSelector = markedSegmented(List.of(View.values()), View::label, next -> glyph(next.glyph(), 15), View.NETWORK, this::view);
@@ -166,11 +176,11 @@ public final class DashboardScreen {
         viewSelector.node().setMinSize(Region.USE_PREF_SIZE, Region.USE_PREF_SIZE);
         viewSelector.node().setMaxSize(Region.USE_PREF_SIZE, Region.USE_PREF_SIZE);
         path = new NetworkPathPane(this::updateNotice);
-        security = new SecurityPane(this::updateNotice);
+        deep = new DeepPane(this::updateNotice);
         cardPing = pingCard();
         cardBw = bwCard();
         cardTrace = traceCard();
-        cardDeep = deepCard();
+        cardDeep = deep.node();
         cardDns = dnsCard();
         // ANCHO: TRACEROUTE OCUPA DOS FILAS A LA DERECHA CON DIAGNOSTICO PROFUNDO DEBAJO; DNS Y DOBLE PILA, A MITADES IGUALES, VAN BAJO
         // PING Y ANCHO DE BANDA. LOS UMBRALES GARANTIZAN QUE LA TABLA DNS QUEPA EN SU CELDA. CUARTETO: COLUMNA, FILA, ANCHO Y ALTO
@@ -182,13 +192,15 @@ public final class DashboardScreen {
         mosaic.reflow(1300);
         resolvers(DNS.resolvers);
         view.<VBox>node("networkContent").getChildren().setAll(path.adaptersNode(), mosaic.node(), devicesCard());
-        view.<VBox>node("securityContent").getChildren().setAll(security.node());
+        // HERRAMIENTAS: LA VISTA SOLO ANUNCIA QUE AUN NO HAY UTILIDADES; LAS FUTURAS HERRAMIENTAS DE RED LOCAL VAN AQUI
+        VBox tools = card(new FxmlView("/ui/screens/dashboard-tools.fxml").root(), I_TOOLS, "Herramientas NeXus",
+                styled("Utilidades de red local", "nx-sub"), null);
+        tools.setId("tools-card");
+        view.<VBox>node("toolsContent").getChildren().setAll(tools);
         pages.get(View.NETWORK).viewportBoundsProperty().addListener((observable, previous, bounds) -> {
             mosaic.reflow(bounds.getWidth());
             path.reflow(bounds.getWidth());
         });
-        pages.get(View.SECURITY).viewportBoundsProperty().addListener((observable, previous, bounds) ->
-                security.reflow(bounds.getWidth()));
     }
 
     public void close() {
@@ -236,13 +248,15 @@ public final class DashboardScreen {
         return path;
     }
 
-    public SecurityPane security() {
-        return security;
-    }
-
     /** Etiqueta de progreso de la sonda elevada dentro de su tarjeta; vacía se oculta. */
     public Label deepProgress() {
-        return deepProgress;
+        return deep.progress();
+    }
+
+    /** Receptor de los detalles que abren las píldoras clicables del adaptador y del diagnóstico profundo. */
+    public void detailAction(Consumer<Detail> action) {
+        path.detailAction(action);
+        deep.detailAction(action);
     }
 
     public void ipEditAction(Consumer<Adapter> action) {
@@ -386,28 +400,33 @@ public final class DashboardScreen {
         return tip(button, "Ir a " + notice.title());
     }
 
-    // CAMBIA A LA VISTA QUE CONTIENE EL BLOQUE, LO DESPLAZA A LA VISTA Y LO RESALTA UN MOMENTO
+    // CAMBIA A LA VISTA QUE CONTIENE EL DESTINO, ELIGE LA CARA QUE LO ALOJA Y DESPLAZA Y RESALTA UN MOMENTO SU TARJETA
     private void reveal(Node target) {
         View owner = null;
-        for (Node node = target; node != null && owner == null; node = node.getParent())
+        Node card = null;
+        for (Node node = target; node != null && owner == null; node = node.getParent()) {
+            if (node.hasProperties() && node.getProperties().get(FACE) instanceof Runnable face) face.run();
+            if (card == null && node.getStyleClass().contains("nx-card")) card = node;
             for (Map.Entry<View, ScrollPane> page: pages.entrySet()) if (node == page.getValue().getContent()) owner = page.getKey();
-        if (owner == null) return;
+        }
+        if (owner == null || card == null) return;
         view(owner);
         ScrollPane page = pages.get(owner);
+        Node block = card;
         Platform.runLater(() -> {
-            if (target.getScene() == null) return;
+            if (block.getScene() == null) return;
             // LA VISTA RECIEN MOSTRADA AUN NO SE HA MEDIDO: SE APLICA CSS Y SE DISPONE ANTES DE CALCULAR EL DESPLAZAMIENTO
             views.applyCss();
             views.layout();
             Node content = page.getContent();
-            Bounds bounds = content.sceneToLocal(target.localToScene(target.getBoundsInLocal()));
+            Bounds bounds = content.sceneToLocal(block.localToScene(block.getBoundsInLocal()));
             double range = Math.max(1, content.getBoundsInLocal().getHeight() - page.getViewportBounds().getHeight());
             // EL BLOQUE QUEDA BAJO EL BORDE DEL CAJON RECOGIDO, NUNCA TAPADO POR EL
             page.setVvalue(Math.clamp((bounds.getMinY() - 24) / range, 0, 1));
-            target.getStyleClass().remove("nx-jump-target");
-            target.getStyleClass().add("nx-jump-target");
+            block.getStyleClass().remove("nx-jump-target");
+            block.getStyleClass().add("nx-jump-target");
             PauseTransition pulse = new PauseTransition(Duration.seconds(1.2));
-            pulse.setOnFinished(e -> target.getStyleClass().remove("nx-jump-target"));
+            pulse.setOnFinished(e -> block.getStyleClass().remove("nx-jump-target"));
             pulse.play();
         });
     }
@@ -484,24 +503,6 @@ public final class DashboardScreen {
         return row;
     }
 
-    private VBox deepCard() {
-        FxmlView view = new FxmlView("/ui/screens/dashboard-deep.fxml");
-        deepProgress = collapseEmpty(view.node("progress"));
-        deepV = verdictRow();
-        updateVerdict(deepV, State.NEUTRAL, "Sin ejecutar", "El diagnóstico profundo automático requiere permisos de administrador");
-        filtersV = verdictRow();
-        bridgeV = verdictRow();
-        etwSampleV = verdictRow();
-        etwEventsV = verdictRow();
-        view.<VBox>node("body").getChildren().add(1, deepV.pill().node);
-        view.<HBox>node("filters").getChildren().add(filtersV.pill().node);
-        view.<HBox>node("bridge").getChildren().add(bridgeV.pill().node);
-        view.<HBox>node("sample").getChildren().add(etwSampleV.pill().node);
-        view.<HBox>node("events").getChildren().add(etwEventsV.pill().node);
-        return card(view.root(), I_UNLOCK, "Diagnóstico profundo",
-                styled("Sonda elevada: puente/ICS, motor WFP, filtros ALE y ETW", "nx-sub"), null);
-    }
-
     private VBox bwCard() {
         FxmlView view = new FxmlView("/ui/screens/dashboard-bandwidth.fxml");
         bwSub = styled("Listo", "nx-sub");
@@ -536,13 +537,51 @@ public final class DashboardScreen {
     private VBox dnsCard() {
         Table table = table(DNS_COLS);
         dnsRows = table.rows();
-        // EL TITULO YA NOMBRA LA COMPROBACION: EL VEREDICTO DE SEGURIDAD ES SOLO ICONO Y SU RESUMEN VIVE EN EL TOOLTIP
+        // EL TITULO YA NOMBRA CADA CARA: SU VEREDICTO ES SOLO ICONO Y EL RESUMEN VIVE EN EL TOOLTIP
         dnsSecurityV = verdictRow();
         show(dnsSecurityV.value(), false);
         dnsSecurityV.pill().node.getStyleClass().add("nx-icon-only");
-        VBox card = card(card(12, table.node()), I_GLOBE, "Comprobación DNS",
-                styled("Resolución, latencia y seguridad por servidor", "nx-sub"), dnsSecurityV.pill().node);
+        tlsV = verdictRow();
+        show(tlsV.value(), false);
+        tlsV.pill().node.getStyleClass().add("nx-icon-only");
+        tlsTable = table(TLS_COLS);
+        tlsTable.rows().getChildren().setAll(hint("Sin datos de inspección TLS"));
+        VBox card = faceted(I_GLOBE, "dns-facet",
+                new Face("Comprobación DNS", "Resolución, latencia y seguridad por servidor", dnsSecurityV.pill().node, table.node()),
+                new Face("Interceptación TLS", "Verificación de cadena contra cacerts y Windows", tlsV.pill().node, tlsTable.node()));
         card.setId("dns-check-card");
+        return card;
+    }
+
+    // TARJETA DE DOS CARAS: EL SELECTOR DE ICONOS DE LA CABECERA CAMBIA TITULO, SUBTITULO, VEREDICTO Y CUERPO; CADA CUERPO
+    // RECUERDA COMO ELEGIR SU CARA PARA QUE reveal LA MUESTRE AL SALTAR A UN AVISO
+    private VBox faceted(String glyph, String selectorId, Face network, Face security) {
+        Label subtitle = styled(network.subtitle(), "nx-sub");
+        HBox trailing = new HBox(8, network.verdict(), security.verdict());
+        trailing.setAlignment(Pos.CENTER_RIGHT);
+        VBox card = card(card(12, network.body(), security.body()), glyph, network.title(), subtitle, trailing);
+        Label title = (Label) card.lookup(".nx-card-title");
+        Consumer<Facet> swap = facet -> {
+            Face shown = facet == Facet.NETWORK ? network : security;
+            title.setText(shown.title());
+            subtitle.setText(shown.subtitle());
+            show(network.verdict(), facet == Facet.NETWORK);
+            show(security.verdict(), facet == Facet.SECURITY);
+            show(network.body(), facet == Facet.NETWORK);
+            show(security.body(), facet == Facet.SECURITY);
+        };
+        Segmented<Facet> faces = segmented(List.of(Facet.values()), Facet::label, Facet::glyph, Facet.NETWORK, swap);
+        faces.node().setId(selectorId);
+        trailing.getChildren().add(faces.node());
+        swap.accept(Facet.NETWORK);
+        network.body().getProperties().put(FACE, (Runnable) () -> {
+            faces.select(Facet.NETWORK);
+            swap.accept(Facet.NETWORK);
+        });
+        security.body().getProperties().put(FACE, (Runnable) () -> {
+            faces.select(Facet.SECURITY);
+            swap.accept(Facet.SECURITY);
+        });
         return card;
     }
 
@@ -602,7 +641,8 @@ public final class DashboardScreen {
         card.getChildren().add(table.node());
         subnets(List.of(new Segment(PLACEHOLDER_ID, "", null, "Explorando la red local", Segment.Kind.PRIMARY_DHCP,
                 Segment.Layout.CHAIN, 0, List.of(), "", PLACEHOLDER_ID)));
-        return card(card, I_DEVICES, "Conexiones, rutas y dispositivos", null, deviceCount);
+        return card(card, I_DEVICES, "Conexiones, rutas y dispositivos",
+                styled("Croquis de la LAN y dispositivos conectados", "nx-sub"), deviceCount);
     }
 
     // LA SELECCION PERTENECE A LA RUTA ESTABLE, NUNCA A SU CIDR NI A SU POSICION EN EL ARBOL.
@@ -918,8 +958,54 @@ public final class DashboardScreen {
         dnsSecurity = measured ? state : State.NEUTRAL;
         updateVerdict(dnsSecurityV, dnsSecurity, summary, "Seguridad DNS: " + summary + " · DoH " + word(doh) + " · DoT "
                 + word(dot) + " · DNSSEC " + word(dnssec) + " · Canal " + word(leaks));
-        boxState(cardDns, State.worst(false, dnsResolution, dnsSecurity));
+        dnsTint();
         updateNotice("dns-security", "Seguridad DNS", state, measured, cardDns);
+    }
+
+    /** Foto de interferencia: la inspección TLS va a la cara de seguridad del bloque DNS; raíces y servicios, al profundo. */
+    public void updateInterference(Interference it, boolean wifiPresent) {
+        if (it == null) return;
+        updateTls(it.tls());
+        deep.updateInterference(it, wifiPresent);
+    }
+
+    // INSPECCION TLS: VEREDICTO GLOBAL EN LA CABECERA DE LA CARA DE SEGURIDAD Y UNA FILA POR HOST; EL AVISO APUNTA AL
+    // CUERPO DE LA CARA PARA QUE reveal LA ELIJA
+    private void updateTls(TlsInspect.Verdict v) {
+        if (v == null) {
+            updateVerdict(tlsV, State.NEUTRAL, "Sin datos", "Inspección TLS sin datos");
+            displayedChains = null;
+            tlsTable.rows().getChildren().setAll(hint("Sin datos de inspección TLS"));
+            tlsState = State.NEUTRAL;
+            dnsTint();
+            updateNotice("tls", "Interceptación TLS", State.NEUTRAL, false, tlsTable.node());
+            return;
+        }
+        tlsState = InterferenceVerdict.tlsState(v.overall());
+        updateVerdict(tlsV, tlsState, InterferenceVerdict.tlsText(v.overall()),
+                "Veredicto global: " + InterferenceVerdict.tlsText(v.overall())
+                        + (!v.flaggedHosts().isEmpty() ? " — hosts: " + String.join(", ", v.flaggedHosts()) : ""));
+        if (!v.chains().equals(displayedChains)) {
+            List<Node> rows = new ArrayList<>();
+            for (TlsInspect.Chain chain: v.chains()) {
+                String issuer = chain.leafIssuerOrg() != null && !chain.leafIssuerOrg().isBlank() ? chain.leafIssuerOrg() : chain.leafIssuer();
+                Label protocol = styled(chain.protocol(), "nx-cell");
+                tint(protocol, State.NEUTRAL);
+                rows.add(columnRow(true, TLS_COLS, copyCell(chain.host(), SCALE_LABEL, Tone.TEXT),
+                        statusIcon(InterferenceVerdict.chainState(chain), InterferenceVerdict.chainStateText(chain) + " · " + chain.detail()),
+                        copyCell(issuer, SCALE_LABEL, Tone.MUTED), protocol));
+            }
+            if (rows.isEmpty()) rows.add(hint("Sin cadenas registradas"));
+            tlsTable.rows().getChildren().setAll(rows);
+            displayedChains = List.copyOf(v.chains());
+        }
+        dnsTint();
+        updateNotice("tls", "Interceptación TLS", tlsState, true, tlsTable.node());
+    }
+
+    // LA TARJETA PINTA EL PEOR DE SUS TRES JUICIOS: RESOLUCION, SEGURIDAD DNS E INSPECCION TLS, AUNQUE LA CARA ESTE OCULTA
+    private void dnsTint() {
+        boxState(cardDns, State.worst(false, dnsResolution, dnsSecurity, tlsState));
     }
 
     // LA RESOLUCION JUZGA LAS FILAS: TODOS LOS SERVIDORES FALLAN = ERROR; ALGUNO FALLA O DEGRADA = AVISO
@@ -932,7 +1018,7 @@ public final class DashboardScreen {
             boolean degraded = resolverStates.values().stream().anyMatch(status -> status == DnsStatus.DEGRADED);
             dnsResolution = errors == resolverStates.size() ? State.BAD : errors > 0 || degraded ? State.AMBER : State.GOOD;
         }
-        boxState(cardDns, State.worst(false, dnsResolution, dnsSecurity));
+        dnsTint();
         updateNotice("dns", "DNS", dnsResolution, complete, cardDns);
     }
 
@@ -1061,26 +1147,9 @@ public final class DashboardScreen {
         updateNotice("trace", "Traceroute", state, complete, cardTrace);
     }
 
-    // DIAGNOSTICO PROFUNDO: RESULTADO DE LA SONDA ELEVADA (MOTOR + FILTROS + ETW) O ESTADO HONESTO
+    /** Resultado de la sonda elevada (motor WFP, puente, filtros y ETW) para las píldoras del diagnóstico profundo. */
     public void updateDeepDiagnosis(DeepDiagnosis.DeepResult r) {
-        State deepState = InterferenceVerdict.deepState(r);
-        updateVerdict(deepV, deepState, InterferenceVerdict.deepText(r), InterferenceVerdict.deepText(r));
-        Wfp.FilterSummary f = r != null ? r.filters() : null;
-        State filtersState = InterferenceVerdict.filtersState(f);
-        updateVerdict(filtersV, filtersState, InterferenceVerdict.filtersText(f), InterferenceVerdict.filtersText(f));
-        BridgeAudit.Audit bridge = r != null ? r.bridgeAudit() : null;
-        State bridgeState = InterferenceVerdict.bridgeState(bridge);
-        updateVerdict(bridgeV, bridgeState, InterferenceVerdict.bridgeText(bridge), InterferenceVerdict.bridgeDetail(bridge));
-        Etw.Sample s = r != null ? r.etw() : null;
-        State sampleState = InterferenceVerdict.etwSampleState(s);
-        updateVerdict(etwSampleV, sampleState, InterferenceVerdict.etwSampleText(s), InterferenceVerdict.etwSampleText(s));
-        // RESUMEN POR EVENTO: RETRANSMISIONES, RST Y FALLOS DE CONEXION DE LA VENTANA MUESTREADA
-        Etw.Events ev = r != null ? r.etwEvents() : null;
-        State eventsState = InterferenceVerdict.etwEventsState(ev);
-        updateVerdict(etwEventsV, eventsState, InterferenceVerdict.etwEventsText(ev), InterferenceVerdict.etwEventsText(ev));
-        State overall = State.worst(false, deepState, bridgeState, filtersState, sampleState, eventsState);
-        boxState(cardDeep, overall);
-        updateNotice("deep", "Diagnóstico profundo", overall, r != null, cardDeep);
+        deep.updateDeep(r);
     }
 
     public void updateBandwidth(double mbps, boolean upload, String centerLabel, String pingLine, String phaseSub) {
@@ -1137,6 +1206,9 @@ public final class DashboardScreen {
 
     private record Notice(String id, String title, State state, boolean measured, Node target) {}
 
+    // CARA DE UNA TARJETA: TITULO, SUBTITULO, VEREDICTO DE CABECERA Y CUERPO QUE SE MUESTRAN JUNTOS
+    private record Face(String title, String subtitle, Node verdict, Node body) {}
+
     // CUATRO PILDORAS DE SEGURIDAD DE UNA FILA DNS (DoH, DoT, DNSSEC, CANAL), REPINTADAS POR IP AL LLEGAR CADA BARRIDO
     private record DnsPills(StatePill doh, StatePill dot, StatePill dnssec, StatePill leaks) {}
 
@@ -1160,7 +1232,7 @@ public final class DashboardScreen {
 
     /** Vistas del diagnóstico con su icono; el orden define el del selector de la cabecera. */
     public enum View {
-        NETWORK("Red", I_NETWORK), SECURITY("Seguridad", I_SHIELD);
+        NETWORK("Red", I_NETWORK), TOOLS("Herramientas", I_TOOLS);
 
         private final String label, glyph;
 
@@ -1172,6 +1244,22 @@ public final class DashboardScreen {
         public String label() { return label; }
 
         public String glyph() { return glyph; }
+    }
+
+    // CARAS DE UNA TARJETA DE DOS CARAS: RED (LA COMPROBACION) Y SEGURIDAD (LA INSPECCION); SOLO ICONO CON SU TOOLTIP
+    private enum Facet {
+        NETWORK("Red", I_NETWORK), SECURITY("Seguridad", I_SHIELD);
+
+        private final String label, glyph;
+
+        Facet(String label, String glyph) {
+            this.label = label;
+            this.glyph = glyph;
+        }
+
+        String label() { return label; }
+
+        String glyph() { return glyph; }
     }
 
     // ACCIONES PUNTUALES DE UNA FILA LAN; LA VISTA SOLO ENTREGA EL DISPOSITIVO Y NUNCA EJECUTA RED.

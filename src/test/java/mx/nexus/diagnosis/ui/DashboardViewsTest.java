@@ -13,6 +13,7 @@ import mx.nexus.diagnosis.nativebridge.Etw;
 import mx.nexus.diagnosis.nativebridge.NetServices;
 import mx.nexus.diagnosis.nativebridge.RootStore;
 import mx.nexus.diagnosis.ui.components.Components;
+import mx.nexus.diagnosis.ui.components.Components.Detail;
 import mx.nexus.diagnosis.ui.screens.DashboardScreen;
 import mx.nexus.diagnosis.ui.screens.DashboardScreen.Drawer;
 import mx.nexus.diagnosis.ui.screens.DashboardScreen.TraceRow;
@@ -20,6 +21,7 @@ import mx.nexus.diagnosis.ui.screens.DashboardScreen.View;
 import java.time.Instant;
 import java.util.List;
 import java.util.Map;
+import java.util.NoSuchElementException;
 import java.util.concurrent.FutureTask;
 import java.util.concurrent.TimeUnit;
 import javafx.application.Platform;
@@ -48,8 +50,8 @@ import org.junit.jupiter.api.Test;
 import static mx.nexus.diagnosis.config.NexusConfig.PING;
 import static org.junit.jupiter.api.Assertions.*;
 
-// VERIFICA LAS VISTAS RED | SEGURIDAD: SELECTOR, DESPLAZAMIENTO PROPIO, AVISOS QUE CAMBIAN DE VISTA, LA TARJETA DNS
-// UNIFICADA Y EL DIAGNOSTICO PROFUNDO BAJO EL TRACEROUTE.
+// VERIFICA LAS VISTAS RED | HERRAMIENTAS: SELECTOR, DESPLAZAMIENTO PROPIO, AVISOS QUE VUELVEN A SU TARJETA, LA TARJETA
+// DNS DE DOS CARAS Y EL DIAGNOSTICO PROFUNDO CON SUS PILDORAS BAJO EL TRACEROUTE.
 class DashboardViewsTest {
     private static final Ip CLOUDFLARE = Ip.parse("1.1.1.1");
 
@@ -63,63 +65,105 @@ class DashboardViewsTest {
         fx(() -> {
             DashboardScreen dashboard = new DashboardScreen();
             StackPane root = frame(dashboard, 1320);
-            ScrollPane network = (ScrollPane) root.lookup("#networkView"), security = (ScrollPane) root.lookup("#securityView");
+            ScrollPane network = (ScrollPane) root.lookup("#networkView"), tools = (ScrollPane) root.lookup("#toolsView");
             HBox selector = (HBox) root.lookup("#dashboard-view");
             ToggleButton networkButton = (ToggleButton) selector.getChildren().get(0);
-            ToggleButton securityButton = (ToggleButton) selector.getChildren().get(1);
+            ToggleButton toolsButton = (ToggleButton) selector.getChildren().get(1);
             assertEquals(View.NETWORK, dashboard.view());
             assertTrue(network.isVisible() && network.isManaged());
-            assertFalse(security.isVisible() || security.isManaged());
-            // CADA OPCION LLEVA SU ICONO Y SU TEXTO
-            assertEquals(List.of("Red", "Seguridad"), List.of(networkButton.getText(), securityButton.getText()));
-            assertEquals(Components.I_SHIELD, ((Label) securityButton.getGraphic()).getText());
+            assertFalse(tools.isVisible() || tools.isManaged());
+            // CADA OPCION LLEVA SU ICONO Y SU TEXTO; LA VISTA DE SEGURIDAD Y EL BOTON DE HERRAMIENTAS NEXUS YA NO EXISTEN
+            assertEquals(List.of("Red", "Herramientas"), List.of(networkButton.getText(), toolsButton.getText()));
+            assertEquals(Components.I_TOOLS, ((Label) toolsButton.getGraphic()).getText());
+            assertNull(root.lookup("#securityView"));
+            assertNull(root.lookup("#nexus-tools-button"));
 
-            securityButton.fire();
-            assertEquals(View.SECURITY, dashboard.view());
-            assertTrue(security.isVisible() && security.isManaged());
+            toolsButton.fire();
+            assertEquals(View.TOOLS, dashboard.view());
+            assertTrue(tools.isVisible() && tools.isManaged());
             assertFalse(network.isVisible() || network.isManaged());
-            securityButton.fire();
-            assertTrue(securityButton.isSelected(), "pressing the active view keeps it selected");
-            assertEquals(View.SECURITY, dashboard.view());
+            toolsButton.fire();
+            assertTrue(toolsButton.isSelected(), "pressing the active view keeps it selected");
+            assertEquals(View.TOOLS, dashboard.view());
+            // LA VISTA DE HERRAMIENTAS HEREDA EL CONTENIDO DEL ANTIGUO DIALOGO: UNA TARJETA QUE ANUNCIA QUE AUN NO HAY UTILIDADES
+            Node card = card(tools, "Herramientas NeXus");
+            assertSame(card, tools.lookup("#tools-card"));
+            List<String> labels = card.lookupAll(".label").stream().map(Label.class::cast).map(Label::getText).toList();
+            assertTrue(labels.containsAll(List.of("Utilidades de red local", "Sin herramientas disponibles por ahora")), labels.toString());
 
             dashboard.view(View.NETWORK);
-            assertTrue(networkButton.isSelected() && !securityButton.isSelected());
+            assertTrue(networkButton.isSelected() && !toolsButton.isSelected());
             assertTrue(network.isVisible());
 
             // TECLADO: SOLO LA OPCION ACTIVA ES PARADA DE TAB Y LAS FLECHAS CAMBIAN LA VISTA, DANDO LA VUELTA EN LOS EXTREMOS
-            assertTrue(networkButton.isFocusTraversable() && !securityButton.isFocusTraversable());
+            assertTrue(networkButton.isFocusTraversable() && !toolsButton.isFocusTraversable());
             selector.fireEvent(new KeyEvent(KeyEvent.KEY_PRESSED, "", "", KeyCode.RIGHT, false, false, false, false));
-            assertEquals(View.SECURITY, dashboard.view());
-            assertTrue(securityButton.isFocusTraversable() && !networkButton.isFocusTraversable());
+            assertEquals(View.TOOLS, dashboard.view());
+            assertTrue(toolsButton.isFocusTraversable() && !networkButton.isFocusTraversable());
             selector.fireEvent(new KeyEvent(KeyEvent.KEY_PRESSED, "", "", KeyCode.RIGHT, false, false, false, false));
             assertEquals(View.NETWORK, dashboard.view());
             selector.fireEvent(new KeyEvent(KeyEvent.KEY_PRESSED, "", "", KeyCode.LEFT, false, false, false, false));
-            assertEquals(View.SECURITY, dashboard.view());
+            assertEquals(View.TOOLS, dashboard.view());
         });
     }
 
     @Test
-    void noticesSwitchToTheViewThatOwnsTheirCard() throws Exception {
+    void noticesReturnToTheNetworkViewAndRevealTheCardThatOwnsTheirTarget() throws Exception {
         DashboardScreen[] holder = new DashboardScreen[1];
         StackPane[] roots = new StackPane[1];
         fx(() -> {
             holder[0] = new DashboardScreen();
             roots[0] = frame(holder[0], 1320);
-            // UN BFE DETENIDO ES EL AVISO MAS GRAVE QUE PUEDE DAR LA VISTA DE SEGURIDAD
-            holder[0].security().updateInterference(new Interference(null, null, null,
+            holder[0].view(View.TOOLS);
+            // UN BFE DETENIDO ES EL AVISO MAS GRAVE DE LOS SERVICIOS; SU PILDORA VIVE EN EL DIAGNOSTICO PROFUNDO
+            holder[0].updateInterference(new Interference(null, null, null,
                     List.of(new NetServices.Service("BFE", "Motor de filtrado de base", 1, 2)), new Etw.EtwCapability(true, "")), false);
             assertTrue(holder[0].overviewNode().isVisible());
             notice(holder[0], "Servicios de red").fire();
         });
         fx(() -> {
-            assertEquals(View.SECURITY, holder[0].view());
-            assertTrue(card(roots[0], "Servicios de red").getStyleClass().contains("nx-jump-target"), "the revealed card pulses");
+            assertEquals(View.NETWORK, holder[0].view(), "the services badge lives in the network view");
+            Node deep = card(roots[0], "Diagnóstico profundo");
+            assertTrue(deep.getStyleClass().contains("nx-jump-target"), "the revealed card pulses");
+            assertTrue(deep.getStyleClass().contains("nx-box-bad"), "a stopped BFE paints the deep diagnosis card");
+            assertEquals("Servicios de red: 0/1", badge(deep, "deep-services").getText());
+            assertThrows(NoSuchElementException.class, () -> card(roots[0], "Servicios de red"), "no separate services card remains");
             holder[0].updateDeepDiagnosis(new DeepDiagnosis.DeepResult(DeepDiagnosis.State.FAILED, false, 5));
             notice(holder[0], "Diagnóstico profundo").fire();
         });
         fx(() -> {
             assertEquals(View.NETWORK, holder[0].view(), "deep diagnosis lives in the network view");
             assertTrue(card(roots[0], "Diagnóstico profundo").getStyleClass().contains("nx-jump-target"));
+        });
+    }
+
+    @Test
+    void deepCardHoldsTheServiceAndRootBadgesThatOpenTheirDetail() throws Exception {
+        fx(() -> {
+            DashboardScreen dashboard = new DashboardScreen();
+            populate(dashboard);
+            StackPane root = frame(dashboard, 1320);
+            Node deep = card(root, "Diagnóstico profundo");
+            Detail[] opened = new Detail[1];
+            dashboard.detailAction(detail -> opened[0] = detail);
+            // LOS DOS BLOQUES DE LA ANTIGUA VISTA DE SEGURIDAD SON AHORA PILDORAS "CLAVE: VALOR" EN SU PROPIA FILA
+            assertThrows(NoSuchElementException.class, () -> card(root, "Almacén de raíces"));
+            Label services = badge(deep, "deep-services"), rootsBadge = badge(deep, "deep-roots");
+            assertEquals("Servicios de red: 3/3", services.getText());
+            assertEquals("Almacén de raíces: Limpio", rootsBadge.getText());
+            assertSame(services.getParent().getParent(), rootsBadge.getParent().getParent(), "both badges share one row");
+            assertNotSame(services.getParent().getParent(), badge(deep, "deep-bridge").getParent().getParent(), "the probe badges form the other row");
+            assertEquals("Puente / reenvío: Puente Ethernet + Wi-Fi", badge(deep, "deep-bridge").getText());
+            assertEquals("Motor WFP: Abierto", badge(deep, "deep-engine").getText());
+            assertFalse(deep.lookupAll(".nx-key").stream().anyMatch(Node::isVisible), "no key labels remain beside the badges");
+            Event.fireEvent(services.getParent(), mouse(MouseEvent.MOUSE_CLICKED));
+            assertEquals("Servicios de red", opened[0].title());
+            // EL CUERPO ES UN DESPLAZAMIENTO AUN SIN SKIN: SE INSPECCIONA SU CONTENIDO
+            Node body = ((ScrollPane) opened[0].body()).getContent();
+            assertTrue(body.lookupAll(".label").stream().map(Label.class::cast).map(Label::getText).anyMatch("BFE"::equals));
+            Event.fireEvent(rootsBadge.getParent(), mouse(MouseEvent.MOUSE_CLICKED));
+            assertEquals("Almacén de raíces", opened[0].title());
+            assertEquals(Components.I_CERT, opened[0].glyph());
         });
     }
 
@@ -212,6 +256,57 @@ class DashboardViewsTest {
     }
 
     @Test
+    void dnsCardFlipsToTheTlsFaceAndATlsNoticeRevealsIt() throws Exception {
+        DashboardScreen[] holder = new DashboardScreen[1];
+        StackPane[] roots = new StackPane[1];
+        fx(() -> {
+            holder[0] = new DashboardScreen();
+            populate(holder[0]);
+            roots[0] = frame(holder[0], 1320);
+            VBox card = (VBox) roots[0].lookup("#dns-check-card");
+            HBox faces = (HBox) card.lookup("#dns-facet");
+            ToggleButton network = (ToggleButton) faces.getChildren().get(0), security = (ToggleButton) faces.getChildren().get(1);
+            // MISMO SELECTOR QUE TUVO LA CABECERA: SOLO ICONOS CON SU TOOLTIP Y RED ELEGIDA; LA VISTA DE SEGURIDAD YA NO TIENE TLS
+            assertTrue(network.isSelected() && network.getText().isEmpty() && security.getText().isEmpty());
+            assertEquals(List.of("Red", "Seguridad"), List.of(network.getTooltip().getText(), security.getTooltip().getText()));
+            assertEquals("Comprobación DNS", title(card));
+            Node host = card.lookupAll(".label").stream().filter(label -> "www.google.com".equals(((Label) label).getText())).findFirst().orElseThrow();
+            assertTrue(shown(card.lookup(".nx-dns-ms")) && !shown(host), "the DNS face is visible and the TLS face hidden");
+            assertEquals(List.of("Servidor", "Latencia/DNSSEC", "Estado", "DoH", "DoT", "DNSSEC", "Canal"), heads(card));
+            security.fire();
+            assertEquals("Interceptación TLS", title(card));
+            assertTrue(shown(host) && !shown(card.lookup(".nx-dns-ms")), "the TLS face replaces the DNS face");
+            assertEquals(List.of("Host", "Estado", "Emisor hoja", "Protocolo"), heads(card));
+            // LA CAPTURA DESPLAZA LA PAGINA HASTA LA TARJETA PARA MOSTRAR LA CARA TLS EN SU SITIO
+            ScrollPane page = (ScrollPane) roots[0].lookup("#networkView");
+            roots[0].applyCss();
+            roots[0].layout();
+            Node content = page.getContent();
+            double top = content.sceneToLocal(card.localToScene(card.getBoundsInLocal())).getMinY();
+            page.setVvalue(Math.clamp((top - 24) / Math.max(1, content.getBoundsInLocal().getHeight() - page.getViewportBounds().getHeight()), 0, 1));
+            roots[0].layout();
+            ThemeTest.snapshot(roots[0].getScene(), "dns-card-tls-face");
+            network.fire();
+            assertEquals("Comprobación DNS", title(card));
+            // UNA INTERCEPTACION TIÑE LA TARJETA AUNQUE SU CARA ESTE OCULTA Y SU AVISO LA ABRE
+            TlsInspect.Chain intercepted = new TlsInspect.Chain("www.google.com", TlsInspect.State.INTERCEPTED, "Raíz local",
+                    "CN=www.google.com", "CN=Proxy CA", "Proxy Corp", 2, "Proxy CA", "Proxy CA", Instant.now().minusSeconds(86_400),
+                    Instant.now().plusSeconds(86_400), "TLSv1.3", "TLS_AES_256_GCM_SHA384", "Proxy CA");
+            holder[0].updateInterference(new Interference(new TlsInspect.Verdict(List.of(intercepted), TlsInspect.State.INTERCEPTED,
+                    List.of("www.google.com")), null, null, List.of(), new Etw.EtwCapability(true, "")), false);
+            assertTrue(card.getStyleClass().contains("nx-box-bad"), "the hidden TLS face still paints the card");
+            notice(holder[0], "Interceptación TLS").fire();
+        });
+        fx(() -> {
+            VBox card = (VBox) roots[0].lookup("#dns-check-card");
+            assertEquals(View.NETWORK, holder[0].view());
+            assertEquals("Interceptación TLS", title(card), "the notice opens the face that holds its target");
+            assertTrue(((ToggleButton) ((HBox) card.lookup("#dns-facet")).getChildren().get(1)).isSelected());
+            assertTrue(card.getStyleClass().contains("nx-jump-target"));
+        });
+    }
+
+    @Test
     void backgroundEtwCapabilityDoesNotOverwriteTheDeepDiagnosisResult() throws Exception {
         fx(() -> {
             DashboardScreen dashboard = new DashboardScreen();
@@ -219,7 +314,7 @@ class DashboardViewsTest {
             dashboard.updateDeepDiagnosis(new DeepDiagnosis.DeepResult(DeepDiagnosis.State.FAILED, false, 5));
             Node deep = card(root, "Diagnóstico profundo");
             assertTrue(deep.getStyleClass().contains("nx-box-bad"));
-            dashboard.security().updateInterference(new Interference(null, null, null, List.of(), new Etw.EtwCapability(true, "")), false);
+            dashboard.updateInterference(new Interference(null, null, null, List.of(), new Etw.EtwCapability(true, "")), false);
             assertTrue(deep.getStyleClass().contains("nx-box-bad"));
             assertFalse(deep.lookupAll(".label").stream().map(Label.class::cast).anyMatch(label -> "Capacidad ETW".equals(label.getText())));
         });
@@ -238,14 +333,14 @@ class DashboardViewsTest {
             dashboard.updateDeepDiagnosis(new DeepDiagnosis.DeepResult(DeepDiagnosis.State.OK, true, 0, null, null, null, null, bridge));
             Node deep = card(root, "Diagnóstico profundo");
             assertTrue(deep.getStyleClass().contains("nx-box-bad"));
-            List<String> labels = deep.lookupAll(".label").stream().map(Label.class::cast).map(Label::getText).toList();
-            assertTrue(labels.containsAll(List.of("Puente / reenvío", "Puente activo con Ethernet y Wi-Fi")), labels.toString());
-            Region badge = deep.lookupAll(".nx-state-badge").stream().map(Region.class::cast)
-                    .filter(candidate -> candidate.lookupAll(".label").stream().map(Label.class::cast)
-                            .anyMatch(label -> "Puente activo con Ethernet y Wi-Fi".equals(label.getText())))
-                    .findFirst().orElseThrow();
-            assertTrue(badge.getAccessibleText().contains("\nEthernet=Ethernet [if=7]"));
-            assertTrue(badge.getAccessibleText().contains("\nWi-Fi=Wi-Fi [if=8]"));
+            // LA PILDORA RESUME EL VEREDICTO Y SU TOOLTIP CONSERVA LA EVIDENCIA LINEA A LINEA
+            Label badge = badge(deep, "deep-bridge");
+            assertEquals("Puente / reenvío: Puente Ethernet + Wi-Fi", badge.getText());
+            Region pill = (Region) badge.getParent();
+            assertTrue(pill.getStyleClass().contains("nx-state-bad"));
+            assertTrue(pill.getAccessibleText().contains("Puente activo con Ethernet y Wi-Fi"));
+            assertTrue(pill.getAccessibleText().contains("\nEthernet=Ethernet [if=7]"));
+            assertTrue(pill.getAccessibleText().contains("\nWi-Fi=Wi-Fi [if=8]"));
         });
     }
 
@@ -322,7 +417,7 @@ class DashboardViewsTest {
             populate(dashboard);
             dashboard.view(view);
             StackPane root = frame(dashboard, width);
-            ScrollPane page = (ScrollPane) root.lookup(view == View.NETWORK ? "#networkView" : "#securityView");
+            ScrollPane page = (ScrollPane) root.lookup(view == View.NETWORK ? "#networkView" : "#toolsView");
             double viewport = page.getViewportBounds().getWidth();
             for (Node card: page.getContent().lookupAll(".nx-card")) {
                 Bounds bounds = card.localToScene(card.getLayoutBounds());
@@ -349,7 +444,6 @@ class DashboardViewsTest {
     // MISMA COMPOSICION QUE LA VENTANA: BARRA DE TITULO CON EL SELECTOR DEL DASHBOARD Y LAS VISTAS DEBAJO
     private static StackPane frame(DashboardScreen dashboard, int width) {
         StackPane toolbar = Components.toolbar(dashboard.header(),
-                Components.iconButton(Components.I_NETWORK, "Herramientas NeXus", () -> {}),
                 Components.iconButton(Components.I_STREAM, "Registro de eventos", () -> {}),
                 Components.iconButton(Components.I_SETTING, "Configuración", () -> {}));
         VBox frame = new VBox(toolbar, dashboard.node());
@@ -374,12 +468,27 @@ class DashboardViewsTest {
                 .anyMatch(label -> title.equals(((Label) label).getText()))).findFirst().orElseThrow();
     }
 
+    // ETIQUETA DE TEXTO DE UNA PILDORA CLICABLE DEL DIAGNOSTICO PROFUNDO; SU PADRE ES LA PILDORA QUE RECIBE EL CLIC
+    private static Label badge(Node card, String id) {
+        return (Label) card.lookup("#" + id).lookup(".nx-verdict-val");
+    }
+
     private static MouseEvent mouse(EventType<MouseEvent> type) {
         return new MouseEvent(type, 0, 0, 0, 0, MouseButton.NONE, 0, false, false, false, false, false, false, false, false, false, false, null);
     }
 
+    // SOLO LAS CABECERAS DE LA CARA VISIBLE: LA TABLA DE LA OTRA CARA SIGUE EN EL ARBOL, OCULTA
     private static List<String> heads(Node card) {
-        return card.lookupAll(".nx-table-head").stream().map(Label.class::cast).map(Label::getText).toList();
+        return card.lookupAll(".nx-table-head").stream().filter(DashboardViewsTest::shown).map(Label.class::cast).map(Label::getText).toList();
+    }
+
+    private static boolean shown(Node node) {
+        for (Node step = node; step != null; step = step.getParent()) if (!step.isVisible()) return false;
+        return true;
+    }
+
+    private static String title(Node card) {
+        return ((Label) card.lookup(".nx-card-title")).getText();
     }
 
     // DATOS DE MUESTRA PARA QUE AMBAS VISTAS SE DIBUJEN COMO EN UNA RED REAL
@@ -408,7 +517,7 @@ class DashboardViewsTest {
         TlsInspect.Chain clean = new TlsInspect.Chain("www.google.com", TlsInspect.State.CLEAN, "Cadena pública válida",
                 "CN=www.google.com", "CN=WR2", "Google Trust Services", 3, "GTS Root R1", "GTS Root R1",
                 now.minusSeconds(86_400), now.plusSeconds(86_400 * 60), "TLSv1.3", "TLS_AES_256_GCM_SHA384", "GTS Root R1");
-        dashboard.security().updateInterference(new Interference(
+        dashboard.updateInterference(new Interference(
                 new TlsInspect.Verdict(List.of(clean), TlsInspect.State.CLEAN, List.of()),
                 new RootStore.Audit(48, 2, List.of(), List.of(), List.of(), List.of(), 1),
                 new ProxyConfig.ProxyState(List.of(new ProxyConfig.Proxy("WinINET", false, "", "", "", true),

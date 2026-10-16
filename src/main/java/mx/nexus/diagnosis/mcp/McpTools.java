@@ -96,8 +96,8 @@ public final class McpTools implements McpServer.Toolset {
                 Map.of("id", text(), "cancel", bool()), List.of());
         define("nexus_adapter", "Inspect an adapter, read driver properties, apply validated IP/DNS changes, edit advanced driver settings with expected values, or revert the last signed IP snapshot. Writes run in the elevated helper and can interrupt connectivity. configure accepts ipv4={dhcp,address,prefix,gateway}, dns=[IP...] (empty means automatic), ipv6={observed,prefix,suffix,gateway,metric}, temporaryAddresses=boolean. driver_set accepts deviceId, changes=[{key,expected:[text],values:[text]}], restart.", false,
                 Map.of("action", choice("inspect", "driver", "configure", "driver_set", "revert"), "guid", text(), "changes", Map.of("type", "object")), List.of("action", "guid"));
-        define("nexus_window", "Show, focus or minimize the Nexus window, switch the diagnosis view (network or security), or read its title, view and dimensions.", false,
-                Map.of("action", choice("status", "show", "minimize"), "view", choice("network", "security")), List.of());
+        define("nexus_window", "Show, focus or minimize the Nexus window, switch the diagnosis view (network or tools), or read its title, view and dimensions.", false,
+                Map.of("action", choice("status", "show", "minimize"), "view", choice("network", "tools")), List.of());
     }
 
     private void define(String name, String description, boolean readOnly, Map<String, Object> properties, List<String> required) {

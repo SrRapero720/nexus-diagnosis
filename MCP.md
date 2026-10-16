@@ -45,7 +45,7 @@ Configuration details: [Codex MCP](https://learn.chatgpt.com/docs/extend/mcp?sur
 | `nexus_evaluate` | DNS, DNS security, dual stack, PMTU, hardware, Wi-Fi, identity/ASN, WAN validation (`wan`), LAN, interference, TLS, root store, proxy, services, deep diagnosis, local/upstream topology, ports, service identification, bandwidth and bufferbloat |
 | `nexus_job` | List, poll or cancel a diagnostic job |
 | `nexus_adapter` | Addressing/DNS inventory, full advanced driver inventory, protected IP/DNS/IPv6 changes, expected-value driver edits, restart and signed-snapshot restoration |
-| `nexus_window` | Read window state and view, show/focus or minimize, switch the diagnosis `view` (`network` or `security`) |
+| `nexus_window` | Read window state and view, show/focus or minimize, switch the diagnosis `view` (`network` or `tools`) |
 
 Evaluations use the existing Nexus implementations. `deep` includes WFP, ETW, DHCP and Network Bridge/ICS/forwarding evidence; the window already runs elevated, so it never prompts. `interference` combines TLS, root certificates, proxy, services and ETW availability. PMTU uses the existing configured trace target unless a host is supplied. IPv6 path evidence acquired by the normal monitor is also available in the shared network/report snapshot.
 

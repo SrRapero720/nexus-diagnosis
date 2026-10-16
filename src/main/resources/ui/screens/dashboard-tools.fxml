@@ -2,6 +2,6 @@
 <?import javafx.scene.control.Label?>
 <?import javafx.scene.layout.VBox?>
 <!-- CUERPO: HERRAMIENTAS DE LA RED LOCAL. -->
-<VBox xmlns:fx="http://javafx.com/fxml/1" spacing="12" alignment="CENTER">
+<VBox xmlns:fx="http://javafx.com/fxml/1" spacing="12" minWidth="0">
     <Label text="Sin herramientas disponibles por ahora" styleClass="nx-sub" wrapText="true" />
 </VBox>

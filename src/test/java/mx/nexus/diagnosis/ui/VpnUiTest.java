@@ -51,7 +51,7 @@ class VpnUiTest {
                     new Route(Prefix.parse("::/0"), Ip.parse("fe80::1"), 22, 256, false)));
             NetworkPathPane view = new NetworkPathPane((id, title, state, measured, target) -> {});
             Map<String, Region> details = new LinkedHashMap<>();
-            view.detailAction(details::put);
+            view.detailAction(detail -> details.put(detail.title(), detail.body()));
             view.reflow(1300);
             Ras.Connection ras = new Ras.Connection("VPN", Ip.parse("192.168.0.103"), Ip.parse("203.0.113.7"),
                     Ip.parse("192.168.0.201"), Ip.parse("192.168.0.200"));

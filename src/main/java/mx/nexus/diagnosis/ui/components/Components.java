@@ -41,6 +41,7 @@ public final class Components {
     private static final Object DISMISS = new Object();
     private static final Object TIP = new Object();
     private static final String COPY_HINT = "Clic o Intro para copiar";
+    public static final String DETAIL_HINT = "\nClic o Intro para ver el detalle";
 
     // TIPOGRAFIAS: TEXTO DEL SISTEMA E ICONOS FONT AWESOME SOLID EMPAQUETADOS
     public static final String ICON_FONT = iconFamily("/fonts/fa-solid-900.ttf");
@@ -120,7 +121,7 @@ public final class Components {
             I_ADD = "\uF067", I_DELETE = "\uF2ED", I_CHECK = "\uF00C", I_STREAM = "\uF550",
             I_EDIT = "\uF044", I_POWER = "\uF011", I_PORTS = "\uF796";
 
-    public static final String I_MORE = "\uF141", I_EYE = "\uF06E", I_EYE_SLASH = "\uF070";
+    public static final String I_MORE = "\uF141", I_EYE = "\uF06E", I_EYE_SLASH = "\uF070", I_TOOLS = "\uF7D9";
     public static final String I_WIFI = "\uF1EB", I_BLUETOOTH = "\uF293";
     // GLIFOS QUE VIVEN EN LA FUENTE DE MARCAS, NO EN LA SOLIDA
     private static final Set<String> BRAND_GLYPHS = Set.of(I_BLUETOOTH);
@@ -403,10 +404,6 @@ public final class Components {
         return new Segmented<>(options, label, null, marker, selected, onSelect);
     }
 
-    public static ImageView nexusLogo() {
-        return new ImageView(new Image(Components.class.getResource("/ui/icon.png").toExternalForm(), 28, 28, true, true));
-    }
-
     /** Barra de título: el nodo principal a la izquierda, las acciones a la derecha y la marca centrada en la ventana. */
     public static StackPane toolbar(Node leading, Node... options) {
         FxmlView view = new FxmlView("/ui/components/toolbar.fxml");
@@ -479,6 +476,57 @@ public final class Components {
     }
 
     // ===================== DIALOGOS =====================
+
+    // PILDORA CLICABLE: ABRE SU DETALLE CON CLIC, INTRO O ESPACIO; EL CUERPO SE ARMA AL ABRIR CON LOS DATOS VIGENTES
+    public static <T extends Region> T clickable(T pill, String id, Runnable open) {
+        pill.setId(id);
+        pill.getStyleClass().add("nx-clickable");
+        pill.setFocusTraversable(true);
+        pill.setOnMouseClicked(event -> open.run());
+        pill.setOnKeyPressed(event -> {
+            if (event.getCode() != KeyCode.ENTER && event.getCode() != KeyCode.SPACE) return;
+            event.consume();
+            open.run();
+        });
+        return pill;
+    }
+
+    public static Region detailPill(String id, State state, String text, String tip, Runnable open) {
+        return clickable(pill(state, text, tip + DETAIL_HINT), id, open);
+    }
+
+    // CUERPO DEL DETALLE: SECCIONES CLAVE-VALOR DENTRO DE UN DESPLAZAMIENTO VERTICAL
+    public static Region detailBody(List<Node> sections) {
+        VBox content = new VBox(6);
+        content.getChildren().addAll(sections);
+        ScrollPane scroll = new ScrollPane(content);
+        scroll.setFitToWidth(true);
+        scroll.setHbarPolicy(ScrollPane.ScrollBarPolicy.NEVER);
+        scroll.getStyleClass().add("nx-inline-scroll");
+        return scroll;
+    }
+
+    // FILA CLAVE-VALOR DEL DETALLE: EL VALOR SE PARTE EN LINEAS EN LUGAR DE RECORTARSE; COPY LO HACE COPIABLE
+    public static HBox detailRow(String key, String value, boolean copy) {
+        boolean missing = value == null || value.isBlank();
+        Label text = copy && !missing ? copyCell(value, SCALE_TAG, Tone.SOFT)
+                : colored(missing ? "—" : value, SCALE_TAG, missing ? Tone.SUBTLE : Tone.SOFT);
+        text.setWrapText(true);
+        text.setMinSize(0, Region.USE_PREF_SIZE);
+        text.setMaxWidth(Double.MAX_VALUE);
+        HBox.setHgrow(text, Priority.ALWAYS);
+        HBox line = new HBox(9, styled(key, "nx-key"), text);
+        line.setAlignment(Pos.TOP_LEFT);
+        return line;
+    }
+
+    public static Label detailText(String text) {
+        Label label = colored(text, SCALE_TAG, Tone.MUTED);
+        label.setWrapText(true);
+        label.setMinSize(0, Region.USE_PREF_SIZE);
+        label.setMaxWidth(Double.MAX_VALUE);
+        return label;
+    }
 
     public static VBox dialogPanel(String glyph, String title, String subtitle, Region body, Button... buttons) {
         FxmlView view = new FxmlView("/ui/components/dialog.fxml");
@@ -797,6 +845,9 @@ public final class Components {
     private record PopupState(Map<Node, Boolean> disabled, List<StackPane> layers, Node focus) {}
 
     public record Dialog(VBox panel, Runnable dismiss) {}
+
+    /** Detalle que abre una píldora clicable: icono, título, subtítulo, cuerpo y tamaño del diálogo. */
+    public record Detail(String glyph, String title, String subtitle, Region body, double width, double height) {}
 
     public record Table(ScrollPane node, VBox rows) {
         /** Permite desplazar las filas en vertical dentro de una altura fija. */

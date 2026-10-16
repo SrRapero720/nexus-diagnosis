@@ -48,7 +48,6 @@ import mx.nexus.diagnosis.report.*;
 import mx.nexus.diagnosis.ui.components.Components;
 import mx.nexus.diagnosis.ui.components.FxmlView;
 import mx.nexus.diagnosis.ui.components.TraceMode;
-import mx.nexus.diagnosis.ui.components.SecurityPane;
 import mx.nexus.diagnosis.ui.dialogs.AdapterDriverDialog;
 import mx.nexus.diagnosis.ui.dialogs.EventLogDialog;
 import mx.nexus.diagnosis.ui.dialogs.IpConfigDialog;
@@ -142,9 +141,9 @@ public final class DiagnosisController {
         dashboard.testAdapterAction(this::selectTestAdapter);
         dashboard.ipEditAction(this::openIpEditor);
         dashboard.adapterActions(nic -> openAdapterDriver(nic, true), nic -> openAdapterDriver(nic, false));
-        dashboard.path().detailAction((title, body) -> dialog(root, I_NETWORK, title, "Detalle del sondeo y la conexión", body,
-                620, 480, () -> {}, button("Cerrar", null, false)));
-        dashboard.security().rootsAction(audit -> SecurityPane.showRoots(root, audit));
+        // LAS PILDORAS CLICABLES DEL ADAPTADOR Y DEL DIAGNOSTICO PROFUNDO ABREN SU DETALLE SOBRE LA RAIZ
+        dashboard.detailAction(detail -> dialog(root, detail.glyph(), detail.title(), detail.subtitle(), detail.body(),
+                detail.width(), detail.height(), () -> {}, button("Cerrar", null, false)));
         deepResult = dashboard.deepProgress();
         DashboardScreen.DeviceActions deviceActions = new DashboardScreen.DeviceActions() {
             @Override
@@ -230,7 +229,7 @@ public final class DiagnosisController {
         String requestedView = Installation.env("NEXUS_VIEW");
         if ("config".equalsIgnoreCase(requestedView)) openConfig();
         else if ("events".equalsIgnoreCase(requestedView)) openEvents();
-        else if ("security".equalsIgnoreCase(requestedView)) dashboard.view(DashboardScreen.View.SECURITY);
+        else if ("tools".equalsIgnoreCase(requestedView)) dashboard.view(DashboardScreen.View.TOOLS);
     }
 
     public StackPane node() {
@@ -297,23 +296,21 @@ public final class DiagnosisController {
         });
     }
 
-    // BARRA DE TITULO: SELECTOR RED | SEGURIDAD A LA IZQUIERDA, MARCA AL CENTRO Y HERRAMIENTAS A LA DERECHA
+    // BARRA DE TITULO: SELECTOR RED | HERRAMIENTAS A LA IZQUIERDA, MARCA AL CENTRO Y ACCIONES A LA DERECHA
     private Region titleBar() {
-        Button nexusBtn = iconButton(nexusLogo(), "Herramientas NeXus", this::chooseTool);
-        nexusBtn.setId("nexus-tools-button");
         eventsBtn = iconButton(I_STREAM, "Registro de eventos", this::openEvents);
         eventsBtn.setId("event-log-button");
         Button configBtn = iconButton(I_SETTING, "Configuración", this::openConfig);
         configBtn.setId("config-button");
-        return toolbar(dashboard.header(), nexusBtn, eventsBtn, configBtn);
+        return toolbar(dashboard.header(), eventsBtn, configBtn);
     }
 
-    /** Vista visible del diagnóstico: network o security. */
+    /** Vista visible del diagnóstico: network o tools. */
     public String view() {
         return dashboard.view().name().toLowerCase(Locale.ROOT);
     }
 
-    /** Cambia la vista del diagnóstico; acepta network o security. */
+    /** Cambia la vista del diagnóstico; acepta network o tools. */
     public void view(String name) {
         dashboard.view(DashboardScreen.View.valueOf(name.toUpperCase(Locale.ROOT)));
     }
@@ -338,14 +335,6 @@ public final class DiagnosisController {
                 1100, 780, () -> configClose = null);
         dialog.panel().getParent().setId("config-overlay");
         configClose = dialog.dismiss();
-    }
-
-    // POPUP DE HERRAMIENTAS DE RED LOCAL SOBRE LA RAIZ
-    private void chooseTool() {
-        Button cancel = button("Cancelar", null, false);
-        dialog(root, I_NETWORK, "Herramientas NeXus", "Utilidades de red local",
-                new FxmlView("/ui/dialogs/tools.fxml").root(), 460, 240, () -> {}, cancel);
-        cancel.requestFocus();
     }
 
     /**
@@ -1166,7 +1155,7 @@ public final class DiagnosisController {
             dashboard.path().updateNic(primary, devices, year, at);
         }
         @Override public void interference(Interference result, boolean wifi) {
-            dashboard.security().updateInterference(result, wifi);
+            dashboard.updateInterference(result, wifi);
             dashboard.path().updateProxy(result.proxy());
         }
         // LAS PILDORAS YA CUENTAN EL RESULTADO; LA ETIQUETA DE PROGRESO SOLO VIVE DURANTE LA CORRIDA

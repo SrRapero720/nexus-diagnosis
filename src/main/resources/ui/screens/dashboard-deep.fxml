@@ -2,20 +2,10 @@
 <?import javafx.scene.control.*?>
 <?import javafx.scene.layout.*?>
 <VBox xmlns:fx="http://javafx.com/fxml/1" spacing="12" minWidth="0">
-    <!-- BLOQUE DE CONTENIDO: PROGRESO DE LA SONDA ELEVADA Y EVIDENCIAS DE PUENTE, WFP Y ETW. -->
-    <VBox fx:id="body" spacing="6">
+    <!-- BLOQUE DE CONTENIDO: PROGRESO Y PÍLDORAS DE LA SONDA ELEVADA, SERVICIOS Y CERTIFICADOS RAÍZ. -->
+    <VBox fx:id="body" spacing="10">
         <Label fx:id="progress" styleClass="nx-sub" wrapText="true" />
-        <HBox fx:id="bridge" spacing="8" alignment="CENTER_LEFT">
-            <Label text="Puente / reenvío" styleClass="nx-key" />
-        </HBox>
-        <HBox fx:id="filters" spacing="8" alignment="CENTER_LEFT">
-            <Label text="Filtros WFP" styleClass="nx-key" />
-        </HBox>
-        <HBox fx:id="sample" spacing="8" alignment="CENTER_LEFT">
-            <Label text="Muestra ETW" styleClass="nx-key" />
-        </HBox>
-        <HBox fx:id="events" spacing="8" alignment="CENTER_LEFT">
-            <Label text="Eventos ETW" styleClass="nx-key" />
-        </HBox>
+        <FlowPane fx:id="probe" hgap="8" vgap="8" />
+        <FlowPane fx:id="system" hgap="8" vgap="8" />
     </VBox>
 </VBox>

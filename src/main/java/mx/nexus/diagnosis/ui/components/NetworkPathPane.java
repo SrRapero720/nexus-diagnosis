@@ -34,12 +34,9 @@ import mx.nexus.diagnosis.nativebridge.NicHardware;
 import mx.nexus.diagnosis.nativebridge.Ras;
 import mx.nexus.diagnosis.data.Adapter;
 import java.util.*;
-import java.util.function.BiConsumer;
 import java.util.function.Consumer;
-import java.util.function.Supplier;
 import javafx.geometry.Pos;
 import javafx.scene.control.*;
-import javafx.scene.input.KeyCode;
 import javafx.scene.layout.*;
 import javafx.scene.shape.Circle;
 import javafx.scene.Node;
@@ -121,7 +118,7 @@ public final class NetworkPathPane {
     private Consumer<Adapter> testAdapterAction = nic -> {};
     private Consumer<Adapter> ipEditAction = nic -> {};
     private Consumer<Adapter> adapterSettingsAction = nic -> {}, adapterReportAction = nic -> {};
-    private BiConsumer<String, Region> detailAction = (title, body) -> {};
+    private Consumer<Detail> detailAction = detail -> {};
     private State lanAccessState = State.NEUTRAL, lanGatewayState = State.NEUTRAL,
             lanDhcpState = State.NEUTRAL, lanTrafficState = State.NEUTRAL;
     private String lanDhcpText = "DHCP: —", lanDhcpTip = "Auditoría DHCP sin medir";
@@ -160,8 +157,8 @@ public final class NetworkPathPane {
     }
 
     /** Recibe el título y el cuerpo del detalle que abren las píldoras de estado del adaptador. */
-    public void detailAction(BiConsumer<String, Region> action) {
-        detailAction = action == null ? (title, body) -> {} : action;
+    public void detailAction(Consumer<Detail> action) {
+        detailAction = action == null ? detail -> {} : action;
     }
 
     // LA SELECCION ES GLOBAL; LOS PANELES CONSERVAN SUS NODOS AL ACTUALIZAR EL ESTADO DEL LATCH.
@@ -1037,7 +1034,8 @@ public final class NetworkPathPane {
         status.getChildren().add(detailPill("adapter-link", routed ? mediaState : State.NEUTRAL,
                 routed ? mediaText : mediaText + " · secundario", role
                         + "\nEste estado describe la ruta automática de Windows; el botón de pruebas selecciona su interfaz de salida.",
-                "Conexión · " + name, () -> linkDetail(rowsByKey.getOrDefault(key, row))));
+                () -> detailAction.accept(new Detail(I_NETWORK, "Conexión · " + name, "Detalle del sondeo y la conexión",
+                        linkDetail(rowsByKey.getOrDefault(key, row)), 620, 480))));
         boolean ownTunnel = row.category() == Adapter.Category.TUNNEL && (n.up() || routed);
         List<String> vpnTip = new ArrayList<>();
         for (Adapter tunnel: row.tunnels()) vpnTip.add("Túnel " + Text.dash(tunnel.friendly()) + " sobre este adaptador");
@@ -1068,12 +1066,15 @@ public final class NetworkPathPane {
         }
         status.getChildren().addAll(
                 detailPill("adapter-vpn", vpn ? State.AMBER : routed && proxy != null ? State.GOOD : State.NEUTRAL,
-                        "VPN / Proxy: " + (vpn ? "Activo" : "No"), String.join("\n", vpnTip), "VPN y proxy · " + name,
-                        () -> vpnDetail(rowsByKey.getOrDefault(key, row))),
+                        "VPN / Proxy: " + (vpn ? "Activo" : "No"), String.join("\n", vpnTip),
+                        () -> detailAction.accept(new Detail(I_NETWORK, "VPN y proxy · " + name, "Detalle del sondeo y la conexión",
+                                vpnDetail(rowsByKey.getOrDefault(key, row)), 620, 480))),
                 detailPill("adapter-dhcp", dhcpMeasurable ? lanDhcpState : State.NEUTRAL, dhcpMeasurable ? lanDhcpText : "DHCP: —",
-                        dhcpTip(row), "Auditoría DHCP · " + name, () -> dhcpDetail(rowsByKey.getOrDefault(key, row))),
+                        dhcpTip(row), () -> detailAction.accept(new Detail(I_NETWORK, "Auditoría DHCP · " + name,
+                                "Detalle del sondeo y la conexión", dhcpDetail(rowsByKey.getOrDefault(key, row)), 620, 480))),
                 detailPill("adapter-conflicts", conflictState, "Conflictos IP / DAD / ARP: " + conflictCount, conflictTip,
-                        "Conflictos IP / DAD / ARP · " + name, () -> conflictDetail(rowsByKey.getOrDefault(key, row))));
+                        () -> detailAction.accept(new Detail(I_NETWORK, "Conflictos IP / DAD / ARP · " + name,
+                                "Detalle del sondeo y la conexión", conflictDetail(rowsByKey.getOrDefault(key, row)), 620, 480))));
 
         Button edit = iconButton(I_EDIT, "Editar IP, puerta de enlace, DNS y opciones IPv6 de " + name, () -> ipEditAction.accept(n));
         edit.setId("adapter-edit-ip");
@@ -1097,21 +1098,6 @@ public final class NetworkPathPane {
         for (int i = 0; i < metrics.length; i++)
             panel.add(metrics[i], i % adapterCols, i / adapterCols);
         return new AdapterRowView(row, adapterContext, panel, view.node("unicast"));
-    }
-
-    // PILDORA DE ESTADO QUE ABRE SU DETALLE CON CLIC, INTRO O ESPACIO; EL CUERPO SE ARMA AL ABRIR CON LOS DATOS VIGENTES
-    private Region detailPill(String id, State state, String text, String tip, String title, Supplier<Region> body) {
-        Region pill = pill(state, text, tip + "\nClic o Intro para ver el detalle");
-        pill.setId(id);
-        pill.getStyleClass().add("nx-clickable");
-        pill.setFocusTraversable(true);
-        pill.setOnMouseClicked(event -> detailAction.accept(title, body.get()));
-        pill.setOnKeyPressed(event -> {
-            if (event.getCode() != KeyCode.ENTER && event.getCode() != KeyCode.SPACE) return;
-            event.consume();
-            detailAction.accept(title, body.get());
-        });
-        return pill;
     }
 
     // DETALLE DE LA CONEXION: IDENTIDAD, ROL, TUNELES, PUERTAS Y RUTAS (CON LAS DEL PORTADOR) Y LA VALIDACION WAN
@@ -1321,39 +1307,6 @@ public final class NetworkPathPane {
         if (ras != null && ras.localEndpoint() != null) rows.add(detailRow("Origen exterior", ras.localEndpoint().text(), true));
         if (ras != null && ras.peerIp() != null) rows.add(detailRow("Par del túnel", ras.peerIp().text(), true));
         return rows;
-    }
-
-    // CUERPO DEL DETALLE: SECCIONES CLAVE-VALOR DENTRO DE UN DESPLAZAMIENTO VERTICAL
-    private static Region detailBody(List<Node> sections) {
-        VBox content = new VBox(6);
-        content.getChildren().addAll(sections);
-        ScrollPane scroll = new ScrollPane(content);
-        scroll.setFitToWidth(true);
-        scroll.setHbarPolicy(ScrollPane.ScrollBarPolicy.NEVER);
-        scroll.getStyleClass().add("nx-inline-scroll");
-        return scroll;
-    }
-
-    // FILA CLAVE-VALOR DEL DETALLE: EL VALOR SE PARTE EN LINEAS EN LUGAR DE RECORTARSE; copy LO HACE COPIABLE
-    private static HBox detailRow(String key, String value, boolean copy) {
-        boolean missing = value == null || value.isBlank();
-        Label text = copy && !missing ? copyCell(value, SCALE_TAG, Tone.SOFT)
-                : colored(missing ? "—" : value, SCALE_TAG, missing ? Tone.SUBTLE : Tone.SOFT);
-        text.setWrapText(true);
-        text.setMinSize(0, Region.USE_PREF_SIZE);
-        text.setMaxWidth(Double.MAX_VALUE);
-        HBox.setHgrow(text, Priority.ALWAYS);
-        HBox line = new HBox(9, styled(key, "nx-key"), text);
-        line.setAlignment(Pos.TOP_LEFT);
-        return line;
-    }
-
-    private static Label detailText(String text) {
-        Label label = colored(text, SCALE_TAG, Tone.MUTED);
-        label.setWrapText(true);
-        label.setMinSize(0, Region.USE_PREF_SIZE);
-        label.setMaxWidth(Double.MAX_VALUE);
-        return label;
     }
 
     // TUNEL DE LA FILA QUE LLEVA HOY LA SALIDA DE LA FAMILIA; null SI LA LLEVA EL PORTADOR U OTRO ADAPTADOR

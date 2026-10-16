@@ -88,7 +88,7 @@ class NetworkPathPaneTest {
                     new Wan(connection, null, "", Ip.parse("1.1.1.1"), 2, 4, validated));
             NetworkPathPane view = new NetworkPathPane((id, title, state, measured, target) -> {});
             List<Region> bodies = new ArrayList<>();
-            view.detailAction((title, body) -> bodies.add(body));
+            view.detailAction(detail -> bodies.add(detail.body()));
             view.reflow(1320);
             view.updateRoutes(snap, List.of(), List.of(), 1);
             view.updateNetwork(snapshot(row.health().nic(), new WanPath(connection, wans, 24, 13, 3)));
@@ -706,7 +706,7 @@ class NetworkPathPaneTest {
             for (int width: new int[]{1900, 1320, 900, 620, 619, 560}) {
                 NetworkPathPane view = new NetworkPathPane((id, title, state, measured, target) -> {});
                 List<Region> bodies = new ArrayList<>();
-                view.detailAction((title, body) -> bodies.add(body));
+                view.detailAction(detail -> bodies.add(detail.body()));
                 view.reflow(width);
                 view.updateRoutes(snap, List.of(), List.of(), 1);
                 view.updateIdentity(new PublicIdentity(Ip.parse("8.8.8.8"), Ip.parse("2806:100::20"), null, null, "", ""), "ethernet", "ethernet");
@@ -897,7 +897,7 @@ class NetworkPathPaneTest {
             Adapter nic = row.health().nic();
             NetworkPathPane view = new NetworkPathPane((id, title, state, measured, target) -> {});
             List<Region> bodies = new ArrayList<>();
-            view.detailAction((title, body) -> bodies.add(body));
+            view.detailAction(detail -> bodies.add(detail.body()));
             view.updateRoutes(new Adapter.Snapshot(List.of(nic), nic, row.routes()), List.of(), List.of(), 1);
             StackPane root = new StackPane(new ScrollPane(view.adaptersNode()));
             ThemeTest.scene(root, 1320, 900);
