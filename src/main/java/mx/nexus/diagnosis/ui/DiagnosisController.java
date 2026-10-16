@@ -392,10 +392,14 @@ public final class DiagnosisController {
         dialog.panel().setId("adapter-driver-loading");
         Runnable dismiss = dialog.dismiss();
         driverInventory = orchestrator.run("adapter driver capture", () -> {
+            long startedAt = System.nanoTime();
             AdapterDriver.Snapshot captured = AdapterDriver.capture(target);
             AdapterDriver.Snapshot snapshot = captured.name().isBlank()
                     ? new AdapterDriver.Snapshot(captured.target(), captured.deviceId(), nic.friendly(), captured.capturedAt(),
                     captured.settings(), captured.values(), captured.notes()) : captured;
+            LOGGER.info(IT, "Adapter driver {} of {} captured in {} ms: {} settings, {} values, {} notes", edit ? "settings" : "report",
+                    nic.friendly(), (System.nanoTime() - startedAt) / 1_000_000, snapshot.settings().size(), snapshot.values().size(),
+                    snapshot.notes().size());
             Platform.runLater(() -> {
                 if (closed || generation != driverGeneration) return;
                 dismiss.run();
