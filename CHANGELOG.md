@@ -1,3 +1,26 @@
+# 📦 UPDATE 1.0.1
+- ⚙️ The MCP tool `nexus_window` switches between the `network` and `tools` views; the `security` view no longer exists
+- ✨ The "Estado general" warnings now live in a drawer that hangs under the title bar instead of taking space in it
+  - It stays hidden while everything is fine, peeks its edge when a warning appears, slides down while the mouse rests on it and tucks away when the mouse leaves, a warning is chosen or the problem is resolved
+- ✨ The eye button of "Conexión y adaptadores" is back: disconnected adapters are hidden from the selector until you press it
+  - The adapter chosen for the tests always stays listed, every adapter appears when none is connected, and the connected/disconnected dot only shows while a disconnected adapter is listed
+- ✨ Comprobación DNS gained a Red | Seguridad icon switch: Seguridad shows the "Interceptación TLS" block, which left the old security view, and a TLS warning opens that face directly
+- ✨ "Diagnóstico profundo" now reads as "Clave: Valor" badges that open a dialog with the details when you click them
+  - "Motor WFP", "Puente / reenvío", "Filtros WFP", "Muestra ETW" and "Eventos ETW" show the Win32 codes, the bridge, ICS and forwarding evidence, the filter providers, the ETW counters and the event histogram
+  - "Servicios de red: n/m" and "Almacén de raíces" replace the two blocks of the old security view on their own row: the dialog lists every watched Windows service with its state, or the store counts and the suspicious and user-installed root certificates
+  - The card description now explains what it checks: network bridge, WFP firewall, TCP traffic (ETW), network services and root certificates
+- 🛠️ The "Seguridad" view became "Herramientas": it holds the content of the old "Herramientas NeXus" dialog and the NeXus logo button left the title bar
+- 🛠️ The title bar shows the NeXus Diagnosis logo in the centre and the Red | Herramientas switch now reads its names next to the icons
+- 🛠️ The device list shows "Croquis de la LAN y dispositivos conectados" under its title
+- 🛠️ The adapter panel has two divisions instead of three: the "VPN / Proxy", "DHCP" and "Conflictos IP / DAD / ARP" badges now sit with the connection badge at the foot of the "Adaptador" division, and "Adaptador" and "IP" share the freed width
+- 🛠️ The adapter selector of "Conexión y adaptadores" disappears while it would list a single adapter, so the card takes less height
+- 🛠️ Comprobación DNS now shows the DoH, DoT, DNSSEC and Canal columns of every server next to its latency and state; the separate "Seguridad DNS" card is gone and its verdict became the icon of the card header
+- 🛠️ "Diagnóstico profundo" moved to the network view, right below the Traceroute card, which now spans two rows instead of reaching the device list; Comprobación DNS and "Doble pila / IPv6" keep their row under Ping and Ancho de banda
+- 🛠️ Removed the "Proxy / PAC / WPAD" card: the "VPN / Proxy" badge of the adapter card already shows the system proxy and its dialog keeps the WPAD and PAC details
+  - The "WPAD activo" warning no longer appears in the general status; the PDF report keeps its proxy and WPAD section
+- 🐛 Fixed "Informe del adaptador" and "Ajustes del adaptador" leaving the installed app frozen, without the loading message, until their dialog appeared
+  - The installed build was missing the pieces that paint the moving progress bar, so every frame of the loading message was dropped; they now ship with the build
+
 # 📦 RELEASE 1.0.0
 - ⚙️ MCP access is granted per agent by you: the new `nexus_connect` tool asks the agent for its harness, model and workspace and waits for your answer
   - Nexus shows "El agente … quiere acceder al MCP de Nexus" with Aceptar and Rechazar; a rejected agent is told to retry at most once more
