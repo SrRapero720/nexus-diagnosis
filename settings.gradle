@@ -7,6 +7,7 @@ pluginManagement {
     plugins {
         id 'org.openjfx.javafxplugin' version providers.gradleProperty('javafx_plugin_version').get()
         id 'org.graalvm.buildtools.native' version providers.gradleProperty('graalvm_plugin_version').get()
+        id 'com.gradleup.shadow' version providers.gradleProperty('shadow_plugin_version').get()
     }
 }
 

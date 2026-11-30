@@ -7,6 +7,7 @@ plugins {
     id 'application'
     id 'org.openjfx.javafxplugin'
     id 'org.graalvm.buildtools.native'
+    id 'com.gradleup.shadow'
 }
 
 repositories {
@@ -77,6 +78,19 @@ application {
             // JAVAFX CARGA SUS DLL CON System.load; SIN ESTO JAVA 25 AVISA DE ACCESO NATIVO RESTRINGIDO
             "--enable-native-access=$native_access,javafx.graphics"
     ]
+}
+
+// JAR UNICO EJECUTABLE CON "java -jar" (JAVA 25): LA APLICACION Y TODAS SUS DEPENDENCIAS, JAVAFX DE WINDOWS INCLUIDO
+tasks.named('shadowJar') {
+    archiveFileName = "$appname-$version" + '.jar'
+    mergeServiceFiles()
+    // SIN INCLUDE, EL SEGUNDO ARCHIVO DE SERVICIOS SE DESCARTA ANTES DE FUSIONARSE
+    filesMatching('META-INF/services/**') { duplicatesStrategy = DuplicatesStrategy.INCLUDE }
+    // natives.zip SOLO LO LEE LA IMAGEN NATIVA; EN LA JVM JAVAFX EXTRAE SUS DLL DESDE EL PROPIO JAR
+    exclude 'natives.zip', 'natives.stamp'
+    manifest {
+        attributes 'Multi-Release': 'true', 'Enable-Native-Access': native_access
+    }
 }
 
 tasks.register('mcpClasspath') {
@@ -222,13 +236,13 @@ tasks.register('packageSetup') {
         providers.exec { workingDir ddf.parentFile; commandLine 'makecab.exe', '/F', ddf.absolutePath }.result.get().assertNormalExitValue()
         def coreHashFile = new File(dir, 'core.sha256')
         coreHashFile.text = MessageDigest.getInstance('SHA-256').digest(core.bytes).encodeHex().toString()
-        def rcExe = fileTree("${System.getenv('ProgramFiles(x86)')}/$windows_kits/bin") { include '*/x64/rc.exe' }.files.max { it.parentFile.parentFile.name }
-        if (rcExe == null) throw new GradleException('packageSetup: Windows SDK rc.exe missing')
-        def cl = fileTree("${System.getenv('ProgramFiles(x86)')}/$visual_studio") { include '**/Hostx64/x64/cl.exe' }.files.max { it.absolutePath }
-        if (cl == null) throw new GradleException('packageSetup: MSVC x64 compiler missing')
-        def vcvars = new File(cl.parentFile.parentFile.parentFile.parentFile.parentFile.parentFile.parentFile,
-                'Auxiliary/Build/vcvars64.bat')
-        if (!vcvars.isFile()) throw new GradleException('packageSetup: MSVC vcvars64.bat missing')
+        // vswhere UBICA MSVC EN CUALQUIER EDICION Y UNIDAD (BuildTools, Enterprise); vcvars64 DEJA cl Y rc EN EL PATH
+        def vswhereExe = new File("${System.getenv('ProgramFiles(x86)')}/$vswhere")
+        if (!vswhereExe.isFile()) throw new GradleException('packageSetup: Visual Studio vswhere.exe missing')
+        def vcvars = new File(providers.exec {
+            commandLine vswhereExe.absolutePath, '-latest', '-products', '*', '-requires', 'Microsoft.VisualStudio.Component.VC.Tools.x86.x64', '-property', 'installationPath'
+        }.standardOutput.asText.get().trim(), 'VC/Auxiliary/Build/vcvars64.bat')
+        if (!vcvars.isFile()) throw new GradleException('packageSetup: MSVC x64 build tools missing')
         def rcPath = { File path -> path.absolutePath.replace('\\', '\\\\').replace('"', '\\"') }
         def icon = "1 ICON \"${rcPath(file("$native_sources/nexus.ico"))}\"\r\n"
         def uninstaller = new File(dir, 'uninstall.exe'), output = setupExe.get().asFile
@@ -240,10 +254,10 @@ tasks.register('packageSetup') {
         def link = "/link /SUBSYSTEM:WINDOWS /DEPENDENTLOADFLAG:0x800 /MANIFEST:EMBED \"/MANIFESTUAC:level='requireAdministrator' uiAccess='false'\" setupapi.lib advapi32.lib shell32.lib ole32.lib"
         def script = new File(dir, 'build.cmd')
         script.text = "@echo off\r\ncall \"$vcvars.absolutePath\" >nul || exit /b 1\r\ncd /d \"$dir.absolutePath\"\r\n" +
-                "\"$rcExe.absolutePath\" /nologo /fo uninstall.res uninstall.rc || exit /b 1\r\n" +
-                "\"$cl.absolutePath\" /nologo /O2 /W4 /WX /DUNICODE /D_UNICODE /DUNINSTALLER /Founinstall.obj \"$source\" uninstall.res /Feuninstall.exe $link || exit /b 1\r\n" +
-                "\"$rcExe.absolutePath\" /nologo /fo setup.res setup.rc || exit /b 1\r\n" +
-                "\"$cl.absolutePath\" /nologo /O2 /W4 /WX /DUNICODE /D_UNICODE /Fosetup.obj \"$source\" setup.res /Fe\"$output.absolutePath\" $link || exit /b 1\r\n"
+                "rc /nologo /fo uninstall.res uninstall.rc || exit /b 1\r\n" +
+                "cl /nologo /O2 /W4 /WX /DUNICODE /D_UNICODE /DUNINSTALLER /Founinstall.obj \"$source\" uninstall.res /Feuninstall.exe $link || exit /b 1\r\n" +
+                "rc /nologo /fo setup.res setup.rc || exit /b 1\r\n" +
+                "cl /nologo /O2 /W4 /WX /DUNICODE /D_UNICODE /Fosetup.obj \"$source\" setup.res /Fe\"$output.absolutePath\" $link || exit /b 1\r\n"
         providers.exec { commandLine 'cmd.exe', '/d', '/c', script.absolutePath }.result.get().assertNormalExitValue()
         logger.lifecycle("packageSetup: ${core.length() >> 20} MB core -> ${output.length() >> 20} MB setup, ${uninstaller.length() >> 10} KB uninstaller")
     }

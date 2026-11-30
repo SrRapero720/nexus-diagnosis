@@ -1,0 +1,116 @@
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: graalvm/setup-graalvm@v1
+        with:
+          java-version: '25'
+          distribution: graalvm
+      - uses: gradle/actions/setup-gradle@v6
+        with:
+          gradle-version: wrapper
+      - run: gradle test
+      - if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: test-report
+          path: build/reports/tests/test
+
+  jar:
+    needs: test
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: graalvm/setup-graalvm@v1
+        with:
+          java-version: '25'
+          distribution: graalvm
+      - uses: gradle/actions/setup-gradle@v6
+        with:
+          gradle-version: wrapper
+      - run: gradle shadowJar
+
+      # FIRMA DEL JAR: DESCOMENTAR AL TENER EL CERTIFICADO Y CREAR LOS SECRETOS
+      # SIGN_PFX_BASE64 (EL .pfx EN BASE64), SIGN_PFX_PASSWORD Y SIGN_PFX_ALIAS
+      # - name: Sign jar
+      #   env:
+      #     SIGN_PFX_BASE64: ${{ secrets.SIGN_PFX_BASE64 }}
+      #     SIGN_PFX_PASSWORD: ${{ secrets.SIGN_PFX_PASSWORD }}
+      #     SIGN_PFX_ALIAS: ${{ secrets.SIGN_PFX_ALIAS }}
+      #   run: |
+      #     $pfx = "$env:RUNNER_TEMP\sign.pfx"
+      #     [IO.File]::WriteAllBytes($pfx, [Convert]::FromBase64String($env:SIGN_PFX_BASE64))
+      #     $jar = (Get-Item build\libs\NexusDiagnosis-*.jar).FullName
+      #     jarsigner -keystore $pfx -storetype PKCS12 -storepass:env SIGN_PFX_PASSWORD -tsa http://timestamp.digicert.com $jar $env:SIGN_PFX_ALIAS
+      #     Remove-Item $pfx
+      #     if ($LASTEXITCODE) { exit $LASTEXITCODE }
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: jar
+          path: build/libs/NexusDiagnosis-*.jar
+          if-no-files-found: error
+
+  native:
+    needs: test
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: graalvm/setup-graalvm@v1
+        with:
+          java-version: '25'
+          distribution: graalvm
+      - uses: gradle/actions/setup-gradle@v6
+        with:
+          gradle-version: wrapper
+      # nativeCompile TERMINA EN packageSetup: EL RESULTADO ES EL INSTALADOR build/dist/NexusDiagnosis-Setup.exe
+      - run: gradle nativeCompile
+
+      # FIRMA DEL INSTALADOR: DESCOMENTAR AL TENER EL CERTIFICADO Y CREAR LOS SECRETOS
+      # SIGN_PFX_BASE64 (EL .pfx EN BASE64) Y SIGN_PFX_PASSWORD
+      # - name: Sign installer
+      #   env:
+      #     SIGN_PFX_BASE64: ${{ secrets.SIGN_PFX_BASE64 }}
+      #     SIGN_PFX_PASSWORD: ${{ secrets.SIGN_PFX_PASSWORD }}
+      #   run: |
+      #     $pfx = "$env:RUNNER_TEMP\sign.pfx"
+      #     [IO.File]::WriteAllBytes($pfx, [Convert]::FromBase64String($env:SIGN_PFX_BASE64))
+      #     $signtool = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin\*\x64\signtool.exe" | Sort-Object FullName | Select-Object -Last 1
+      #     & $signtool sign /f $pfx /p $env:SIGN_PFX_PASSWORD /fd SHA256 /tr http://timestamp.digicert.com /td SHA256 build\dist\NexusDiagnosis-Setup.exe
+      #     Remove-Item $pfx
+      #     if ($LASTEXITCODE) { exit $LASTEXITCODE }
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: native
+          path: build/dist/NexusDiagnosis-Setup.exe
+          if-no-files-found: error
+
+  release:
+    needs: [jar, native]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          path: dist
+          merge-multiple: true
+      # EL TITULO ES EL ENCABEZADO DE LA VERSION MAS RECIENTE DEL CHANGELOG Y LAS NOTAS, SUS ENTRADAS HASTA LA PRIMERA LINEA VACIA
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          sed -n '2,/^$/p' CHANGELOG.md > notes.md
+          prerelease=$(grep -q '^versiontype=RELEASE' gradle.properties || echo --prerelease)
+          gh release create "$GITHUB_REF_NAME" dist/* --title "$(sed -n '1s/^# //p' CHANGELOG.md)" --notes-file notes.md $prerelease
