@@ -94,6 +94,8 @@ tasks.named('shadowJar') {
 }
 
 tasks.register('mcpClasspath') {
+    group = 'application'
+    description = 'Writes the runtime classpath to build/mcp/classpath.txt for launching the app outside Gradle'
     dependsOn tasks.named('classes')
     def target = layout.buildDirectory.file('mcp/classpath.txt')
     outputs.file(target)
@@ -320,5 +322,110 @@ tasks.register('removeSemicolonSpace') {
             file.write(updated, 'UTF-8')
         }
         println 'Done.'
+    }
+}
+
+// SECCION MAS RECIENTE DEL CHANGELOG: TODO LO QUE HAY ANTES DE LA PRIMERA LINEA VACIA
+def getChangelogText() {
+    def lines = file('CHANGELOG.md').readLines('UTF-8')
+    def end = lines.findIndexOf { it.trim().isEmpty() }
+    return (end < 0 ? lines : lines.subList(0, end)).join('\n')
+}
+
+tasks.register('releaseNotes') {
+    group = 'release'
+    description = 'Writes the newest CHANGELOG.md section to build/release-notes.md'
+    def notes = getChangelogText()
+    def target = layout.buildDirectory.file('release-notes.md')
+    inputs.file('CHANGELOG.md')
+    outputs.file(target)
+    doLast {
+        target.get().asFile.write(notes + '\n', 'UTF-8')
+    }
+}
+
+// JAVADOC SOLO EN LA API PUBLICA: SEÑALA JAVADOCS EN MIEMBROS PRIVADOS O DE PAQUETE Y API PUBLICA SIN JAVADOC
+tasks.register('javadocsCheck') {
+    group = 'verification'
+    description = 'Lists private or package-private declarations with Javadocs and public API without Javadocs'
+    def sources = fileTree('src/main/java') { include '**/*.java' }
+    def root = projectDir.path
+    doLast {
+        def modifiers = /(?:(?:public|protected|private|static|final|abstract|synchronized|native|default|sealed|non-sealed|strictfp|transient|volatile)\s+)*/
+        def typeDecl = ~/\b(class|interface|enum|record|@interface)\s+(\w+)/
+        def method = ~("^\\s*${modifiers}(?:<[^>]+>\\s+)?[\\w.\\[\\]<>,?]+(?:<[^()]*>)?\\s+(\\w+)\\s*\\(")
+        def skip = ~/^\s*(return|new|throw|else|if|for|while|switch|case|catch|try|do|yield|assert)\b/
+        def leading = /^\s*(@[\w.]+(\([^)]*\))?\s+)+/
+        def candidates = []
+        sources.files.sort().each { file ->
+            def stack = []
+            def depth = 0
+            def javadoc = false
+            def inJavadoc = false
+            def inComment = false
+            def annotationParens = 0
+            def overrides = false
+            file.readLines('UTF-8').eachWithIndex { raw, index ->
+                if (inJavadoc || inComment) {
+                    if (raw.contains('*/')) {
+                        if (inJavadoc) javadoc = true
+                        inJavadoc = inComment = false
+                    }
+                    return
+                }
+                def trimmed = raw.trim()
+                // UNA ANOTACION EN VARIAS LINEAS SE SALTA HASTA CERRAR SUS PARENTESIS
+                if (annotationParens > 0) {
+                    annotationParens += trimmed.count('(') - trimmed.count(')')
+                    return
+                }
+                if (trimmed.startsWith('/**')) {
+                    if (trimmed.contains('*/')) javadoc = true else inJavadoc = true
+                    return
+                }
+                if (trimmed.startsWith('/*')) {
+                    if (!trimmed.contains('*/')) inComment = true
+                    return
+                }
+                if (trimmed.isEmpty() || trimmed.startsWith('//')) return
+                if (trimmed.startsWith('@') && !trimmed.startsWith('@interface') && trimmed.replaceAll(leading, '').trim() == trimmed) {
+                    def open = trimmed.count('(') - trimmed.count(')')
+                    if (trimmed ==~ /^@[\w.]+(\(.*)?$/) {
+                        overrides |= trimmed.startsWith('@Override')
+                        annotationParens = Math.max(open, 0)
+                        return
+                    }
+                }
+                // CODIGO SIN LITERALES NI COMENTARIOS PARA CONTAR LLAVES
+                def code = raw.replaceAll(/"(?:\\.|[^"\\])*"/, '""').replaceAll(/'(?:\\.|[^'\\])'/, "''").replaceAll(/\/\/.*$/, '')
+                def top = stack ? stack[-1] : null
+                if (top == null ? depth == 0 : depth == top.depth) {
+                    overrides |= code.contains('@Override')
+                    def decl = code.replaceAll(leading, '')
+                    def visibility = decl =~ /^\s*(?:\w+\s+)*?private\b/ ? 'private'
+                            : decl =~ /^\s*(?:\w+\s+)*?(public|protected)\b/ ? 'public' : 'package'
+                    if (top != null && (top.kind == 'interface' || top.kind == '@interface') && visibility == 'package') visibility = 'public'
+                    def typeMatch = decl =~ typeDecl
+                    def isType = typeMatch.find() && !(decl =~ skip)
+                    def isMethod = !isType && (decl =~ method).find() && !(decl =~ skip)
+                    def isCtor = !isType && top != null && (decl =~ ("^\\s*${modifiers}${top.name}\\s*[({]")).find()
+                    def isField = !isType && !isMethod && !isCtor && top != null && top.kind != 'enum' && (decl.contains('=') || decl.trim().endsWith(';'))
+                    def where = "${file.path.substring(root.length() + 1)}:${index + 1}"
+                    def what = isType ? 'type' : isField ? 'field' : 'member'
+                    if ((isType || isMethod || isCtor || isField) && javadoc && visibility != 'public') candidates << "$where: Javadoc on a $visibility $what"
+                    if ((isType || isMethod || isCtor) && !javadoc && visibility == 'public' && stack.every { it.exported } && !overrides)
+                        candidates << "$where: public $what without Javadoc"
+                    if (isType) stack << [name: typeMatch.group(2), kind: typeMatch.group(1), depth: depth + 1,
+                            exported: visibility == 'public', pending: code.count('{') - code.count('}') <= 0]
+                }
+                javadoc = false
+                overrides = false
+                depth += code.count('{') - code.count('}')
+                while (stack && depth < stack[-1].depth && !stack[-1].pending) stack.removeLast()
+                if (stack && stack[-1].pending && depth >= stack[-1].depth) stack[-1].pending = false
+            }
+        }
+        candidates.each { println it }
+        println "javadocsCheck: ${candidates.size()} candidates"
     }
 }
