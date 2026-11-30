@@ -30,8 +30,8 @@ import static mx.nexus.diagnosis.NexusDiagnosis.LOGGER;
 import static mx.nexus.diagnosis.NexusDiagnosis.VERSION;
 
 /**
- * Ventana del instalador y del desinstalador. Instala o actualiza con el banner de NeXus Telecomm y
- * desinstala en un diálogo compacto con el logo; el código de salida informa al Setup del resultado.
+ * Ventana del instalador y del desinstalador. Instala o actualiza con el banner de NeXus Diagnosis y
+ * desinstala en un diálogo compacto con el logo. El código de salida informa al Setup del resultado.
  */
 public final class SetupScreen {
     public static final int DONE = 0, FAILED = 1, CANCELLED = 2;
@@ -69,8 +69,8 @@ public final class SetupScreen {
         VBox body;
         if (install) {
             // EL BANNER 16:9 TIENE MARGENES VACIOS: SE RECORTA A LA MARCA PARA NO OCUPAR MEDIA VENTANA
-            ImageView banner = image("/ui/banner-telecomm.png");
-            banner.setViewport(new Rectangle2D(120, 190, 1680, 700));
+            ImageView banner = image("/ui/banner-diagnosis.png");
+            banner.setViewport(new Rectangle2D(230, 240, 1440, 600));
             banner.setFitWidth(712);
             StackPane hero = new StackPane(banner);
             hero.getStyleClass().addAll("nx-banner-bg", "nx-hero");

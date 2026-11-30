@@ -159,7 +159,7 @@ public final class Installation {
         Registry.delete(HKLM, UNINSTALL_KEY);
         Registry.put(HKLM, UNINSTALL_KEY, "DisplayName", NAME);
         Registry.put(HKLM, UNINSTALL_KEY, "DisplayVersion", VERSION);
-        Registry.put(HKLM, UNINSTALL_KEY, "Publisher", "NeXus Telecomm");
+        Registry.put(HKLM, UNINSTALL_KEY, "Publisher", "ReplicatedStudios");
         Registry.put(HKLM, UNINSTALL_KEY, "DisplayIcon", exe + ",0");
         Registry.put(HKLM, UNINSTALL_KEY, "InstallLocation", directory.toString());
         Registry.put(HKLM, UNINSTALL_KEY, "UninstallString", '"' + directory.resolve("uninstall.exe").toString() + "\" --uninstall");
@@ -252,7 +252,7 @@ public final class Installation {
                 <?xml version="1.0" encoding="UTF-16"?>
                 <Task version="1.4" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
                   <RegistrationInfo>
-                    <Author>NeXus Telecomm</Author>
+                    <Author>ReplicatedStudios</Author>
                     <Description>Abre NeXus Diagnosis con privilegios de administrador sin solicitar UAC.</Description>
                   </RegistrationInfo>
                   <Principals>

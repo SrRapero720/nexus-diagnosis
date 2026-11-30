@@ -1,6 +1,6 @@
 # Nexus-Diagnosis — Catálogo de opciones de implementación
 
-**Proyecto:** Nexus-Diagnosis (Nexus Telecomm)
+**Proyecto:** NeXus Diagnosis (marca de ReplicatedStudios)
 **Plataforma:** Windows 10 1809+ / Windows 11
 **Stack:** Java 25 + GraalVM `native-image` + bindings propios
 
@@ -282,7 +282,7 @@ Este módulo genera falsos positivos si se trata como binario. Tres categorías 
 
 | Opción | Notas |
 |---|---|
-| **Cliente iperf3 en Java puro** | El protocolo de control es JSON sobre TCP; implementable sin nativo. Permite medir contra servidores propios de Nexus Telecomm — mucho más útil para soporte que un speedtest genérico |
+| **Cliente iperf3 en Java puro** | El protocolo de control es JSON sobre TCP; implementable sin nativo. Permite medir contra servidores propios de ReplicatedStudios — mucho más útil para soporte que un speedtest genérico |
 | **NDT7 (M-Lab)** | WebSocket, protocolo abierto y documentado, cliente Java viable |
 | **`speed.cloudflare.com`** | HTTP multi-conexión, sin key, servidores en el IXP local |
 

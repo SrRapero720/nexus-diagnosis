@@ -1,12 +1,12 @@
 # NOTICE
 
-Nexus Diagnosis — network diagnostics for Windows.
-Copyright (c) Jorge Raul Arroyo Perez, Nexus Telecomm (Mexico).
+NeXus Diagnosis, network diagnostics for Windows.
+Copyright (c) ReplicatedStudios (Mexico). NeXus is a trademark of ReplicatedStudios.
 
 This product bundles third-party data and queries third-party network services. Everything listed here is
-attributed below with what it is used for and how often it is contacted. Nexus Diagnosis identifies itself on
+attributed below with what it is used for and how often it is contacted. NeXus Diagnosis identifies itself on
 every outbound HTTP request with the `User-Agent` defined in
-`src/main/java/mx/nexus/diagnosis/backend/Http.java` (`NexusDiagnosis (Nexus Telecomm network diagnostics)`).
+`src/main/java/mx/nexus/diagnosis/component/Http.java` (`NexusDiagnosis (ReplicatedStudios network diagnostics)`).
 
 ## Bundled data
 

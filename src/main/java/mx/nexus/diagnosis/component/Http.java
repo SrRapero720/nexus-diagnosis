@@ -36,7 +36,7 @@ import static mx.nexus.diagnosis.config.NexusConfig.TIMEOUTS;
 
 // HTTP COMPARTE DNS, ORIGEN Y CANCELACION CON EL RESTO DE LAS PRUEBAS; TLS CONSERVA HOSTNAME Y SNI.
 public final class Http {
-    private static final String USER_AGENT = "NexusDiagnosis (Nexus Telecomm network diagnostics)";
+    private static final String USER_AGENT = "NexusDiagnosis (ReplicatedStudios network diagnostics)";
     private static final int HEADER_LIMIT = 65536, BODY_LIMIT = 2 * 1024 * 1024;
 
     private Http() {}
