@@ -51,3 +51,5 @@ logs/
 *.pdb
 *.ilk
 *.exp
+/token
+/token.*
