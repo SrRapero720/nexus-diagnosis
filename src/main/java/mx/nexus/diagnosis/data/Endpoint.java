@@ -14,9 +14,9 @@ public record Endpoint(String name, String host, int port) {
     /** Puerto estándar de iperf3. */
     public static final int IPERF_PORT = 5201;
     /** Servidor iperf3 público de DataPacket en Querétaro; destino predeterminado de ancho de banda. */
-    public static final Endpoint IPERF_QRO = new Endpoint("Querétaro — DataPacket iPerf", "121.127.43.65", IPERF_PORT);
+    public static final Endpoint IPERF_QRO = new Endpoint("Querétaro, DataPacket iPerf", "121.127.43.65", IPERF_PORT);
     /** Servidor iperf3 público de DataPacket en Dallas. */
-    public static final Endpoint IPERF_DALLAS = new Endpoint("Dallas, TX — DataPacket iPerf", "89.187.164.1", IPERF_PORT);
+    public static final Endpoint IPERF_DALLAS = new Endpoint("Dallas, TX, DataPacket iPerf", "89.187.164.1", IPERF_PORT);
     /** Servidores iperf3 ofrecidos al usuario, en orden de presentación. */
     public static final List<Endpoint> IPERF = List.of(IPERF_QRO, IPERF_DALLAS);
 
@@ -66,6 +66,52 @@ public record Endpoint(String name, String host, int port) {
             STUN_SIPGATE, STUN_BLACKBERRY, STUN_FREESWITCH, STUN_SONETEL, STUN_ANTISIP, STUN_LINPHONE, STUN_SIPTRUNK, STUN_VOYS,
             STUN_IONOS, STUN_ULS, STUN_SOLCON);
 
+    // RFC 5780 Y RFC 3489: SERVIDORES CON UNA SEGUNDA IP QUE RESPONDEN DESDE OTRA DIRECCION O PUERTO SI SE LES PIDE
+    /** Servidor STUN de VoIPGATE con dirección alterna en otra IP (RFC 5780). */
+    public static final Endpoint STUN_VOIPGATE = new Endpoint("VoIPGATE STUN", "stun.voipgate.com", 3478);
+    /** Servidor STUN de sip.us con dirección alterna en otra IP (RFC 5780). */
+    public static final Endpoint STUN_SIPUS = new Endpoint("sip.us STUN", "stun.sip.us", 3478);
+    /** Servidor STUN clásico (RFC 3489) de Telekom con CHANGED-ADDRESS. */
+    public static final Endpoint STUN_TONLINE = new Endpoint("Telekom STUN", "stun.t-online.de", 3478);
+    /** Servidor STUN clásico (RFC 3489) de 12connect con CHANGED-ADDRESS. */
+    public static final Endpoint STUN_12CONNECT = new Endpoint("12connect STUN", "stun.12connect.com", 3478);
+    /** Servidor STUN clásico (RFC 3489) de VoipBuster con CHANGED-ADDRESS. */
+    public static final Endpoint STUN_VOIPBUSTER = new Endpoint("VoipBuster STUN", "stun.voipbuster.com", 3478);
+    /** Servidor STUN clásico (RFC 3489) de Poivy con CHANGED-ADDRESS. */
+    public static final Endpoint STUN_POIVY = new Endpoint("Poivy STUN", "stun.poivy.com", 3478);
+    /** Servidor STUN clásico (RFC 3489) de Nexphone con CHANGED-ADDRESS. */
+    public static final Endpoint STUN_NEXPHONE = new Endpoint("Nexphone STUN", "stun.nexphone.ch", 3478);
+    /**
+     * Servidores para clasificar el NAT (RFC 5780), en orden de preferencia: primero los que tienen otra IP y al final
+     * Nextcloud e IONOS, que solo cambian de puerto y sirven para distinguir el filtrado por puerto. La lista caduca, por
+     * eso cada servidor se verifica al medir.
+     */
+    public static final List<Endpoint> STUN_NAT = List.of(STUN_VOIPGATE, STUN_SIPUS, STUN_TONLINE, STUN_12CONNECT,
+            STUN_VOIPBUSTER, STUN_POIVY, STUN_NEXPHONE, STUN_NEXTCLOUD, STUN_IONOS);
+
+    // SIP: SERVIDORES PUBLICOS QUE RESPONDEN OPTIONS SIN REGISTRO. LA CABECERA Via DE LA RESPUESTA DELATA A UN SIP ALG
+    /** Proxy SIP de Linphone. */
+    public static final Endpoint SIP_LINPHONE = new Endpoint("Linphone SIP", "sip.linphone.org", 5060);
+    /** Proxy SIP Thor de AG Projects. */
+    public static final Endpoint SIP_SIPTHOR = new Endpoint("SIP Thor", "proxy.sipthor.net", 5060);
+    /** Proxy SIP de iptel.org. */
+    public static final Endpoint SIP_IPTEL = new Endpoint("iptel.org SIP", "iptel.org", 5060);
+    /** Proxy SIP de Callcentric. */
+    public static final Endpoint SIP_CALLCENTRIC = new Endpoint("Callcentric SIP", "sip.callcentric.com", 5060);
+    /** Proxy SIP de Telnyx. */
+    public static final Endpoint SIP_TELNYX = new Endpoint("Telnyx SIP", "sip.telnyx.com", 5060);
+    /** Proxy SIP de Sipnet. */
+    public static final Endpoint SIP_SIPNET = new Endpoint("Sipnet SIP", "sip.sipnet.ru", 5060);
+    /** Proxy SIP de Vonage. */
+    public static final Endpoint SIP_VONAGE = new Endpoint("Vonage SIP", "sip.vonage.com", 5060);
+    /** Proxy SIP de sipgate que solo responde por UDP. */
+    public static final Endpoint SIP_SIPGATE = new Endpoint("sipgate SIP", "sipgate.de", 5060);
+    /** Servidores SIP consultados por la prueba de SIP ALG, en orden de preferencia. */
+    public static final List<Endpoint> SIP = List.of(SIP_LINPHONE, SIP_SIPTHOR, SIP_IPTEL, SIP_CALLCENTRIC, SIP_TELNYX,
+            SIP_SIPNET, SIP_VONAGE, SIP_SIPGATE);
+    /** Callcentric en UDP 5080: control fuera del puerto 5060 que vigila un SIP ALG. */
+    public static final Endpoint SIP_CALLCENTRIC_5080 = new Endpoint("Callcentric SIP 5080", "sip.callcentric.com", 5080);
+
     /** Nombre que OpenDNS responde con la IP pública de quien pregunta. */
     public static final Endpoint OPENDNS_MYIP = new Endpoint("OpenDNS myip", "myip.opendns.com", 53);
     /** Nombre TXT de clase CHAOS que Cloudflare responde con la IP pública de quien pregunta. */
@@ -105,7 +151,10 @@ public record Endpoint(String name, String host, int port) {
     public static final Endpoint MDNS_V4 = new Endpoint("mDNS", "224.0.0.251", 5353);
     /** Grupo multicast IPv6 de mDNS con alcance de enlace. */
     public static final Endpoint MDNS_V6 = new Endpoint("mDNS IPv6", "ff02::fb", 5353);
+    /** Grupo multicast IPv4 de SSDP (UPnP), al que se envía el M-SEARCH. */
+    public static final Endpoint SSDP_V4 = new Endpoint("SSDP", "239.255.255.250", 1900);
 
+    /** Valida el nombre, el host y el rango del puerto. */
     public Endpoint {
         if (name == null || name.isBlank() || !validHost(host) || port < 0 || port > 65_535)
             throw new IllegalArgumentException("Invalid endpoint: " + name + " " + host + ":" + port);
