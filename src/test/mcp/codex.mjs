@@ -4,8 +4,8 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import assert from 'node:assert/strict';
 
-const TOOLS = ['nexus_adapter', 'nexus_configure', 'nexus_connect', 'nexus_device', 'nexus_evaluate', 'nexus_job',
-  'nexus_network', 'nexus_ping', 'nexus_results', 'nexus_settings', 'nexus_status', 'nexus_traceroute', 'nexus_window'];
+const CORE = ['nexus_connect', 'nexus_overview', 'nexus_checks', 'nexus_result', 'nexus_test_run', 'nexus_adapters', 'nexus_devices',
+  'nexus_ping', 'nexus_traceroute', 'nexus_settings', 'nexus_settings_set', 'nexus_wifi_set', 'nexus_job', 'nexus_window'];
 const executable = process.argv[2];
 if (!executable) throw new Error('Pass the absolute path to codex.exe');
 const configuration = await readFile(join(process.env.CODEX_HOME || join(process.env.USERPROFILE, '.codex'), 'config.toml'), 'utf8');
@@ -46,8 +46,8 @@ try {
   const nexus = servers.data.find(server => server.name === 'nexus');
   assert.ok(nexus, 'Codex did not discover Nexus');
   const names = Object.keys(nexus.tools ?? {});
-  assert.equal(names.length, TOOLS.length, `Unexpected Codex tool count: ${names.length}`);
-  for (const tool of TOOLS) assert.ok(names.some(name => name.endsWith(tool)), `Codex is missing ${tool}`);
+  assert.ok(names.length >= CORE.length, `Unexpected Codex tool count: ${names.length}`);
+  for (const tool of CORE) assert.ok(names.some(name => name.endsWith(tool)), `Codex is missing ${tool}`);
   const result = { at: new Date().toISOString(), server: nexus.name, tools: names, success: true };
   await mkdir('build/reports/mcp', { recursive: true });
   await writeFile('build/reports/mcp/codex.json', JSON.stringify(result, null, 2));

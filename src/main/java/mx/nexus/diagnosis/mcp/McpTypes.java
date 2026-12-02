@@ -32,16 +32,37 @@ import mx.nexus.diagnosis.nativebridge.Ras;
 import mx.nexus.diagnosis.report.DiagnosisReport;
 import mx.nexus.diagnosis.data.Adapter;
 import mx.nexus.diagnosis.data.Neighbor;
+import mx.nexus.diagnosis.data.EventReport;
+import mx.nexus.diagnosis.data.History;
+import mx.nexus.diagnosis.data.PrinterReport;
+import mx.nexus.diagnosis.data.LinkReport;
+import mx.nexus.diagnosis.data.TcpReport;
+import mx.nexus.diagnosis.data.NatResult;
+import mx.nexus.diagnosis.data.SipAlgResult;
+import mx.nexus.diagnosis.data.UpnpResult;
+import mx.nexus.diagnosis.data.Tr064Result;
+import mx.nexus.diagnosis.data.FingerprintResult;
+import mx.nexus.diagnosis.data.AdapterBinding;
+import mx.nexus.diagnosis.data.BluetoothPan;
+import mx.nexus.diagnosis.data.ControlResult;
+import mx.nexus.diagnosis.data.HotspotState;
+import mx.nexus.diagnosis.data.NetProfile;
+import mx.nexus.diagnosis.data.NetfixResult;
+import mx.nexus.diagnosis.data.VpnEntry;
+import mx.nexus.diagnosis.data.WifiInterface;
+import mx.nexus.diagnosis.data.WifiNetwork;
+import mx.nexus.diagnosis.data.WifiProfile;
 import java.lang.reflect.ParameterizedType;
 import java.lang.reflect.Type;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
 
-// EL MISMO GRAFO DE RECORDS DEFINE LA SERIALIZACIÓN DISPONIBLE EN LA IMAGEN NATIVA.
+/** Registro de los records que definen la serialización disponible en la imagen nativa, a partir del mismo grafo de tipos. */
 public final class McpTypes {
     private McpTypes() {}
 
+    /** Devuelve los records alcanzables desde los resultados de las herramientas. */
     public static Set<Class<?>> records() {
         Set<Class<?>> result = new LinkedHashSet<>();
         for (Class<?> type: List.of(DiagnosisReport.class, Computer.class, Dns.class,
@@ -54,7 +75,12 @@ public final class McpTypes {
                 ServiceInfo.class, Asn.class, AdapterDriver.Snapshot.class, AdapterDriver.Result.class,
                 Neighbor.class, Iphlp.IpPath.class, Iphlp.IfRow.class, Iphlp.IfStats.class,
                 Ras.Connection.class, NetworkDiagnosis.Metadata.class, LanActions.WakeResult.class,
-                NetConfig.TemporaryAddressState.class, NetConfig.BatchResult.class, Elevated.Session.class)) collect(type, result);
+                NetConfig.TemporaryAddressState.class, NetConfig.BatchResult.class, Elevated.Session.class,
+                TcpReport.class, EventReport.class, LinkReport.class,
+                NatResult.class, SipAlgResult.class, UpnpResult.class, Tr064Result.class, FingerprintResult.class,
+                ControlResult.class, WifiInterface.class, WifiNetwork.class, WifiProfile.class, VpnEntry.class, HotspotState.class,
+                BluetoothPan.class, NetProfile.class, AdapterBinding.class, NetfixResult.class, History.class, History.Span.class, PrinterReport.class))
+            collect(type, result);
         return Set.copyOf(result);
     }
 

@@ -1,70 +1,125 @@
 package mx.nexus.diagnosis.mcp;
 
-import mx.nexus.diagnosis.component.DeviceInventory;
+import mx.nexus.diagnosis.data.Adapter;
 import mx.nexus.diagnosis.data.AssignedIp;
 import mx.nexus.diagnosis.data.Computer;
-import mx.nexus.diagnosis.data.Ip;
 import mx.nexus.diagnosis.data.Device;
+import mx.nexus.diagnosis.data.DeviceKind;
+import mx.nexus.diagnosis.data.HostEvidence;
+import mx.nexus.diagnosis.data.Ip;
+import mx.nexus.diagnosis.data.Mac;
 import mx.nexus.diagnosis.data.Prefix;
-import mx.nexus.diagnosis.data.Adapter;
 import mx.nexus.diagnosis.data.Segment;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
+
 import java.util.List;
 import java.util.Map;
-import static org.junit.jupiter.api.Assertions.*;
 
-class McpNetworkTest {
-    @Test
-    void pagedReadsKeepOverlappingAddressSpacesSeparateAndExposeMissingEvidence() {
-        DeviceInventory inventory = new DeviceInventory();
-        var seed = new Device(Ip.parse("192.168.0.60"), null, false, null, null);
-        var second = new Device(Ip.parse("192.168.0.61"), null, false, null, null);
-        inventory.update("vpn:52:vpn", List.of(seed, second), true, 10);
-        inventory.update("lan:20:ethernet", List.of(seed), true, 11);
-        List<Computer.Link> adapters = List.of(adapter("vpn", 52, "vpn:52:vpn", inventory), adapter("ethernet", 20, "lan:20:ethernet", inventory));
-        var snapshot = new Computer(23, 42, adapters);
-        var facts = new Adapter.Snapshot(List.of(), null, List.of());
-        Map<String, Object> first = McpNetwork.read(snapshot, facts, "devices", "vpn", "", "", "any", true, false, 0, 1);
-        assertEquals(2, first.get("total"));
-        assertEquals(1, first.get("nextOffset"));
-        Map<?, ?> device = (Map<?, ?>) ((List<?>) first.get("items")).getFirst();
-        assertEquals("vpn:52:vpn", device.get("networkId"));
-        assertNull(device.get("mac"));
-        assertFalse(device.containsKey("evidence"));
-        Map<String, Object> next = McpNetwork.read(snapshot, facts, "devices", "vpn", "", "", "any", true, true, 1, 1);
-        assertNull(next.get("nextOffset"));
-        assertNotEquals(device.get("id"), ((Map<?, ?>) ((List<?>) next.get("items")).getFirst()).get("id"));
-        assertEquals(1, McpNetwork.read(snapshot, facts, "devices", "ethernet", "", "192.168.0.60", "ipv4", true, false, 0, 50).get("total"));
-        assertEquals(0, McpNetwork.read(snapshot, facts, "devices", "vpn", "", "192.168.0.60", "ipv6", true, false, 0, 50).get("total"));
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+/** Verifica las lecturas de red del MCP: resolución de adaptadores y dispositivos y la forma de sus filas. */
+@DisplayName("Lecturas de red del MCP")
+public class McpNetworkTest {
+    static final Adapter ETHERNET = adapter("Ethernet", "{11111111-2222-3333-4444-555555555555}", 12, Adapter.Category.ETHERNET, true,
+            List.of(new AssignedIp(Ip.parse("192.168.1.20"), 24, 4, 3, 3)), List.of(new AssignedIp(Ip.parse("fe80::1"), 64, 4, 4, 4),
+                    new AssignedIp(Ip.parse("2806:2f0:71c0:f527::20"), 64, 4, 4, 5)), Ip.parse("192.168.1.1"));
+    static final Adapter WIFI = adapter("Wi-Fi", "{aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee}", 7, Adapter.Category.WIFI, true,
+            List.of(new AssignedIp(Ip.parse("10.0.0.5"), 24, 4, 3, 3)), List.of(), Ip.parse("10.0.0.1"));
+    static final Adapter VPN = adapter("Wi-Fi VPN", "{99999999-8888-7777-6666-555555555555}", 40, Adapter.Category.TUNNEL, false, List.of(), List.of(), null);
+
+    @Nested
+    @DisplayName("Adaptadores")
+    class Adapters {
+        @Test
+        @DisplayName("Se resuelven por GUID con o sin llaves, ifIndex, alias exacto o parte única del alias")
+        void resolution() {
+            Adapter.Snapshot snapshot = new Adapter.Snapshot(List.of(ETHERNET, WIFI, VPN), ETHERNET, List.of());
+            assertSame(ETHERNET, McpTools.adapter(snapshot, "11111111-2222-3333-4444-555555555555"));
+            assertSame(ETHERNET, McpTools.adapter(snapshot, "{11111111-2222-3333-4444-555555555555}"));
+            assertSame(WIFI, McpTools.adapter(snapshot, "7"));
+            assertSame(WIFI, McpTools.adapter(snapshot, "wi-fi"));
+            assertSame(ETHERNET, McpTools.adapter(snapshot, "ether"));
+            IllegalArgumentException unknown = assertThrows(IllegalArgumentException.class, () -> McpTools.adapter(snapshot, "bluetooth"));
+            assertTrue(unknown.getMessage().contains("Ethernet (ifIndex 12)") && unknown.getMessage().contains("Wi-Fi (ifIndex 7)"), unknown.getMessage());
+            IllegalArgumentException ambiguous = assertThrows(IllegalArgumentException.class, () -> McpTools.adapter(snapshot, "fi"));
+            assertTrue(ambiguous.getMessage().startsWith("Ambiguous"), ambiguous.getMessage());
+        }
+
+        @Test
+        @DisplayName("La fila concisa omite IPv6 de enlace local y marca el primario. La completa añade MTU y métricas")
+        void rows() {
+            Map<String, Object> concise = McpNetwork.adapterRow(ETHERNET, ETHERNET, false);
+            assertEquals(List.of("192.168.1.20/24"), concise.get("ipv4"));
+            assertEquals(List.of("2806:2f0:71c0:f527::20/64"), concise.get("ipv6"));
+            assertEquals(true, concise.get("primary"));
+            assertEquals(1000L, concise.get("speedMbps"));
+            assertFalse(concise.containsKey("mtuV4"));
+            Map<String, Object> full = McpNetwork.adapterRow(ETHERNET, WIFI, true);
+            assertEquals(2, ((List<?>) full.get("ipv6")).size());
+            assertEquals(1500, full.get("mtuV4"));
+            assertFalse(full.containsKey("primary"));
+        }
     }
 
-    @Test
-    void adapterAddressesCarryScopeOriginDadAndFamilyMtu() {
-        AssignedIp v4 = new AssignedIp(Ip.parse("192.168.1.20"), 24, 4, 3, 3), duplicate = new AssignedIp(Ip.parse("198.18.0.1"), 30, 2, 1, 1),
-                v6 = new AssignedIp(Ip.parse("2806:2f0:71c0:f527::20"), 64, 4, 4, 5);
-        var nic = new Adapter("Ethernet", "", null, "eth", Adapter.Category.ETHERNET, true, 6, 20, 20, 1000, 1000, 1500, 1480,
-                1, 1, true, null, "", List.of(v4, duplicate), List.of(v6), List.of(), List.of(), null, null, false, false);
-        var adapter = new Computer.Link(nic, List.of(), List.of());
-        Map<String, Object> read = McpNetwork.read(new Computer(1, 1, List.of(adapter)), new Adapter.Snapshot(List.of(), null, List.of()),
-                "adapters", "", "", "", "any", true, false, 0, 10);
-        List<?> addresses = (List<?>) ((Map<?, ?>) ((List<?>) read.get("items")).getFirst()).get("addresses");
-        Map<?, ?> first = (Map<?, ?>) addresses.get(0), tunnel = (Map<?, ?>) addresses.get(1), global = (Map<?, ?>) addresses.get(2);
-        assertEquals(Ip.Scope.PRIVATE, first.get("scope"));
-        assertEquals(AssignedIp.Origin.DHCP, first.get("origin"));
-        assertEquals(1500, first.get("interfaceMtu"));
-        assertEquals(Ip.Scope.RESERVED, tunnel.get("scope"));
-        assertEquals(true, tunnel.get("duplicate"));
-        assertEquals(AssignedIp.Origin.TEMPORARY, global.get("origin"));
-        assertEquals(1480, global.get("interfaceMtu"));
-        String json = McpJson.write(read);
-        assertTrue(json.contains("\"ip\":\"2806:2f0:71c0:f527::20\"") && json.contains("\"scope\":\"GLOBAL\""), json);
+    @Nested
+    @DisplayName("Dispositivos")
+    class Devices {
+        @Test
+        @DisplayName("Se encuentran por id, IP o MAC y uno repetido en dos redes pide la red")
+        void find() {
+            Computer computer = computer();
+            assertEquals("printer", McpNetwork.find(computer, "mac:00:11:22:33:44:55", "").device().name());
+            assertEquals("lan:12:ethernet", McpNetwork.find(computer, "192.168.1.60", "").segment().id());
+            assertEquals("printer", McpNetwork.find(computer, "00-11-22-33-44-55", "").device().name());
+            IllegalArgumentException repeated = assertThrows(IllegalArgumentException.class, () -> McpNetwork.find(computer, "10.0.0.9", ""));
+            assertTrue(repeated.getMessage().contains("lan:7:wifi") && repeated.getMessage().contains("vpn:40:vpn"), repeated.getMessage());
+            assertEquals("vpn:40:vpn", McpNetwork.find(computer, "10.0.0.9", "vpn:40:vpn").segment().id());
+            IllegalArgumentException unknown = assertThrows(IllegalArgumentException.class, () -> McpNetwork.find(computer, "192.168.9.9", ""));
+            assertTrue(unknown.getMessage().contains("nexus_devices"), unknown.getMessage());
+        }
+
+        @Test
+        @DisplayName("La fila lleva id estable, red, tipo y solo la presencia distinta de observada")
+        void rows() {
+            Computer computer = computer();
+            Segment lan = computer.adapters().getFirst().networks().getFirst();
+            Map<String, Object> row = McpNetwork.deviceRow(lan, lan.devices().getFirst());
+            assertEquals("mac:00:11:22:33:44:55", row.get("id"));
+            assertEquals("printer", row.get("kind"));
+            assertFalse(row.containsKey("presence"));
+            Map<String, Object> segment = McpNetwork.segmentRow(computer.adapters().getFirst(), lan);
+            assertEquals("192.168.1.0/24", String.valueOf(segment.get("prefix")));
+            assertEquals(1, segment.get("devices"));
+        }
     }
 
-    private static Computer.Link adapter(String guid, int index, String scope, DeviceInventory inventory) {
-        var network = new Segment(scope, "", Prefix.parse("192.168.0.0/24"), guid, Segment.Kind.LAN, Segment.Layout.CHAIN, 0,
-                inventory.snapshot(scope), List.of(), "", "");
-        var nic = new Adapter(guid, "", null, guid, Adapter.Category.TUNNEL, true, 131, index, index, 1000, 1000, 1500, 1500, 1, 1,
-                false, null, "", List.of(), List.of(), List.of(), List.of(), null, null, false, false);
-        return new Computer.Link(nic, List.of(network), List.of());
+    // UNA LAN CON UNA IMPRESORA Y LA MISMA IP PRIVADA EN WI-FI Y EN UNA VPN
+    static Computer computer() {
+        Device printer = device("mac:00:11:22:33:44:55", "192.168.1.60", Mac.parse("00:11:22:33:44:55"), "printer", DeviceKind.PRINTER);
+        Segment lan = segment("lan:12:ethernet", "192.168.1.0/24", List.of(printer));
+        Segment wifi = segment("lan:7:wifi", "10.0.0.0/24", List.of(device("ip:10.0.0.9@lan:7:wifi", "10.0.0.9", null, "laptop", DeviceKind.LAPTOP)));
+        Segment vpn = segment("vpn:40:vpn", "10.0.0.0/24", List.of(device("ip:10.0.0.9@vpn:40:vpn", "10.0.0.9", null, "server", DeviceKind.COMPUTER)));
+        return new Computer(7, 1_700_000_000_000L, List.of(new Computer.Link(ETHERNET, List.of(lan), List.of()),
+                new Computer.Link(WIFI, List.of(wifi), List.of()), new Computer.Link(VPN, List.of(vpn), List.of())));
+    }
+
+    static Device device(String id, String ip, Mac mac, String name, DeviceKind kind) {
+        return new Device(id, Ip.parse(ip), mac, false, null, null, List.of(), name, kind, "", "Vendor", HostEvidence.NONE,
+                Device.Presence.OBSERVED, 1_700_000_000_000L, 0);
+    }
+
+    static Segment segment(String id, String prefix, List<Device> devices) {
+        return new Segment(id, "", Prefix.parse(prefix), id, Segment.Kind.LAN, Segment.Layout.CHAIN, 0, devices, List.of(), "", "");
+    }
+
+    static Adapter adapter(String name, String guid, int index, Adapter.Category category, boolean up, List<AssignedIp> v4, List<AssignedIp> v6, Ip gateway) {
+        return new Adapter(name, name + " adapter", Mac.parse("02:00:00:00:00:" + String.format("%02x", index)), guid, category, up, 6, index, index,
+                1_000_000_000L, 1_000_000_000L, 1500, 1480, 25, 25, true, null, "", v4, v6, List.of(Ip.parse("1.1.1.1")), List.of(), gateway, null, false, false);
     }
 }

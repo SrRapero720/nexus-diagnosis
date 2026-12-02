@@ -1,10 +1,10 @@
 import { writeFile, mkdir } from 'node:fs/promises';
 import assert from 'node:assert/strict';
 
-const guid = process.argv[2], address = process.argv[3];
-if (!guid || !address) throw new Error('Usage: node src/test/mcp/vpn.mjs <adapter-guid> <observed-device-ip>');
+const adapter = process.argv[2], address = process.argv[3];
+if (!adapter || !address) throw new Error('Usage: node src/test/mcp/vpn.mjs <vpn-adapter-guid-or-name> <observed-device-ip>');
 let sequence = 0, session = null;
-const evidence = { at: new Date().toISOString(), guid, address };
+const evidence = { at: new Date().toISOString(), adapter, address };
 // SESION STREAMABLE HTTP A MANO: initialize ENTREGA Mcp-Session-Id Y CADA PETICION POSTERIOR LO DEVUELVE
 async function rpc(method, params) {
   const headers = { Accept: 'application/json, text/event-stream', 'Content-Type': 'application/json' };
@@ -21,77 +21,62 @@ async function rpc(method, params) {
 async function call(name, args = {}) {
   const response = await rpc('tools/call', { name, arguments: args });
   if (response.isError) throw new Error(response.content?.[0]?.text);
-  return response.structuredContent?.data ?? JSON.parse(response.content[0].text).data;
+  assert.ok(JSON.stringify(response.structuredContent).length < 8000, `${name} response is too large`);
+  return response.structuredContent;
 }
 async function authorize() {
-  console.log('Accept the access request in the Nexus window.');
+  console.log('Accept the access request in NeXus (read access is enough).');
   for (let attempt = 0; attempt < 20; attempt++) {
-    const response = await rpc('tools/call', { name: 'nexus_connect', arguments: { harness: 'nexus-vpn-verification', model: `node ${process.version}`, workspace: process.cwd() } });
-    if (!response.isError) return response.structuredContent.data;
+    const response = await rpc('tools/call', { name: 'nexus_connect', arguments: { harness: 'nexus-vpn-verification', model: `node ${process.version}`,
+      workspace: process.cwd(), access: 'read' } });
+    if (!response.isError) return response.structuredContent;
     const text = response.content?.[0]?.text ?? '';
     if (!text.includes('pending')) throw new Error(text);
   }
-  throw new Error('The user did not answer the Nexus dialog');
+  throw new Error('The user did not answer the NeXus dialog');
 }
 async function completed(start) {
-  const deadline = Date.now() + 90000;
-  let job = start;
-  while (['running', 'cancelling'].includes(job.state) && Date.now() < deadline) {
-    await new Promise(resolve => setTimeout(resolve, 400));
-    job = await call('nexus_job', { id: start.id });
-  }
-  assert.equal(job.state, 'completed', job.error || 'Job did not finish');
-  return job;
+  const job = start.state === 'running' ? await call('nexus_job', { id: start.id, waitS: 25 }) : start;
+  const finished = job.state === 'running' ? await call('nexus_job', { id: start.id, waitS: 25 }) : job;
+  assert.equal(finished.state, 'completed', finished.error || 'Job did not finish');
+  return finished;
 }
 try {
-  const initialized = await rpc('initialize', { protocolVersion: '2025-11-25', capabilities: {}, clientInfo: { name: 'nexus-vpn-verification', version: '1.0.0' } });
+  const initialized = await rpc('initialize', { protocolVersion: '2025-11-25', capabilities: {}, clientInfo: { name: 'nexus-vpn-verification', version: '2.0.0' } });
   assert.equal(initialized.serverInfo.name, 'nexus');
-  assert.ok(session, 'Nexus did not assign a session');
+  assert.ok(session, 'NeXus did not assign a session');
   evidence.tools = (await rpc('tools/list', {})).tools.map(tool => tool.name);
-  assert.ok(evidence.tools.includes('nexus_connect') && evidence.tools.includes('nexus_network') && evidence.tools.includes('nexus_device'));
   evidence.grant = { ...(await authorize()), token: undefined };
-  evidence.status = await call('nexus_status');
-  assert.ok(JSON.stringify(evidence.status).length < 16000);
-  evidence.adapter = await call('nexus_network', { view: 'adapters', guid, detail: true, limit: 1 });
-  assert.equal(evidence.adapter.items.length, 1);
-  assert.equal(evidence.adapter.items[0].guid, guid);
-  evidence.routes = await call('nexus_network', { view: 'routes', guid, limit: 200 });
-  evidence.tunnels = await call('nexus_network', { view: 'tunnels', guid });
-  evidence.rawViews = {};
-  for (const view of ['neighbors', 'paths', 'interfaces', 'counters']) {
-    const result = await call('nexus_network', { view, guid, limit: 2 });
-    assert.ok(result.items.length <= 2);
-    evidence.rawViews[view] = result;
-  }
-  const vpnSettings = await call('nexus_settings', { section: 'vpn', keys: ['vpn.networks'] });
-  assert.deepEqual(Object.keys(vpnSettings), ['vpn']);
-  assert.deepEqual(Object.keys(vpnSettings.vpn), ['vpn.networks']);
-  const traceSettings = await call('nexus_settings', { section: 'traceroute', keys: ['traceroute.host'] });
-  assert.deepEqual(Object.keys(traceSettings), ['traceroute']);
-  assert.equal(typeof traceSettings.traceroute['traceroute.host'].value, 'string');
-  evidence.settings = { ...vpnSettings, ...traceSettings };
-  evidence.identification = await completed(await call('nexus_device', { action: 'identify', guid, address }));
-  evidence.scopedPing = await completed(await call('nexus_ping', { host: address, guid, count: 3, timeoutMs: 1200, intervalMs: 300 }));
-  evidence.autoPing = await completed(await call('nexus_ping', { host: address, count: 3, timeoutMs: 1200, intervalMs: 300 }));
-  evidence.trace = await completed(await call('nexus_traceroute', { host: '1.1.1.1', guid, maxHops: 12, resolveNames: false }));
+  assert.equal(evidence.grant.access, 'read');
+  evidence.overview = await call('nexus_overview');
+  evidence.adapter = await call('nexus_adapter', { adapter });
+  evidence.routes = await call('nexus_routes', { adapter, limit: 50 });
+  evidence.neighbors = await call('nexus_neighbors', { adapter, limit: 5 });
+  evidence.counters = await call('nexus_adapter', { adapter, section: 'counters' });
+  evidence.vpns = await call('nexus_vpns');
+  const settings = await call('nexus_settings', { keys: ['vpn.networks', 'traceroute.host'] });
+  assert.deepEqual(settings.settings.map(row => row.id), ['traceroute.host', 'vpn.networks']);
+  evidence.identification = await completed(await call('nexus_device_identify', { device: address, waitS: 25 }));
+  evidence.scopedPing = await completed(await call('nexus_ping', { host: address, adapter, count: 3, timeoutMs: 1200, intervalMs: 300, waitS: 10 }));
+  evidence.autoPing = await completed(await call('nexus_ping', { host: address, count: 3, timeoutMs: 1200, intervalMs: 300, waitS: 10 }));
+  evidence.trace = await completed(await call('nexus_traceroute', { host: '1.1.1.1', adapter, maxHops: 12, resolveNames: false, waitS: 25 }));
   assert.deepEqual(evidence.trace.result.legs.map(leg => leg.kind), ['carrier', 'tunnel']);
   assert.notEqual(evidence.trace.result.legs[0].source, evidence.trace.result.legs[1].source);
-  evidence.wans = await call('nexus_network', { view: 'wans', guid });
-  evidence.networks = await call('nexus_network', { view: 'networks', guid });
-  evidence.devices = await call('nexus_network', { view: 'devices', guid, limit: 200, detail: true });
-  const first = await call('nexus_network', { view: 'devices', guid, limit: 1 });
+  evidence.wan = await call('nexus_wan', { adapter });
+  evidence.networks = await call('nexus_networks', { adapter });
+  const first = await call('nexus_devices', { adapter, limit: 1 });
   assert.ok(first.items.length <= 1);
-  if (first.nextOffset !== null) {
-    const next = await call('nexus_network', { view: 'devices', guid, limit: 1, offset: first.nextOffset });
+  if (first.next) {
+    const next = await call('nexus_devices', { adapter, limit: 1, cursor: first.next });
     if (first.revision === next.revision) assert.notEqual(first.items[0].id, next.items[0].id);
   }
-  evidence.section = await call('nexus_results', { section: 'trace' });
-  assert.equal(evidence.section.section, 'trace');
-  console.log(JSON.stringify({ tools: evidence.tools.length, name: evidence.identification.result.hostname,
-    mac: evidence.identification.result.reportedMac, addresses: evidence.identification.result.addresses,
+  evidence.device = await call('nexus_device', { device: address });
+  evidence.section = await call('nexus_result', { test: 'trace' });
+  const refused = await rpc('tools/call', { name: 'nexus_vpn_set', arguments: { action: 'disconnect', name: 'any' } });
+  assert.equal(refused.isError, true, 'a read grant cannot change VPNs');
+  console.log(JSON.stringify({ tools: evidence.tools.length, identification: evidence.identification.result,
     scopedReceived: evidence.scopedPing.result.received, autoReceived: evidence.autoPing.result.received,
-    publicExits: evidence.wans.total, devices: evidence.devices.total,
-    legs: evidence.trace.result.legs.map(leg => ({ kind: leg.kind, source: leg.source, target: leg.target, hops: leg.hops.length })) }, null, 2));
+    devices: first.total, legs: evidence.trace.result.legs.map(leg => ({ kind: leg.kind, source: leg.source, target: leg.target, hops: leg.hops.length })) }, null, 2));
 } finally {
   await mkdir('build/reports/vpn-mcp', { recursive: true });
   await writeFile('build/reports/vpn-mcp/after.json', JSON.stringify(evidence, null, 2));
