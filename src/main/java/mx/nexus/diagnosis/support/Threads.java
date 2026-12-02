@@ -22,15 +22,18 @@ import java.util.concurrent.locks.LockSupport;
  * los hilos dedicados se crean también aquí para que todos compartan nombre, tipo y ciclo de vida.
  */
 public final class Threads {
-    // UN HILO OCIOSO MAS DE ESTE TIEMPO SE LIBERA (PILA NATIVA + TLAB); EL POOL LO RECREA EN LA SIGUIENTE TAREA
+    // UN HILO OCIOSO MAS DE ESTE TIEMPO SE LIBERA (PILA NATIVA + TLAB). EL POOL LO RECREA EN LA SIGUIENTE TAREA
     private static final long IDLE_SECONDS = 30;
     // ABANICO: BARRIDOS, SALTOS, DNS ACOTADO Y SONDAS POR EQUIPO. CADA COMPONENTE LIMITA SU PARTE CON fanout(n),
     // ASI QUE ESTE TOPE SOLO ENCOLA CUANDO VARIOS BARRIDOS COINCIDEN
     private static final int FANOUT_THREADS = 128;
     // UN SOLO HILO DE PLATAFORMA: CADA TEMPORIZADOR Y CADA TAREA LIGERA CORREN AQUI EN SERIE, SIN BLOQUEAR MAS DE
-    // UNAS DECENAS DE MS; LO QUE PUEDE ESPERAR RED O UN TIMEOUT VA AL POOL PESADO O AL ABANICO
+    // UNAS DECENAS DE MS. LO QUE PUEDE ESPERAR RED O UN TIMEOUT VA AL POOL PESADO O AL ABANICO
     private static final ScheduledThreadPoolExecutor LIGHT = new ScheduledThreadPoolExecutor(1, factory("nexus-light"));
     private static final ExecutorService FANOUT = pool("nexus-fanout", FANOUT_THREADS);
+    // ACCIONES SOBRE WINDOWS (WI-FI, VPN, PUNTO DE ACCESO, ADAPTADORES, PROXY): UN SOLO HILO LAS SERIALIZA Y SUS ESPERAS DE
+    // DECENAS DE SEGUNDOS NUNCA LLENAN nexus-job
+    private static final ExecutorService CONTROL = pool("nexus-control", 1);
 
     static {
         LIGHT.setRemoveOnCancelPolicy(true);
@@ -70,6 +73,9 @@ public final class Threads {
     /** Pool de abanico compartido para la E/S paralela interna de los componentes. */
     public static ExecutorService fanout() { return FANOUT; }
 
+    /** Hilo único {@code nexus-control} que serializa las acciones que cambian Windows y espera su confirmación. */
+    public static ExecutorService control() { return CONTROL; }
+
     /** Vista del abanico que nunca corre más de {@code permits} tareas a la vez; las demás esperan su turno en orden. */
     public static ExecutorService fanout(int permits) {
         if (permits < 1) throw new IllegalArgumentException("permits must be positive");
@@ -85,14 +91,16 @@ public final class Threads {
         return new Pool(factory(role), threads);
     }
 
-    /** Detiene el hilo ligero y el abanico al cerrar la aplicación, esperando como mucho {@code timeoutMs}. */
+    /** Detiene el hilo ligero, el abanico y el hilo de control al cerrar la aplicación, esperando como mucho {@code timeoutMs}. */
     public static void close(long timeoutMs) {
         LIGHT.shutdownNow();
         FANOUT.shutdownNow();
+        CONTROL.shutdownNow();
         long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeoutMs);
         try {
             LIGHT.awaitTermination(Math.max(0, deadline - System.nanoTime()), TimeUnit.NANOSECONDS);
             FANOUT.awaitTermination(Math.max(0, deadline - System.nanoTime()), TimeUnit.NANOSECONDS);
+            CONTROL.awaitTermination(Math.max(0, deadline - System.nanoTime()), TimeUnit.NANOSECONDS);
         } catch (InterruptedException interrupted) {
             Thread.currentThread().interrupt();
         }
@@ -193,7 +201,7 @@ public final class Threads {
                 }
             }
 
-            // TAREA SIGUIENTE O null TRAS IDLE_SECONDS SIN TRABAJO; LA INTERRUPCION DE UNA CANCELADA NO PASA A LA SIGUIENTE.
+            // TAREA SIGUIENTE O null TRAS IDLE_SECONDS SIN TRABAJO. LA INTERRUPCION DE UNA CANCELADA NO PASA A LA SIGUIENTE.
             // EL HILO QUE EXPIRA SALE DEL CONTEO EN EL MISMO BLOQUEO: SI NO, execute DEJARIA UNA TAREA EN COLA SIN HILO
             private Runnable take() {
                 long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(IDLE_SECONDS);
@@ -257,7 +265,7 @@ public final class Threads {
             }
         }
 
-        // UN CUPO OCUPADO ATIENDE LA COLA HASTA VACIARLA; LA INTERRUPCION DE UNA TAREA CANCELADA NO PASA A LA SIGUIENTE.
+        // UN CUPO OCUPADO ATIENDE LA COLA HASTA VACIARLA. LA INTERRUPCION DE UNA TAREA CANCELADA NO PASA A LA SIGUIENTE.
         // EL HILO SE REGISTRA MIENTRAS CORRE UNA TAREA DE LA VISTA: shutdownNow SOLO INTERRUMPE ESE TRAMO, NUNCA OTRO TRABAJO
         private void drain(Runnable first) {
             Thread self = Thread.currentThread();

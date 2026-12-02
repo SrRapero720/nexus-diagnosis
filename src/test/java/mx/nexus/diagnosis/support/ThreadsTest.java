@@ -15,6 +15,20 @@ import static org.junit.jupiter.api.Assertions.*;
 
 class ThreadsTest {
     @Test
+    void controlRunsSystemActionsOneAtATimeOnItsOwnThread() throws Exception {
+        AtomicInteger running = new AtomicInteger(), peak = new AtomicInteger();
+        List<Future<String>> actions = new ArrayList<>();
+        for (int i = 0; i < 4; i++) actions.add(Threads.control().submit(() -> {
+            peak.accumulateAndGet(running.incrementAndGet(), Math::max);
+            Thread.sleep(30);
+            running.decrementAndGet();
+            return Thread.currentThread().getName();
+        }));
+        for (Future<String> action: actions) assertTrue(action.get(2, TimeUnit.SECONDS).startsWith("nexus-control-"));
+        assertEquals(1, peak.get(), "system changes never overlap");
+    }
+
+    @Test
     void poolReusesIdleThreadsGrowsOnlyWithConcurrencyAndQueuesAboveItsBound() throws Exception {
         ExecutorService pool = Threads.pool("nexus-test-pool", 3);
         try {

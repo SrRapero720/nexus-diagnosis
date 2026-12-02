@@ -117,7 +117,7 @@ public final class Com {
             clear = LINKER.downcallHandle(aut.findOrThrow("VariantClear"), Desc.SELF);
             LOGGER.info(IT, "Native COM bound (ole32, oleaut32)");
         } catch (Throwable t) {
-            LOGGER.warn(IT, "Native COM unavailable: {}", t.toString());
+            LOGGER.warn(IT, "Native COM unavailable", t);
         }
         CO_INIT = init;
         CO_UNINIT = uninit;
@@ -133,6 +133,7 @@ public final class Com {
     /** Trabajo COM; el ámbito libera al terminar los objetos y BSTR que registró. */
     @FunctionalInterface
     public interface Work<T> {
+        /** Ejecuta el trabajo dentro del ámbito dado. */
         T run(Scope scope) throws IOException;
     }
 
@@ -145,6 +146,7 @@ public final class Com {
             this.code = code;
         }
 
+        /** Devuelve el código HRESULT del fallo. */
         public int code() {
             return code;
         }
@@ -155,11 +157,27 @@ public final class Com {
      * empieza, así que esperar turno en la cola nunca lo agota.
      */
     public static <T> T run(long timeoutMs, Work<T> work) throws IOException {
+        return submit(timeoutMs, work, false);
+    }
+
+    /**
+     * Ejecuta un trabajo largo (una acción que espera segundos a Windows) en un apartamento STA propio que termina con él,
+     * así nunca retiene la cola compartida de {@code nexus-com}. Mismo plazo y mismo abandono que {@link #run}.
+     */
+    public static <T> T isolated(long timeoutMs, Work<T> work) throws IOException {
+        return submit(timeoutMs, work, true);
+    }
+
+    // ENCOLA EN EL APARTAMENTO COMPARTIDO O EN UNO PROPIO DE UN SOLO TRABAJO Y ESPERA CON EL PLAZO DESDE QUE EMPIEZA
+    private static <T> T submit(long timeoutMs, Work<T> work, boolean isolated) throws IOException {
         if (CO_CREATE == null) throw new IOException("COM no está disponible en este sistema.");
         if (Apartment.INSIDE.get()) return execute(work);
         Job<T> job = new Job<>(work, TimeUnit.MILLISECONDS.toNanos(timeoutMs));
-        synchronized (LOCK) {
-            if (current == null) current = new Apartment();
+        if (isolated) {
+            job.home = new Apartment("nexus-com-isolated", true);
+            job.home.queue.add(job);
+        } else synchronized (LOCK) {
+            if (current == null) current = new Apartment("nexus-com", false);
             job.home = current;
             current.queue.add(job);
         }
@@ -168,12 +186,12 @@ public final class Com {
                 long now = System.nanoTime(), started = job.started;
                 if (job.overdue(now)) {
                     // ESTE TRABAJO SIGUE EN CURSO Y RETIENE SU HILO: EL RESTO DE LA COLA PASA A OTRO APARTAMENTO
-                    abandon(job.home);
+                    if (!isolated) abandon(job.home);
                     LOGGER.warn(IT, "COM work exceeded {} ms after starting", timeoutMs);
                     throw new IOException("Windows no respondió a tiempo.");
                 }
                 Job<?> ahead = job.home.running;
-                if (started == 0 && ahead != null && ahead.overdue(now)) abandon(job.home);
+                if (!isolated && started == 0 && ahead != null && ahead.overdue(now)) abandon(job.home);
                 long wait = started == 0 ? SLICE_NANOS : Math.min(SLICE_NANOS, job.timeout - (now - started));
                 try {
                     return job.get(Math.max(1, wait), TimeUnit.NANOSECONDS);
@@ -198,7 +216,7 @@ public final class Com {
     // UN APARTAMENTO CON UNA LLAMADA COLGADA SE DEJA TERMINARLA SOLO; LOS TRABAJOS QUE NO EMPEZARON PASAN A UNO NUEVO
     private static void abandon(Apartment stuck) {
         synchronized (LOCK) {
-            if (current == stuck || current == null) current = new Apartment();
+            if (current == stuck || current == null) current = new Apartment("nexus-com", false);
             List<Job<?>> waiting = new ArrayList<>();
             stuck.queue.drainTo(waiting);
             for (Job<?> job: waiting) {
@@ -485,14 +503,16 @@ public final class Com {
     }
 
     // HILO DEDICADO DEL APARTAMENTO STA: COM EXIGE USAR CADA OBJETO DESDE EL HILO QUE LO CREO. INICIALIZA COM UNA VEZ,
-    // ATIENDE LA COLA Y TERMINA TRAS IDLE_MS SIN TRABAJO
+    // ATIENDE LA COLA Y TERMINA TRAS IDLE_MS SIN TRABAJO. UNO single TERMINA EN CUANTO ACABA SU UNICO TRABAJO
     private static final class Apartment implements Runnable {
         private static final ThreadLocal<Boolean> INSIDE = ThreadLocal.withInitial(() -> false);
         private final BlockingQueue<Job<?>> queue = new LinkedBlockingQueue<>();
+        private final boolean single;
         private volatile Job<?> running;
 
-        Apartment() {
-            Threads.start("nexus-com", this);
+        Apartment(String role, boolean single) {
+            this.single = single;
+            Threads.start(role, this);
         }
 
         @Override
@@ -517,6 +537,7 @@ public final class Com {
                         running = task;
                         task.run();
                         running = null;
+                        if (single) return;
                         continue;
                     }
                     // LA COLA SE REVISA BAJO EL MISMO CANDADO CON QUE run() ENCOLA: NINGUN TRABAJO QUEDA HUERFANO

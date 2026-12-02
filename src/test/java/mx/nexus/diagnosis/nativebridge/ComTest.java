@@ -1,6 +1,7 @@
 package mx.nexus.diagnosis.nativebridge;
 
 import mx.nexus.diagnosis.TestShell;
+import mx.nexus.diagnosis.support.Threads;
 import org.junit.jupiter.api.Test;
 
 import java.io.IOException;
@@ -21,6 +22,32 @@ class ComTest {
                 Com.run(10_000, inner -> Thread.currentThread().getName())});
         assertEquals("nexus-com", names[0]);
         assertEquals("nexus-com", names[1]);
+    }
+
+    @Test
+    void isolatedWorkNeverWaitsBehindTheSharedQueue() throws Exception {
+        // UN TRABAJO LARGO RETIENE nexus-com: EL AISLADO CORRE EN SU PROPIO APARTAMENTO Y TERMINA CON EL
+        Thread holder = Threads.start("com-holder", () -> {
+            try {
+                Com.run(10_000, scope -> {
+                    try { Thread.sleep(1_500); } catch (InterruptedException ignored) { Thread.currentThread().interrupt(); }
+                    return null;
+                });
+            } catch (IOException ignored) { /* LA PRUEBA SOLO NECESITA OCUPAR EL APARTAMENTO. */ }
+        });
+        Thread.sleep(200);
+        long started = System.nanoTime();
+        String name = Com.isolated(10_000, scope -> {
+            scope.create(CLSID_SCHEDULER, IID_SERVICE);
+            return Thread.currentThread().getName();
+        });
+        long elapsedMs = (System.nanoTime() - started) / 1_000_000;
+        assertEquals("nexus-com-isolated", name);
+        assertTrue(elapsedMs < 1_000, "isolated work waited " + elapsedMs + " ms behind the shared apartment");
+        holder.join(5_000);
+        Thread.sleep(200);
+        assertTrue(Thread.getAllStackTraces().keySet().stream().noneMatch(thread -> thread.getName().equals("nexus-com-isolated") && thread.isAlive()),
+                "the isolated apartment ends with its only job");
     }
 
     @Test
