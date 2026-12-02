@@ -26,7 +26,7 @@ class PmtuTest {
         assumeTrue(IcmpEcho.available(), "native ICMP (iphlpapi) unavailable");
         Pmtu.PathMtu pm = Pmtu.discover(Dns.CLOUDFLARE.primary(false).text());
         assertNotNull(pm.verdict(), "verdict must never be null");
-        assumeTrue(!Pmtu.UNKNOWN.equals(pm.verdict()), "PMTU target unreachable (offline?) — skipped");
+        assumeTrue(!Pmtu.UNKNOWN.equals(pm.verdict()), "PMTU target unreachable (offline?), skipped");
         assertTrue(pm.mtu() >= 1200 && pm.mtu() <= 1500,
                 "measured PMTU " + pm.mtu() + " (" + pm.verdict() + ") must be in [1200,1500]");
         assertFalse(pm.reason().isBlank(), "a measured PMTU must explain its evidence");

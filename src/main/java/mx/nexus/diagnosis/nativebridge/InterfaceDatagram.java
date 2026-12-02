@@ -14,7 +14,7 @@ import java.nio.ByteOrder;
 
 import static java.lang.foreign.ValueLayout.*;
 
-// UDP NO BLOQUEANTE CON ORIGEN E INTERFAZ EXPLICITOS; NO CAMBIA RUTAS NI REQUIERE ELEVACION.
+/** UDP no bloqueante con origen e interfaz explícitos, no cambia rutas ni requiere elevación. */
 @SuppressWarnings("restricted")
 public final class InterfaceDatagram implements AutoCloseable {
     private static final int AF_INET = 2, AF_INET6 = 23, SOCK_DGRAM = 2, IPPROTO_UDP = 17;
@@ -23,6 +23,7 @@ public final class InterfaceDatagram implements AutoCloseable {
     private static final int IPPROTO_IP = 0, IPPROTO_IPV6 = 41, UNICAST_IF = 31, HOP_LIMIT = 4;
     private static final int SOL_SOCKET = 0xFFFF, SO_BROADCAST = 0x20;
     private static final int FIONBIO = (int) 0x8004667EL, WSAEWOULDBLOCK = 10035;
+    /** Descriptores FFM puros de Winsock para ForeignFeature. */
     public static final class Desc {
         public static final FunctionDescriptor IOCTL = FunctionDescriptor.of(JAVA_INT, JAVA_LONG, JAVA_INT, ADDRESS);
         public static final FunctionDescriptor SOCKNAME = FunctionDescriptor.of(JAVA_INT, JAVA_LONG, ADDRESS, ADDRESS);
@@ -48,16 +49,21 @@ public final class InterfaceDatagram implements AutoCloseable {
     private boolean started, closed;
     private boolean ipv6;
 
+    /** Fallo Winsock con el código nativo de la operación. */
     public static final class Failure extends IOException {
         private final int code;
+        /** Crea el fallo con la operación y el código Winsock. */
         public Failure(String operation, int code) { super(operation + ": " + code); this.code = code; }
+        /** Devuelve el código Winsock. */
         public int code() { return code; }
     }
 
+    /** Crea un datagrama UDP no bloqueante por la interfaz y el origen dados. */
     public InterfaceDatagram(int ifIndex, InetAddress source, InetSocketAddress destination) throws IOException {
         this(ifIndex, source, destination, false);
     }
 
+    /** Crea el datagrama UDP, con difusión opcional. */
     public InterfaceDatagram(int ifIndex, InetAddress source, InetSocketAddress destination, boolean broadcast) throws IOException {
         try {
             boolean v6 = source instanceof Inet6Address;
@@ -91,6 +97,7 @@ public final class InterfaceDatagram implements AutoCloseable {
         }
     }
 
+    /** Envía el paquete por el socket y falla si está cerrado o excede el búfer. */
     public synchronized void send(byte[] packet) throws IOException {
         if (closed || packet.length > buffer.byteSize()) throw new IOException("Datagram closed or oversized");
         MemorySegment.copy(packet, 0, buffer, JAVA_BYTE, 0, packet.length);
@@ -103,6 +110,7 @@ public final class InterfaceDatagram implements AutoCloseable {
         }
     }
 
+    /** Lee un datagrama pendiente o devuelve {@code null} si no hay datos. */
     public synchronized byte[] receive() throws IOException {
         if (closed) throw new IOException("Datagram closed");
         try {
@@ -120,6 +128,7 @@ public final class InterfaceDatagram implements AutoCloseable {
         }
     }
 
+    /** Devuelve el puerto UDP de origen asignado, leído con getsockname. */
     public synchronized int localPort() throws IOException {
         try {
             MemorySegment address = arena.allocate(28, 4), length = arena.allocate(JAVA_INT);
@@ -130,6 +139,7 @@ public final class InterfaceDatagram implements AutoCloseable {
         catch (Throwable failure) { throw new IOException("Unable to inspect UDP source port", failure); }
     }
 
+    /** Fija el límite de saltos del socket, entre 1 y 255. */
     public synchronized void hopLimit(int value) throws IOException {
         if (closed || value < 1 || value > 255) throw new IOException("Invalid hop limit or closed socket");
         try {

@@ -119,7 +119,7 @@ class IphlpTest {
         for (Iphlp.IfStats s: Iphlp.ifStats()) if (s.ifIndex() == act.ifIndex()) st = s;
         assertNotNull(st, "GetIfTable2 must report the active interface " + act.ifIndex());
 
-        // VELOCIDAD DE ENLACE: TransmitLinkSpeed DEBE IGUALAR Get-NetAdapter Speed (bps) — VALIDA EL OFFSET @1192
+        // VELOCIDAD DE ENLACE: TransmitLinkSpeed DEBE IGUALAR Get-NetAdapter Speed (bps), VALIDA EL OFFSET @1192
         long psSpeed = TestShell.firstLong(TestShell.ps("(Get-NetAdapter -InterfaceIndex " + act.ifIndex() + ").Speed"));
         assumeTrue(psSpeed > 0, "PowerShell reported no link speed");
         assertEquals(psSpeed, st.txSpeed(), "TransmitLinkSpeed must match Get-NetAdapter Speed");

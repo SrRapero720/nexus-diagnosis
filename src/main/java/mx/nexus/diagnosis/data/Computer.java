@@ -11,6 +11,7 @@ import java.util.List;
  * @param adapters adaptadores en el orden de captura
  */
 public record Computer(long revision, long observedAt, List<Link> adapters) {
+    /** Copia defensivamente los adaptadores. */
     public Computer {
         adapters = List.copyOf(adapters);
     }
@@ -23,6 +24,7 @@ public record Computer(long revision, long observedAt, List<Link> adapters) {
      * @param wanPaths conexiones del adaptador hacia Internet con sus WAN validadas
      */
     public record Link(Adapter adapter, List<Segment> networks, List<WanPath> wanPaths) {
+        /** Copia defensivamente los tramos y las conexiones WAN. */
         public Link {
             networks = List.copyOf(networks);
             wanPaths = List.copyOf(wanPaths);

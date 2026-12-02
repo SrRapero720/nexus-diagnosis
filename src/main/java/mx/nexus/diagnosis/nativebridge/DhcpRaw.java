@@ -12,8 +12,7 @@ import java.util.function.Consumer;
 import static mx.nexus.diagnosis.NexusDiagnosis.LOGGER;
 import static java.lang.foreign.ValueLayout.*;
 
-// INTERCAMBIO DHCPV4 CRUDO PARA DhcpProbe: ENVIA SU PETICION POR DIFUSION Y CAPTURA LAS RESPUESTAS CON SIO_RCVALL,
-// SIN ENLAZAR UDP/68 NI DESPLAZAR AL SERVICIO DHCP DE WINDOWS. EL CODEC Y LA VALIDACION VIVEN EN EL COMPONENTE
+/** Intercambio DHCPv4 crudo para DhcpProbe, envía su petición por difusión y captura las respuestas con SIO_RCVALL sin enlazar UDP/68. */
 @SuppressWarnings("restricted")
 public final class DhcpRaw {
     private static final Marker IT = MarkerManager.getMarker(DhcpRaw.class.getSimpleName());
@@ -24,7 +23,7 @@ public final class DhcpRaw {
     private static final long INVALID_SOCKET = -1L;
     private static final int RECEIVE_MS = 180, PACKET_CAP = 50_000;
 
-    // DESCRIPTORES FFM PUROS PARA EL REGISTRO ANTICIPADO DE NATIVE-IMAGE.
+    /** Descriptores FFM puros de Winsock para el registro anticipado de native-image. */
     public static final class Desc {
         public static final Linker.Option CAPTURE = Linker.Option.captureCallState("WSAGetLastError");
         public static final StructLayout STATE = Linker.Option.captureStateLayout();
@@ -63,7 +62,7 @@ public final class DhcpRaw {
             recv = LINKER.downcallHandle(ws.findOrThrow("recv"), Desc.RECV, Desc.CAPTURE);
             LOGGER.info(IT, "Native DHCP raw path bound (SIO_RCVALL + DHCPINFORM)");
         } catch (Throwable t) {
-            LOGGER.warn(IT, "Native DHCP raw path unavailable: {}", t.toString());
+            LOGGER.warn(IT, "Native DHCP raw path unavailable", t);
         }
         STARTUP = startup;
         CLEANUP = cleanup;
@@ -78,18 +77,16 @@ public final class DhcpRaw {
 
     private DhcpRaw() {}
 
-    // INDICA SI TODOS LOS SIMBOLOS WINSOCK REQUERIDOS QUEDARON ENLAZADOS.
+    /** Indica si todos los símbolos Winsock requeridos quedaron enlazados. */
     public static boolean available() {
         return STARTUP != null && CLEANUP != null && SOCKET != null && CLOSE != null && BIND != null
                 && SET_OPT != null && IOCTL != null && SEND_TO != null && RECV != null;
     }
 
-    // RESULTADO DE UN INTERCAMBIO: attempted ES VERDADERO EN CUANTO LA CAPTURA QUEDO ACTIVA Y failure ES EL MOTIVO DE UN
-    // FALLO, O null SI LA VENTANA DE OBSERVACION TERMINO CON NORMALIDAD
+    /** Resultado de un intercambio, {@code attempted} indica captura activa y {@code failure} el motivo del fallo o {@code null}. */
     public record Exchange(boolean attempted, String failure) {}
 
-    // ENVIA request POR DIFUSION DESDE localV4, LO REPITE A retryMs Y ENTREGA A sink CADA DATAGRAMA IPV4 UDP 67->68
-    // CAPTURADO HASTA windowMs; LA CAPTURA RAW (SIO_RCVALL) SOLO FUNCIONA ELEVADA
+    /** Envía request por difusión desde localV4, lo repite cada retryMs y entrega a sink cada datagrama DHCP capturado hasta windowMs. La captura raw (SIO_RCVALL) solo funciona elevada. */
     public static Exchange exchange(Ip localV4, byte[] request, int windowMs, int retryMs, Consumer<byte[]> sink) {
         long startedAt = System.nanoTime(), deadline = startedAt + windowMs * 1_000_000L;
         Arena arena = Arena.ofConfined();

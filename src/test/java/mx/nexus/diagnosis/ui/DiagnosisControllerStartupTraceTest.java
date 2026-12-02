@@ -66,7 +66,7 @@ class DiagnosisControllerStartupTraceTest {
             return result;
         });
         assertEquals(0, calls.get(), "construction must not start traffic before the window is shown");
-        // RONDAS PESADAS BLOQUEADAS OCUPAN TODO EL POOL, COMO UN INVENTARIO LENTO; LA TRAZA TIENE SU PROPIO HILO
+        // RONDAS PESADAS BLOQUEADAS OCUPAN TODO EL POOL, COMO UN INVENTARIO LENTO. LA TRAZA TIENE SU PROPIO HILO
         Orchestrator orchestrator = monitoring.orchestrator();
         for (int i = 0; i < HEAVY_THREADS; i++) orchestrator.task("busy inventory " + i, Orchestrator.Impact.HEAVY, 0, () -> 60_000, run -> {
             occupied.countDown();
@@ -221,7 +221,7 @@ class DiagnosisControllerStartupTraceTest {
     private void create(Monitoring.Trace trace) throws Exception {
         controller = fx(() -> {
             DiagnosisController created = new DiagnosisController(trace);
-            // LAS DEMÁS SONDAS SE CIERRAN; LA TRAZA USA SU CICLO REAL Y UN TRANSPORTE DETERMINISTA.
+            // LAS DEMÁS SONDAS SE CIERRAN. LA TRAZA USA SU CICLO REAL Y UN TRANSPORTE DETERMINISTA.
             Monitoring owned = (Monitoring) controllerField("monitoring").get(created);
             for (Field field: Monitoring.class.getDeclaredFields()) if (field.getType() == Orchestrator.Task.class) {
                 field.setAccessible(true);

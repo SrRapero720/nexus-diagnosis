@@ -126,7 +126,7 @@ class TlsInspectTest {
         assumeTrue(TlsInspect.available(), "TLS inspect unavailable");
         TlsInspect.Verdict v = TlsInspect.inspect(RootStore.audit());
         boolean anyReachable = v.chains().stream().anyMatch(c -> c.state() != TlsInspect.State.UNREACHABLE);
-        assumeTrue(anyReachable, "no anchor reachable (offline) — skipped");
+        assumeTrue(anyReachable, "no anchor reachable (offline), skipped");
         // NINGUN HOST DEBE SALIR COMO INTERCEPTADO EN UNA MAQUINA LIMPIA
         for (TlsInspect.Chain c: v.chains()) {
             assertFalse(c.state() == TlsInspect.State.INTERCEPTED || c.state() == TlsInspect.State.UNTRUSTED_INTERCEPTOR,

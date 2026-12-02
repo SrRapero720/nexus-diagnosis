@@ -2,12 +2,14 @@ package mx.nexus.diagnosis.data;
 
 import java.util.*;
 
-// HISTORIAL DE INCIDENTES QUE AGRUPA SÍNTOMAS RELACIONADOS Y ESPERA RECUPERACIONES MEDIDAS.
+/** Historial de incidentes que agrupa síntomas relacionados y espera recuperaciones medidas. */
 public final class EventLog {
     public static final int LIMIT = 300;
 
+    /** Origen de un síntoma observado. */
     public enum Kind {NETWORK, GATEWAY, INTERNET, DNS, PING, OTHER}
 
+    /** Entrada del registro con su incidente, estado, duración y cantidad de síntomas. */
     public record Entry(long id, long at, long updatedAt, State state, String title, String detail,
                         boolean active, long incidentId, long durationMs, int symptoms) {}
 
@@ -30,24 +32,28 @@ public final class EventLog {
     private long sequence, revision;
     private long correlationMs = 10_000;
 
+    /** Fija la ventana en milisegundos para agrupar síntomas, con un mínimo de 1500. */
     public synchronized void correlation(long millis) {
         correlationMs = Math.max(1_500, millis);
     }
 
+    /** Devuelve la revisión del historial. */
     public synchronized long revision() {
         return revision;
     }
 
+    /** Devuelve los eventos del más nuevo al más viejo. */
     public synchronized List<Entry> entries() {
         return history.values().stream().sorted(Comparator.comparingLong(Entry::id).reversed()).toList();
     }
 
+    /** Agrega una nota ámbar sin incidente asociado. */
     public synchronized void note(String title, String detail, long at) {
         put(new Entry(++sequence, at, at, State.AMBER, title, detail, false, 0, 0, 1));
         trim();
     }
 
-    // INCORPORA UNA MEDICIÓN; LOS RESULTADOS DESCONOCIDOS NUNCA CIERRAN UN INCIDENTE.
+    /** Incorpora una medición. Un resultado desconocido nunca cierra un incidente. */
     public synchronized void observe(String key, Kind kind, State state, String title, String recovery,
                                      String detail, long at) {
         if (state == State.NEUTRAL) return;
@@ -119,7 +125,7 @@ public final class EventLog {
         };
     }
 
-    // PUBLICA UN EVENTO RESUELTO DESPUÉS DE UN INTERVALO SIN NUEVOS FALLOS DEL MISMO INCIDENTE.
+    /** Publica un evento resuelto tras un intervalo sin nuevos fallos del mismo incidente. */
     public synchronized void settle(long now) {
         for (Incident incident: List.copyOf(incidents)) {
             if (incident.recoveredAt == 0 || now - incident.recoveredAt < correlationMs) continue;
@@ -165,7 +171,7 @@ public final class EventLog {
                 Math.max(0, at - incident.since), evidence.size()));
     }
 
-    // FINALIZA LA OBSERVACIÓN SIN INVENTAR UNA RECUPERACIÓN AL CAMBIAR LOS AJUSTES O DETENER SONDAS.
+    /** Finaliza la observación sin inventar una recuperación al cambiar los ajustes o detener las sondas. */
     public synchronized void reset(long at, String reason) {
         for (Incident incident: incidents) {
             Entry entry = history.get(incident.id);
@@ -177,7 +183,7 @@ public final class EventLog {
         incidents.clear();
     }
 
-    // INTERRUMPE UNA SONDA CONSERVANDO SU EVIDENCIA Y LOS OTROS SÍNTOMAS QUE SIGUEN BAJO OBSERVACIÓN.
+    /** Interrumpe una sonda conservando su evidencia y los otros síntomas que siguen bajo observación. */
     public synchronized void stop(String key, long at, String reason) {
         Signal signal = signals.remove(key);
         if (signal == null || signal.incident == null) return;
@@ -210,6 +216,7 @@ public final class EventLog {
         }
     }
 
+    /** Formatea una duración en milisegundos como segundos, minutos o horas. */
     public static String duration(long millis) {
         long seconds = Math.max(0, millis) / 1000;
         if (seconds < 60) return seconds + " s";

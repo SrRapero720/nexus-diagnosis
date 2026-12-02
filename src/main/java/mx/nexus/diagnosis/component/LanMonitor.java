@@ -15,8 +15,10 @@ import java.util.*;
 import static mx.nexus.diagnosis.config.NexusConfig.LAN;
 import static mx.nexus.diagnosis.config.NexusConfig.MONITOR;
 
-// MONITOR STATEFUL DE PRESIÓN BROADCAST/NON-UNICAST Y CONFLICTOS DE DIRECCIONES DE LA LAN.
-// CONSUME FOTOS SIN BLOQUEAR; EL LLAMADOR DECIDE LA CADENCIA Y CONSERVA UNA INSTANCIA DURANTE LA SESIÓN.
+/**
+ * Monitor con estado de presión broadcast y non-unicast y de conflictos de direcciones de la LAN.
+ * Consume fotos sin bloquear, el llamador decide la cadencia y conserva una instancia durante la sesión.
+ */
 public final class LanMonitor {
     private final long intervalNs;
     private final long conflictTtlMs;
@@ -37,34 +39,39 @@ public final class LanMonitor {
     private int neighborSamples;
     private Set<Integer> monitoredIfs = Set.of();
 
+    /** Crea un monitor sin historial. */
     public LanMonitor() {
         intervalNs = MONITOR.lanMs * 1_000_000L;
         conflictTtlMs = LAN.conflictRetentionSec * 1000L;
     }
 
-    // RESULTADO FECHADO DE LA RESOLUCIÓN ARP ACTIVA DE UNA PUERTA DE ENLACE CONCRETA.
+    /** Resultado fechado de la resolución ARP activa de una puerta de enlace concreta. */
     public record GatewayCheck(int ifIndex, Ip gateway, long at, Iphlp.NeighborResolution resolution) {}
 
-    // REEMPLAZA LA ÚLTIMA EXPLORACIÓN DHCP QUE SE INCLUIRÁ EN LAS SIGUIENTES FOTOS.
+    /** Reemplaza la última exploración DHCP que se incluirá en las siguientes fotos. */
     public synchronized void updateDhcp(DhcpScan scan) {
         dhcp = scan == null ? new DhcpScan(0, false, "", false, List.of()) : scan;
     }
 
-    // INCORPORA UNA FOTO DE ADAPTADORES, CONTADORES Y VECINOS Y DEVUELVE EL ESTADO ACUMULADO
-    // DE LA LAN. NOWNANOS MIDE INTERVALOS; NOWMILLIS SOLO FECHA LA FOTO Y VENCE CONFLICTOS.
+    /**
+     * Incorpora una foto de adaptadores, contadores y vecinos y devuelve el estado acumulado de la LAN.
+     * {@code nowNanos} mide intervalos y {@code nowMillis} solo fecha la foto y vence conflictos.
+     */
     public synchronized LanAnomalies sample(Adapter.Snapshot adapters, List<Iphlp.IfStats> stats,
                                             List<Iphlp.IfRow> ifRows, List<Neighbor> neighbors,
                                             long nowNanos, long nowMillis) {
         return sample(adapters, stats, ifRows, neighbors, List.of(), nowNanos, nowMillis);
     }
 
-    // REGISTRA LOS CONFLICTOS QUE WINDOWS ANOTO (TCPIP 4199) SOBRE LAS IPV4 LOCALES ACTUALES; LA SIGUIENTE MUESTRA LOS
-    // INCLUYE. VA APARTE DE sample PORQUE LEER EL REGISTRO DE EVENTOS ES TRABAJO PESADO Y SIGUE OTRO PERIODO
+    /**
+     * Registra los conflictos que Windows anotó (Tcpip 4199) sobre las IPv4 locales actuales, la siguiente muestra los incluye.
+     * Va aparte de {@code sample} porque leer el registro de eventos es trabajo pesado y sigue otro periodo.
+     */
     public synchronized void system4199(Adapter.Snapshot adapters, List<Tcpip4199.Observation> events, long nowMillis) {
         observeTcpip4199(events, physicalNics(adapters), nowMillis);
     }
 
-    // INCORPORA TAMBIÉN LAS ÚLTIMAS RESOLUCIONES ARP DIRIGIDAS DE LAS PUERTAS DE ENLACE FÍSICAS.
+    /** Incorpora también las últimas resoluciones ARP dirigidas de las puertas de enlace físicas. */
     public synchronized LanAnomalies sample(Adapter.Snapshot adapters, List<Iphlp.IfStats> stats,
                                             List<Iphlp.IfRow> ifRows, List<Neighbor> neighbors,
                                             List<GatewayCheck> gatewayChecks, long nowNanos, long nowMillis) {

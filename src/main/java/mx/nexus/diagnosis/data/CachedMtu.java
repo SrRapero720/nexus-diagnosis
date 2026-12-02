@@ -2,8 +2,11 @@ package mx.nexus.diagnosis.data;
 
 import java.util.List;
 
-// MTU DE RUTA QUE WINDOWS APRENDIO (CACHE GetIpPathTable) PARA LOS DESTINOS DE INTERNET DE UN ORIGEN: EL PAQUETE
-// MAS GRANDE QUE CRUZO SIN FRAGMENTARSE. exactSource INDICA SI LAS RUTAS SALIERON DE ESA MISMA DIRECCION.
+/**
+ * MTU de ruta que Windows aprendió para los destinos de Internet de un origen, el paquete más grande que cruzó sin
+ * fragmentarse.
+ */
 public record CachedMtu(int minimum, int maximum, int destinations, boolean exactSource, List<Ip> targets) {
+    /** Copia defensivamente los destinos. */
     public CachedMtu { targets = List.copyOf(targets); }
 }

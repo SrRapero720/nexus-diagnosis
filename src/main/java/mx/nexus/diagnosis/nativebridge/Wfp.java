@@ -14,8 +14,7 @@ import java.util.Map;
 import static mx.nexus.diagnosis.NexusDiagnosis.LOGGER;
 import static java.lang.foreign.ValueLayout.*;
 
-// CONSULTA EL MOTOR WFP Y RESUME FILTROS ALE, BLOQUEOS Y PROVEEDORES SIN CREAR NI BORRAR FILTROS.
-// EL ACCESO DEPENDE DE PERMISOS; SE DEVUELVE EL CÓDIGO WIN32 OBSERVADO Y SE CIERRAN LOS RECURSOS.
+/** Consulta el motor WFP y resume filtros ALE, bloqueos y proveedores sin crear ni borrar filtros, devolviendo el código Win32 observado. */
 @SuppressWarnings("restricted")
 public final class Wfp {
     private static final Marker IT = MarkerManager.getMarker(Wfp.class.getSimpleName());
@@ -42,7 +41,7 @@ public final class Wfp {
             guid(0xE1CD9FE7, 0xF4B5, 0x4273, 0x96, 0xC0, 0x59, 0x2E, 0x48, 0x7B, 0x86, 0x50),   // ALE_AUTH_RECV_ACCEPT_V4
             guid(0xA3B3AB6B, 0x3564, 0x488C, 0x91, 0x17, 0xF3, 0x4E, 0x82, 0x14, 0x27, 0x63)};  // ALE_AUTH_RECV_ACCEPT_V6
 
-    // DESCRIPTORES FFM PUROS — SEPARADOS PARA QUE ForeignFeature LOS LEA SIN DISPARAR CARGA DE DLL
+    /** Descriptores FFM puros que ForeignFeature lee sin cargar la DLL. */
     public static final class Desc {
         public static final FunctionDescriptor ENGINE_OPEN = FunctionDescriptor.of(JAVA_INT, ADDRESS, JAVA_INT, ADDRESS, ADDRESS, ADDRESS);
         public static final FunctionDescriptor ENGINE_CLOSE = FunctionDescriptor.of(JAVA_INT, ADDRESS);
@@ -73,7 +72,7 @@ public final class Wfp {
             freeMem = LINKER.downcallHandle(fw.findOrThrow("FwpmFreeMemory0"), Desc.FREE_MEM);
             LOGGER.info(IT, "Native WFP bound (fwpuclnt engine open/close + filter enumeration)");
         } catch (Throwable t) {
-            LOGGER.warn(IT, "Native WFP unavailable: {}", t.toString());
+            LOGGER.warn(IT, "Native WFP unavailable", t);
         }
         ENGINE_OPEN = open;
         ENGINE_CLOSE = close;
@@ -86,16 +85,15 @@ public final class Wfp {
 
     private Wfp() {}
 
-    // RESULTADO DE APERTURA WFP: CERO SI ABRIÓ O EL CÓDIGO OBSERVADO SI FALLÓ.
-    // INDICA QUE REQUIERE ELEVACIÓN SI EL MOTOR NO ABRIÓ.
+    /** Resultado de abrir el motor WFP, con el código Win32 observado si falló. */
     public record EngineProbe(boolean opened, int code) {
+        /** Indica si el motor no abrió y por tanto se requiere elevación. */
         public boolean requiresElevation() {
             return !opened;
         }
     }
 
-    // RESUMEN ALE: APERTURA, PRIMER ERROR DE ENUMERACIÓN, TOTAL Y BLOQUEOS, TOPE Y PROVEEDORES.
-    // EL CÓDIGO CERO INDICA QUE NO HUBO FALLOS AL ENUMERAR LAS CAPAS.
+    /** Resumen ALE con apertura, primer error de enumeración (cero si no hubo), total y bloqueos, tope y proveedores. */
     public record FilterSummary(boolean opened, int code, int total, int blocking, boolean capped,
                                 List<ProviderBlock> providers, int providerTotal) {}
 
@@ -107,7 +105,7 @@ public final class Wfp {
         return ENGINE_OPEN != null && ENGINE_CLOSE != null;
     }
 
-    // ABRE EL MOTOR WFP Y LO CIERRA; DEVUELVE EL CODIGO EXACTO. SIN ELEVACION SUELE FALLAR CON ERROR_ACCESS_DENIED
+    /** Abre el motor WFP y lo cierra, devuelve el código exacto (sin elevación suele fallar con ERROR_ACCESS_DENIED). */
     public static EngineProbe probeEngine() {
         if (ENGINE_OPEN == null || ENGINE_CLOSE == null) return new EngineProbe(false, -1);
         try (Arena ar = Arena.ofConfined()) {
@@ -124,8 +122,7 @@ public final class Wfp {
         }
     }
 
-    // ENUMERA LAS CUATRO CAPAS ALE CON UN LÍMITE Y CUENTA FILTROS TOTALES Y BLOCK POR PROVEEDOR.
-    // RESUELVE NOMBRES Y LIBERA CADA BLOQUE NATIVO; TODA LA OPERACIÓN ES DE SOLO LECTURA.
+    /** Enumera las cuatro capas ALE con un límite y cuenta filtros totales y BLOCK por proveedor, en modo solo lectura. */
     public static FilterSummary filterSummary() {
         if (!available()) return new FilterSummary(false, -1, 0, 0, false, List.of(), 0);
         if (ENUM_CREATE == null || FILTER_ENUM == null || FREE_MEM == null) {

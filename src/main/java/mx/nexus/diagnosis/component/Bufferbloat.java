@@ -15,12 +15,14 @@ import java.util.concurrent.Future;
 
 import static mx.nexus.diagnosis.config.NexusConfig.BANDWIDTH_TIMING;
 
-// MEDICION DE LATENCIA BAJO CARGA DENTRO DE LA VENTANA EXCLUSIVA DEL ANCHO DE BANDA.
-// SONDEA ICMP AL DNS PRIMARIO DE CLOUDFLARE O AL GATEWAY, CLASIFICA FASES Y CALIFICA LA HINCHAZON EN ESCALA WAVEFORM.
+/**
+ * Medición de latencia bajo carga dentro de la ventana exclusiva del ancho de banda.
+ * Sondea ICMP al DNS primario de Cloudflare o al gateway, clasifica fases y califica la hinchazón en escala Waveform.
+ */
 public final class Bufferbloat {
     private static final Ip ANCHOR = Dns.CLOUDFLARE.primary(false);
 
-    // FASE DE LA PRUEBA QUE ETIQUETA CADA MUESTRA DE LATENCIA.
+    /** Fase de la prueba que etiqueta cada muestra de latencia. */
     public enum Phase {IDLE, DOWNLOAD, TRANSITION, UPLOAD, DONE}
 
     private final InetAddress anchor;
@@ -44,7 +46,7 @@ public final class Bufferbloat {
         this.intervalMs = intervalMs;
     }
 
-    // CREA EL MEDIDOR ELIGIENDO EL ANCLA: CLOUDFLARE SI RESPONDE AL ECO, SI NO LA PUERTA DE ENLACE V4 DADA.
+    /** Crea el medidor eligiendo el ancla: Cloudflare si responde al eco, si no la puerta de enlace v4 dada. */
     public static Bufferbloat forAnchor(Ip gatewayV4) {
         int timeoutMs = BANDWIDTH_TIMING.bloatTimeoutMs;
         int intervalMs = BANDWIDTH_TIMING.bloatIntervalMs;
@@ -70,20 +72,23 @@ public final class Bufferbloat {
         return new Bufferbloat(a, timeoutMs, intervalMs);
     }
 
-    // HILO DEDICADO DE PLATAFORMA: SUS ECOS MIDEN LATENCIA BAJO CARGA Y NO PUEDEN ESPERAR TURNO EN UN POOL COMPARTIDO.
-    // NO-OP SI NO HAY ICMP NI ANCLA
+    /**
+     * Arranca el muestreador en un hilo dedicado de plataforma, sus ecos miden latencia bajo carga y no pueden esperar turno en un pool compartido.
+     * No hace nada si no hay ICMP ni ancla.
+     */
     public void start() {
         if (disabled) return;
         running = true;
         sampler = Threads.start("nexus-bloat", this::loop);
     }
 
-    // CAMBIA LA FASE VIGENTE; LAS MUESTRAS SIGUIENTES SE ATRIBUYEN A ELLA (LO LLAMA EL LISTENER DEL ANCHO DE BANDA)
+    /** Cambia la fase vigente, las muestras siguientes se atribuyen a ella (lo llama el listener del ancho de banda). */
     public synchronized void phase(Phase p) {
         if (phase != p) generation++;
         phase = p;
     }
 
+    /** Marca un reintento de la fase de subida o de descarga. */
     public synchronized void retry(boolean upload) {
         generation++;
         phase = Phase.TRANSITION;
@@ -91,12 +96,12 @@ public final class Bufferbloat {
         lastMs = -1;
     }
 
-    // ULTIMA MUESTRA DE LATENCIA EN MS, O -1 SI AUN NO HAY MUESTRA (O NO HAY ICMP/ANCLA).
+    /** Devuelve la última muestra de latencia en ms, o -1 si aún no hay muestra o no hay ICMP o ancla. */
     public int lastMs() {
         return lastMs;
     }
 
-    // DETIENE EL MUESTREADOR, ESPERA SU CIERRE Y CALCULA EL RESULTADO; GRADE "N/A" SI NO HUBO LINEA BASE.
+    /** Detiene el muestreador, espera su cierre y calcula el resultado, con grado "N/A" si no hubo línea base. */
     public BufferbloatResult finish() {
         phase = Phase.DONE;
         running = false;

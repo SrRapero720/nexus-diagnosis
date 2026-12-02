@@ -25,7 +25,7 @@ import java.util.concurrent.*;
 import static mx.nexus.diagnosis.NexusDiagnosis.LOGGER;
 import static mx.nexus.diagnosis.config.NexusConfig.TIMEOUTS;
 
-// DETECCION DE INTERCEPTACION TLS CONTRA LAS ANCLAS DE EYEBALLS, SIN PRIVILEGIOS.
+/** Detección de interceptación TLS contra las anclas de Eyeballs, sin privilegios. */
 public final class TlsInspect {
     private static final Marker IT = MarkerManager.getMarker(TlsInspect.class.getSimpleName());
     private static final int PORT = 443;
@@ -93,7 +93,7 @@ public final class TlsInspect {
             winAvail = true;
             LOGGER.info(IT, "TLS inspect ready (cacerts baseline={}, Windows-ROOT anchors={})", CACERTS_SPKI.size(), winAnchors.size());
         } catch (Exception e) {
-            LOGGER.warn(IT, "TLS inspect init degraded (Windows-ROOT unavailable?): {}", e.toString());
+            LOGGER.warn(IT, "TLS inspect init degraded (Windows-ROOT unavailable?)", e);
         }
         CAPTURE_TLS = capture;
         CACERTS_TLS = cacerts;
@@ -105,28 +105,31 @@ public final class TlsInspect {
 
     private TlsInspect() {}
 
-    // ESTADO DE INTERCEPTACION POR HOST, EVALUADO EN EL ORDEN DEL CLASIFICADOR.
+    /** Estado de interceptación por host, evaluado en el orden del clasificador. */
     public enum State {CLEAN, ANCHOR_GAP, DISTRUSTED_BY_WINDOWS, INTERCEPTED, UNTRUSTED_INTERCEPTOR, UNREACHABLE}
 
-    // RESULTADO POR HOST: ESTADO, DETALLE CON EL CRITERIO QUE DISPARO, CAMPOS DE LA CADENA Y ANCLA RECUPERADA.
+    /** Resultado por host con estado, detalle del criterio que disparó, campos de la cadena y ancla recuperada. */
     public record Chain(String host, State state, String detail, String leafSubject, String leafIssuer,
                         String leafIssuerOrg, int chainLen, String topSubject, String topIssuer,
                         Instant notBefore, Instant notAfter, String protocol, String cipher, String anchor) {}
 
     // VEREDICTO GLOBAL: PEOR ESTADO POR PRECEDENCIA, CON LOS HOSTS QUE LO DETERMINARON Y LOS CONTEOS.
     public record Verdict(List<Chain> chains, State overall, List<String> flaggedHosts) {
+        /** Cuenta los hosts en el estado dado. */
         public long count(State s) {
             return chains.stream().filter(c -> c.state() == s).count();
         }
     }
 
-    // INDICA SI LAS TRES PRUEBAS TLS ESTAN DISPONIBLES (LA DE WINDOWS EXIGE EL PROVEEDOR SUNMSCAPI).
+    /** Indica si las tres pruebas TLS están disponibles (la de Windows exige el proveedor SunMSCAPI). */
     public static boolean available() {
         return CAPTURE_TLS != null && CACERTS_TLS != null;
     }
 
-    // INSPECCIONA LAS ANCLAS EN PARALELO (UNA POR HILO DEL ABANICO) Y AGREGA EL VEREDICTO. LA
-    // AUDITORIA DE RAICES SE PASA COMO PARAMETRO: T2 CORRE ANTES Y ALIMENTA EL ORACULO DE ORIGEN DE LAS RAICES.
+    /**
+     * Inspecciona las anclas en paralelo (una por hilo del abanico) y agrega el veredicto.
+     * La auditoría de raíces se pasa como parámetro porque T2 corre antes y alimenta el oráculo de origen de las raíces.
+     */
     public static Verdict inspect(RootStore.Audit roots) {
         String[] hosts = Ipv6.ANCHORS.toArray(String[]::new);
         long deadline = System.nanoTime() + TIMEOUTS.tlsBudgetMs * 1_000_000L;
@@ -175,7 +178,7 @@ public final class TlsInspect {
         if (!e.tcpConnected() || !e.captureHandshake()) {
             state = State.UNREACHABLE;
             detail = !e.tcpConnected() ? "Conexión TCP rechazada o agotada en :443"
-                    : "TCP conectado, pero se interrumpió la negociación TLS (RST/protocolo) — indicio de bloqueo o inyección";
+                    : "TCP conectado, pero se interrumpió la negociación TLS (RST/protocolo), indicio de bloqueo o inyección";
         } else if (!e.windowsAvailable()) {
             // SIN TIENDA DE WINDOWS NO SE PUEDE DISCRIMINAR: cacerts DECIDE ENTRE LIMPIO Y INTERCEPTOR NO CONFIABLE
             state = e.cacertsOk() ? State.CLEAN : State.UNTRUSTED_INTERCEPTOR;
@@ -186,13 +189,13 @@ public final class TlsInspect {
         } else if (e.cacertsOk()) {
             // cacerts OK + WINDOWS FALLA: UNA RAIZ QUE EL JDK AUN TRAE PERO WINDOWS/GP QUITO O DESCONFIA
             state = State.DISTRUSTED_BY_WINDOWS;
-            detail = "cacerts confía, pero el almacén de Windows rechaza — ancla: " + anchorName(e);
+            detail = "cacerts confía, pero el almacén de Windows rechaza. Ancla: " + anchorName(e);
         } else if (e.windowsOk()) {
             // WINDOWS OK + cacerts FALLA: SE DISCRIMINA CON ORACULOS REALES SOBRE EL ANCLA RECUPERADA
             if (e.anchorInCacerts()) {
                 // 4a) MISMA CA, DISTINTA GENERACION DE RAIZ: cacerts DESACTUALIZADO, NUNCA INTERCEPTACION
                 state = State.ANCHOR_GAP;
-                detail = "cacerts desactualizado: el ancla coincide con una CA pública por sujeto/SPKI — " + anchorName(e);
+                detail = "cacerts desactualizado: el ancla coincide con una CA pública por sujeto/SPKI: " + anchorName(e);
             } else {
                 List<String> fired = new ArrayList<>();
                 if (RootStore.matchesInspector(e.anchorSubject()) || RootStore.matchesInspector(e.anchorOrg()))
@@ -204,17 +207,17 @@ public final class TlsInspect {
                 if (!fired.isEmpty()) {
                     // 4b) ANCLA NO PUBLICA CON SENAL DE INTERCEPTACION: SE INFORMA CON EL ANCLA Y LOS CRITERIOS
                     state = State.INTERCEPTED;
-                    detail = "interceptación local — ancla: " + anchorName(e) + " [" + String.join(", ", fired) + "]";
+                    detail = "interceptación local. Ancla: " + anchorName(e) + " [" + String.join(", ", fired) + "]";
                 } else {
                     // 4c) NI PUBLICA NI CON SENAL CLARA: NO SE ADIVINA, EL AUDITOR LA LISTA APARTE
                     state = State.ANCHOR_GAP;
-                    detail = "inconcluso: ancla exclusiva de Windows sin coincidencia pública ni indicio de fabricante — " + anchorName(e);
+                    detail = "inconcluso: ancla exclusiva de Windows sin coincidencia pública ni indicio de fabricante: " + anchorName(e);
                 }
             }
         } else {
             // 5) AMBAS VALIDACIONES FALLAN CON CAPTURA OK: INTERCEPTOR CUYA RAIZ NI SIQUIERA ESTA EN WINDOWS, O MITM
             state = State.UNTRUSTED_INTERCEPTOR;
-            detail = "cadena rechazada por cacerts y Windows — emisor capturado: " + e.leafIssuer();
+            detail = "cadena rechazada por cacerts y Windows. Emisor capturado: " + e.leafIssuer();
         }
         return new Chain(e.host(), state, detail, e.leafSubject(), e.leafIssuer(), e.leafIssuerOrg(),
                 e.chainLen(), e.topSubject(), e.topIssuer(), e.notBefore(), e.notAfter(),
@@ -287,12 +290,12 @@ public final class TlsInspect {
             } catch (IOException hs) {
                 // TCP ABRIO PERO EL HANDSHAKE MURIO: FIRMA DE BLOQUEO/INYECCION, NO UN PROBLEMA DE CERTIFICADO
                 killed = true;
-                LOGGER.debug(IT, "{} capture handshake killed: {}", host, hs.toString());
+                LOGGER.debug(IT, "{} capture handshake killed", host, hs);
             } finally {
                 closeQuiet(ssl);
             }
         } catch (IOException | IllegalArgumentException e) {
-            LOGGER.debug(IT, "{} TCP connect failed: {}", host, e.toString());
+            LOGGER.debug(IT, "{} TCP connect failed", host, e);
         } finally {
             closeQuiet(sock);
         }
@@ -347,7 +350,7 @@ public final class TlsInspect {
             ssl.startHandshake();
             return true;
         } catch (IOException | IllegalArgumentException e) {
-            LOGGER.debug(IT, "{} validate pass failed: {}", host, e.toString());
+            LOGGER.debug(IT, "{} validate pass failed", host, e);
             return false;
         } finally {
             closeQuiet(ssl);
@@ -374,7 +377,7 @@ public final class TlsInspect {
             PKIXCertPathValidatorResult r = (PKIXCertPathValidatorResult) v.validate(cp, params);
             return r.getTrustAnchor().getTrustedCert();
         } catch (Exception e) {
-            LOGGER.debug(IT, "anchor recovery failed: {}", e.toString());
+            LOGGER.debug(IT, "anchor recovery failed", e);
             return null;
         }
     }

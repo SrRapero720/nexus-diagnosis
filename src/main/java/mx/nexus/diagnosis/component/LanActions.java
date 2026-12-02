@@ -14,17 +14,21 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 
-// ACCIONES PUNTUALES PARA EQUIPOS DESCUBIERTOS, LIGADAS A SU CONEXION LOCAL O REMOTA.
+/** Acciones puntuales para equipos descubiertos, ligadas a su conexión local o remota. */
 public final class LanActions {
     private static final int WAKE_PORT = 9;
 
     private LanActions() {}
 
+    /** Ruta de un paquete de activación: interfaz, origen y destinos de broadcast. */
     public record WakeRoute(int ifIndex, Ip source, List<Ip> targets) {
+        /** Copia la lista de destinos para que el registro sea inmutable. */
         public WakeRoute { targets = List.copyOf(targets); }
     }
+    /** Resultado de una activación: si se envió y el motivo cuando falla. */
     public record WakeResult(boolean sent, String reason) {}
 
+    /** Calcula la interfaz, el origen y los destinos para despertar al equipo según la red seleccionada. */
     public static WakeRoute wakeRoute(Adapter.Snapshot snapshot, int selectedIndex, Ip target, List<Prefix> vpnNetworks) {
         Ip.Scope scope = target == null ? Ip.Scope.UNSPECIFIED : target.scope();
         boolean unicast = scope != Ip.Scope.UNSPECIFIED && scope != Ip.Scope.MULTICAST && scope != Ip.Scope.LOOPBACK;
@@ -67,6 +71,7 @@ public final class LanActions {
         return new WakeRoute(index, source, targets);
     }
 
+    /** Envía un paquete mágico Wake-on-LAN para la MAC por la ruta dada. */
     public static WakeResult wakeOnLan(Mac mac, WakeRoute route) {
         return wakeOnLan(mac, route, (index, source, destination, packet, broadcast) -> {
             try (InterfaceDatagram socket = new InterfaceDatagram(index, source, new InetSocketAddress(destination, WAKE_PORT), broadcast)) {

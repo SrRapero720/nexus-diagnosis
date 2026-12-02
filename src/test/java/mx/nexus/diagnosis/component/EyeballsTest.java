@@ -114,7 +114,7 @@ class EyeballsTest {
         boolean hasGlobalV6 = primary != null && primary.hasGlobalV6();
         Eyeballs.Report r = Eyeballs.run(hasGlobalV6);
         assertNotNull(r.verdict(), "verdict must never be null");
-        assumeTrue(r.v4Ok() > 0, "no IPv4 egress to anchors (offline?) — skipped");
+        assumeTrue(r.v4Ok() > 0, "no IPv4 egress to anchors (offline?), skipped");
         // COHERENCIA INTERNA: EL EGRESO v6 ES EXACTAMENTE "HUBO ALGUN connect v6 OK"
         assertEquals(r.v6Ok() > 0, r.v6Egress(), "v6Egress must mirror v6Ok>0");
         assertTrue(r.v6Ok() <= r.v6Resolved(), "v6 connects cannot exceed v6 resolutions");

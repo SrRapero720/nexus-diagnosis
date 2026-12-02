@@ -10,8 +10,7 @@ import static mx.nexus.diagnosis.NexusDiagnosis.LOGGER;
 import static java.lang.foreign.ValueLayout.ADDRESS;
 import static java.lang.foreign.ValueLayout.JAVA_INT;
 
-// CONSULTA ELEVACIÓN, TIPO DE TOKEN Y PERTENENCIA A GRUPOS POR SID SIN LANZAR PROCESOS.
-// LA ELEVACIÓN Y SU TIPO SE CONSERVAN DURANTE LA VIDA DEL PROCESO.
+/** Consulta elevación, tipo de token y pertenencia a grupos por SID sin lanzar procesos. */
 @SuppressWarnings("restricted")
 public final class Privilege {
     private static final Marker IT = MarkerManager.getMarker(Privilege.class.getSimpleName());
@@ -21,7 +20,7 @@ public final class Privilege {
     // TOKEN_INFORMATION_CLASS: TokenElevationType 18, TokenElevation 20. SecurityImpersonation = 2
     private static final int TOKEN_USER = 1, TOKEN_ELEVATION_TYPE = 18, TOKEN_ELEVATION = 20, SECURITY_IMPERSONATION = 2;
 
-    // DESCRIPTORES FFM PUROS — SEPARADOS PARA QUE ForeignFeature LOS LEA SIN DISPARAR CARGA DE DLL
+    /** Descriptores FFM puros que ForeignFeature lee sin cargar la DLL. */
     public static final class Desc {
         public static final FunctionDescriptor CUR_PROC = FunctionDescriptor.of(ADDRESS);
         public static final FunctionDescriptor INT_PTR = FunctionDescriptor.of(JAVA_INT, ADDRESS);
@@ -57,9 +56,8 @@ public final class Privilege {
             check = LINKER.downcallHandle(adv.findOrThrow("CheckTokenMembership"), Desc.CHECK);
             conv = LINKER.downcallHandle(adv.findOrThrow("ConvertStringSidToSidW"), Desc.CONV_SID);
             text = LINKER.downcallHandle(adv.findOrThrow("ConvertSidToStringSidW"), Desc.CONV_SID);
-            LOGGER.info(IT, "Native privilege bound (advapi32 token, kernel32 handle)");
         } catch (Throwable t) {
-            LOGGER.warn(IT, "Native privilege unavailable: {}", t.toString());
+            // SIN ENLACES EL PROCESO CUENTA COMO NO ELEVADO. NexusDiagnosis LO REGISTRA CON available()
         }
         CUR_PROC = cur;
         OPEN_TOKEN = open;
@@ -81,25 +79,24 @@ public final class Privilege {
         }
         ELEVATED = elev;
         ELEV_TYPE = type;
-        LOGGER.info(IT, "Process elevation: elevated={} type={}", ELEVATED, typeName(ELEV_TYPE));
     }
 
     private Privilege() {}
 
-    // TIPO DE ELEVACION DEL TOKEN (TOKEN_ELEVATION_TYPE); UNKNOWN SI EL ENLACE NATIVO NO ESTA DISPONIBLE.
+    /** Tipo de elevación del token, UNKNOWN si el enlace nativo no está disponible. */
     public enum Type {DEFAULT, FULL, LIMITED, UNKNOWN}
 
-    // INDICA SI EL ENLACE NATIVO CONTRA ADVAPI32/KERNEL32 QUEDO ENLAZADO.
+    /** Indica si el enlace nativo contra Advapi32 y Kernel32 quedó enlazado. */
     public static boolean available() {
         return OPEN_TOKEN != null && GET_TOKEN_INFO != null;
     }
 
-    // INDICA SI EL PROCESO CORRE ELEVADO (TOKENELEVATION.TOKENISELEVATED). CACHEADO PARA LA VIDA DEL PROCESO.
+    /** Indica si el proceso corre elevado, valor cacheado durante la vida del proceso. */
     public static boolean elevated() {
         return ELEVATED;
     }
 
-    // TIPO DE ELEVACION CACHEADO: FULL/LIMITED EN CUENTAS CON UAC DE ADMINISTRADOR, DEFAULT EN EL RESTO.
+    /** Devuelve el tipo de elevación cacheado del token. */
     public static Type type() {
         return switch (ELEV_TYPE) {
             case 1 -> Type.DEFAULT;
@@ -109,8 +106,7 @@ public final class Privilege {
         };
     }
 
-    // COMPRUEBA PERTENENCIA AL SID SDDL MEDIANTE UN TOKEN DE SUPLANTACIÓN Y LIBERA LOS RECURSOS.
-    // DEVUELVE FALSE SI FALTAN ENLACES NATIVOS O EL SID ES INVÁLIDO.
+    /** Comprueba la pertenencia al SID SDDL con un token de suplantación, devuelve false si faltan enlaces nativos o el SID es inválido. */
     public static boolean memberOf(String sidString) {
         if (CONVERT_SID == null || CHECK_MEMBER == null || DUP_TOKEN == null || CUR_PROC == null) return false;
         try (Arena ar = Arena.ofConfined()) {
@@ -170,7 +166,7 @@ public final class Privilege {
                 closeHandle(token);
             }
         } catch (Throwable t) {
-            LOGGER.warn(IT, "Token user SID unavailable", t);
+            // SIN LOG: CrashReporter LO CONSULTA ANTES DE LOG4J. EL LLAMADOR INFORMA EL null
             return null;
         }
     }
@@ -192,43 +188,21 @@ public final class Privilege {
                 if ((int) info.invokeExact(token, TOKEN_ELEVATION_TYPE, buf, 4, ret) != 0) type = buf.get(JAVA_INT, 0);
                 return new int[]{elevated != 0 ? 1 : 0, type};
             } finally {
-                try {
-                    int ignored = (int) close.invokeExact(token);
-                } catch (Throwable t) {
-                    LOGGER.debug(IT, "CloseHandle(token) failed", t);
-                }
+                try { int ignored = (int) close.invokeExact(token); } catch (Throwable ignored) { /* EL TOKEN SE CIERRA CON EL PROCESO */ }
             }
         } catch (Throwable t) {
-            LOGGER.warn(IT, "readElevation failed: {}", t.toString());
             return new int[]{0, 0};
         }
     }
 
-    private static String typeName(int raw) {
-        return switch (raw) {
-            case 1 -> "DEFAULT";
-            case 2 -> "FULL";
-            case 3 -> "LIMITED";
-            default -> "UNKNOWN";
-        };
-    }
-
     private static void closeHandle(MemorySegment h) {
         if (h == null || h.address() == 0 || CLOSE_HANDLE == null) return;
-        try {
-            int ignored = (int) CLOSE_HANDLE.invokeExact(h);
-        } catch (Throwable t) {
-            LOGGER.debug(IT, "CloseHandle failed", t);
-        }
+        try { int ignored = (int) CLOSE_HANDLE.invokeExact(h); } catch (Throwable ignored) { /* EL HANDLE SE CIERRA CON EL PROCESO */ }
     }
 
     private static void localFree(MemorySegment p) {
         if (p == null || p.address() == 0 || LOCAL_FREE == null) return;
-        try {
-            MemorySegment ignored = (MemorySegment) LOCAL_FREE.invokeExact(p);
-        } catch (Throwable t) {
-            LOGGER.debug(IT, "LocalFree failed", t);
-        }
+        try { MemorySegment ignored = (MemorySegment) LOCAL_FREE.invokeExact(p); } catch (Throwable ignored) { /* SOLO SE PIERDE MEMORIA LOCAL */ }
     }
 
 }

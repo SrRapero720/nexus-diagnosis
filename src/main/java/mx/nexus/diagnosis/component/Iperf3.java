@@ -51,10 +51,13 @@ public final class Iperf3 {
      * Recibe el rendimiento instantáneo de la fase en curso; {@code upload} distingue subida de descarga.
      */
     public interface Listener {
+        /** Avisa el inicio de la fase de subida o de descarga. */
         void phase(boolean upload);
 
+        /** Avisa el rendimiento instantáneo en Mbps de la fase en curso. */
         void progress(boolean upload, double mbps);
 
+        /** Avisa que la fase terminó y si sigue otra fase. */
         void settle(boolean upload, boolean nextPhase);
     }
 
@@ -121,7 +124,7 @@ public final class Iperf3 {
                 }
             } catch (IOException e) {
                 // LA MEDIDA YA ES VALIDA: UN CIERRE INCOMPLETO SOLO SE REGISTRA
-                LOGGER.debug(IT, "iperf3 teardown ended early: {}", e.toString());
+                LOGGER.debug(IT, "iperf3 teardown ended early", e);
             }
         } finally {
             closeQuiet(ctrl);
@@ -190,7 +193,7 @@ public final class Iperf3 {
             }
             if (Thread.currentThread().isInterrupted() || System.nanoTime() - start + backoffMs * 1_000_000L > READY_WAIT_NS)
                 throw notReady;
-            LOGGER.debug(IT, "iperf3 server not ready ({}), attempt {} retries in {} ms", notReady.toString(), attempt, backoffMs);
+            LOGGER.debug(IT, "iperf3 server not ready, attempt {} retries in {} ms", attempt, backoffMs, notReady);
             try {
                 Thread.sleep(backoffMs);
             } catch (InterruptedException e) {

@@ -16,6 +16,7 @@ import java.util.Objects;
  * @param validatedAt instante de la última validación (epoch ms)
  */
 public record Wan(Connection connection, Ip hop, String branchId, Ip publicIp, int flows, int rounds, long validatedAt) {
+    /** Normaliza el identificador de rama nulo a vacío. */
     public Wan {
         branchId = branchId == null ? "" : branchId;
     }

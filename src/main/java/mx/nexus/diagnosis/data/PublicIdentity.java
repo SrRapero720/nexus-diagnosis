@@ -11,6 +11,7 @@ package mx.nexus.diagnosis.data;
  * @param source fuentes que respondieron ("dns", "cymru", "+rdap")
  */
 public record PublicIdentity(Ip publicV4, Ip publicV6, Asn asnV4, Asn asnV6, String isp, String source) {
+    /** Normaliza el proveedor y la fuente nulos a vacío. */
     public PublicIdentity {
         isp = isp == null ? "" : isp;
         source = source == null ? "" : source;

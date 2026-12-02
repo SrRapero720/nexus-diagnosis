@@ -16,7 +16,7 @@ import java.util.function.LongSupplier;
 
 import static mx.nexus.diagnosis.config.NexusConfig.LAN;
 
-// RESUELVE IDENTIDAD DENTRO DE UNA RUTA; DOS ÁMBITOS CON LA MISMA IP NUNCA COMPARTEN CACHÉ.
+/** Resuelve identidad dentro de una ruta, dos ámbitos con la misma IP nunca comparten caché. */
 public final class HostIdentity {
     private static final int CAPACITY = 1024;
     private static final HostIdentity SHARED = new HostIdentity(System::nanoTime,
@@ -38,6 +38,7 @@ public final class HostIdentity {
         coordinator = new ProbeCoordinator(CAPACITY, clock);
     }
 
+    /** Devuelve el nombre del equipo para la IP en el ámbito y adaptador dados, o vacío si no se conoce. */
     public static String resolve(String scope, Adapter nic, Ip ip, Mac mac) {
         if (nic == null || ip == null) return "";
         boolean v6 = ip.v6();

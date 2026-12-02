@@ -4,8 +4,10 @@ import javax.crypto.Mac;
 import javax.crypto.spec.SecretKeySpec;
 import java.security.GeneralSecurityException;
 
-// RUTINA HMAC-SHA256 COMPARTIDA POR EL RETO AUTENTICADO DEL CANAL
-// PARENT-HELPER Y CUALQUIER CONTRATO BINARIO QUE REQUIERA UNA FIRMA SHA-256 CONSISTENTE.
+/**
+ * Rutina HMAC-SHA256 compartida por el reto autenticado del canal parent-helper y por cualquier contrato binario que
+ * requiera una firma consistente.
+ */
 public final class Hmac {
     private static final String ALG = "HmacSHA256";
     // BYTES DE UN DIGEST SHA-256: LONGITUD EXACTA DE UNA PRUEBA O FIRMA
@@ -13,7 +15,7 @@ public final class Hmac {
 
     private Hmac() {}
 
-    // HMAC-SHA256 DE data CON key; null SI EL ALGORITMO NO ESTA (NUNCA EN UN JDK ESTANDAR)
+    /** Devuelve el HMAC-SHA256 de los datos con la clave, null si el algoritmo no existe. */
     public static byte[] sha256(byte[] key, byte[] data) {
         try {
             Mac m = Mac.getInstance(ALG);

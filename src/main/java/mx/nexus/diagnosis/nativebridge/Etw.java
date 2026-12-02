@@ -17,8 +17,7 @@ import static mx.nexus.diagnosis.config.NexusConfig.Deep.ETW_MAX;
 import static mx.nexus.diagnosis.config.NexusConfig.Deep.ETW_MIN;
 import static java.lang.foreign.ValueLayout.*;
 
-// COMPRUEBA CAPACIDAD ETW Y MUESTREA MICROSOFT-WINDOWS-TCPIP MEDIANTE CONTADORES DE SESIÓN O EVENTOS.
-// LAS SESIONES SON ACOTADAS Y SE INTENTA DETENERLAS INCLUSO ANTE FALLOS.
+/** Comprueba la capacidad ETW y muestrea Microsoft-Windows-TCPIP con contadores de sesión o eventos, con sesiones acotadas que se intentan detener incluso ante fallos. */
 @SuppressWarnings("restricted")
 public final class Etw {
     private static final Marker IT = MarkerManager.getMarker(Etw.class.getSimpleName());
@@ -80,7 +79,7 @@ public final class Etw {
         }
     }
 
-    // DESCRIPTORES FFM PUROS — SEPARADOS PARA QUE ForeignFeature LOS LEA SIN DISPARAR CARGA DE DLL
+    /** Descriptores FFM puros de las APIs de control de traza, separados para que ForeignFeature los lea sin cargar la DLL. */
     public static final class Desc {
         // StartTraceW(PTRACEHANDLE, LPCWSTR, PEVENT_TRACE_PROPERTIES)
         public static final FunctionDescriptor START_TRACE = FunctionDescriptor.of(JAVA_INT, ADDRESS, ADDRESS, ADDRESS);
@@ -94,9 +93,9 @@ public final class Etw {
         public static final FunctionDescriptor PROCESS_TRACE = FunctionDescriptor.of(JAVA_INT, ADDRESS, JAVA_INT, ADDRESS, ADDRESS);
         // CloseTrace(TRACEHANDLE) -> ULONG
         public static final FunctionDescriptor CLOSE_TRACE = FunctionDescriptor.of(JAVA_INT, JAVA_LONG);
-        // EventRecordCallback: void (EVENT_RECORD*) — UPCALL DEL CONSUMIDOR
+        // EventRecordCallback: void (EVENT_RECORD*), UPCALL DEL CONSUMIDOR
         public static final FunctionDescriptor EVENT_RECORD_CB = FunctionDescriptor.ofVoid(ADDRESS);
-        // BufferCallback: ULONG (EVENT_TRACE_LOGFILEW*) — UPCALL DE FRENO (FALSE ABORTA ProcessTrace)
+        // BufferCallback: ULONG (EVENT_TRACE_LOGFILEW*), UPCALL DE FRENO (FALSE ABORTA ProcessTrace)
         public static final FunctionDescriptor BUFFER_CB = FunctionDescriptor.of(JAVA_INT, ADDRESS);
         // CAPTURA GetLastError DE OpenTraceW (DEVUELVE INVALID_PROCESSTRACE_HANDLE Y EL MOTIVO VIVE AHI)
         public static final Linker.Option CAPTURE = Linker.Option.captureCallState("GetLastError");
@@ -119,7 +118,7 @@ public final class Etw {
             enable = LINKER.downcallHandle(adv.findOrThrow("EnableTraceEx2"), Desc.ENABLE_TRACE);
             LOGGER.info(IT, "Native ETW bound (advapi32 StartTraceW/ControlTraceW/EnableTraceEx2)");
         } catch (Throwable t) {
-            LOGGER.warn(IT, "Native ETW unavailable: {}", t.toString());
+            LOGGER.warn(IT, "Native ETW unavailable", t);
         }
         // EL TRIO DEL CONSUMIDOR EN SU PROPIO try: SU AUSENCIA NO DEBE DESACTIVAR LA MUESTRA sample()
         try {
@@ -129,7 +128,7 @@ public final class Etw {
             close = LINKER.downcallHandle(adv.findOrThrow("CloseTrace"), Desc.CLOSE_TRACE);
             LOGGER.info(IT, "Native ETW consumer bound (advapi32 OpenTraceW/ProcessTrace/CloseTrace)");
         } catch (Throwable t) {
-            LOGGER.warn(IT, "Native ETW consumer unavailable: {}", t.toString());
+            LOGGER.warn(IT, "Native ETW consumer unavailable", t);
         }
         START_TRACE = start;
         CONTROL_TRACE = control;
@@ -141,11 +140,10 @@ public final class Etw {
 
     private Etw() {}
 
-    // CAPACIDAD DE CONSUMIR ETW: SI ES POSIBLE Y POR QUE (ELEVADO, GRUPO PERFORMANCE LOG USERS, O NINGUNO).
+    /** Capacidad de consumir ETW, si es posible y por qué. */
     public record EtwCapability(boolean available, String reason) {}
 
-    // MUESTRA SIN CONSUMIDOR: INICIO, PROVEEDOR, CÓDIGO DE APERTURA, DURACIÓN EN MILISEGUNDOS Y CONTADORES.
-    // LOS BÚFERES ESCRITOS INDICAN ACTIVIDAD; LOS EVENTOS Y BÚFERES PERDIDOS REGISTRAN DESCARTES.
+    /** Muestra sin consumidor con inicio, proveedor, código de apertura, duración en milisegundos y contadores. Los búferes escritos indican actividad y los eventos y búferes perdidos registran descartes. */
     public record Sample(boolean started, boolean providerEnabled, int code, int elapsedMs, long numberOfBuffers,
                          long buffersWritten, long eventsLost, long realtimeLost) {}
 
@@ -162,12 +160,12 @@ public final class Etw {
         return START_TRACE != null && CONTROL_TRACE != null && ENABLE_TRACE != null;
     }
 
-    // INDICA SI EL ENLACE NATIVO DEL CONSUMIDOR (OPENTRACEW/PROCESSTRACE/CLOSETRACE) QUEDO ENLAZADO ADEMAS DEL CONTROL.
+    /** Indica si el enlace nativo del consumidor (OpenTraceW, ProcessTrace, CloseTrace) quedó enlazado además del control. */
     public static boolean eventsAvailable() {
         return available() && OPEN_TRACE != null && PROCESS_TRACE != null && CLOSE_TRACE != null;
     }
 
-    // RESPONDE LA CAPACIDAD SEGUN EL TOKEN ACTUAL; NUNCA ARRANCA UNA SESION DE TRAZA
+    /** Responde la capacidad ETW según el token actual sin arrancar nunca una sesión de traza. */
     public static EtwCapability probe() {
         EtwCapability cap;
         if (Privilege.elevated()) {
@@ -181,8 +179,7 @@ public final class Etw {
         return cap;
     }
 
-    // MUESTREA CONTADORES TCPIP DURANTE EL PLAZO EN MILISEGUNDOS; REQUIERE PERMISOS ETW.
-    // REPORTA EL ERROR DE APERTURA E INTENTA DETENER LA SESIÓN INCLUSO ANTE FALLOS.
+    /** Muestrea contadores TCPIP durante el plazo en milisegundos, requiere permisos ETW. */
     public static Sample sample(int durationMs) {
         if (durationMs < ETW_MIN || durationMs > ETW_MAX)
             throw new IllegalArgumentException("invalid ETW sample duration");
@@ -254,8 +251,7 @@ public final class Etw {
         }
     }
 
-    // CONSUME EVENTOS TCPIP EN UN HILO CON HISTOGRAMA POR ID Y FRENO POR VOLUMEN; REQUIERE PERMISOS ETW.
-    // ESPERA AL HILO CON LÍMITE TRAS EL PLAZO EN MILISEGUNDOS E INTENTA DETENER LA SESIÓN TAMBIÉN SI FALLA.
+    /** Consume eventos TCPIP en un hilo con histograma por id, requiere permisos ETW y detiene la sesión incluso ante fallos. */
     public static Events events(int durationMs) {
         if (durationMs < ETW_MIN || durationMs > ETW_MAX)
             throw new IllegalArgumentException("invalid ETW event duration");

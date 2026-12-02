@@ -17,6 +17,7 @@ import java.util.Map;
  */
 public record WanPath(Wan.Connection connection, List<Wan> wans, int attempted, int answered, int destinations,
                       boolean sufficient, boolean multipleEgress) {
+    /** Copia defensivamente las WAN y calcula si la muestra basta y si hay varias salidas. */
     public WanPath {
         wans = List.copyOf(wans);
         sufficient = answered >= 8 && destinations >= 2;

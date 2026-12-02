@@ -17,14 +17,16 @@ import java.util.List;
 import static mx.nexus.diagnosis.NexusDiagnosis.LOGGER;
 import static mx.nexus.diagnosis.config.NexusConfig.TIMEOUTS;
 
-// MAPEO IP→ASN POR DNS DE TEAM CYMRU: OBTIENE AS, PREFIJO Y PAIS CON ORIGIN/ORIGIN6.
-// CONSULTA AS<N>.ASN.CYMRU.COM PARA EL OPERADOR Y USA SIEMPRE EL RESOLVER PUBLICO DE CLOUDFLARE.
+/**
+ * Mapeo IP a ASN por DNS de Team Cymru: obtiene AS, prefijo y país con origin y origin6.
+ * Consulta AS<N>.asn.cymru.com para el operador y siempre usa el resolver público de Cloudflare.
+ */
 public final class Cymru {
     private static final Marker IT = MarkerManager.getMarker(Cymru.class.getSimpleName());
 
     private Cymru() {}
 
-    // BUSCA EL ASN DE UNA IP PUBLICA (V4 O V6); NULL SI NO ES PUBLICA O CYMRU NO RESPONDE.
+    /** Busca el ASN de una IP pública (v4 o v6), o devuelve null si no es pública o Cymru no responde. */
     public static Asn lookup(Ip ip) {
         int timeout = TIMEOUTS.identityDnsMs;
         if (ip == null || !ip.global()) return null;
@@ -40,8 +42,10 @@ public final class Cymru {
                 country.isEmpty() ? null : country);
     }
 
-    // NOMBRE DE CONSULTA DE LA ZONA ORIGIN PARA UNA IP: V4 CON OCTETOS INVERTIDOS, V6 CON NIBBLES INVERTIDOS.
-    // UNA IPV6 MAPEADA SE CONSULTA COMO SU IPV4: LA ZONA IPV6 NO CONOCE ::ffff:0:0/96
+    /**
+     * Devuelve el nombre de consulta de la zona origin: v4 con octetos invertidos y v6 con nibbles invertidos.
+     * Una IPv6 mapeada se consulta como su IPv4 porque la zona IPv6 no conoce ::ffff:0:0/96.
+     */
     public static String originName(Ip ip) {
         ip = ip.identity();
         byte[] b = ip.bytes();

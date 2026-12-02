@@ -16,7 +16,7 @@ import java.util.TreeSet;
 import static mx.nexus.diagnosis.NexusDiagnosis.LOGGER;
 import static java.lang.foreign.ValueLayout.JAVA_INT;
 
-// AUDITA EL PUENTE DE WINDOWS Y LOS REENVIOS ENTRE INTERFACES; LA DOBLE CONEXION SOLA NO SE DECLARA BUCLE.
+/** Audita el puente de Windows y los reenvíos entre interfaces, la doble conexión sola no se declara bucle. */
 public final class BridgeAudit {
     private static final Marker IT = MarkerManager.getMarker(BridgeAudit.class.getSimpleName());
     private static final int IF_BRIDGE = 209, MAX_OUTPUT = 32 * 1024, MAX_ITEMS = 32, MAX_LISTED = 16, MAX_TEXT = 1024;
@@ -28,14 +28,16 @@ public final class BridgeAudit {
 
     private BridgeAudit() {}
 
+    /** Veredicto de la auditoría de puente y reenvío. */
     public enum Verdict {CLEAN, DUAL_NO_RELAY, BRIDGE_PRESENT, BRIDGE_RISK, ROUTING_ACTIVE, UNKNOWN}
 
-    // LAS BANDERAS measured SEPARAN UN CERO REAL DE UNA API QUE NO PUDO CONSULTARSE.
+    /** Resultado de la auditoría de puente con su veredicto y los adaptadores involucrados. Las banderas measured separan un cero real de una API que no pudo consultarse. */
     public record Audit(Verdict verdict, boolean ethernetActive, boolean wifiActive, boolean sameSubnet,
                         boolean bridgeMeasured, boolean bridgePresent, boolean sharingMeasured, boolean sharingEnabled,
                         boolean forwardingMeasured, boolean forwardingEnabled, List<String> ethernet,
                         List<String> wifi, List<String> bridges, List<String> sharedConnections,
                         List<String> forwardingInterfaces, String reason) {
+        /** Normaliza el veredicto nulo y copia las listas. */
         public Audit {
             verdict = verdict == null ? Verdict.UNKNOWN : verdict;
             ethernet = copy(ethernet);

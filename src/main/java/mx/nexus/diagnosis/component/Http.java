@@ -34,22 +34,26 @@ import java.util.concurrent.TimeUnit;
 
 import static mx.nexus.diagnosis.config.NexusConfig.TIMEOUTS;
 
-// HTTP COMPARTE DNS, ORIGEN Y CANCELACION CON EL RESTO DE LAS PRUEBAS; TLS CONSERVA HOSTNAME Y SNI.
+/** Cliente HTTP que comparte DNS, origen y cancelación con el resto de las pruebas, TLS conserva hostname y SNI. */
 public final class Http {
     private static final String USER_AGENT = "NexusDiagnosis (ReplicatedStudios network diagnostics)";
     private static final int HEADER_LIMIT = 65536, BODY_LIMIT = 2 * 1024 * 1024;
 
     private Http() {}
 
+    /** Respuesta HTTP con código, encabezados y cuerpo. */
     public record Response<T>(int statusCode, HttpHeaders headers, T body) {}
 
+    /** Crea el constructor de una petición para la URI con el timeout y el User-Agent del proyecto. */
     public static HttpRequest.Builder request(URI uri) {
         return HttpRequest.newBuilder(uri).timeout(Duration.ofMillis(TIMEOUTS.httpMs))
                 .header("User-Agent", USER_AGENT);
     }
 
+    /** Crea el constructor de una petición para la URL dada. */
     public static HttpRequest.Builder request(String url) { return request(URI.create(url)); }
 
+    /** Envía la petición y devuelve el cuerpo en bytes, acotado a {@code BODY_LIMIT}. */
     public static Response<byte[]> bytes(HttpRequest request) throws IOException, InterruptedException {
         return bytes(request, null, null, null, BODY_LIMIT);
     }
@@ -67,13 +71,16 @@ public final class Http {
         }
     }
 
+    /** Envía la petición y devuelve el cuerpo como texto UTF-8. */
     public static Response<String> text(HttpRequest request) throws IOException, InterruptedException {
         Response<byte[]> response = bytes(request);
         return new Response<>(response.statusCode(), response.headers(), new String(response.body(), StandardCharsets.UTF_8));
     }
 
+    /** Abre un intercambio con el timeout HTTP configurado y cuerpo sin leer. */
     public static Exchange open(HttpRequest request) throws IOException { return new Exchange(request, null, TIMEOUTS.httpMs, null, null, null); }
 
+    /** Abre un intercambio forzando la familia IP indicada y el timeout de conexión dado. */
     public static Exchange open(HttpRequest request, boolean ipv6, int connectTimeout) throws IOException {
         return new Exchange(request, ipv6, connectTimeout, null, null, null);
     }
@@ -86,6 +93,7 @@ public final class Http {
         return new Exchange(request, null, Integer.MAX_VALUE, local, Objects.requireNonNull(target), payload);
     }
 
+    /** Intercambio HTTP abierto sobre un socket propio con plazo total, ligado a la época de selección de interfaz. */
     public static final class Exchange implements AutoCloseable {
         private final Socket socket = new Socket();
         private final long deadline, epoch = Diagnostics.selectionEpoch();
@@ -196,8 +204,11 @@ public final class Http {
             }
         }
 
+        /** Devuelve el código de estado. */
         public int statusCode() { return status; }
+        /** Devuelve los encabezados de la respuesta. */
         public HttpHeaders headers() { return headers; }
+        /** Devuelve el flujo del cuerpo. */
         public InputStream body() { return body; }
 
         // EL DNS CORRE EN LA VISTA ACOTADA DE DnsCheck: LA PETICION SOLO ESPERA SU PROPIO PLAZO Y NUNCA RECAE EN OTRO

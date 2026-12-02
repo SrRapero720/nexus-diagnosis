@@ -14,7 +14,7 @@ import java.util.function.IntConsumer;
 
 import static mx.nexus.diagnosis.config.NexusConfig.LAN;
 
-// ESCÁNER TCP CANCELABLE Y LIMITADO A UN DESTINO IPV4 PRIVADO OBSERVADO O ON-LINK.
+/** Escáner TCP cancelable y limitado a un destino IPv4 privado observado u on-link. */
 public final class PortScanner implements AutoCloseable {
     public static final int MIN_PORT = 1;
     public static final int MAX_PORT = 65_535;
@@ -34,19 +34,24 @@ public final class PortScanner implements AutoCloseable {
         Socket create();
     }
 
-    // ALLOWLIST DE IPS OBSERVADAS Y REDES DIRECTAMENTE CONECTADAS.
+    /** Lista permitida de IPs observadas y redes directamente conectadas. */
     public record Scope(List<Ip> observed, List<Prefix> onLink, int interfaceIndex) {
+        /** Crea un alcance sin interfaz fija. */
         public Scope(List<Ip> observed, List<Prefix> onLink) { this(observed, onLink, -1); }
+        /** Copia las listas, las nulas quedan vacías. */
         public Scope {
             observed = observed == null ? List.of() : List.copyOf(observed);
             onLink = onLink == null ? List.of() : List.copyOf(onLink);
         }
     }
 
+    /** Estado de un puerto probado. */
     public enum Status {OPEN, CLOSED, ERROR, CANCELLED}
 
+    /** Resultado de probar un puerto con su estado y latencia en ms. */
     public record Result(Ip address, int port, Status status, long latencyMs) {}
 
+    /** Resumen del barrido con el rango, los puertos iniciados y probados y los conteos por estado. */
     public record Summary(Ip address, int firstPort, int lastPort, int started, int tested, int open,
                           int closed, int errors, boolean cancelled) {}
 
@@ -61,10 +66,12 @@ public final class PortScanner implements AutoCloseable {
         }
     }
 
+    /** Crea un escáner con la concurrencia máxima. */
     public PortScanner() {
         this(MAX_CONCURRENCY);
     }
 
+    /** Crea un escáner con la concurrencia indicada. */
     public PortScanner(int concurrency) {
         this(concurrency, Socket::new, port -> {});
     }
@@ -84,7 +91,7 @@ public final class PortScanner implements AutoCloseable {
         executor = Threads.fanout(concurrency);
     }
 
-    // ESCANEA EL RANGO INDICADO, NOTIFICANDO CADA PUERTO DESDE UN HILO DE TRABAJO.
+    /** Escanea el rango indicado notificando cada puerto desde un hilo de trabajo. */
     public synchronized Handle scan(Ip address, Scope scope, int firstPort, int lastPort, int timeoutMs,
                                     Consumer<Result> onResult) {
         String reason = validate(address, scope, firstPort, lastPort);
@@ -100,7 +107,7 @@ public final class PortScanner implements AutoCloseable {
         return state;
     }
 
-    // VALIDA SIN ABRIR SOCKETS QUE EL DESTINO PERTENECE AL ALCANCE PRIVADO AUTORIZADO.
+    /** Valida sin abrir sockets que el destino pertenece al alcance privado autorizado y devuelve el motivo del rechazo, o null. */
     public static String validate(Ip address, Scope scope, int firstPort, int lastPort) {
         Ip.Scope kind = address == null ? Ip.Scope.UNSPECIFIED : address.scope();
         if (kind == Ip.Scope.UNSPECIFIED || kind == Ip.Scope.MULTICAST || kind == Ip.Scope.LOOPBACK

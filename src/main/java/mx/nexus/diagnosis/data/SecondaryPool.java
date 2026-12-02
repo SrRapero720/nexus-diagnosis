@@ -1,4 +1,4 @@
 package mx.nexus.diagnosis.data;
 
-// UN POOL DHCP SECUNDARIO DETECTADO (ROUTER PROPIO DENTRO DE LA LAN): SU BLOQUE /24, LA IP DEL ROUTER Y SU MAC.
+/** Pool DHCP secundario detectado, con su bloque /24, la IP del router y su MAC. */
 public record SecondaryPool(Prefix prefix, Ip routerIp, Mac routerMac) {}

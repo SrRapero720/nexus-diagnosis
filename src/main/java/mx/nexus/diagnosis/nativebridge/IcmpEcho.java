@@ -13,8 +13,7 @@ import java.util.List;
 import static mx.nexus.diagnosis.NexusDiagnosis.LOGGER;
 import static java.lang.foreign.ValueLayout.*;
 
-// SONDAS ICMP NATIVAS IPV4/IPV6 SIN ELEVACIÓN, CON TTL Y RTT PARA TRACEROUTE.
-// EL SONDEO PMTU IPV4 USA CARGA VARIABLE CON DF; IPV6 ALIMENTA LA CACHE PathMtu QUE EXPONE IP HELPER.
+/** Sondas ICMP nativas IPv4 e IPv6 sin elevación, con TTL y RTT para traceroute y sondeo PMTU. */
 @SuppressWarnings("restricted")
 public final class IcmpEcho {
     private static final Marker IT = MarkerManager.getMarker(IcmpEcho.class.getSimpleName());
@@ -31,7 +30,7 @@ public final class IcmpEcho {
     private static final int RR_SIZE = 39;
     private static final int REPLY_HDR = 48;       // COTA HOLGADA DE ICMP(V6)_ECHO_REPLY EN x64; + payload + ERROR ICMP
 
-    // DESCRIPTORES FFM PUROS — SEPARADOS PARA QUE ForeignFeature LOS LEA SIN DISPARAR CARGA DE DLL
+    /** Descriptores FFM puros de IP Helper, separados para que ForeignFeature los lea sin cargar la DLL. */
     public static final class Desc {
         public static final FunctionDescriptor CREATE = FunctionDescriptor.of(ADDRESS);
         public static final FunctionDescriptor CLOSE = FunctionDescriptor.of(JAVA_INT, ADDRESS);
@@ -61,14 +60,14 @@ public final class IcmpEcho {
             send6 = LINKER.downcallHandle(ip.findOrThrow("Icmp6SendEcho2"), Desc.SEND6);
             LOGGER.info(IT, "Native ICMP bound to iphlpapi (IcmpSendEcho, Icmp6SendEcho2)");
         } catch (Throwable t) {
-            LOGGER.warn(IT, "Native ICMP unavailable, iphlpapi not bound: {}", t.toString());
+            LOGGER.warn(IT, "Native ICMP unavailable, iphlpapi not bound", t);
         }
         if (create4 != null && close != null) {
             try {
                 SymbolLookup ip = SymbolLookup.libraryLookup("iphlpapi.dll", Arena.global());
                 send4ex = LINKER.downcallHandle(ip.findOrThrow("IcmpSendEcho2Ex"), Desc.SEND4_EX, Desc.CAPTURE);
             } catch (Throwable t) {
-                LOGGER.warn(IT, "Source-bound ICMP unavailable: {}", t.toString());
+                LOGGER.warn(IT, "Source-bound ICMP unavailable", t);
             }
         }
         CREATE4 = create4;
@@ -82,42 +81,47 @@ public final class IcmpEcho {
 
     private IcmpEcho() {}
 
-    // RESULTADO DE UNA SONDA: ESTADO IP_STATUS, QUIEN RESPONDIO (NULL SI NADIE) Y EL RTT MEDIDO EN MS.
+    /** Resultado de una sonda: estado IP_STATUS, quien respondió ({@code null} si nadie) y el RTT medido en milisegundos. */
     public record Reply(int status, InetAddress from, double ms) {
+        /** Indica si la sonda salió, hubo respuesta o venció el plazo. */
         public boolean sent() { return reached() || answered() || status == IP_REQ_TIMED_OUT; }
 
+        /** Indica si el destino respondió con éxito. */
         public boolean reached() {
             return status == IP_SUCCESS;
         }
 
+        /** Indica si alguien respondió. */
         public boolean answered() {
             return from != null;
         }
 
+        /** Indica si la respuesta fue paquete demasiado grande. */
         public boolean tooBig() {
             return status == IP_PACKET_TOO_BIG;
         }
     }
 
-    // RESULTADO ICMP Y RUTA IPV4 REGISTRADA POR LOS ROUTERS QUE ACEPTARON LA OPCION RECORD ROUTE.
+    /** Resultado ICMP y ruta IPv4 registrada por los routers que aceptaron la opción Record Route. */
     public record RouteReply(Reply reply, List<InetAddress> route) {
+        /** Copia defensivamente la ruta. */
         public RouteReply {
             route = List.copyOf(route);
         }
     }
 
-    // INDICA SI EL ENLACE NATIVO CONTRA IPHLPAPI QUEDO ENLAZADO Y LAS SONDAS SON INVOCABLES.
+    /** Indica si el enlace nativo contra IPHLPAPI quedó enlazado y las sondas son invocables. */
     public static boolean available() {
         return SEND4 != null && SEND6 != null;
     }
 
-    // UNA SONDA ICMP CON EL TTL DADO; DELEGA POR FAMILIA. MIDE SOLO LA LLAMADA NATIVA CON nanoTime
+    /** Envía una sonda ICMP con el TTL dado, delegando por familia. */
     public static Reply probe(InetAddress dest, int ttl, int timeoutMs) {
         return dest instanceof Inet6Address v6 ? send6(null, v6, ttl, PAYLOAD, timeoutMs)
                 : send4(null, dest, ttl, false, PAYLOAD & 0xFFFF, timeoutMs, false).reply();
     }
 
-    // SONDEA UN DESTINO DESDE UNA DIRECCION CONCRETA DE LA MISMA FAMILIA, SIN SUSTITUIR EL ORIGEN POR LA RUTA PREDETERMINADA.
+    /** Sondea un destino desde una dirección concreta de la misma familia, sin sustituir el origen por la ruta predeterminada. */
     public static Reply probe(InetAddress source, InetAddress dest, int ttl, int timeoutMs) {
         if (source instanceof Inet6Address src6 && dest instanceof Inet6Address dst6) {
             validateSourceProbe(source, dest, ttl, timeoutMs);
@@ -129,7 +133,7 @@ public final class IcmpEcho {
         return send4(source, dest, ttl, false, PAYLOAD & 0xFFFF, timeoutMs, false).reply();
     }
 
-    // REGISTRA HASTA NUEVE SALTOS IPV4 DESDE UNA DIRECCION DE ORIGEN CONCRETA.
+    /** Registra hasta nueve saltos IPv4 desde una dirección de origen concreta. */
     public static RouteReply route(InetAddress source, InetAddress dest, int timeoutMs) {
         if (!(source instanceof Inet4Address) || !(dest instanceof Inet4Address))
             throw new IllegalArgumentException("Record Route requires IPv4 source and destination");
@@ -137,14 +141,14 @@ public final class IcmpEcho {
         return send4(source, dest, TTL_REACH, false, PAYLOAD & 0xFFFF, timeoutMs, true);
     }
 
-    // SONDA PMTU CON PAYLOAD ELEGIDO: IPV4 ACTIVA DF; IPV6 DEJA QUE LA PILA APRENDA ICMPV6 PACKET TOO BIG.
+    /** Sonda PMTU con carga elegida, IPv4 activa DF e IPv6 deja que la pila aprenda ICMPv6 Packet Too Big. */
     public static Reply probeDf(InetAddress dest, int payload, int timeoutMs) {
         // LOS ROUTERS IPV6 NO FRAGMENTAN; WINDOWS PUEDE FRAGMENTAR EN ORIGEN SEGUN SU CACHE PMTU.
         return dest instanceof Inet6Address v6 ? send6(null, v6, TTL_REACH, payload, timeoutMs)
                 : send4(null, dest, TTL_REACH, true, payload, timeoutMs, false).reply();
     }
 
-    // VARIANTE FIJADA AL ORIGEN: PERMITE QUE LA CACHÉ PMTU DE WINDOWS QUEDE ASOCIADA A LA IP Y NIC CORRECTAS.
+    /** Variante fijada al origen para que la caché PMTU de Windows quede asociada a la IP y NIC correctas. */
     public static Reply probeDf(InetAddress source, InetAddress dest, int payload, int timeoutMs) {
         validateSourceProbe(source, dest, TTL_REACH, timeoutMs);
         return dest instanceof Inet6Address dst6
@@ -207,7 +211,7 @@ public final class IcmpEcho {
             double ms = (System.nanoTime() - t0) / 1_000_000.0;
             if (n == 0)
                 return new RouteReply(new Reply(lastErr != 0 ? lastErr : IP_REQ_TIMED_OUT, null, ms), List.of());
-            // ICMP_ECHO_REPLY: Address(IPAddr)@0, Status@4 — SOLO LA CABECERA, ASI EL PUNTERO 32/64-bit NO ESTORBA
+            // ICMP_ECHO_REPLY: Address(IPAddr)@0, Status@4, SOLO LA CABECERA. ASI EL PUNTERO 32/64-bit NO ESTORBA
             byte[] ip = new byte[4];
             MemorySegment.copy(reply, 0, MemorySegment.ofArray(ip), 0, 4);
             int status = reply.get(JAVA_INT, 4);

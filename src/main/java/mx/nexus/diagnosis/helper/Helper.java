@@ -15,12 +15,14 @@ import java.nio.charset.StandardCharsets;
 
 import static mx.nexus.diagnosis.NexusDiagnosis.LOGGER;
 
-// RUNTIME DEL HELPER ELEVADO: VALIDA --HELPER, --TOKEN Y --PARENT, Y SE CONECTA A LA TUBERIA DEL PADRE.
-// EXIGE EL PID ESPERADO, AUTENTICA EL SECRETO Y SIRVE SOLO OPCODES VALIDOS.
+/**
+ * Runtime del helper elevado: valida --helper, --token y --parent y se conecta a la tubería del padre.
+ * Exige el pid esperado, autentica el secreto y sirve solo opcodes válidos.
+ */
 public final class Helper {
     private static final Marker IT = MarkerManager.getMarker(Helper.class.getSimpleName());
 
-    // ID Y TOKEN SON DE 128 BITS EN HEX: EXACTAMENTE 32 CARACTERES [0-9a-f]
+    /** Longitud en caracteres hex del id y del token (128 bits). */
     public static final int HEX_LEN = 32;
     private static final long CONNECT_WINDOW_MS = 10_000, IDLE_CAP_MS = 180_000;
     // CODIGOS DE SALIDA DEL PROCESO HELPER
@@ -28,10 +30,10 @@ public final class Helper {
 
     private Helper() {}
 
-    // INTERRUPTORES VALIDADOS DEL HELPER: ENDPOINT, SECRETO COMPARTIDO Y PID DEL PADRE QUE LO LANZO.
+    /** Interruptores validados del helper: endpoint, secreto compartido y pid del padre que lo lanzó. */
     public record Switches(String id, String token, long parentPid) {}
 
-    // INDICA SI HAY UN INTERRUPTOR DE HELPER EN LOS ARGUMENTOS (PRESENTE PERO INVALIDO ES DISTINTO DE AUSENTE).
+    /** Indica si los argumentos traen algún interruptor de helper, aunque sea inválido. */
     public static boolean hasHelperSwitch(String[] args) {
         for (String a: args) {
             if (a.startsWith("--helper=") || a.startsWith("--token=") || a.startsWith("--parent=")) return true;
@@ -39,7 +41,7 @@ public final class Helper {
         return false;
     }
 
-    // VALIDA UN ID/TOKEN: EXACTAMENTE #HEX_LEN CARACTERES HEXADECIMALES. RECHAZA RUTAS, TEXTO Y LONGITUDES RARAS.
+    /** Indica si el texto tiene exactamente {@link #HEX_LEN} caracteres hexadecimales. */
     public static boolean validHex(String s) {
         if (s == null || s.length() != HEX_LEN) return false;
         for (int i = 0; i < s.length(); i++) {
@@ -50,8 +52,7 @@ public final class Helper {
         return true;
     }
 
-    // EXTRAE Y VALIDA LOS TRES INTERRUPTORES. ES LA FRONTERA DE ENTRADA DE UN PROCESO A PUNTO
-    // DE TENER DERECHOS DE ADMINISTRADOR: SIN RUTAS, SIN TEXTO LIBRE, SIN SORPRESAS DE LONGITUD.
+    /** Extrae y valida los tres interruptores, o devuelve null si alguno falta o es inválido. */
     public static Switches switches(String[] args) {
         String id = null, token = null, parent = null;
         for (String a: args) {
@@ -70,7 +71,7 @@ public final class Helper {
         return new Switches(id, token, pid);
     }
 
-    // CORRE EL BUCLE DEL HELPER PARA LOS INTERRUPTORES YA VALIDADOS; DEVUELVE EL CODIGO DE SALIDA DEL PROCESO.
+    /** Corre el bucle del helper con los interruptores validados y devuelve el código de salida del proceso. */
     public static int run(Switches sw) {
         if (!HelperPipe.available()) {
             LOGGER.warn(IT, "helper transport unavailable");
@@ -189,20 +190,24 @@ public final class Helper {
         }
     }
 
+    /** Marca de actividad de la sesión para expirar el helper por inactividad. */
     public static final class SessionActivity {
         public volatile long lastRequest = System.nanoTime();
         public volatile boolean busy;
 
+        /** Indica si pasó el tiempo máximo de inactividad desde la última petición. */
         public boolean expired(long now) {
             return now - lastRequest >= IDLE_CAP_MS * 1_000_000L;
         }
     }
 
+    /** Sesión de configuración que conserva una transacción activa y la revierte si expira. */
     public static final class ConfigSession {
         private volatile NetConfig.ConfigTransaction current;
         private volatile boolean closed;
         private final Thread watchdog;
 
+        /** Crea la sesión y arranca su vigilante de reversión. */
         public ConfigSession() {
             watchdog = Threads.start("nexus-config-watchdog", () -> {
                 while (!closed) {
@@ -219,6 +224,7 @@ public final class Helper {
             });
         }
 
+        /** Inicia la transacción, o devuelve false si la sesión está cerrada u ocupada o la transacción es nula. */
         public synchronized boolean begin(NetConfig.ConfigTransaction transaction) {
             if (closed || current != null || transaction == null) return false;
             current = transaction;
@@ -233,6 +239,7 @@ public final class Helper {
             if (current == transaction) current = null;
         }
 
+        /** Cierra la sesión, revierte la transacción activa y detiene el vigilante. */
         public synchronized void close(String reason) {
             if (closed) return;
             closed = true;

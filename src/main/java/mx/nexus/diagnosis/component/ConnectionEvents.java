@@ -20,7 +20,7 @@ import static mx.nexus.diagnosis.config.NexusConfig.DNS;
 import static mx.nexus.diagnosis.config.NexusConfig.MONITOR;
 import static mx.nexus.diagnosis.config.NexusConfig.TIMEOUTS;
 
-// TRADUCE MEDICIONES REALES A INCIDENTES DE CONECTIVIDAD SIN INFERIR FALLOS DESDE TEXTOS DE LA UI.
+/** Traduce mediciones reales a incidentes de conectividad sin inferir fallos desde textos de la UI. */
 public final class ConnectionEvents {
     private static final Marker IT = MarkerManager.getMarker(ConnectionEvents.class.getSimpleName());
     private final EventLog log = new EventLog();
@@ -34,14 +34,17 @@ public final class ConnectionEvents {
     private int lost, unsent, successful;
     private long pingSince;
 
+    /** Devuelve el historial de eventos. */
     public EventLog log() {
         return log;
     }
 
+    /** Devuelve la época vigente, las mediciones de otra época se descartan. */
     public synchronized long epoch() {
         return epoch;
     }
 
+    /** Ajusta la ventana de correlación al ciclo más largo de las sondas y, con {@code reset}, reinicia el estado. */
     public synchronized void configure(boolean reset) {
         long cycle = Math.max(MONITOR.gatewaySec, MONITOR.adaptersSec) * 1000L;
         cycle = Math.max(cycle, MONITOR.dualStackSec * 1000L + TIMEOUTS.dualStackBudgetMs);
@@ -58,6 +61,7 @@ public final class ConnectionEvents {
         }
     }
 
+    /** Registra la foto de adaptadores y contadores y publica los incidentes de red que detecta. */
     public synchronized void network(Adapter.Snapshot snapshot, List<Iphlp.IfStats> stats, long at) {
         if (snapshot == null) return;
         // LA CONEXION ACTUAL ES LA SALIDA EFECTIVA IPV4 O, EN UNA RED SOLO IPV6, LA IPV6
@@ -91,6 +95,7 @@ public final class ConnectionEvents {
                 "Conexión local restablecida", details, at);
     }
 
+    /** Registra los resultados ARP de las puertas de enlace de la época indicada. */
     public synchronized void gateways(long token, List<LanMonitor.GatewayCheck> checks) {
         if (token != epoch || primary == null) return;
         for (LanMonitor.GatewayCheck check: checks) {
@@ -110,6 +115,7 @@ public final class ConnectionEvents {
         }
     }
 
+    /** Registra el resultado de la salida a Internet (Eyeballs) de la época indicada. */
     public synchronized void internet(long token, Eyeballs.Report report, long at) {
         if (token != epoch || report == null || report.races().isEmpty()) return;
         boolean connected = report.races().stream().anyMatch(race -> race.v4().connected() || race.v6().connected());
@@ -126,7 +132,7 @@ public final class ConnectionEvents {
                 : "IPv6 no conecta; IPv4 mantiene internet", "Conectividad por familia restablecida", details, at);
     }
 
-    // PUBLICA ANOMALIAS LAN EN EL HISTORIAL Y CONSERVA UNA FOTO COMPACTA PARA CADA INCIDENTE TECNICO POSTERIOR.
+    /** Publica anomalías LAN en el historial y conserva una foto compacta para cada incidente técnico posterior. */
     public synchronized void lan(long token, LanAnomalies result) {
         if (token != epoch || result == null) return;
         Set<String> currentKeys = new HashSet<>();
@@ -186,6 +192,7 @@ public final class ConnectionEvents {
                                                         + (leg.tls() ? ", TLS " + leg.tlsMs() + " ms" : ", TLS no completado") : "TCP sin conexión");
     }
 
+    /** Registra el resultado de la comprobación DNS de un servidor. */
     public synchronized void dns(long token, String name, Ip server, String host, DnsAggregate result,
                                  int timeout, long elapsed, long at) {
         if (token != epoch || result.total() == 0) return;
@@ -196,6 +203,7 @@ public final class ConnectionEvents {
                         + result.total() + " consultas en " + elapsed + " ms · Límite por consulta " + timeout + " ms.", at);
     }
 
+    /** Reinicia el estado del ping porque cambió el destino o la ventana. */
     public synchronized void resetPing(long at) {
         lost = unsent = successful = 0;
         pingSince = 0;
@@ -205,6 +213,7 @@ public final class ConnectionEvents {
         loggedStates.remove("ping-engine");
     }
 
+    /** Registra el resultado de un ping a un destino. */
     public synchronized void ping(long token, String host, PingProbe.Result result, int timeout, long at) {
         if (token != epoch) return;
         Ip address = result.address();

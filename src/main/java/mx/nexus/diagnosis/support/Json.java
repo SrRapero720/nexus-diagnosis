@@ -5,7 +5,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
-// JSON ACOTADO PARA EL PLANO DE CONTROL: OBJETOS, LISTAS Y VALORES ESCALARES.
+/** JSON acotado para el plano de control con objetos, listas y valores escalares. */
 public final class Json {
     private static final int MAX_DEPTH = 16;
 
@@ -13,7 +13,7 @@ public final class Json {
 
     // ===================== ESCRITURA =====================
 
-    // LOS OBJETOS Y LISTAS COMPARTEN EL LÍMITE DE PROFUNDIDAD DEL LECTOR.
+    /** Escribe el objeto como JSON, con objetos y listas anidados sujetos al límite de profundidad del lector. */
     public static String write(Map<String, Object> fields) {
         StringBuilder b = new StringBuilder(96);
         b.append('{');
@@ -85,7 +85,7 @@ public final class Json {
         return new Parser(text).top();
     }
 
-    // OBJETO PLANO O null SI NO ES JSON VALIDO NI UN OBJETO; NUNCA LANZA
+    /** Lee un objeto plano, null si el texto no es JSON válido ni un objeto. Nunca lanza. */
     public static Map<String, Object> object(String text) {
         Object v;
         try {
@@ -101,10 +101,12 @@ public final class Json {
         return null;
     }
 
+    /** Devuelve el texto de la clave, null si falta o no es texto. */
     public static String str(Map<String, Object> m, String key) {
         return m.get(key) instanceof String s ? s : null;
     }
 
+    /** Devuelve el booleano de la clave, falso si falta o no es booleano. */
     public static boolean bool(Map<String, Object> m, String key) {
         return m.get(key) instanceof Boolean b && b;
     }

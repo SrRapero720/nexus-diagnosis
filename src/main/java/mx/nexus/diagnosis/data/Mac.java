@@ -10,6 +10,7 @@ import java.util.HexFormat;
 public record Mac(long value) implements Comparable<Mac> {
     private static final HexFormat TEXT = HexFormat.ofDelimiter(":").withUpperCase();
 
+    /** Valida que la dirección quepa en 48 bits. */
     public Mac {
         if (value >>> 48 != 0) throw new IllegalArgumentException("A MAC address has 48 bits");
     }

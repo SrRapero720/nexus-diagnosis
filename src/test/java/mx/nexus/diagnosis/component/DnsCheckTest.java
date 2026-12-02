@@ -86,8 +86,8 @@ class DnsCheckTest {
         DnsCheck.Result r = DnsCheck.queryDnssec(CF, "cloudflare.com", "A", 3000);
         assumeTrue(r.ok(), "no DO-bit response from " + CF);
         // SIN RRSIG NO HAY DNSSEC QUE OBSERVAR: LA RUTA :53 LO FILTRA (MIDDLEBOX); RRSIG PRESENTE => SE EXIGE AD
-        assumeTrue(r.rrsig(), "local :53 path returns no RRSIG for a signed domain — DNSSEC stripped by a middlebox");
-        assertTrue(r.ad(), "RRSIG present but AD not set — validating resolver must flag AD");
+        assumeTrue(r.rrsig(), "local :53 path returns no RRSIG for a signed domain, DNSSEC stripped by a middlebox");
+        assertTrue(r.ad(), "RRSIG present but AD not set, validating resolver must flag AD");
     }
 
     @Test

@@ -10,7 +10,7 @@ import java.net.Inet4Address;
 import java.net.InetAddress;
 import static java.lang.foreign.ValueLayout.*;
 
-// ESCUCHA ICMP DEL ORIGEN SELECCIONADO; SOLO EXPONE CITAS UDP QUE EL SONDEO PUEDE CORRELACIONAR.
+/** Escucha ICMP del origen seleccionado y solo expone citas UDP que el sondeo puede correlacionar. */
 @SuppressWarnings("restricted")
 public final class IcmpListener implements AutoCloseable {
     private static final Linker LINKER = Linker.nativeLinker();
@@ -28,6 +28,7 @@ public final class IcmpListener implements AutoCloseable {
     private long socket = -1;
     private boolean started, closed;
 
+    /** Abre un socket ICMP crudo no bloqueante atado al origen IPv4, requiere elevación. */
     public IcmpListener(InetAddress source) throws IOException {
         if (!(source instanceof Inet4Address)) { close(); throw new IOException("UDP route correlation requires IPv4"); }
         try {
@@ -55,6 +56,7 @@ public final class IcmpListener implements AutoCloseable {
         }
     }
 
+    /** Lee un ICMP completo pendiente o devuelve {@code null} si no hay datos. */
     public byte[] receive() throws IOException {
         if (closed) throw new IOException("ICMP listener closed");
         try {

@@ -11,7 +11,7 @@ import java.util.Locale;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.function.Supplier;
 
-// ACOTA CONJUNTAMENTE DNS Y ECO ICMP PARA QUE UN DESTINO BLOQUEADO NO CONGELE EL MONITOR.
+/** Acota conjuntamente DNS y eco ICMP para que un destino bloqueado no congele el monitor. */
 public final class PingProbe {
     @FunctionalInterface
     interface Resolver {
@@ -29,11 +29,13 @@ public final class PingProbe {
     public record Result(Ip address, double rtt, boolean sent, boolean icmp) {}
     private record Request(String host, boolean ipv6, int timeoutMs) {}
 
+    /** Mide un destino deduciendo si es IPv6 por su literal. */
     public static Result measure(String address, int interfaceIndex, int timeoutMs) {
         Ip literal = Ip.parse(address);
         return measure(address, literal != null && literal.v6(), interfaceIndex, timeoutMs);
     }
 
+    /** Mide un destino por dirección o nombre en una interfaz concreta. */
     public static Result measure(String address, boolean ipv6, int interfaceIndex, int timeoutMs) {
         if (!IcmpEcho.available()) return new Result(null, -1, false, false);
         try {
@@ -52,10 +54,12 @@ public final class PingProbe {
         }
     }
 
+    /** Mide un destino con la interfaz de pruebas vigente. */
     public static Result measure(String host, boolean ipv6, int timeoutMs) {
         return measure(host, ipv6, timeoutMs, true);
     }
 
+    /** Mide un destino con la interfaz de pruebas vigente, con {@code reuse} reutiliza una medición reciente. */
     public static Result measure(String host, boolean ipv6, int timeoutMs, boolean reuse) {
         if (host == null || host.isBlank() || timeoutMs <= 0) return new Result(null, -1, false, false);
         Ip literal = Ip.parse(host);

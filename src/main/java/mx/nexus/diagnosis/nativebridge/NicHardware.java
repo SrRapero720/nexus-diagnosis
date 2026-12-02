@@ -14,8 +14,7 @@ import static mx.nexus.diagnosis.NexusDiagnosis.LOGGER;
 import static java.lang.foreign.ValueLayout.*;
 import mx.nexus.diagnosis.data.Device;
 
-// ENUMERA TARJETAS DE RED PRESENTES CON SETUPAPI Y CFGMGR32, SIN ELEVACIÓN NI PROCESOS AUXILIARES.
-// LEE FABRICANTE, BUS PCI/USB, VERSIÓN, FECHA Y PROVEEDOR DEL CONTROLADOR, Y CÓDIGO DE PROBLEMA; REINICIA EL DISPOSITIVO.
+/** Enumera las tarjetas de red presentes con SetupAPI y CfgMgr32 sin elevación, leyendo fabricante, bus, controlador y código de problema, y reinicia dispositivos. */
 @SuppressWarnings("restricted")
 public final class NicHardware {
     private static final Marker IT = MarkerManager.getMarker(NicHardware.class.getSimpleName());
@@ -40,7 +39,7 @@ public final class NicHardware {
     private static final String CLASS_PATH = "SYSTEM\\CurrentControlSet\\Control\\Class\\";
     private static final int PROP_BUF = 4096, VALUE_BUF = 1024, INSTID_CHARS = 512;
 
-    // DESCRIPTORES FFM PUROS — SEPARADOS PARA QUE ForeignFeature LOS LEA SIN DISPARAR CARGA DE DLL
+    /** Descriptores FFM puros que ForeignFeature lee sin cargar la DLL. */
     public static final class Desc {
         public static final FunctionDescriptor GET_DEVS = FunctionDescriptor.of(ADDRESS, ADDRESS, ADDRESS, ADDRESS, JAVA_INT);
         public static final FunctionDescriptor ENUM_DEV = FunctionDescriptor.of(JAVA_INT, ADDRESS, JAVA_INT, ADDRESS);
@@ -93,7 +92,7 @@ public final class NicHardware {
             regClose = LINKER.downcallHandle(adv.findOrThrow("RegCloseKey"), Desc.INT_PTR);
             LOGGER.info(IT, "Native NIC hardware bound (setupapi, cfgmgr32, advapi32)");
         } catch (Throwable t) {
-            LOGGER.warn(IT, "Native NIC hardware unavailable: {}", t.toString());
+            LOGGER.warn(IT, "Native NIC hardware unavailable", t);
         }
         SETUP_GET = get;
         SETUP_ENUM = en9;
@@ -113,10 +112,10 @@ public final class NicHardware {
 
     private NicHardware() {}
 
-    // METADATOS DEL DISPOSITIVO: NOMBRE, FABRICANTE, BUS, CONTROLADOR Y PROBLEMA.
-    // EL CÓDIGO DE PROBLEMA CERO INDICA UN DISPOSITIVO SANO.
+    /** Metadatos de un dispositivo de red: nombre, fabricante, bus, controlador y código de problema (cero indica sano). */
     public record NicDevice(String friendly, String manufacturer, String busType, String driverVersion,
                             String driverDate, String driverProvider, int problemCode, String problemText) {
+        /** Indica si el código de problema es cero. */
         public boolean healthy() {
             return problemCode == 0;
         }
@@ -125,12 +124,12 @@ public final class NicHardware {
     /** Identidad PnP de un adaptador: ID de instancia y subclave de controlador {4d36e972-…}\NNNN. */
     public record Device(String instanceId, String driverKey) {}
 
-    // INDICA SI EL ENLACE NATIVO CONTRA SETUPAPI QUEDO ENLAZADO Y LA ENUMERACION ES INVOCABLE.
+    /** Indica si el enlace nativo contra SetupAPI quedó enlazado y la enumeración es invocable. */
     public static boolean available() {
         return SETUP_GET != null && SETUP_ENUM != null && SETUP_PROP != null;
     }
 
-    // ENUMERA LOS DISPOSITIVOS DE RED PRESENTES Y EXTRAE SUS METADATOS DE HARDWARE Y DRIVER
+    /** Enumera los dispositivos de red presentes y extrae sus metadatos de hardware y controlador. */
     public static List<NicDevice> devices() {
         List<NicDevice> out = new ArrayList<>();
         each((ar, hdev, data) -> {
@@ -194,8 +193,7 @@ public final class NicHardware {
         }
     }
 
-    // EMPAREJA UN DISPOSITIVO POR NOMBRE AMIGABLE/DESCRIPCION (EL DE Adapter.description()) DENTRO DE UN INVENTARIO YA
-    // LEIDO CON devices(); null SI NINGUNO CUADRA
+    /** Busca un dispositivo por nombre amigable en un inventario de {@link #devices()}, o devuelve null si ninguno coincide. */
     public static NicDevice forName(String name, List<NicDevice> all) {
         if (name == null || name.isBlank()) return null;
         for (NicDevice d: all) if (d.friendly().equalsIgnoreCase(name)) return d;
@@ -204,7 +202,7 @@ public final class NicHardware {
         return null;
     }
 
-    // TRADUCE UN CODIGO CM_PROB_* DE NODO DE DISPOSITIVO A UN TEXTO LEGIBLE; PUBLICO PARA PRUEBAS.
+    /** Traduce un código CM_PROB_* a texto legible. */
     public static String problemText(int code) {
         return switch (code) {
             case 0 -> "Correcto";

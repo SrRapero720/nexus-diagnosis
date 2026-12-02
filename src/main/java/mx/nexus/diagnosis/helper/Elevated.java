@@ -9,8 +9,10 @@ import java.util.function.Function;
 
 import static mx.nexus.diagnosis.NexusDiagnosis.LOGGER;
 
-// ORQUESTACION DEL PADRE PARA UNA SESION CON EL HELPER ELEVADO, USADA POR DIAGNOSTICO PROFUNDO Y CONFIGURACION.
-// ENLAZA ANTES DE ELEVAR, AUTENTICA EL RETO Y CONSERVA EL DESENLACE PARA QUE CADA LLAMADOR LO MAPEE.
+/**
+ * Orquestación del padre para una sesión con el helper elevado, usada por diagnóstico profundo y configuración.
+ * Enlaza antes de elevar, autentica el reto y conserva el desenlace para que cada llamador lo mapee.
+ */
 public final class Elevated {
     private static final Marker IT = MarkerManager.getMarker(Elevated.class.getSimpleName());
     private static final long ACCEPT_DEADLINE_MS = 60_000;   // EL USUARIO PUEDE TARDAR EN EL PROMPT DEL UAC
@@ -18,18 +20,21 @@ public final class Elevated {
 
     private Elevated() {}
 
-    // DESENLACE DE UNA SESION ELEVADA.
+    /** Desenlace de una sesión elevada. */
     public enum Outcome {OK, DECLINED, UNAVAILABLE_IN_DEV, FAILED}
 
-    // RESULTADO DE #RUN: EL DESENLACE, EL CODIGO WIN32 DE LA ELEVACION (0 SALVO FALLO DE LANZAMIENTO) Y EL VALOR.
+    /** Resultado de {@link #run}: desenlace, código Win32 de la elevación (0 salvo fallo de lanzamiento) y valor. */
     public record Session<T>(Outcome outcome, int code, T value) {}
 
-    // CORRE LA SESION ELEVADA E INVOCA BODY CON UN PEER YA AUTENTICADO; EL CUERPO CAPTURA SUS
-    // PROPIAS IOEXCEPTION Y LAS MAPEA A SU TIPO. UN PADRE YA ELEVADO LANZA EL HELPER CON SU MISMO TOKEN, SIN UAC.
+    /**
+     * Corre la sesión elevada e invoca {@code body} con un peer ya autenticado.
+     * El cuerpo captura sus propias IOException y las mapea a su tipo. Un padre ya elevado lanza el helper con su mismo token, sin UAC.
+     */
     public static <T> Session<T> run(Function<HelperPipe.Peer, T> body) {
         return run(Boolean.getBoolean("nexus.dev.elevate"), body);
     }
 
+    /** Variante de {@link #run(Function)} con el modo de desarrollo explícito. */
     public static <T> Session<T> run(boolean development, Function<HelperPipe.Peer, T> body) {
         if (!HelperPipe.available() || !Elevate.available()) {
             LOGGER.warn(IT, "elevation unavailable: native transport/elevation not bound");

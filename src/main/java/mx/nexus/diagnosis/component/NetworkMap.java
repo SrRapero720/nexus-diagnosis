@@ -10,7 +10,7 @@ import mx.nexus.diagnosis.nativebridge.Ras;
 import mx.nexus.diagnosis.data.Adapter;
 import java.util.*;
 
-// EL MAPA REPRESENTA REDES OPERABLES; LAS IP PUBLICAS PERMANECEN EN EL INVENTARIO DE ADAPTADORES.
+/** El mapa representa redes operables, las IP públicas permanecen en el inventario de adaptadores. */
 public final class NetworkMap {
     private final Map<String, Segment> observed = new LinkedHashMap<>();
     private final Map<Integer, String> contexts = new HashMap<>();
@@ -20,15 +20,21 @@ public final class NetworkMap {
     private final Map<Wan.Connection, Set<List<Ip>>> wanRoutes = new LinkedHashMap<>();
     private Frame last = new Frame(List.of(), Set.of());
 
-    // peerAliases: IP DEL EXTREMO PPP NEGOCIADO POR CADA INTERFAZ VPN; ES UN ALIAS DEL SERVIDOR, NO UN SALTO NUEVO
+    /**
+     * Cuadro del mapa: nodos, ids medidos y {@code peerAliases}, la IP del extremo PPP negociado por cada interfaz VPN.
+     * Es un alias del servidor y no un salto nuevo.
+     */
     public record Frame(List<Segment> nodes, Set<String> measured, Map<Integer, Ip> peerAliases) {
+        /** Copia las colecciones para que el cuadro sea inmutable. */
         public Frame { nodes = List.copyOf(nodes); measured = Set.copyOf(measured); peerAliases = Map.copyOf(peerAliases); }
+        /** Crea un cuadro sin alias de extremos. */
         public Frame(List<Segment> nodes, Set<String> measured) { this(nodes, measured, Map.of()); }
     }
 
+    /** Devuelve los tramos conservados de observaciones anteriores. */
     public synchronized List<Segment> retained() { return List.copyOf(observed.values()); }
 
-    // CADA RUTA PRIVADA QUE EL VALIDADOR WAN TRAZO SE CONSERVA POR CONEXION; EL MAPA SE RECOMPONE CON TODAS ELLAS
+    /** Conserva cada ruta privada que el validador WAN trazó por conexión y recompone el mapa con todas ellas. */
     public synchronized Frame observeWanBranches(WanValidator.Round round) {
         Map<String, Segment> graph = new LinkedHashMap<>();
         for (Segment node: last.nodes()) graph.put(node.id(), node);
@@ -113,8 +119,10 @@ public final class NetworkMap {
         return last;
     }
 
-    // UNA RAMA CUYO ROUTER YA NO RESPONDE SE OLVIDA CON LAS RUTAS QUE LA ATRAVIESAN Y LOS TRAMOS QUE CUELGAN DE ELLA;
-    // SOLO UNA NUEVA TRAZA QUE VUELVA A VERLO LA RECONSTRUYE
+    /**
+     * Olvida una rama cuyo router ya no responde, con las rutas que la atraviesan y los tramos que cuelgan de ella.
+     * Solo una nueva traza que vuelva a verlo la reconstruye.
+     */
     public synchronized void forget(int ifIndex, Ip hop) {
         for (Map.Entry<Wan.Connection, Set<List<Ip>>> entry: wanRoutes.entrySet())
             if (entry.getKey().ifIndex() == ifIndex) entry.getValue().removeIf(route -> route.stream().anyMatch(hop::same));
@@ -126,6 +134,7 @@ public final class NetworkMap {
         misses.keySet().retainAll(observed.keySet());
     }
 
+    /** Actualiza el mapa con una ronda de tramos, los adaptadores y los túneles actuales. */
     public synchronized Frame update(List<Segment> round, Adapter.Snapshot adapters, List<Ras.Connection> tunnels) {
         if (adapters == null || adapters.nics().isEmpty()) return new Frame(last.nodes(), Set.of(), last.peerAliases());
         Map<Integer, Adapter> nics = new LinkedHashMap<>();
@@ -286,6 +295,7 @@ public final class NetworkMap {
         return node.network() != null && node.network().contains(ip);
     }
 
+    /** Devuelve el índice del adaptador físico que transporta el túnel. */
     public static int carrier(Adapter.Snapshot adapters, Ras.Connection tunnel) {
         for (Adapter nic: adapters.nics())
             if (nic.up() && nic.category() != Adapter.Category.TUNNEL

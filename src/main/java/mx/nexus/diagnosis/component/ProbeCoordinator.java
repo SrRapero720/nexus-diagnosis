@@ -12,7 +12,7 @@ import java.util.concurrent.RejectedExecutionException;
 import java.util.function.LongSupplier;
 import java.util.function.Supplier;
 
-// COMPARTE UNA MEDICIÓN EN CURSO Y SU RESULTADO RECIENTE; NUNCA EJECUTA I/O BAJO EL BLOQUEO.
+/** Comparte una medición en curso y su resultado reciente, nunca ejecuta I/O bajo el bloqueo. */
 public final class ProbeCoordinator {
     private final Map<Object, Entry> entries = new LinkedHashMap<>(32, 0.75f, true);
     private final int capacity;
@@ -20,16 +20,19 @@ public final class ProbeCoordinator {
     private long generation;
     private int inFlight;
 
+    /** Crea un coordinador con la capacidad dada y el reloj del sistema. */
     public ProbeCoordinator(int capacity) {
         this(capacity, System::nanoTime);
     }
 
+    /** Crea un coordinador con la capacidad dada y un reloj inyectable. */
     public ProbeCoordinator(int capacity, LongSupplier clock) {
         if (capacity < 1) throw new IllegalArgumentException("Capacity must be positive");
         this.capacity = capacity;
         this.clock = Objects.requireNonNull(clock);
     }
 
+    /** Devuelve la medición vigente de la clave, la reutiliza si es más reciente que {@code freshness} o espera a la que ya está en curso, y si no la ejecuta. */
     public <T> T measure(Object key, Duration freshness, Supplier<T> measurement) {
         if (Thread.currentThread().isInterrupted()) throw new CancellationException("Diagnostic request interrupted");
         Objects.requireNonNull(key);
@@ -90,6 +93,7 @@ public final class ProbeCoordinator {
         }
     }
 
+    /** Retira la reutilización y libera el cupo. */
     public synchronized void invalidate() {
         // RETIRA LA REUTILIZACIÓN Y LIBERA EL CUPO: UN DUEÑO HUÉRFANO TERMINA SU I/O SIN OCUPAR EL CUPO DE LA
         // MEDICIÓN SIGUIENTE, QUE UN CUPO PEQUEÑO (CAPTURA DE ADAPTADORES) RECHAZARÍA
@@ -98,6 +102,7 @@ public final class ProbeCoordinator {
         inFlight = 0;
     }
 
+    /** Devuelve la cantidad de entradas retenidas. */
     public synchronized int size() { return entries.size(); }
 
     private static final class Entry {

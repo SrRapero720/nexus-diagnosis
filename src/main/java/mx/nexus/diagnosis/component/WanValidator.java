@@ -88,6 +88,7 @@ public final class WanValidator implements AutoCloseable {
      * @param hops saltos privados (RFC 1918) contiguos desde el primer TTL que ambas pasadas repitieron sin huecos
      */
     public record Trace(int port, Ip publicIp, List<Ip> hops) {
+        /** Copia la lista de saltos para que la traza sea inmutable. */
         public Trace {
             hops = List.copyOf(hops);
         }
@@ -106,6 +107,7 @@ public final class WanValidator implements AutoCloseable {
      */
     public record Sample(Wan.Connection connection, List<Trace> traces, List<Ip> route, List<Ip> reachable,
                          int attempted, int answered, int destinations) {
+        /** Copia las listas para que la muestra sea inmutable. */
         public Sample {
             traces = List.copyOf(traces);
             route = List.copyOf(route);
@@ -120,6 +122,7 @@ public final class WanValidator implements AutoCloseable {
      * @param samples conexiones medidas en esta ronda
      */
     public record Round(List<Wan.Connection> present, List<Sample> samples) {
+        /** Copia las listas para que la ronda sea inmutable. */
         public Round {
             present = List.copyOf(present);
             samples = List.copyOf(samples);
@@ -237,7 +240,7 @@ public final class WanValidator implements AutoCloseable {
         if (silent % 5 == 0) try {
             listener = new IcmpListener(connection.source().inet());
         } catch (IOException unavailable) {
-            LOGGER.debug(IT, "WAN trace if={} unavailable: {}", connection.ifIndex(), unavailable.toString());
+            LOGGER.debug(IT, "WAN trace if={} unavailable", connection.ifIndex(), unavailable);
         }
         try {
             // LA TRAZA RESERVA LA VENTANA DE LA SEGUNDA FASE STUN DENTRO DEL PRESUPUESTO DE LA RONDA
@@ -581,7 +584,7 @@ public final class WanValidator implements AutoCloseable {
                 }
             }
         } catch (IOException unavailable) {
-            LOGGER.warn(IT, "WAN ICMP capture if={} failed: {}", connection.ifIndex(), unavailable.toString());
+            LOGGER.warn(IT, "WAN ICMP capture if={} failed", connection.ifIndex(), unavailable);
         }
         LOGGER.debug(IT, "WAN ICMP capture if={}: received={} quoted={} matched={}", connection.ifIndex(), received, quoted, matched);
     }

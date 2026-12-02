@@ -22,8 +22,7 @@ import java.util.*;
 import static mx.nexus.diagnosis.NexusDiagnosis.LOGGER;
 import static java.lang.foreign.ValueLayout.*;
 
-// AUDITA LAS RAÍCES DE MÁQUINA Y USUARIO POR SEPARADO MEDIANTE CRYPT32, SIN ELEVACIÓN.
-// COMPARA CON CACERTS Y CLASIFICA INDICIOS; ESTAR FUERA DE LA BASE PÚBLICA NO BASTA PARA SER SOSPECHOSA.
+/** Audita las raíces de máquina y usuario por separado con crypt32 sin elevación, comparándolas con cacerts y clasificando indicios. */
 @SuppressWarnings("restricted")
 public final class RootStore {
     private static final Marker IT = MarkerManager.getMarker(RootStore.class.getSimpleName());
@@ -43,7 +42,7 @@ public final class RootStore {
             "Avast", "AVG", "Bitdefender", "Netskope", "Palo Alto", "PaloAlto", "Sophos", "McAfee", "Umbrella",
             "Fiddler", "Charles", "mitmproxy", "DO_NOT_TRUST", "Cisco"};
 
-    // DESCRIPTORES FFM PUROS — SEPARADOS PARA QUE ForeignFeature LOS LEA SIN DISPARAR CARGA DE DLL
+    /** Descriptores FFM puros que ForeignFeature lee sin cargar la DLL. */
     public static final class Desc {
         public static final FunctionDescriptor OPEN_STORE = FunctionDescriptor.of(ADDRESS, ADDRESS, JAVA_INT, ADDRESS, JAVA_INT, ADDRESS);
         public static final FunctionDescriptor ENUM_CERTS = FunctionDescriptor.of(ADDRESS, ADDRESS, ADDRESS);
@@ -64,7 +63,7 @@ public final class RootStore {
             close = LINKER.downcallHandle(c32.findOrThrow("CertCloseStore"), Desc.CLOSE_STORE);
             LOGGER.info(IT, "Native root store bound (crypt32 CertOpenStore/CertEnumCertificatesInStore)");
         } catch (Throwable t) {
-            LOGGER.warn(IT, "Native root store unavailable: {}", t.toString());
+            LOGGER.warn(IT, "Native root store unavailable", t);
         }
         OPEN_STORE = open;
         ENUM_CERTS = en9;
@@ -73,37 +72,37 @@ public final class RootStore {
 
     private RootStore() {}
 
-    // CERTIFICADO RAÍZ: ALMACÉN, SUJETO, EMISOR, HUELLA SHA-1, VALIDEZ Y AUTOFIRMA.
-    // EL HASH SHA-256 DE LA CLAVE PÚBLICA SPKI PERMITE RECONOCERLA AUNQUE CAMBIE EL NOMBRE.
+    /** Certificado raíz con almacén, sujeto, emisor, huella SHA-1, validez, autofirma y hash SHA-256 de su clave pública (SPKI). */
     public record RootCert(String store, String subject, String issuer, String thumbprint, Instant notBefore,
                            Instant notAfter, boolean selfSigned, String spki) {
+        /** Indica si el certificado ya caducó. */
         public boolean expired() {
             return Instant.now().isAfter(notAfter);
         }
 
+        /** Devuelve el CN del sujeto, o el sujeto completo si no tiene CN. */
         public String subjectCn() {
             String cn = cn(subject);
             return cn.isBlank() ? subject : cn;
         }
     }
 
-    // AUDITORÍA: TOTALES POR ALMACÉN, RAÍCES ÚNICAS E INSTALADAS POR EL USUARIO.
-    // INCLUYE RAÍCES FUERA DE CACERTS, EL SUBCONJUNTO SOSPECHOSO Y EL TOTAL CADUCADO.
+    /** Resultado de la auditoría con totales por almacén, raíces únicas, instaladas por el usuario, fuera de cacerts, sospechosas y caducadas. */
     public record Audit(int lmTotal, int cuTotal, List<RootCert> all, List<RootCert> userInstalled,
                         List<RootCert> outsideBaseline, List<RootCert> suspicious, int expired) {
-        // ¿HAY UNA RAIZ INSTALADA POR EL USUARIO CON ESTE SPKI? SENAL DE INTERCEPTACION QUE CONSUME T1
+        /** Indica si hay una raíz instalada por el usuario con este hash SPKI. */
         public boolean userInstalledSpki(String spkiHash) {
             for (RootCert c: userInstalled) if (c.spki().equals(spkiHash)) return true;
             return false;
         }
     }
 
-    // INDICA SI EL ENLACE NATIVO CONTRA CRYPT32 QUEDO ENLAZADO Y LA ENUMERACION ES INVOCABLE.
+    /** Indica si el enlace nativo con crypt32 quedó enlazado. */
     public static boolean available() {
         return OPEN_STORE != null && ENUM_CERTS != null;
     }
 
-    // AUDITA AMBAS TIENDAS: ENUMERA LM Y CU POR SEPARADO, DEDUPLICA POR HUELLA Y CLASIFICA CONTRA cacerts
+    /** Enumera los almacenes LocalMachine y CurrentUser, deduplica por huella y clasifica contra cacerts. */
     public static Audit audit() {
         List<RootCert> lm = enumerate(CERT_SYSTEM_STORE_LOCAL_MACHINE, "LocalMachine");
         List<RootCert> cu = enumerate(CERT_SYSTEM_STORE_CURRENT_USER, "CurrentUser");
@@ -235,7 +234,7 @@ public final class RootStore {
                 }
             }
         } catch (Exception e) {
-            LOGGER.warn(IT, "cacerts baseline unavailable: {}", e.toString());
+            LOGGER.warn(IT, "cacerts baseline unavailable", e);
         }
         return keys;
     }
@@ -250,7 +249,7 @@ public final class RootStore {
         return recent && longSpan;
     }
 
-    // ¿EL TEXTO (DN) CONTIENE EL NOMBRE DE UN FABRICANTE DE INSPECCION TLS?
+    /** Indica si el texto (un DN) contiene el nombre de un fabricante de inspección TLS. */
     public static boolean matchesInspector(String text) {
         if (text == null) return false;
         String low = text.toLowerCase();
@@ -258,11 +257,12 @@ public final class RootStore {
         return false;
     }
 
-    // EXTRAE EL VALOR DE UN ATRIBUTO (CN, O) DE UN DN RFC2253, DESESCAPANDO \ Y CORTANDO EN COMA/PLUS
+    /** Extrae el atributo CN de un DN RFC 2253. */
     public static String cn(String dn) {
         return attr(dn, "CN");
     }
 
+    /** Extrae el atributo O de un DN RFC 2253. */
     public static String org(String dn) {
         return attr(dn, "O");
     }

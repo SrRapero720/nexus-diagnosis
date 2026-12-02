@@ -15,8 +15,7 @@ import java.util.List;
 import static mx.nexus.diagnosis.NexusDiagnosis.LOGGER;
 import static java.lang.foreign.ValueLayout.*;
 
-// LEE, ENUMERA, ESCRIBE Y BORRA CLAVES DE HKCU/HKLM MEDIANTE ADVAPI32 Y FFM, SIN LANZAR PROCESOS.
-// ABRE Y CIERRA LA CLAVE EN CADA OPERACION; LAS LECTURAS DEVUELVEN NULL ANTE FALLOS Y LAS ESCRITURAS LANZAN.
+/** Lee, enumera, escribe y borra claves de HKCU/HKLM con advapi32 y FFM, abriendo y cerrando la clave en cada operación. */
 @SuppressWarnings("restricted")
 public final class Registry {
     private static final Marker IT = MarkerManager.getMarker(Registry.class.getSimpleName());
@@ -35,7 +34,7 @@ public final class Registry {
     // NOMBRES MAXIMOS: 16383 CARACTERES PARA VALORES Y 255 PARA CLAVES (MAS EL NUL)
     private static final int VALUE_NAME_CHARS = 16384, KEY_NAME_CHARS = 256;
 
-    // DESCRIPTORES FFM PUROS — SEPARADOS PARA QUE ForeignFeature LOS LEA SIN DISPARAR CARGA DE DLL
+    /** Descriptores FFM puros que ForeignFeature lee sin cargar la DLL. */
     public static final class Desc {
         public static final FunctionDescriptor REG_OPEN = FunctionDescriptor.of(JAVA_INT, ADDRESS, ADDRESS, JAVA_INT, JAVA_INT, ADDRESS);
         public static final FunctionDescriptor REG_QUERY = FunctionDescriptor.of(JAVA_INT, ADDRESS, ADDRESS, ADDRESS, ADDRESS, ADDRESS, ADDRESS);
@@ -68,7 +67,7 @@ public final class Registry {
             delete = LINKER.downcallHandle(adv.findOrThrow("RegDeleteTreeW"), Desc.REG_DELETE_TREE);
             LOGGER.info(IT, "Native registry bound (advapi32 read, enumerate, write, delete)");
         } catch (Throwable t) {
-            LOGGER.warn(IT, "Native registry unavailable: {}", t.toString());
+            LOGGER.warn(IT, "Native registry unavailable", t);
         }
         REG_OPEN = open;
         REG_QUERY = query;
@@ -109,25 +108,25 @@ public final class Registry {
         }
     }
 
-    // INDICA SI EL ENLACE NATIVO CONTRA ADVAPI32 QUEDO ENLAZADO.
+    /** Indica si el enlace nativo con advapi32 quedó enlazado. */
     public static boolean available() {
         return REG_OPEN != null && REG_QUERY != null;
     }
 
-    // LEE EL DWORD DE LA RUTA INDICADA; DEVUELVE NULL SI NO EXISTE, NO ES REG_DWORD O FALTA EL ENLACE NATIVO.
+    /** Lee un REG_DWORD, devuelve null si no existe, no es REG_DWORD o falta el enlace nativo. */
     public static Integer dword(long hive, String subkey, String value) {
         byte[] raw = read(hive, subkey, value, REG_DWORD);
         if (raw == null || raw.length < 4) return null;
         return (raw[0] & 0xFF) | ((raw[1] & 0xFF) << 8) | ((raw[2] & 0xFF) << 16) | ((raw[3] & 0xFF) << 24);
     }
 
-    // LEE LA CADENA REG_SZ/REG_EXPAND_SZ DE LA RUTA INDICADA; DEVUELVE NULL SI NO EXISTE O NO ES CADENA.
+    /** Lee un REG_SZ o REG_EXPAND_SZ, devuelve null si no existe o no es cadena. */
     public static String sz(long hive, String subkey, String value) {
         byte[] raw = read(hive, subkey, value, REG_SZ);
         return raw == null ? null : new Value(value, REG_SZ, raw).strings().getFirst();
     }
 
-    // LEE LOS BYTES CRUDOS DE CUALQUIER TIPO EN LA RUTA INDICADA; DEVUELVE NULL SI NO EXISTE O FALTA EL ENLACE.
+    /** Lee los bytes crudos de un valor de cualquier tipo, devuelve null si no existe o falta el enlace. */
     public static byte[] bytes(long hive, String subkey, String value) {
         return read(hive, subkey, value, 0);
     }

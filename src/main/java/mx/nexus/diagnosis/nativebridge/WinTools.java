@@ -13,8 +13,7 @@ import java.util.UUID;
 
 import static java.lang.foreign.ValueLayout.*;
 
-// CONVIERTE CADENAS JAVA A UTF-16 NATIVO, LEE CADENAS WIN32 UTF-16 O ANSI Y RESUELVE CADENAS MUI PARA LOS ENLACES FFM.
-// LAS LECTURAS ACOTAN EL RECORRIDO Y ADMITEN PUNTEROS DESALINEADOS.
+/** Convierte cadenas Java a UTF-16 nativo, lee cadenas Win32 UTF-16 o ANSI y resuelve cadenas MUI para los enlaces FFM. */
 @SuppressWarnings("restricted")
 public final class WinTools {
     // TOPE DE BYTES REINTERPRETADOS Y DE CARACTERES BARRIDOS EN UNA CADENA ANCHA
@@ -27,7 +26,7 @@ public final class WinTools {
 
     private static volatile String module;
 
-    // DESCRIPTORES FFM PUROS — SEPARADOS PARA QUE ForeignFeature LOS LEA SIN DISPARAR CARGA DE DLL
+    /** Descriptores FFM puros que ForeignFeature lee sin cargar la DLL. */
     public static final class Desc {
         public static final FunctionDescriptor INDIRECT = FunctionDescriptor.of(JAVA_INT, ADDRESS, ADDRESS, JAVA_INT, ADDRESS);
 
@@ -97,7 +96,7 @@ public final class WinTools {
         return builder;
     }
 
-    // CADENA UTF-16 NULL-TERMINADA NATIVA A PARTIR DE UN String JAVA (PARA LPCWSTR DE ENTRADA)
+    /** Crea una cadena UTF-16 terminada en nulo en el arena (para LPCWSTR de entrada). */
     public static MemorySegment wide(Arena ar, String s) {
         MemorySegment seg = ar.allocate((s.length() + 1L) * 2);
         for (int i = 0; i < s.length(); i++) seg.set(JAVA_SHORT, (long) i * 2, (short) s.charAt(i));
@@ -105,7 +104,7 @@ public final class WinTools {
         return seg;
     }
 
-    // CADENA UTF-16 NULL-TERMINADA APUNTADA POR ptr (LPWSTR), ACOTADA DEFENSIVAMENTE
+    /** Lee la cadena UTF-16 terminada en nulo apuntada por ptr (LPWSTR) con recorrido acotado. */
     public static String wstr(MemorySegment ptr) {
         if (ptr == null || ptr.address() == 0) return "";
         MemorySegment s = ptr.reinterpret(WIDE_BYTES);
@@ -118,12 +117,12 @@ public final class WinTools {
         return b.toString();
     }
 
-    // IGUAL QUE wstr(MemorySegment) A PARTIR DE UNA DIRECCION CRUDA (PWCHAR DEVUELTA POR VALOR)
+    /** Igual que {@link #wstr(MemorySegment)} desde una dirección cruda. */
     public static String wstr(long ptr) {
         return wstr(MemorySegment.ofAddress(ptr));
     }
 
-    // GUID BINARIO (16 BYTES) DESDE SU TEXTO CON O SIN LLAVES: Data1/2/3 EN LITTLE-ENDIAN Y Data4 EN ORDEN DE BYTES
+    /** Crea el GUID binario de 16 bytes desde su texto con o sin llaves. */
     public static MemorySegment guid(Arena ar, String text) {
         UUID uuid = UUID.fromString(text.replace("{", "").replace("}", ""));
         long high = uuid.getMostSignificantBits(), low = uuid.getLeastSignificantBits();
@@ -135,7 +134,7 @@ public final class WinTools {
         return seg;
     }
 
-    // TEXTO {XXXXXXXX-XXXX-XXXX-XXXX-XXXXXXXXXXXX} DE UN GUID BINARIO EMBEBIDO EN seg DESDE off
+    /** Devuelve el texto {XXXXXXXX-XXXX-XXXX-XXXX-XXXXXXXXXXXX} del GUID binario en seg desde off. */
     public static String guid(MemorySegment seg, long off) {
         long high = (Integer.toUnsignedLong(seg.get(JAVA_INT_UNALIGNED, off)) << 32)
                 | (Short.toUnsignedLong(seg.get(JAVA_SHORT_UNALIGNED, off + 4)) << 16)
@@ -145,7 +144,7 @@ public final class WinTools {
         return '{' + new UUID(high, low).toString().toUpperCase(Locale.ROOT) + '}';
     }
 
-    // CADENA ANSI NULL-TERMINADA APUNTADA POR ptr (PCHAR); AdapterName ES EL GUID CON LLAVES QUE validGuid EXIGE
+    /** Lee la cadena ANSI terminada en nulo apuntada por ptr (PCHAR). */
     public static String astr(long ptr) {
         if (ptr == 0) return "";
         MemorySegment s = MemorySegment.ofAddress(ptr).reinterpret(ANSI_BYTES);

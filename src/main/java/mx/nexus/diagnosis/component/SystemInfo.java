@@ -21,7 +21,7 @@ import static mx.nexus.diagnosis.NexusDiagnosis.LOGGER;
 import static mx.nexus.diagnosis.config.NexusConfig.LAN;
 import static mx.nexus.diagnosis.config.NexusConfig.TIMEOUTS;
 
-// HECHOS DEL EQUIPO SIN PRIVILEGIOS: NOMBRE, SALUD DEL NIC ACTIVO, RADIO WI-FI Y NOMBRES PTR, SIN LANZAR PROCESOS.
+/** Hechos del equipo sin privilegios: nombre, salud del NIC activo, radio Wi-Fi y nombres PTR, sin lanzar procesos. */
 public final class SystemInfo {
     private static final Marker IT = MarkerManager.getMarker(SystemInfo.class.getSimpleName());
 
@@ -56,8 +56,10 @@ public final class SystemInfo {
         }
     }
 
-    // FOTO DE HARDWARE BAJO DEMANDA (MCP): NIC ACTIVO Y RADIO WIFI, CON LAS DOS LECTURAS DE CONTADORES SEPARADAS POR LA
-    // PAUSA CONFIGURADA. EL DIAGNOSTICO CONTINUO TOMA LAS DOS LECTURAS CON UN TEMPORIZADOR Y LLAMA A health
+    /**
+     * Devuelve la foto de hardware bajo demanda (MCP): NIC activo y radio Wi-Fi, con las dos lecturas de contadores separadas por la pausa configurada.
+     * El diagnóstico continuo toma las dos lecturas con un temporizador y llama a {@code health}.
+     */
     public static Hardware hardware() {
         Adapter primary = AdapterFacts.capture().primary();
         WifiState wifi = Wifi.capture();
@@ -114,12 +116,15 @@ public final class SystemInfo {
     private static final long PTR_TTL_MS = 30 * 60_000L, PTR_MISS_TTL_MS = 30_000L;
     private static final BoundedCache<String, String[]> PTR_CACHE = new BoundedCache<>(1024);
 
+    /** Vacía la caché de nombres PTR. */
     public static void invalidateNames() {
         PTR_CACHE.clear();
     }
 
-    // NOMBRE DEL HOST POR DNS INVERSO (PTR), O NULL SI NO RESUELVE. CACHEADO CON TTL PORQUE EL BARRIDO
-    // RECONSULTA LAS MISMAS IP CADA MINUTO. PUEDE BLOQUEAR EN UN FALLO DE CACHE: LLAMAR FUERA DEL HILO DE JAVAFX.
+    /**
+     * Devuelve el nombre del host por DNS inverso (PTR), o null si no resuelve, cacheado con TTL porque el barrido reconsulta las mismas IP cada minuto.
+     * Puede bloquear en un fallo de caché, llamar fuera del hilo de JavaFX.
+     */
     public static String reverseName(String ip) {
         Ip address = Ip.parse(ip);
         if (address == null) return null;

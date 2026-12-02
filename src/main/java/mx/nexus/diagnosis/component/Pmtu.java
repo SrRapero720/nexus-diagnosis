@@ -21,7 +21,7 @@ import java.util.stream.Collectors;
 import static mx.nexus.diagnosis.NexusDiagnosis.LOGGER;
 import static mx.nexus.diagnosis.config.NexusConfig.TIMEOUTS;
 
-// DESCUBRE PMTU IPV4 POR ECOS DF Y ALIMENTA LA CACHE PMTU IPV6 DEL KERNEL PARA LEERLA CON IP HELPER.
+/** Descubre PMTU IPv4 por ecos DF y alimenta la caché PMTU IPv6 del kernel para leerla con IP Helper. */
 public final class Pmtu {
     private static final Marker IT = MarkerManager.getMarker(Pmtu.class.getSimpleName());
     // VENTANA DE BUSQUEDA IPV4 ENTRE 1200 Y 1500; EL LIMITE NO REPRESENTA EL MINIMO DEL PROTOCOLO IPV6.
@@ -34,21 +34,25 @@ public final class Pmtu {
 
     private Pmtu() {}
 
-    // PATH MTU MEDIDO, VEREDICTO (CLEAN/REDUCED/BLACK_HOLE/UNKNOWN) Y EL DESTINO CONTRA EL QUE SE MIDIO.
+    /** Path MTU medido, veredicto (CLEAN, REDUCED, BLACK_HOLE o UNKNOWN) y el destino contra el que se midió. */
     public record PathMtu(int mtu, String verdict, String target, String reason) {
+        /** Normaliza el veredicto, el destino y el motivo nulos a texto vacío. */
         public PathMtu {
             verdict = verdict == null ? UNKNOWN : verdict;
             target = target == null ? "" : target;
             reason = reason == null ? "" : reason;
         }
 
+        /** Crea un resultado sin motivo. */
         public PathMtu(int mtu, String verdict, String target) {
             this(mtu, verdict, target, "");
         }
     }
 
-    // MIDE EL PATH MTU HACIA EL HOST DE TRAZA SI ES UNA IPV4 PUBLICA; DESPUES PRUEBA LAS ANCLAS PUBLICAS.
-    // UN NOMBRE NO SE ASUME PUBLICO. BLOQUEANTE: LANZAR EN UN HILO DE FONDO
+    /**
+     * Mide el path MTU hacia el host de traza si es una IPv4 pública y después prueba las anclas públicas.
+     * Un nombre no se asume público. Es bloqueante, lanzar en un hilo de fondo.
+     */
     public static PathMtu discover(String traceHost) {
         int timeout = TIMEOUTS.pmtuMs;
         Set<Ip> targets = new LinkedHashSet<>();
@@ -71,7 +75,7 @@ public final class Pmtu {
         return new PathMtu(0, UNKNOWN, all, failures + "; la prueba PMTU no depende de permisos de administrador");
     }
 
-    // GENERA ENTRADAS PMTU IPV6 EN EL KERNEL; EL VALOR AUTORITATIVO SE LEE DESPUÉS DE MIB_IPPATH_ROW.
+    /** Genera entradas PMTU IPv6 en el kernel, el valor autoritativo se lee después de MIB_IPPATH_ROW. */
     public static void refreshIpv6Paths(Adapter owner) {
         if (owner == null || !IcmpEcho.available()) return;
         // ORIGEN: UNA GLOBAL USABLE, PREFERIDA SI LA HAY; UNA ULA O LINK-LOCAL NO ALCANZA LAS ANCLAS PUBLICAS
@@ -85,8 +89,10 @@ public final class Pmtu {
         }
     }
 
-    // MTU DE RUTA QUE WINDOWS YA APRENDIO PARA LOS DESTINOS DE INTERNET DE UNA DIRECCION: DISTINGUE EL PMTU REAL DE LA
-    // MTU DEL ADAPTADOR. UNA ASOCIACION POR FAMILIA NO PRUEBA EL ORIGEN NAT; null SI LA CACHE NO TIENE EVIDENCIA
+    /**
+     * Devuelve la MTU de ruta que Windows ya aprendió para los destinos de Internet de una dirección, distingue el PMTU real de la MTU del adaptador.
+     * Una asociación por familia no prueba el origen NAT. Devuelve null si la caché no tiene evidencia.
+     */
     public static CachedMtu cached(Ip source, int interfaceIndex, Iphlp.PathSnapshot snapshot) {
         if (source == null || snapshot == null || !snapshot.ok()) return null;
         List<Iphlp.IpPath> candidates = new ArrayList<>();

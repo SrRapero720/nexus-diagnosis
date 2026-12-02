@@ -15,8 +15,10 @@ import java.util.Objects;
 import static mx.nexus.diagnosis.NexusDiagnosis.LOGGER;
 import static mx.nexus.diagnosis.config.NexusConfig.TIMEOUTS;
 
-// CONFIGURACION DE PROXY LEIDA DEL REGISTRO: WININET, WINHTTP, WPAD Y RESOLUCION DE WPAD.
-// DESCARGA PAC SOLO PARA REPORTAR ALCANCE Y TAMANO; NUNCA EJECUTA SU JAVASCRIPT.
+/**
+ * Configuración de proxy leída del registro: WinINET, WinHTTP, WPAD y resolución de WPAD.
+ * Descarga el PAC solo para reportar alcance y tamaño, nunca ejecuta su JavaScript.
+ */
 public final class ProxyConfig {
     private static final Marker IT = MarkerManager.getMarker(ProxyConfig.class.getSimpleName());
 
@@ -27,7 +29,7 @@ public final class ProxyConfig {
 
     private ProxyConfig() {}
 
-    // CONFIGURACION DE UN ORIGEN DE PROXY (WININET O WINHTTP): SI ESTA ACTIVO, EL SERVIDOR, EL BYPASS, EL PAC Y WPAD.
+    /** Configuración de un origen de proxy (WinINET o WinHTTP): si está activo, el servidor, el bypass, el PAC y WPAD. */
     public record Proxy(String source, boolean enabled, String server, String bypass, String pacUrl,
                         boolean autoDetect) {}
 

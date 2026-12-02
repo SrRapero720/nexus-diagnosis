@@ -40,6 +40,7 @@ public record Dns(String name, List<Ip> servers, String tls, String description)
      */
     public static final List<Dns> ANCHORS = List.of(CLOUDFLARE, GOOGLE, QUAD9);
 
+    /** Valida el nombre y los servidores, y normaliza TLS y descripción nulos a vacío. */
     public Dns {
         if (name == null || name.isBlank() || servers == null || servers.isEmpty() || servers.stream().anyMatch(Objects::isNull))
             throw new IllegalArgumentException("A DNS resolver needs a name and at least one server");

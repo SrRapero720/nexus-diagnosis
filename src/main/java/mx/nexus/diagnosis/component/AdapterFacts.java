@@ -11,7 +11,7 @@ import java.util.Set;
 import java.util.List;
 import java.time.Duration;
 
-// CAPTURA LOS ADAPTADORES Y LA TABLA DE RUTAS DE IPHLP Y DECIDE QUE INTERFAZ USA WINDOWS HACIA INTERNET.
+/** Captura los adaptadores y la tabla de rutas de IPHLP y decide qué interfaz usa Windows hacia Internet. */
 public final class AdapterFacts {
     // UNA FOTO DE ADAPTADORES Y UNA DE CONTADORES EN VUELO A LA VEZ; LAS TAREAS DEL MISMO TICK COMPARTEN LA RECIENTE
     private static final ProbeCoordinator CAPTURES = new ProbeCoordinator(2);
@@ -20,7 +20,7 @@ public final class AdapterFacts {
 
     private AdapterFacts() {}
 
-    // FOTO DEL SISTEMA: ADAPTADORES + RUTAS + MTU/METRICA POR FAMILIA, CORRELACIONADOS POR INDICE DE INTERFAZ
+    /** Devuelve la foto del sistema: adaptadores, rutas y MTU o métrica por familia, correlacionados por índice de interfaz. */
     public static Adapter.Snapshot capture() {
         return CAPTURES.measure("adapters", FRESHNESS, AdapterFacts::captureFresh);
     }
@@ -30,6 +30,7 @@ public final class AdapterFacts {
         return CAPTURES.measure("stats", FRESHNESS, Iphlp::ifStats);
     }
 
+    /** Descarta la foto en caché para que la siguiente captura lea el sistema. */
     public static void invalidate() {
         CAPTURES.invalidate();
         Diagnostics.invalidate();
@@ -57,6 +58,7 @@ public final class AdapterFacts {
         return String.join(";", paths);
     }
 
+    /** Captura la foto del sistema sin usar la caché. */
     public static Adapter.Snapshot captureFresh() {
         List<Adapter> adapters = Iphlp.adapters();
         List<Route> routes = Iphlp.routes();
@@ -136,8 +138,10 @@ public final class AdapterFacts {
         return false;
     }
 
-    // DOS MITADES /1 DEL MISMO ADAPTADOR (0/1 Y 128/1) CUBREN INTERNET Y PREVALECEN SOBRE /0 POR PREFIJO MAS LARGO.
-    // ASI DESVIAN TODO EL TRAFICO LAS VPN SIN BORRAR LA RUTA PREDETERMINADA ORIGINAL.
+    /**
+     * Devuelve las rutas que desvían Internet: dos mitades /1 del mismo adaptador (0/1 y 128/1) prevalecen sobre /0 por prefijo más largo.
+     * Así desvían todo el tráfico las VPN sin borrar la ruta predeterminada original.
+     */
     public static List<Route> internetRoutes(List<Route> routes) {
         if (routes == null) return List.of();
         List<Route> found = new ArrayList<>();
@@ -162,7 +166,7 @@ public final class AdapterFacts {
         return List.copyOf(found);
     }
 
-    // INTERFAZ QUE WINDOWS USARIA PARA EL DESTINO: EL PREFIJO MAS LARGO QUE LO CONTIENE GANA Y LA METRICA DESEMPATA
+    /** Devuelve el índice de la interfaz que Windows usaría para el destino: gana el prefijo más largo que lo contiene y la métrica desempata. */
     public static int routeIfIndex(Adapter.Snapshot snapshot, Ip destination, int excludedIndex) {
         if (snapshot == null || destination == null) return -1;
         boolean ipv6 = destination.v6();

@@ -1,12 +1,12 @@
 package mx.nexus.diagnosis.support;
 
-// CONVERSION HEXADECIMAL COMPARTIDA POR LAS CAPAS CRIPTO Y DE TRAMAS DEL PROYECTO.
+/** Conversión hexadecimal compartida por las capas de cifrado y de tramas. */
 public final class Hex {
     private static final char[] DIGITS = "0123456789abcdef".toCharArray();
 
     private Hex() {}
 
-    // BYTES A HEX EN MINUSCULAS; "" SI LA ENTRADA ES null
+    /** Convierte bytes a hexadecimal en minúsculas, vacío si la entrada es null. */
     public static String hex(byte[] b) {
         if (b == null) return "";
         StringBuilder s = new StringBuilder(b.length * 2);
@@ -14,7 +14,7 @@ public final class Hex {
         return s.toString();
     }
 
-    // HEX A BYTES; null SI ES null, DE LONGITUD IMPAR O CON UN CARACTER NO HEXADECIMAL (NUNCA LANZA)
+    /** Convierte hexadecimal a bytes, null si es null, de longitud impar o con un carácter no hexadecimal. Nunca lanza. */
     public static byte[] unhex(String s) {
         if (s == null || (s.length() & 1) != 0) return null;
         int n = s.length() / 2;

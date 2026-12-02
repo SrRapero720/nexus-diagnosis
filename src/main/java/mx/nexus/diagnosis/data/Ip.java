@@ -58,6 +58,7 @@ public record Ip(long high, long low, boolean v6, int zone) implements Comparabl
         }
     }
 
+    /** Valida que una IPv4 no use bits altos ni zona y que la zona no sea negativa. */
     public Ip {
         if (!v6 && (high != 0 || low >>> 32 != 0 || zone != 0) || zone < 0)
             throw new IllegalArgumentException("Invalid IP value");

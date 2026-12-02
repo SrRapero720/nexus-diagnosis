@@ -69,7 +69,7 @@ class RdapTest {
     @Test
     void liveLookupResolvesOrgOrSkips() {
         Rdap.Info i = Rdap.of(Ip.parse("1.1.1.1"));
-        assumeTrue(i != null, "RDAP unreachable (offline?) — skipped");
+        assumeTrue(i != null, "RDAP unreachable (offline?), skipped");
         assertNotNull(i.best(), "a live RDAP lookup must yield a network name or org");
     }
 }

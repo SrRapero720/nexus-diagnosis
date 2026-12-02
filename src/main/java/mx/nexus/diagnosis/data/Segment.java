@@ -34,6 +34,7 @@ public record Segment(String id, String parentId, Anchor anchor, String label, K
     /** La ruta hacia la ONT continúa en horizontal; las rutas alternativas son ramas verticales del padre. */
     public enum Layout {CHAIN, BRANCH}
 
+    /** Normaliza los textos nulos y copia las listas para que el registro sea inmutable. */
     public Segment {
         parentId = parentId == null ? "" : parentId;
         devices = List.copyOf(devices);

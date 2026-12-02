@@ -34,14 +34,19 @@ public final class Bandwidth {
      * Recibe intentos, progreso instantáneo y resultado de la prueba; el controlador lo lleva al hilo FX.
      */
     public interface Listener extends Iperf3.Listener {
+        /** Avisa que va a comenzar un intento de la fase, puede bloquear para esperar turno. */
         void starting(boolean upload, int attempt, int attempts) throws InterruptedException;
 
+        /** Avisa que se reintenta la fase con el motivo del reintento. */
         void retrying(boolean upload, int retry, int retries, String reason);
 
+        /** Avisa que terminó la fase con su rendimiento en Mbps. */
         void completed(boolean upload, double mbps);
 
+        /** Avisa el resultado final de descarga, subida y jitter. */
         void finished(double dlMbps, double ulMbps, double jitterMs);
 
+        /** Avisa que la prueba falló con el motivo. */
         void failed(String reason);
     }
 

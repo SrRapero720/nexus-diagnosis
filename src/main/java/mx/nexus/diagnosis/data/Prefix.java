@@ -14,6 +14,7 @@ public record Prefix(Ip network, int length) implements Anchor {
      */
     public static final Prefix HOME = new Prefix(Ip.v4(0xC0A8_0000L), 16);
 
+    /** Valida la longitud y pone en cero los bits de host de la red. */
     public Prefix {
         if (network == null || length < 0 || length > network.bits())
             throw new IllegalArgumentException("Invalid prefix: " + network + "/" + length);

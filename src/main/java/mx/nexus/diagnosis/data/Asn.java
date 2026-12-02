@@ -1,9 +1,11 @@
 package mx.nexus.diagnosis.data;
 
-// SISTEMA AUTÓNOMO: NÚMERO, OPERADOR, PREFIJO MÁS ESPECÍFICO Y PAÍS REGISTRADO.
-// TEAM CYMRU PUEDE DEVOLVER EL NOMBRE, EL PREFIJO O EL PAÍS VACÍOS (null).
+/**
+ * Sistema autónomo con su número, operador, prefijo más específico y país registrado, cualquiera de los tres últimos puede
+ * ser null.
+ */
 public record Asn(int number, String name, Prefix prefix, String country) {
-    // ETIQUETA CORTA "AS<n>" PARA LA FRANJA DE IDENTIDAD; VACIA SI NO HAY NUMERO
+    /** Devuelve la etiqueta corta "AS<n>" para la franja de identidad, vacía si no hay número. */
     public String label() {
         return number > 0 ? "AS" + number : "";
     }

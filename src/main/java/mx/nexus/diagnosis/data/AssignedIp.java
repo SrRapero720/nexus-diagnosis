@@ -15,6 +15,7 @@ public record AssignedIp(Ip ip, int prefixLength, int dadState, int prefixOrigin
         DHCP, FIXED, SLAAC, TEMPORARY, UNKNOWN
     }
 
+    /** Valida que la dirección exista y que el prefijo quepa en sus bits. */
     public AssignedIp {
         if (ip == null || prefixLength < 0 || prefixLength > ip.bits())
             throw new IllegalArgumentException("Invalid assigned address: " + ip + "/" + prefixLength);

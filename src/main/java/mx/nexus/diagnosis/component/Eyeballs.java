@@ -19,8 +19,10 @@ import static mx.nexus.diagnosis.NexusDiagnosis.LOGGER;
 import static mx.nexus.diagnosis.config.NexusConfig.IPV6;
 import static mx.nexus.diagnosis.config.NexusConfig.TIMEOUTS;
 
-// HAPPY EYEBALLS REAL (RFC 8305): RESUELVE A/AAAA Y CORRE CONNECT TCP:443 POR FAMILIA CON TEMPORIZADORES INDEPENDIENTES.
-// AL CONECTAR, HACE HANDSHAKE TLS PARA DETECTAR AGUJEROS NEGROS DE PMTU Y CLASIFICAR LA SALIDA V6.
+/**
+ * Happy Eyeballs real (RFC 8305): resuelve A y AAAA y corre connect TCP 443 por familia con temporizadores independientes.
+ * Al conectar hace handshake TLS para detectar agujeros negros de PMTU y clasificar la salida v6.
+ */
 public final class Eyeballs {
     private static final Marker IT = MarkerManager.getMarker(Eyeballs.class.getSimpleName());
     private static final SSLSocketFactory TLS = (SSLSocketFactory) SSLSocketFactory.getDefault();
@@ -30,10 +32,10 @@ public final class Eyeballs {
 
     private Eyeballs() {}
 
-    // VEREDICTO DE DOBLE PILA OBSERVADO POR CONEXIONES REALES; NO_V6 = NO HABIA RUTA AAAA QUE INTENTAR.
+    /** Veredicto de doble pila observado por conexiones reales, NO_V6 indica que no había ruta AAAA que intentar. */
     public enum Verdict {V6_OK, V6_SLOW, V6_CONNECT_FAIL, V6_TLS_STALL, V4_FAIL, NO_V6}
 
-    // MEDIDA DE UNA FAMILIA HACIA UN ANCLA: SI RESOLVIO, EL CONNECT TCP:443 Y SI CERRO EL HANDSHAKE TLS.
+    /** Medida de una familia hacia un ancla: si resolvió, el connect TCP 443 y si cerró el handshake TLS. */
     public record Leg(boolean resolved, Ip addr, boolean connected, int connectMs, boolean tls, int tlsMs,
                       boolean tlsStall) {}
 
@@ -166,13 +168,13 @@ public final class Eyeballs {
                 stall = true;
             } catch (IOException tlsErr) {
                 // FALLO RAPIDO DE TLS (CERT/PROTOCOLO): NO ES UN ATASCO, EL DATO ES "CONECTA PERO TLS FALLA"
-                LOGGER.debug(IT, "{} {} TLS failed: {}", host, addr.getHostAddress(), tlsErr.toString());
+                LOGGER.debug(IT, "{} {} TLS failed", host, addr.getHostAddress(), tlsErr);
             } finally {
                 closeQuiet(ssl);
             }
         } catch (IOException | IllegalArgumentException e) {
             // connect FALLA: LA FAMILIA NO EGRESA A ESTE ANCLA
-            LOGGER.debug(IT, "{} {} connect failed: {}", host, addr.getHostAddress(), e.toString());
+            LOGGER.debug(IT, "{} {} connect failed", host, addr.getHostAddress(), e);
         } finally {
             closeQuiet(sock);
         }

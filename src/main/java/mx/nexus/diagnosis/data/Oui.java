@@ -15,8 +15,10 @@ import java.util.zip.GZIPInputStream;
 
 import static mx.nexus.diagnosis.NexusDiagnosis.LOGGER;
 
-// FABRICANTE DE UNA MAC POR SU OUI (PREFIJO MA-L DE 6 HEX) CONTRA LA BASE IEEE EMPAQUETADA
-// OFFLINE (OUI.TSV.GZ, ~40K ENTRADAS). SE CARGA PEREZOSAMENTE UNA SOLA VEZ A TABLAS COMPACTAS EN MEMORIA.
+/**
+ * Fabricante de una MAC por su OUI (prefijo MA-L de 6 hex) contra la base IEEE empaquetada, que se carga perezosamente una
+ * sola vez.
+ */
 public final class Oui {
     private static final Marker IT = MarkerManager.getMarker(Oui.class.getSimpleName());
     private static final String RESOURCE = "/oui.tsv.gz";
@@ -28,7 +30,7 @@ public final class Oui {
 
     private Oui() {}
 
-    // NOMBRE DEL FABRICANTE, O null SI NO HAY MAC O SU PREFIJO NO ESTA EN LA BASE
+    /** Devuelve el nombre del fabricante de la MAC, o null si no hay MAC o su prefijo no está en la base. */
     public static String vendor(Mac mac) {
         if (mac == null) return null;
         Table t = table();

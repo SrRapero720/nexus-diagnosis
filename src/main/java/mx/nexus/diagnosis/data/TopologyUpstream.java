@@ -2,11 +2,15 @@ package mx.nexus.diagnosis.data;
 
 import java.util.Set;
 
-// RESULTADO DE LA CADENA ASCENDENTE: SALIDA WAN (PRIMER SALTO NO INTERNO; NULL SI NO SE VIO), BANDERA CGNAT,
-// NIVELES PRIVADOS, ASN DEL PRIMER SALTO PUBLICO (NULLABLE) Y LOS CRITERIOS DE CGNAT QUE SE CUMPLIERON EN LA TRAZA.
+/**
+ * Resultado de la cadena ascendente con la salida WAN, la bandera CGNAT, los niveles privados, el ASN del primer salto
+ * público y los criterios de CGNAT cumplidos.
+ */
 public record TopologyUpstream(Ip egress, boolean cgnat, int privateLevels, Asn egressAsn,
                                Set<CgnatCriterion> reasons) {
-    // CRITERIO DE DETECCION DE CGNAT (RFC 6598): RANGO COMPARTIDO 100.64/10, CAPAS DE NAT, O AS DEL PRIMER PUBLICO ==
-    // AS PUBLICO.
+    /**
+     * Criterio de detección de CGNAT (RFC 6598): rango compartido 100.64/10, capas de NAT o AS del primer salto público
+     * igual al AS público.
+     */
     public enum CgnatCriterion {SHARED_RANGE, PRIVATE_LAYERS, SAME_ASN}
 }

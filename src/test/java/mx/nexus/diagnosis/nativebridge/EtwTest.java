@@ -97,7 +97,7 @@ class EtwTest {
             assertTrue(e.histogram().isEmpty());
             assertEquals(0, e.retrans() + e.rstIn() + e.rstOut() + e.connFail(), "a denied consumer maps nothing");
         }
-        // SEGUNDA CORRIDA: MISMO VEREDICTO — UNA SESION COLGADA HARIA QUE LA SEGUNDA VIERA ALREADY_EXISTS
+        // SEGUNDA CORRIDA: MISMO VEREDICTO: UNA SESION COLGADA HARIA QUE LA SEGUNDA VIERA ALREADY_EXISTS
         Etw.Events again = Etw.events(3000);
         assertEquals(e.started(), again.started(), "a leaked session would change the second verdict");
     }

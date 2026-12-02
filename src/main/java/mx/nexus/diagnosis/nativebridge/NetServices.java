@@ -12,8 +12,7 @@ import static mx.nexus.diagnosis.NexusDiagnosis.LOGGER;
 import static java.lang.foreign.ValueLayout.ADDRESS;
 import static java.lang.foreign.ValueLayout.JAVA_INT;
 
-// CONSULTA ESTADO, ARRANQUE Y NOMBRE DE SERVICIOS DE RED MEDIANTE EL SCM DE WINDOWS.
-// NO REQUIERE ELEVACIÓN NI LANZA PROCESOS.
+/** Consulta estado, arranque y nombre de servicios de red mediante el SCM de Windows, sin elevación ni procesos. */
 @SuppressWarnings("restricted")
 public final class NetServices {
     private static final Marker IT = MarkerManager.getMarker(NetServices.class.getSimpleName());
@@ -30,7 +29,7 @@ public final class NetServices {
     public static final String[] WATCHED = {"BFE", "Dnscache", "Dhcp", "NlaSvc", "netprofm", "iphlpsvc",
             "WinHttpAutoProxySvc", "WlanSvc", "nsi", "Winmgmt"};
 
-    // DESCRIPTORES FFM PUROS — SEPARADOS PARA QUE ForeignFeature LOS LEA SIN DISPARAR CARGA DE DLL
+    /** Descriptores FFM puros que ForeignFeature lee sin cargar la DLL. */
     public static final class Desc {
         // OpenSCManagerW, OpenServiceW
         public static final FunctionDescriptor OPEN_SC = FunctionDescriptor.of(ADDRESS, ADDRESS, ADDRESS, JAVA_INT);
@@ -55,7 +54,7 @@ public final class NetServices {
             close = LINKER.downcallHandle(adv.findOrThrow("CloseServiceHandle"), Desc.CLOSE_SC);
             LOGGER.info(IT, "Native SCM bound (advapi32 OpenSCManagerW/QueryServiceStatusEx/QueryServiceConfigW)");
         } catch (Throwable t) {
-            LOGGER.warn(IT, "Native SCM unavailable: {}", t.toString());
+            LOGGER.warn(IT, "Native SCM unavailable", t);
         }
         OPEN_SCM = scm;
         OPEN_SVC = svc;
@@ -66,21 +65,24 @@ public final class NetServices {
 
     private NetServices() {}
 
-    // ESTADO DEL SERVICIO Y ARRANQUE: 2 AUTOMÁTICO, 3 MANUAL, 4 DESHABILITADO.
-    // EL ESTADO -1 INDICA QUE NO PUDO ABRIRSE O CONSULTARSE.
+    /** Servicio vigilado con nombre, nombre visible, estado (-1 si no pudo consultarse) y tipo de arranque (2 automático, 3 manual, 4 deshabilitado). */
     public record Service(String name, String display, int state, int startType) {
+        /** Indica si el servicio está en ejecución. */
         public boolean running() {
             return state == SERVICE_RUNNING;
         }
 
+        /** Indica si el servicio está detenido. */
         public boolean stopped() {
             return state == SERVICE_STOPPED;
         }
 
+        /** Indica si el servicio arranca automáticamente. */
         public boolean automatic() {
             return startType == START_AUTO;
         }
 
+        /** Devuelve el estado como texto legible en español. */
         public String stateText() {
             return switch (state) {
                 case 1 -> "Detenido";
@@ -94,6 +96,7 @@ public final class NetServices {
             };
         }
 
+        /** Devuelve el tipo de arranque como texto legible en español. */
         public String startTypeText() {
             return switch (startType) {
                 case 0 -> "Arranque";
@@ -106,12 +109,12 @@ public final class NetServices {
         }
     }
 
-    // INDICA SI EL ENLACE NATIVO CONTRA EL SCM QUEDO ENLAZADO Y LAS CONSULTAS SON INVOCABLES.
+    /** Indica si el enlace nativo con el SCM quedó enlazado. */
     public static boolean available() {
         return OPEN_SCM != null && QUERY_STATUS != null && QUERY_CONFIG != null;
     }
 
-    // ABRE EL SCM Y CONSULTA CADA SERVICIO VIGILADO; ESTADO Y ARRANQUE + NOMBRE VISIBLE. STANDARD USER PUEDE CONSULTAR
+    /** Abre el SCM y consulta estado, arranque y nombre visible de cada servicio de {@link #WATCHED}. */
     public static List<Service> services() {
         List<Service> out = new ArrayList<>();
         if (OPEN_SCM == null) return out;
@@ -137,7 +140,7 @@ public final class NetServices {
         return out;
     }
 
-    // RESUMEN DE SALUD: SERVICIOS DETENIDOS QUE DEBERIAN CORRER (AUTOMATICOS); WlanSvc SOLO SI HAY WIFI PRESENTE
+    /** Devuelve los servicios automáticos detenidos, ignorando WlanSvc si no hay Wi-Fi. */
     public static List<Service> stoppedButShouldRun(List<Service> services, boolean wifiPresent) {
         List<Service> bad = new ArrayList<>();
         for (Service s: services) {

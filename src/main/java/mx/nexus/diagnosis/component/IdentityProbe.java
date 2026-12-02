@@ -17,7 +17,7 @@ import java.util.function.Function;
 import static mx.nexus.diagnosis.NexusDiagnosis.LOGGER;
 import static mx.nexus.diagnosis.config.NexusConfig.TIMEOUTS;
 
-// IDENTIDAD EXTERNA REAL DE ESTA MAQUINA. LA CACHE ASNOF TAMBIEN RESUELVE EL ASN DE LOS SALTOS DE LA TOPOLOGIA.
+/** Identidad externa real de esta máquina. La caché asnOf también resuelve el ASN de los saltos de la topología. */
 public final class IdentityProbe {
     private static final Marker IT = MarkerManager.getMarker(IdentityProbe.class.getSimpleName());
 
@@ -26,7 +26,7 @@ public final class IdentityProbe {
 
     private IdentityProbe() {}
 
-    // ARMA LA IDENTIDAD COMPLETA; BLOQUEANTE (DNS + HTTP), LLAMAR EN UN HILO DE FONDO
+    /** Arma la identidad completa, es bloqueante (DNS y HTTP) y debe llamarse en un hilo de fondo. */
     public static PublicIdentity identity() {
         Ip v4 = publicV4();
         Ip v6 = publicV6();
@@ -46,8 +46,10 @@ public final class IdentityProbe {
         return id;
     }
 
-    // ASN DE UNA IP PUBLICA, CACHEADO POR LA SESION, VIA TEAM CYMRU.
-    // DEVUELVE NULL PARA IPS NO PUBLICAS (PRIVADAS, CGNAT, DOCUMENTACION...) O CUANDO NINGUNA FUENTE RESUELVE.
+    /**
+     * Devuelve el ASN de una IP pública cacheado por la sesión, vía Team Cymru.
+     * Devuelve null para IPs no públicas (privadas, CGNAT, documentación) o cuando ninguna fuente resuelve.
+     */
     public static Asn asnOf(Ip ip) {
         return asnOf(ip, Cymru::lookup);
     }

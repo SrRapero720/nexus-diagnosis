@@ -14,25 +14,25 @@ import org.apache.logging.log4j.MarkerManager;
 import java.util.List;
 
 import static mx.nexus.diagnosis.NexusDiagnosis.LOGGER;
-// DIAGNOSTICO PROFUNDO EN EL PROPIO PROCESO: LA INTERFAZ SIEMPRE CORRE ELEVADA, ASI QUE WFP, ETW Y DHCP CRUDO SE LEEN AQUI.
+/** Diagnóstico profundo en el propio proceso: la interfaz siempre corre elevada, así que WFP, ETW y DHCP crudo se leen aquí. */
 public final class DeepDiagnosis {
     private static final Marker IT = MarkerManager.getMarker(DeepDiagnosis.class.getSimpleName());
 
     private DeepDiagnosis() {}
 
-    // ESTADO DEL DIAGNOSTICO PROFUNDO: DATOS (OK), MOTOR WFP SIN ABRIR POR FALTA DE ELEVACION, O UNA RONDA QUE FALLO.
+    /** Estado del diagnóstico profundo: datos (OK), motor WFP sin abrir por falta de elevación, o una ronda que falló. */
     public enum State {OK, REQUIRES_ELEVATION, FAILED}
 
-    // RESULTADO DEL DIAGNOSTICO PROFUNDO: ESTADO, APERTURA WFP, CODIGO WIN32 Y HECHOS DEL CONJUNTO CERRADO.
-    // LOS RESUMENES ALE/ETW/DHCP/PUENTE SON NULOS CUANDO NO SE MIDIERON.
+    /** Resultado del diagnóstico profundo con estado, apertura de WFP, código Win32 y hechos del conjunto cerrado. Los resúmenes ALE, ETW, DHCP y puente son nulos cuando no se midieron. */
     public record DeepResult(State state, boolean wfpEngineOpened, int wfpCode, Wfp.FilterSummary filters,
                              Etw.Sample etw, Etw.Events etwEvents, DhcpScan dhcp, BridgeAudit.Audit bridgeAudit) {
+        /** Crea un resultado sin resúmenes de ALE, ETW, DHCP ni puente. */
         public DeepResult(State state, boolean wfpEngineOpened, int wfpCode) {
             this(state, wfpEngineOpened, wfpCode, null, null, null, null, null);
         }
     }
 
-    // UNA RONDA COMPLETA EN EL PROCESO. SIN ELEVACION (SOLO LA CAPTURA DE VERIFICACION) NO SE ABRE NINGUNA SESION
+    /** Corre una ronda completa en el proceso, sin elevación (solo la captura de verificación) no se abre ninguna sesión. */
     public static DeepResult run(Deep config) {
         String rejected = config.error();
         if (!rejected.isEmpty()) throw new IllegalArgumentException(rejected);

@@ -2,36 +2,38 @@ package mx.nexus.diagnosis.data;
 
 import java.util.*;
 
-// ESTADO WI-FI: CONEXIÓN Y BSS VISIBLES; REÚNE BANDAS DE ALIAS BSSID QUE COMPARTEN SSID Y HUELLA CENTRAL.
-// LA OCUPACIÓN DEDUPLICA LOS SSID DEL MISMO EMISOR ESTIMADO.
+/** Estado Wi-Fi con la conexión y los BSS visibles, que reúne los alias de BSSID que comparten SSID y huella central. */
 public record WifiState(boolean present, boolean connected, WifiLink link, List<WifiScan> scan) {
-    // SEÑAL PROMEDIO Y CANALES OBSERVADOS DE UNA BANDA DENTRO DE UN BSSID CONSOLIDADO.
+    /** Señal promedio y canales observados de una banda dentro de un BSSID consolidado. */
     public record BandSignal(String band, int rssiDbm, List<Integer> channels) {
+        /** Copia defensivamente los canales. */
         public BandSignal {
             channels = List.copyOf(channels);
         }
     }
 
-    // UN EMISOR ESTIMADO CONSOLIDADO, CON TODOS SUS SSID/BSSID Y PROMEDIO EQUITATIVO DE BANDAS.
+    /** Emisor estimado consolidado con todos sus SSID y BSSID y el promedio equitativo de sus bandas. */
     public record AccessPoint(String id, List<String> ssids, List<Mac> bssids, int rssiDbm,
                               List<BandSignal> bands) {
+        /** Copia defensivamente los SSID, BSSID y bandas. */
         public AccessPoint {
             ssids = List.copyOf(ssids);
             bssids = List.copyOf(bssids);
             bands = List.copyOf(bands);
         }
 
-        // INDICA SI EL EMISOR ESTIMADO CONTIENE EL BSSID EXACTO SOLICITADO.
+        /** Indica si el emisor estimado contiene exactamente ese BSSID. */
         public boolean containsBssid(Mac bssid) {
             return bssid != null && bssids.contains(bssid);
         }
     }
 
+    /** Copia defensivamente el escaneo. */
     public WifiState {
         scan = scan == null ? List.of() : List.copyOf(scan);
     }
 
-    // LA LISTA REUNE BSSID ALIAS SOLO SI ANUNCIAN EL MISMO SSID; CADA BANDA PESA UNA VEZ EN EL PROMEDIO FINAL
+    /** Devuelve los emisores estimados, reuniendo BSSID alias solo si anuncian el mismo SSID y pesando cada banda una vez. */
     public List<AccessPoint> accessPoints() {
         Map<String, List<WifiScan>> groups = new LinkedHashMap<>();
         for (WifiScan ap: scan) {
@@ -78,14 +80,14 @@ public record WifiState(boolean present, boolean connected, WifiLink link, List<
         return List.copyOf(points);
     }
 
-    // DEVUELVE EL BSSID CONSOLIDADO SOLICITADO, O NULL SI DEJÓ DE ESTAR VISIBLE.
+    /** Devuelve el emisor consolidado que contiene ese BSSID, null si dejó de estar visible. */
     public AccessPoint accessPoint(Mac bssid) {
         if (bssid == null) return null;
         for (AccessPoint point: accessPoints()) if (point.containsBssid(bssid)) return point;
         return null;
     }
 
-    // RSSI PROMEDIO DE LAS FILAS QUE PERTENECEN AL BSSID EXACTO, O NULL SI NO ESTÁ VISIBLE.
+    /** Devuelve el RSSI promedio de las filas de ese BSSID exacto, null si no está visible. */
     public Integer rssi(Mac bssid) {
         if (bssid == null) return null;
         int total = 0, count = 0;
@@ -97,7 +99,7 @@ public record WifiState(boolean present, boolean connected, WifiLink link, List<
         return count == 0 ? null : (int) Math.round((double) total / count);
     }
 
-    // CANAL -> EMISORES ESTIMADOS: VARIOS SSID/BSSID DEL MISMO PATRON CUENTAN UNA SOLA VEZ
+    /** Devuelve los emisores estimados por canal, contando una sola vez los SSID y BSSID del mismo patrón. */
     public Map<Integer, Integer> channelLoad(String band) {
         Map<Integer, Integer> load = new TreeMap<>();
         for (var entry: channelIdentities(band).entrySet()) load.put(entry.getKey(), entry.getValue().size());
@@ -113,19 +115,19 @@ public record WifiState(boolean present, boolean connected, WifiLink link, List<
         return identities;
     }
 
-    // NÚMERO DE EMISORES ESTIMADOS ÚNICOS OBSERVADOS EN UNA BANDA, AUNQUE APAREZCAN EN VARIOS CANALES.
+    /** Devuelve cuántos emisores estimados únicos hay en una banda, aunque aparezcan en varios canales. */
     public int emitterCount(String band) {
         Set<String> identities = new LinkedHashSet<>();
         for (WifiScan ap: scan) if (ap.channel() > 0 && ap.band().equals(band)) identities.add(physicalId(ap.bssid()));
         return identities.size();
     }
 
-    // EMISORES QUE COMPARTEN CANAL; LA HUELLA EVITA CONTAR SSID INVITADOS, OCULTOS O MLO COMO RADIOS DISTINTOS
+    /** Devuelve cuántos emisores comparten ese canal, sin contar SSID invitados, ocultos o MLO como radios distintos. */
     public int coChannel(String band, int channel) {
         return affectingIdentities(band, channel, false).size();
     }
 
-    // EN 2.4 GHz LOS CANALES A MENOS DE CINCO POSICIONES SE SOLAPAN; EN 5/6 GHz SOLO SE AFIRMA CO-CANAL
+    /** Devuelve cuántos emisores afectan a ese canal, con solape de canales a menos de cinco posiciones en 2.4 GHz. */
     public int channelOverlap(String band, int channel) {
         return affectingIdentities(band, channel, "2.4 GHz".equals(band)).size();
     }
@@ -140,7 +142,7 @@ public record WifiState(boolean present, boolean connected, WifiLink link, List<
         return identities;
     }
 
-    // MAPA DE OCUPACIÓN ESTIMADA POR CANAL, YA DEDUPLICADO MEDIANTE EL PATRÓN BSSID.
+    /** Devuelve la ocupación estimada por canal, deduplicada por el patrón de BSSID. */
     public Map<Integer, Integer> channelOverlap(String band) {
         if (!"2.4 GHz".equals(band)) return channelLoad(band);
         TreeMap<Integer, Set<String>> identities = channelIdentities(band);
@@ -155,7 +157,7 @@ public record WifiState(boolean present, boolean connected, WifiLink link, List<
         return overlap;
     }
 
-    // EMISORES ESTIMADOS QUE AFECTAN AL CANAL ASOCIADO; EXCLUYE EL PATRÓN DEL PROPIO PUNTO DE ACCESO.
+    /** Devuelve cuántos emisores estimados afectan al canal asociado, sin el propio punto de acceso. */
     public int currentContention() {
         if (!connected || link == null || link.channel() <= 0) return 0;
         Set<String> identities = affectingIdentities(link.band(), link.channel(), "2.4 GHz".equals(link.band()));
@@ -163,15 +165,14 @@ public record WifiState(boolean present, boolean connected, WifiLink link, List<
         return identities.size();
     }
 
-    // HUELLA HEURÍSTICA TOLERANTE A ALIAS: IGNORA EL PRIMER Y ÚLTIMO OCTETO, QUE SUELEN VARIAR ENTRE MLO, BANDAS Y SSID
-    // VIRTUALES, Y CONSERVA LOS CUATRO OCTETOS CENTRALES. UN BSSID INVÁLIDO NUNCA SE FUSIONA.
+    /** Devuelve la huella heurística de un BSSID, ignorando el primer y el último octeto, y conserva los cuatro centrales. */
     public static String physicalId(Mac bssid) {
         // UNA MAC DE GRUPO O NULA NO IDENTIFICA UN RADIO: CONSERVA SU TEXTO PARA NO FUSIONARSE CON OTRA
         if (bssid == null || !bssid.unicast()) return "BSSID:" + (bssid == null ? "" : bssid.text());
         return bssid.text().substring(3, 14);
     }
 
-    // CONVIERTE RSSI EN DECIBELIOS REFERIDOS A 1 MILIVATIO: −120 ES 0 % Y −30 O MÁS ES 100 %.
+    /** Convierte el RSSI en dBm a porcentaje, de 0 % en -120 a 100 % en -30 o más. */
     public static int signalPercent(int rssiDbm) {
         return Math.max(0, Math.min(100, (int) Math.round((rssiDbm + 120) * 100.0 / 90.0)));
     }

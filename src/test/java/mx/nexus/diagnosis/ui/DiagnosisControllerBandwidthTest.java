@@ -72,7 +72,7 @@ class DiagnosisControllerBandwidthTest {
                 assertEquals(null, failure.get());
                 fx(() -> {
                     assertFalse(controller.bandwidthRunning());
-                    assertFalse(monitoring.orchestrator().exclusive(), "cancelling releases the exclusivity gate");
+                    assertFalse(monitoring.orchestrator().exclusive(), "cancelling releases the exclusivity");
                     DashboardScreen dashboard = (DashboardScreen) field(controller, "dashboard").get(controller);
                     assertFalse(dashboard.bwRefresh.isDisabled());
                     assertTrue(dashboard.bwCancel.isDisabled());
@@ -126,7 +126,7 @@ class DiagnosisControllerBandwidthTest {
         assertFalse(Platform.isFxApplicationThread());
         completed.invoke(controller);
         fx(() -> {
-            assertEquals(Boolean.TRUE, changedOnFx.get(), "releasing the gate must update controls on FX");
+            assertEquals(Boolean.TRUE, changedOnFx.get(), "releasing the exclusivity must update controls on FX");
             assertFalse(controller.bandwidthRunning());
             assertFalse(monitoring.orchestrator().exclusive(), "completion releases the bandwidth exclusivity");
             return null;

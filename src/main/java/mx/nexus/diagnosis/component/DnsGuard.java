@@ -22,7 +22,7 @@ import java.time.Duration;
 import java.util.*;
 import java.util.concurrent.ThreadLocalRandom;
 
-// DETECCION DE MANIPULACION DNS POR RESOLVER. PRODUCE DATOS (DNSHEALTH); EL PINTADO VIVE EN LA CAPA DE REPORTE/UI.
+/** Detección de manipulación DNS por resolver. Produce datos (DnsHealth) y el pintado vive en la capa de reporte y UI. */
 public final class DnsGuard {
     private DnsGuard() {}
 
@@ -36,8 +36,7 @@ public final class DnsGuard {
 
     private record Dnssec(boolean probed, boolean validates, boolean enforces) {}
 
-    // INSPECCIONA UNA LISTA DE RESOLVERS EN UNA RONDA: RESUELVE LAS BASELINES DEL ANCLA Y GENERA UN UNICO
-    // NOMBRE ALEATORIO (COMPARABILIDAD), LUEGO LLAMA A #INSPECT POR CADA UNO. BLOQUEANTE; CORRER EN UN POOL DE FONDO.
+    /** Inspecciona cada resolver en una ronda con un único nombre aleatorio. Es bloqueante, por lo que debe correr en un pool de fondo. */
     public static List<DnsHealth> sweep(List<Dns> resolvers, String hostname, boolean expensive, int timeoutMs) {
         List<String> base1 = baseline(BASE_1, timeoutMs);
         List<String> base8 = baseline(BASE_8, timeoutMs);
@@ -54,7 +53,7 @@ public final class DnsGuard {
         return DnsCheck.query(baseIp, ANCHOR, "A", timeoutMs).answers();
     }
 
-    // GENERA UN NOMBRE INEXISTENTE: ETIQUETA ALEATORIA DE 12 LETRAS BAJO EL TLD DADO. UNO POR RONDA, COMUN A TODOS.
+    /** Genera un nombre inexistente: etiqueta aleatoria de 12 letras bajo el TLD dado, uno por ronda y común a todos. */
     public static String randomName(String tld) {
         StringBuilder b = new StringBuilder(12);
         for (int i = 0; i < 12; i++) b.append((char) ('a' + ThreadLocalRandom.current().nextInt(26)));

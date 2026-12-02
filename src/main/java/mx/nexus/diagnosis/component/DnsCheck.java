@@ -29,8 +29,10 @@ import java.util.concurrent.TimeoutException;
 
 import static mx.nexus.diagnosis.config.NexusConfig.TIMEOUTS;
 
-// RESOLVERS SOBRE DNSJAVA: CONSULTA EL TIPO PEDIDO POR UDP (REINTENTO TCP SI LLEGA TRUNCADA), MIDE EL RTT Y CLASIFICA
-// NOERROR/NXDOMAIN/SERVFAIL/REFUSED/TIMEOUT. TAMBIEN RESUELVE NOMBRES POR LOS DNS DE LA INTERFAZ DE PRUEBAS.
+/**
+ * Resolvers sobre dnsjava: consulta el tipo pedido por UDP (reintento TCP si llega truncada), mide el RTT y clasifica NOERROR, NXDOMAIN, SERVFAIL, REFUSED y TIMEOUT.
+ * También resuelve nombres por los DNS de la interfaz de pruebas.
+ */
 public final class DnsCheck {
     // EL DNS DEL SISTEMA (getaddrinfo) NO TIENE PLAZO NI OBEDECE LA INTERRUPCION: TODA CONSULTA QUE PUEDE BLOQUEAR CORRE EN
     // ESTA VISTA ACOTADA DEL ABANICO Y QUIEN PREGUNTA SOLO ESPERA SU PLAZO; UN DNS COLGADO RETIENE COMO MUCHO 16 HILOS
@@ -39,27 +41,31 @@ public final class DnsCheck {
     private DnsCheck() {}
     private record Query(int interfaceIndex, Ip source, Ip resolver, String name, int type, boolean dnssec, int timeoutMs, int attempt) {}
 
-    // DESENLACE DE UNA CONSULTA: LA RESPUESTA LLEGO (CUALQUIER RCODE) O NO (TIMEOUT/ERROR DE RED).
+    /** Desenlace de una consulta: respuesta con cualquier rcode, timeout o error de red. */
     public enum Status {OK, NXDOMAIN, SERVFAIL, REFUSED, TIMEOUT, ERROR}
 
-    // RESULTADO DE UNA CONSULTA: ESTADO, RTT EN MS, BANDERA AD (RESOLVER VALIDANTE), PRESENCIA DE RRSIG
-    // Y LAS RESPUESTAS EN FORMA DE TEXTO (PARA A/AAAA ES LA PROPIA IP). OK() INDICA QUE HUBO RESPUESTA.
+    /** Resultado de una consulta con estado, RTT en ms, bandera AD, presencia de RRSIG y respuestas en texto. Para A y AAAA la respuesta es la propia IP. */
     public record Result(Status status, double ms, boolean ad, boolean rrsig, List<String> answers) {
+        /** Indica si hubo respuesta del servidor. */
         public boolean ok() {
             return status != Status.TIMEOUT && status != Status.ERROR;
         }
     }
 
-    // CONSTRUYE UN RESOLVER DNSJAVA CONTRA LA IP DADA EN EL PUERTO 53, CON EL TIMEOUT INDICADO.
-    // NUNCA CONSULTA LA CONFIGURACION DE RESOLVERS DEL SISTEMA.
+    /**
+     * Construye un resolver dnsjava contra la IP dada en el puerto 53 con el timeout indicado.
+     * Nunca consulta la configuración de resolvers del sistema.
+     */
     public static SimpleResolver resolver(Ip ip, int timeoutMs) {
         SimpleResolver res = new SimpleResolver(new InetSocketAddress(ip.inet(), 53));
         res.setTimeout(Duration.ofMillis(Math.max(1, timeoutMs)));
         return res;
     }
 
-    // ENVIA UNA CONSULTA Y DEVUELVE EL RESULTADO CLASIFICADO. DNSJAVA REINTENTA POR TCP SI
-    // EL BIT TC VIENE ACTIVO. CON DOBIT ADJUNTA OPT/EDNS0 CON DO PARA PEDIR VALIDACION DNSSEC.
+    /**
+     * Envía una consulta y devuelve el resultado clasificado, dnsjava reintenta por TCP si el bit TC viene activo.
+     * Con {@code doBit} adjunta OPT/EDNS0 con DO para pedir validación DNSSEC.
+     */
     public static Result ask(Resolver res, String name, int type, boolean doBit) {
         try {
             Name n = Name.fromString(name, Name.root);
@@ -96,16 +102,17 @@ public final class DnsCheck {
         }
     }
 
-    // CONSULTA UN TIPO DE REGISTRO CONTRA UN RESOLVER (POR IP) MIDIENDO EL RTT. TIPO DESCONOCIDO DA ERROR.
+    /** Consulta un tipo de registro contra un resolver (por IP) midiendo el RTT, un tipo desconocido da error. */
     public static Result query(Ip resolver, String name, String type, int timeoutMs) {
         return query(resolver, name, type, timeoutMs, false, 0);
     }
 
+    /** Consulta un tipo de registro desde la interfaz y el origen dados. */
     public static Result query(int interfaceIndex, Ip source, Ip resolver, String name, String type, int timeoutMs) {
         return query(interfaceIndex, source, resolver, name, type, timeoutMs, false, 0);
     }
 
-    // IGUAL QUE #QUERY PERO CON BIT DO (DNSSEC), PARA MEDIR LA LATENCIA Y LEER AD/RRSIG.
+    /** Igual que {@link #query} pero con bit DO (DNSSEC), para medir la latencia y leer AD y RRSIG. */
     public static Result queryDnssec(Ip resolver, String name, String type, int timeoutMs) {
         return query(resolver, name, type, timeoutMs, true, 0);
     }
@@ -142,12 +149,15 @@ public final class DnsCheck {
         } catch (IllegalArgumentException invalid) { return new Result(Status.ERROR, -1, false, false, List.of()); }
     }
 
-    // COMPRUEBA VARIOS TIPOS DE REGISTRO CONTRA UN HOSTNAME POR EL RESOLVER DADO: SUMA LOS MS DE LOS QUE
-    // RESPONDEN Y CUENTA OK/TOTAL. ADEMAS LANZA UNA CONSULTA CON BIT DO (PRIMER TIPO) PARA LA LATENCIA DNSSEC.
+    /**
+     * Comprueba varios tipos de registro contra un hostname por el resolver dado, suma los ms de los que responden y cuenta OK sobre el total.
+     * Además lanza una consulta con bit DO (primer tipo) para la latencia DNSSEC.
+     */
     public static DnsAggregate check(Ip resolver, String name, List<String> types, int timeoutMs) {
         return check(-1, null, resolver, name, types, timeoutMs);
     }
 
+    /** Comprueba varios tipos de registro desde la interfaz y el origen dados. */
     public static DnsAggregate check(int interfaceIndex, Ip source, Ip resolver, String name, List<String> types, int timeoutMs) {
         int ok = 0;
         double sumMs = 0;
@@ -172,7 +182,7 @@ public final class DnsCheck {
                 dnssec.status() == Status.SERVFAIL);
     }
 
-    // UN TIPO DESCONOCIDO NO SE TRANSFORMA EN UNA CONSULTA DISTINTA DE LA SOLICITADA.
+    /** Devuelve el código numérico del tipo de registro, un tipo desconocido no se transforma en una consulta distinta de la solicitada. */
     public static int xtype(String type) {
         int t = type == null ? -1 : Type.value(type.toUpperCase(Locale.ROOT));
         if (t < 0) throw new IllegalArgumentException("Unknown DNS record type: " + type);

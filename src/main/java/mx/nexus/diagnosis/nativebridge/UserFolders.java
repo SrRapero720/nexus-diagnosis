@@ -11,10 +11,10 @@ import java.lang.invoke.MethodHandle;
 import static mx.nexus.diagnosis.NexusDiagnosis.LOGGER;
 import static java.lang.foreign.ValueLayout.*;
 
-// CARPETAS CONOCIDAS DE WINDOWS VIA SHGetKnownFolderPath, INCLUIDAS REDIRECCIONES DE DOCUMENTOS Y ONEDRIVE.
-// LAS RUTAS DEL SISTEMA NUNCA SALEN DEL ENTORNO: UN PROCESO SIN ELEVAR PUEDE REDEFINIR %SystemRoot% EN HKCU\Environment.
+/** Carpetas conocidas de Windows vía SHGetKnownFolderPath, incluidas redirecciones de Documentos y OneDrive. Las rutas del sistema nunca se toman del entorno. */
 @SuppressWarnings("restricted")
 public final class UserFolders {
+    /** Descriptores FFM puros que ForeignFeature lee sin cargar la DLL. */
     public static final class Desc {
         public static final FunctionDescriptor KNOWN_FOLDER = FunctionDescriptor.of(JAVA_INT, ADDRESS, JAVA_INT, ADDRESS, ADDRESS);
         public static final FunctionDescriptor FREE = FunctionDescriptor.ofVoid(ADDRESS);

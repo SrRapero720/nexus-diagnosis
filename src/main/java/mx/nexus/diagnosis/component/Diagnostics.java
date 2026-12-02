@@ -11,7 +11,10 @@ import java.time.Duration;
 import java.util.List;
 import java.util.function.Supplier;
 
-// EL ORIGEN, LA INTERFAZ Y LOS PARÁMETROS FORMAN LA IDENTIDAD DE CADA EXPERIMENTO.
+/**
+ * Punto común de las sondas: elige la interfaz y el origen, exige ruta y comparte mediciones recientes.
+ * El origen, la interfaz y los parámetros forman la identidad de cada experimento.
+ */
 public final class Diagnostics {
     private static final ProbeCoordinator PROBES = new ProbeCoordinator(2048);
     private static volatile String selectedGuid = "";
@@ -21,30 +24,35 @@ public final class Diagnostics {
 
     private Diagnostics() {}
 
+    /** Origen de una prueba: índice de interfaz y dirección local. */
     public record Source(int interfaceIndex, InetAddress address) {}
     record EchoKey(int interfaceIndex, Ip source, Ip destination, int ttl, int timeout) {}
 
+    /** Devuelve el GUID de la interfaz seleccionada, vacío sin selección. */
     public static String selectedGuid() { return selectedGuid; }
+    /** Devuelve la época de selección, que sube con cada cambio. */
     public static long selectionEpoch() { return selectionEpoch; }
 
-    // CADA CAMBIO SUBE LA EPOCA Y DESCARTA LAS MEDICIONES COMPARTIDAS; EL ORQUESTADOR LO HACE BAJO SU BLOQUEO DE
-    // PUBLICACION PARA QUE NINGUN RESULTADO DE LA SELECCION ANTERIOR SE PUBLIQUE DESPUES
+    /** Cambia la interfaz seleccionada, sube la época y descarta las mediciones compartidas. El orquestador lo llama bajo su bloqueo de publicación. */
     public static synchronized void select(String guid) {
         selectedGuid = guid == null ? "" : guid;
         selectionEpoch++;
         invalidate();
     }
 
+    /** Devuelve el adaptador de pruebas seleccionado, o el primario si no hay selección. */
     public static Adapter selected(Adapter.Snapshot adapters) {
         return selected(adapters, selectedGuid);
     }
 
+    /** Devuelve el adaptador con el GUID dado, o el primario si está vacío. Falla si ya no existe. */
     public static Adapter selected(Adapter.Snapshot adapters, String guid) {
         if (guid == null || guid.isBlank()) return adapters.primary();
         return adapters.nics().stream().filter(nic -> nic.guid().equalsIgnoreCase(guid)).findFirst()
                 .orElseThrow(() -> new IllegalArgumentException("La interfaz de pruebas seleccionada ya no está disponible."));
     }
 
+    /** Devuelve el origen hacia el destino y exige que la ruta use la interfaz seleccionada. */
     public static Source requireRoute(InetAddress destination) {
         Adapter.Snapshot adapters = AdapterFacts.capture();
         Source origin = source(adapters, destination);
@@ -52,6 +60,7 @@ public final class Diagnostics {
         return origin;
     }
 
+    /** Exige que el destino salga por la interfaz y el origen dados cuando hay una interfaz de pruebas seleccionada. */
     public static void requireRoute(int interfaceIndex, InetAddress source, InetAddress destination) {
         requireRoute(AdapterFacts.capture(), destination, new Source(interfaceIndex, source), interfaces());
     }
@@ -79,20 +88,25 @@ public final class Diagnostics {
             throw new IllegalArgumentException("Windows no ofrece una ruta al destino por la interfaz de pruebas seleccionada.");
     }
 
+    /** Descarta las mediciones compartidas para que la siguiente lea el sistema. */
     public static void invalidate() { PROBES.invalidate(); }
 
+    /** Comparte una medición reciente por clave, o la corre si venció su frescura. */
     public static <T> T measure(Object key, Duration freshness, Supplier<T> action) {
         return PROBES.measure(key, freshness, action);
     }
 
+    /** Devuelve el origen hacia el destino, exigiendo ruta. */
     public static Source source(InetAddress destination) {
         return requireRoute(destination);
     }
 
+    /** Devuelve el origen hacia el destino usando la foto de adaptadores dada. */
     public static Source source(Adapter.Snapshot adapters, InetAddress destination) {
         return source(adapters, destination, -1);
     }
 
+    /** Devuelve el origen hacia el destino usando la foto dada y, si se indica, el índice de interfaz seleccionado. */
     public static Source source(Adapter.Snapshot adapters, InetAddress destination, int selectedIndex) {
         if (destination == null) throw new IllegalArgumentException("Missing destination");
         // LOOPBACK SE RESUELVE EN EL HOST; NUNCA SE FUERZA EL ORIGEN DE UNA NIC FÍSICA.
@@ -122,11 +136,13 @@ public final class Diagnostics {
         return new Source(index, null);
     }
 
+    /** Envía un eco ICMP al destino con el TTL indicado desde el origen elegido. */
     public static IcmpEcho.Reply echo(InetAddress destination, int ttl, int timeoutMs) {
         Source origin = source(destination);
         return echo(origin.interfaceIndex(), origin.address(), destination, ttl, timeoutMs);
     }
 
+    /** Envía un eco ICMP desde la dirección de origen dada. */
     public static IcmpEcho.Reply echo(InetAddress source, InetAddress destination, int ttl, int timeoutMs) {
         int index = source instanceof Inet6Address v6 && v6.getScopeId() > 0 ? v6.getScopeId() : -1;
         Ip origin = Ip.of(source);
@@ -141,10 +157,12 @@ public final class Diagnostics {
         return echo(index, source, destination, ttl, timeoutMs);
     }
 
+    /** Envía un eco ICMP desde la interfaz y el origen dados. */
     public static IcmpEcho.Reply echo(int interfaceIndex, InetAddress source, InetAddress destination, int ttl, int timeoutMs) {
         return echo(interfaceIndex, source, destination, ttl, timeoutMs, true);
     }
 
+    /** Envía un eco ICMP desde la interfaz y el origen dados, con {@code reuse} reutiliza una medición reciente idéntica. */
     public static IcmpEcho.Reply echo(int interfaceIndex, InetAddress source, InetAddress destination, int ttl, int timeoutMs, boolean reuse) {
         if (source instanceof Inet6Address v6 && v6.getScopeId() > 0 && interfaceIndex > 0 && v6.getScopeId() != interfaceIndex
                 || destination instanceof Inet6Address targetV6 && targetV6.getScopeId() > 0 && interfaceIndex > 0 && targetV6.getScopeId() != interfaceIndex)
@@ -165,10 +183,12 @@ public final class Diagnostics {
         return coordinator.measure(key, PING_FRESHNESS, probe);
     }
 
+    /** Devuelve el RTT en ms del eco al destino, o -1 si no hay respuesta o ICMP. */
     public static double rtt(InetAddress destination, int timeoutMs) {
         return rtt(destination, timeoutMs, true);
     }
 
+    /** Devuelve el RTT en ms del eco al destino, con {@code reuse} reutiliza una medición reciente. */
     public static double rtt(InetAddress destination, int timeoutMs, boolean reuse) {
         if (!IcmpEcho.available()) return -1;
         Source source = source(destination);

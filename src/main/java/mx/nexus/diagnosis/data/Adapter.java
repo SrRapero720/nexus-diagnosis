@@ -46,6 +46,7 @@ public record Adapter(String friendly, String description, Mac mac, String guid,
     /** Medio del adaptador; Bluetooth solo se distingue con el medio físico de sus contadores. */
     public enum Category {ETHERNET, WIFI, BLUETOOTH, TUNNEL, LOOPBACK, OTHER}
 
+    /** Copia las listas de direcciones y DNS para que el registro sea inmutable. */
     public Adapter {
         unicastV4 = List.copyOf(unicastV4);
         unicastV6 = List.copyOf(unicastV6);
@@ -188,6 +189,7 @@ public record Adapter(String friendly, String description, Mac mac, String guid,
      * @param routes tabla de rutas completa
      */
     public record Snapshot(List<Adapter> nics, Adapter primary, List<Route> routes) {
+        /** Copia defensivamente los adaptadores y las rutas. */
         public Snapshot {
             nics = List.copyOf(nics);
             routes = List.copyOf(routes);

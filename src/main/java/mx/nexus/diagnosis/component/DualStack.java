@@ -6,17 +6,19 @@ import org.apache.logging.log4j.MarkerManager;
 
 import static mx.nexus.diagnosis.NexusDiagnosis.LOGGER;
 
-// EVALUACION DE DOBLE PILA (IPV4/IPV6) DEL ADAPTADOR ACTIVO: CRUZA LAS SEÑALES DE CONFIGURACION DE ADAPTERFACTS
-// (DIRECCION, PUERTA DE ENLACE Y DNS POR FAMILIA) CON EL EGRESO REAL OBSERVADO POR EYEBALLS (CONEXIONES TCP/TLS A ANCLAS PUBLICAS).
+/**
+ * Evaluación de doble pila (IPv4 e IPv6) del adaptador activo.
+ * Cruza las señales de configuración de AdapterFacts (dirección, puerta de enlace y DNS por familia) con el egreso real observado por Eyeballs (conexiones TCP y TLS a anclas públicas).
+ */
 public final class DualStack {
     private static final Marker IT = MarkerManager.getMarker(DualStack.class.getSimpleName());
 
     private DualStack() {}
 
-    // VEREDICTO DE DOBLE PILA DEL ADAPTADOR ACTIVO.
+    /** Veredicto de doble pila del adaptador activo. */
     public enum Verdict {DUAL_OK, V6_BROKEN, V4_ONLY, V6_ONLY, V4_BROKEN}
 
-    // RESULTADO CON EL VEREDICTO, LAS SEÑALES QUE LO SOSTIENEN Y EL VEREDICTO DE HAPPY EYEBALLS QUE LO ALIMENTA.
+    /** Resultado con el veredicto, las señales que lo sostienen y el veredicto de Happy Eyeballs que lo alimenta. */
     public record Assessment(Verdict verdict, boolean hasGlobalV6, boolean hasV6Gateway, boolean hasV6Dns,
                              boolean v6Egress, Eyeballs.Verdict eye) {}
 

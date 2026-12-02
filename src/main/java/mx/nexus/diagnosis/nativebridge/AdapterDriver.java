@@ -61,22 +61,29 @@ public final class AdapterDriver {
             "UInt32", "Int64", "UInt64", "Float", "Double", "Decimal", "Guid", "Currency", "Date", "FileTime", "Boolean", "String",
             "SecurityDescriptor", "SecurityDescriptorString", "DEVPROPKEY", "DEVPROPTYPE", "Error", "NTStatus", "StringIndirect");
 
+    /** Tipo de control de un ajuste. */
     public enum Kind {CHOICE, NUMBER, TEXT, READ_ONLY}
 
+    /** Opción de un ajuste de lista con su valor y etiqueta. */
     public record Choice(String value, String label) {}
 
+    /** Ajuste de un adaptador con su tipo de control, valores, límites y opciones. */
     public record Setting(String key, String label, List<String> values, Kind kind, List<Choice> choices,
                           Long min, Long max, Long step, Integer maxLength, String note, boolean optional, boolean uppercase) {
+        /** Copia las listas de valores y opciones para que el registro sea inmutable. */
         public Setting {
             values = List.copyOf(values);
             choices = List.copyOf(choices);
         }
     }
 
+    /** Valor adicional de solo lectura de un adaptador, agrupado por sección. */
     public record Value(String section, String name, String type, String value) {}
 
+    /** Foto de los ajustes y valores de un adaptador en un instante. */
     public record Snapshot(Adapter.Target target, String deviceId, String name, long capturedAt,
                            List<Setting> settings, List<Value> values, List<String> notes) {
+        /** Copia las listas para que el registro sea inmutable. */
         public Snapshot {
             settings = List.copyOf(settings);
             values = List.copyOf(values);
@@ -84,19 +91,24 @@ public final class AdapterDriver {
         }
     }
 
+    /** Cambio de un ajuste con los valores esperados antes de escribir y los nuevos. */
     public record Change(String key, List<String> expected, List<String> values) {
+        /** Copia defensivamente los valores esperados y nuevos. */
         public Change {
             expected = List.copyOf(expected);
             values = List.copyOf(values);
         }
     }
 
+    /** Edición solicitada de los ajustes de un adaptador, con reinicio opcional. */
     public record Edit(Adapter.Target target, String deviceId, List<Change> changes, boolean restart) {
+        /** Copia defensivamente los cambios. */
         public Edit {
             changes = List.copyOf(changes);
         }
     }
 
+    /** Resultado de aplicar una edición: si se aplicó, si se revirtió, si exige reinicio y el motivo. */
     public record Result(boolean applied, boolean reverted, boolean restartRequired, String reason) {}
 
     // ADAPTADOR RESUELTO: IDENTIDAD DE LA INTERFAZ, ALIAS, INSTANCIA PNP ("" SIN DISPOSITIVO) Y SUBCLAVE DEL CONTROLADOR
@@ -332,6 +344,7 @@ public final class AdapterDriver {
         }
     }
 
+    /** Valida la edición contra la instantánea actual y devuelve el motivo del rechazo o una cadena vacía si es válida. */
     public static String validate(Edit edit, Snapshot current) {
         if (edit == null || !validTarget(edit.target())) return "Identidad del adaptador inválida.";
         if (current == null || !validTarget(current.target()) || current.target().ifIndex() != edit.target().ifIndex()
@@ -434,6 +447,7 @@ public final class AdapterDriver {
         return out;
     }
 
+    /** Codifica la edición como carga JSON y rechaza identidades de adaptador inválidas. */
     public static byte[] encode(Edit edit) {
         if (edit == null || !validTarget(edit.target())) throw new IllegalArgumentException("Invalid adapter identity");
         Map<String, Object> fields = new LinkedHashMap<>();
@@ -446,6 +460,7 @@ public final class AdapterDriver {
         return bytes(fields);
     }
 
+    /** Decodifica una edición o devuelve {@code null} si la carga o la identidad no son válidas. */
     public static Edit decodeEdit(byte[] payload) {
         try {
             Map<String, Object> fields = object(payload);
@@ -463,10 +478,12 @@ public final class AdapterDriver {
         }
     }
 
+    /** Codifica el resultado de una edición como carga JSON. */
     public static byte[] encode(Result result) {
         return bytes(Map.of("applied", result.applied(), "reverted", result.reverted(), "restartRequired", result.restartRequired(), "reason", result.reason()));
     }
 
+    /** Decodifica el resultado de una edición o devuelve {@code null} si la carga no es válida. */
     public static Result decodeResult(byte[] payload) {
         try {
             Map<String, Object> fields = object(payload);

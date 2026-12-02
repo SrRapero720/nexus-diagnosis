@@ -18,8 +18,7 @@ import java.util.List;
 import static mx.nexus.diagnosis.NexusDiagnosis.LOGGER;
 import static java.lang.foreign.ValueLayout.*;
 
-// CONSULTA ADAPTADORES, RUTAS, PMTU POR DESTINO, INTERFACES, VECINOS ARP/NDP Y CONTADORES MEDIANTE IPHLPAPI Y FFM.
-// LOS DESPLAZAMIENTOS CORRESPONDEN A LA ABI X64 DE WINDOWS Y SE VALIDAN DONDE ES POSIBLE.
+/** Consulta adaptadores, rutas, PMTU por destino, interfaces, vecinos ARP y NDP y contadores mediante IPHLPAPI y FFM. */
 @SuppressWarnings("restricted")
 public final class Iphlp {
     private static final Marker IT = MarkerManager.getMarker(Iphlp.class.getSimpleName());
@@ -46,7 +45,7 @@ public final class Iphlp {
     private static final long OFF_U_PREFIX_ORIGIN = 32, OFF_U_SUFFIX_ORIGIN = 36, OFF_U_DAD_STATE = 40,
             OFF_U_ONLINK_PREFIX = 56, UNICAST_NODE_SIZE = 64;
 
-    // TABLAS MIB (NumEntries@0, FILAS@8) — TODAS COMPARTEN LA CABECERA Y SE LIBERAN CON FreeMibTable
+    // TABLAS MIB (NumEntries@0, FILAS@8), TODAS COMPARTEN LA CABECERA Y SE LIBERAN CON FreeMibTable
     private static final long TABLE_ROWS_OFF = 8;
     // MIB_IPNET_ROW2 x64 (88 BYTES): VECINOS ARP/NDP
     private static final long ROW_SIZE = 88;
@@ -87,7 +86,7 @@ public final class Iphlp {
             OFF_I2_OUTBCASTOCTETS = 1336;
     private static final int IF_STR_CHARS = 257;
 
-    // DESCRIPTORES FFM PUROS — SEPARADOS PARA QUE ForeignFeature LOS LEA SIN DISPARAR CARGA DE DLL
+    /** Descriptores FFM puros de IP Helper, separados para que ForeignFeature los lea sin cargar la DLL. */
     public static final class Desc {
         public static final FunctionDescriptor GAA = FunctionDescriptor.of(JAVA_INT, JAVA_INT, JAVA_INT, ADDRESS, ADDRESS, ADDRESS);
         public static final FunctionDescriptor MIB_TABLE = FunctionDescriptor.of(JAVA_INT, JAVA_SHORT, ADDRESS);
@@ -118,7 +117,7 @@ public final class Iphlp {
             freeMib = LINKER.downcallHandle(ip.findOrThrow("FreeMibTable"), Desc.FREE_MIB);
             LOGGER.info(IT, "Native iphlpapi bound (adapters, routes, paths, interfaces, neighbors, counters, ARP resolve)");
         } catch (Throwable t) {
-            LOGGER.warn(IT, "Native iphlpapi unavailable: {}", t.toString());
+            LOGGER.warn(IT, "Native iphlpapi unavailable", t);
         }
         GAA = gaa;
         GET_NEIGH = getNeigh;
@@ -133,7 +132,7 @@ public final class Iphlp {
 
     private Iphlp() {}
 
-    // MTU, METRICA Y CANTIDAD DE SONDAS DAD DE UNA INTERFAZ/FAMILIA, DE GETIPINTERFACETABLE.
+    /** MTU, métrica y cantidad de sondas DAD de una interfaz y familia, de GetIpInterfaceTable. */
     public record IfRow(int family, int ifIndex, long mtu, long metric, int dadTransmits,
                         int retransmitTimeMs, boolean defaultRoutesDisabled, boolean weakHostSend) {}
 
@@ -147,8 +146,7 @@ public final class Iphlp {
         }
     }
 
-    // ESTADO DEL MEDIO, VELOCIDADES Y CONTADORES ACUMULADOS DE OCTETOS, PAQUETES, ERRORES Y DESCARTES.
-    // LAS TASAS POR SEGUNDO SE OBTIENEN DIVIDIENDO LA DIFERENCIA ENTRE LECTURAS POR EL TIEMPO TRANSCURRIDO.
+    /** Estado del medio, velocidades y contadores acumulados de octetos, paquetes, errores y descartes, las tasas por segundo salen de la diferencia entre lecturas. */
     public record IfStats(int ifIndex, String alias, String description, int mediaType, int physicalMediumType,
                           int mediaConnectState, int operStatus, int adminStatus, int statusFlags,
                           long txSpeed, long rxSpeed,
@@ -156,44 +154,49 @@ public final class Iphlp {
                           long inBroadcastOctets, long inErrors, long inDiscards, long inUnknownProtos,
                           long outOctets, long outUcastPkts, long outNUcastPkts, long outMulticastOctets,
                           long outBroadcastOctets, long outErrors, long outDiscards) {
+        /** Indica si el medio está conectado. */
         public boolean connected() {
             return mediaConnectState == 1;
         }
 
+        /** Indica si el medio está desconectado. */
         public boolean disconnected() {
             return mediaConnectState == 2;
         }
 
+        /** Indica si la interfaz está en pausa. */
         public boolean paused() {
             return (statusFlags & 0x20) != 0;
         }
 
+        /** Indica si la interfaz está en bajo consumo. */
         public boolean lowPower() {
             return (statusFlags & 0x40) != 0;
         }
 
+        /** Indica si la interfaz no está autenticada. */
         public boolean notAuthenticated() {
             return (statusFlags & 0x08) != 0;
         }
     }
 
-    // FOTO DE LA TABLA VECINAL QUE DISTINGUE UNA TABLA VACÍA DE UN FALLO DE LECTURA NATIVO.
+    /** Foto de la tabla vecinal que distingue una tabla vacía de un fallo de lectura nativo. */
     public record NeighborSnapshot(boolean ok, List<Neighbor> neighbors) {
+        /** Copia defensivamente los vecinos, vacía si es {@code null}. */
         public NeighborSnapshot {
             neighbors = neighbors == null ? List.of() : List.copyOf(neighbors);
         }
     }
 
-    // RESULTADO DE UNA RESOLUCIÓN ARP FRESCA Y DIRIGIDA A UNA INTERFAZ CONCRETA; MAC NULL SI NADIE RESPONDIÓ.
+    /** Resultado de una resolución ARP fresca en una interfaz concreta, la MAC es {@code null} si nadie respondió. */
     public record NeighborResolution(boolean checked, Mac mac, int code) {}
 
-    // INDICA SI EL ENLACE NATIVO CONTRA IPHLPAPI QUEDO ENLAZADO Y LAS LLAMADAS SON INVOCABLES.
+    /** Indica si el enlace nativo contra IPHLPAPI quedó enlazado y las llamadas son invocables. */
     public static boolean available() {
         return GAA != null && GET_NEIGH != null && FREE_MIB != null;
     }
 
-    // RESUELVE ARP/NDP EN LA INTERFAZ INDICADA; UNA CONSULTA COMPROBADA CON MAC VACÍA NO ENCONTRÓ VECINO.
-    // UNA CONSULTA NO COMPROBADA INDICA UN FALLO SIN CONCLUSIÓN SOBRE LA OCUPACIÓN.
+    /** Resuelve ARP o NDP en la interfaz indicada, una consulta comprobada con MAC vacía no encontró vecino y una no comprobada indica un fallo sin conclusión. */
     public static NeighborResolution resolveNeighbor(int ifIndex, Ip ip) {
         if (RESOLVE_NEIGHBOR == null || ifIndex <= 0 || ip == null) return new NeighborResolution(false, null, -1);
         byte[] address = ip.bytes();
@@ -228,8 +231,7 @@ public final class Iphlp {
         }
     }
 
-    // TODOS LOS ADAPTADORES: RECORRE LA LISTA ENLAZADA DE GetAdaptersAddresses Y CRUZA CADA UNO CON SUS FILAS DE
-    // GetIpInterfaceTable, QUE DAN LA MTU Y LA RESTRICCION DE RUTAS PREDETERMINADAS DE CADA FAMILIA
+    /** Devuelve todos los adaptadores con GetAdaptersAddresses, cruzados con GetIpInterfaceTable para la MTU y la restricción de rutas predeterminadas por familia. */
     public static List<Adapter> adapters() {
         List<Adapter> out = new ArrayList<>();
         if (GAA == null) return out;
@@ -242,7 +244,7 @@ public final class Iphlp {
                 // AUTO-VALIDACION: EL CAMPO Length ES EL sizeof DE WINDOWS; UN DESAJUSTE DELATA OFFSETS MAL CALCULADOS
                 int length = node.get(JAVA_INT_UNALIGNED, OFF_LENGTH);
                 if (length != ADAPTER_SIZEOF) {
-                    LOGGER.warn(IT, "IP_ADAPTER_ADDRESSES Length={} != computed sizeof {} — layout mismatch", length, ADAPTER_SIZEOF);
+                    LOGGER.warn(IT, "IP_ADAPTER_ADDRESSES Length={} != computed sizeof {}: layout mismatch", length, ADAPTER_SIZEOF);
                 }
 
                 List<AssignedIp> uniV4 = new ArrayList<>(), uniV6 = new ArrayList<>();
@@ -284,7 +286,7 @@ public final class Iphlp {
         return out;
     }
 
-    // TABLA DE RUTAS COMPLETA (AF_UNSPEC): DELATA MULTIPLES RUTAS POR DEFECTO Y CONFLICTOS DE METRICA
+    /** Devuelve la tabla de rutas completa (AF_UNSPEC), que delata rutas predeterminadas múltiples y conflictos de métrica. */
     public static List<Route> routes() {
         List<Route> out = new ArrayList<>();
         if (GET_ROUTES == null) return out;
@@ -312,7 +314,7 @@ public final class Iphlp {
         return out;
     }
 
-    // PMTU POR DESTINO APRENDIDA POR LA PILA DE WINDOWS; NO CONFUNDE LA MTU LOCAL CON LA RUTA EXTREMO A EXTREMO.
+    /** Devuelve la PMTU por destino aprendida por la pila de Windows, sin confundirla con la MTU local. */
     public static PathSnapshot pathSnapshot() {
         List<IpPath> out = new ArrayList<>();
         if (GET_PATHS == null) return new PathSnapshot(false, out);
@@ -344,14 +346,13 @@ public final class Iphlp {
         }
     }
 
-    // MTU Y METRICA POR FAMILIA E INTERFAZ: LA MTU v6 PUEDE SER MENOR QUE LA v4 (TUNEL / PPPoE)
+    /** Devuelve MTU y métrica por familia e interfaz, la MTU v6 puede ser menor que la v4 (túnel o PPPoE). */
     public static List<IfRow> interfaces() {
         List<IfRow> rows = interfaceTable(false);
         return rows == null ? new ArrayList<>() : rows;
     }
 
-    // INTERFACES CON REENVIO IP ACTIVO (ForwardingEnabled@41) POR FAMILIA; null SI LA TABLA NO PUDO LEERSE.
-    // SOLO CUBRE EL COMPARTIMENTO PREDETERMINADO, EL UNICO QUE GetIpInterfaceTable ENUMERA
+    /** Devuelve las interfaces con reenvío IP activo por familia, o {@code null} si la tabla no pudo leerse, solo cubre el compartimento predeterminado. */
     public static List<IfRow> forwarding() {
         return interfaceTable(true);
     }
@@ -385,10 +386,10 @@ public final class Iphlp {
         }
     }
 
-    // GUID, ALIAS Y DESCRIPCION DE UNA INTERFAZ CONCRETA.
+    /** GUID, alias y descripción de una interfaz concreta. */
     public record Identity(int ifIndex, String guid, String alias, String description) {}
 
-    // IDENTIDAD DE LA INTERFAZ CON ESE INDICE (GetIfEntry2 SOBRE MIB_IF_ROW2); null SI YA NO EXISTE
+    /** Devuelve la identidad de la interfaz con ese índice (GetIfEntry2 sobre MIB_IF_ROW2), null si ya no existe. */
     public static Identity identity(int ifIndex) {
         if (GET_IF_ENTRY2 == null || ifIndex < 1) return null;
         try (Arena ar = Arena.ofConfined()) {
@@ -405,7 +406,7 @@ public final class Iphlp {
         }
     }
 
-    // CONTADORES Y ESTADO DE MEDIO POR INTERFAZ (GetIfTable2): LA SEÑAL HONESTA DE ERRORES/DESCARTES DEL NIC
+    /** Devuelve contadores y estado de medio por interfaz con GetIfTable2. */
     public static List<IfStats> ifStats() {
         List<IfStats> out = new ArrayList<>();
         if (GET_IF2 == null) return out;
@@ -454,12 +455,13 @@ public final class Iphlp {
         return out;
     }
 
-    // TABLA DE VECINOS ARP/NDP (AF_UNSPEC): FILTRA A VECINOS CON MAC UNICAST RESUELTA E IP DE UN SOLO EQUIPO
+    /** Devuelve los vecinos ARP y NDP (AF_UNSPEC) con MAC unicast resuelta e IP de un solo equipo. */
     public static List<Neighbor> neighbors() {
         return neighborSnapshot().neighbors();
     }
 
     // LEE LA TABLA ARP/NDP CONSERVANDO SI LA LLAMADA NATIVA TERMINÓ CORRECTAMENTE.
+    /** Lee la tabla ARP y NDP conservando si la llamada nativa terminó correctamente. */
     public static NeighborSnapshot neighborSnapshot() {
         List<Neighbor> out = new ArrayList<>();
         if (GET_NEIGH == null) return new NeighborSnapshot(false, out);
@@ -494,7 +496,7 @@ public final class Iphlp {
         }
     }
 
-    // LONGITUD DEL PRIMER ADAPTADOR SEGUN WINDOWS; SOLO PARA LA PRUEBA DE AUTO-VALIDACION DEL LAYOUT.
+    /** Devuelve la longitud del primer adaptador según Windows, solo para la autovalidación del layout. */
     public static long adapterLengthField() {
         if (GAA == null) return -1;
         try (Arena ar = Arena.ofConfined()) {

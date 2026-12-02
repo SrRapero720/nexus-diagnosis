@@ -38,9 +38,9 @@ class CymruTest {
     @Test
     void lookupCloudflareResolvesAsn() {
         Asn a = Cymru.lookup(Ip.parse("1.1.1.1"));
-        assumeTrue(a != null, "Cymru unreachable (offline?) — skipped");
+        assumeTrue(a != null, "Cymru unreachable (offline?), skipped");
         assertEquals(13335, a.number(), "1.1.1.1 must map to AS13335");
-        assumeTrue(a.name() != null, "AS name lookup did not resolve (offline?) — number checked, name skipped");
+        assumeTrue(a.name() != null, "AS name lookup did not resolve (offline?), number checked, name skipped");
         assertTrue(a.name().toUpperCase().contains("CLOUDFLARE"),
                 "AS13335 name must contain CLOUDFLARE (got '" + a.name() + "')");
     }

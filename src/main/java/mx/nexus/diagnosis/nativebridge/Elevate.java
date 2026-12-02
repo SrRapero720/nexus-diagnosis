@@ -19,8 +19,7 @@ import static mx.nexus.diagnosis.NexusDiagnosis.LOGGER;
 import static mx.nexus.diagnosis.NexusDiagnosis.SMOKE;
 import static java.lang.foreign.ValueLayout.*;
 
-// ELEVA EL PROPIO EJECUTABLE COMO AYUDANTE MEDIANTE SHELL32 Y EL VERBO RUNAS.
-// LA RUTA PROCEDE DEL PROCESO ACTUAL; EL RECHAZO DE UAC DEVUELVE DECLINED SIN REINTENTAR.
+/** Eleva el propio ejecutable como ayudante mediante Shell32 y el verbo runas, el rechazo de UAC devuelve DECLINED sin reintentar. */
 @SuppressWarnings("restricted")
 public final class Elevate {
     private static final Marker IT = MarkerManager.getMarker(Elevate.class.getSimpleName());
@@ -42,7 +41,7 @@ public final class Elevate {
     private static final long OFF_CBSIZE = 0, OFF_FMASK = 4, OFF_VERB = 16, OFF_FILE = 24, OFF_PARAMS = 32,
             OFF_DIR = 40, OFF_NSHOW = 48, OFF_HPROCESS = 104;
 
-    // DESCRIPTORES FFM PUROS — SEPARADOS PARA QUE ForeignFeature LOS LEA SIN DISPARAR CARGA DE DLL
+    /** Descriptores FFM puros de Shell32, Kernel32 y User32, separados para que ForeignFeature los lea sin cargar la DLL. */
     public static final class Desc {
         // ShellExecuteExW (CON CAPTURA), GetProcessId, CloseHandle; MOD_FILE LO ENLAZA WinTools.moduleFileName
         public static final FunctionDescriptor SHELL_EXEC = FunctionDescriptor.of(JAVA_INT, ADDRESS);
@@ -80,9 +79,9 @@ public final class Elevate {
             coUninit = LINKER.downcallHandle(ole.findOrThrow("CoUninitialize"), Desc.CO_UNINIT);
             LOGGER.info(IT, "Native elevation bound (shell32 ShellExecuteExW), SHELLEXECUTEINFOW size={}", SEI_SIZE);
             if (SEI_SIZE != 112)
-                LOGGER.warn(IT, "SHELLEXECUTEINFOW computed size {} != expected 112 — layout mismatch", SEI_SIZE);
+                LOGGER.warn(IT, "SHELLEXECUTEINFOW computed size {} != expected 112: layout mismatch", SEI_SIZE);
         } catch (Throwable t) {
-            LOGGER.warn(IT, "Native elevation unavailable: {}", t.toString());
+            LOGGER.warn(IT, "Native elevation unavailable", t);
         }
         SHELL_EXEC = shell;
         GET_PROCESS_ID = procId;
@@ -95,7 +94,7 @@ public final class Elevate {
 
     private Elevate() {}
 
-    // LA VENTANA NORMAL SOLO EXISTE CON TOKEN ELEVADO; EL MODO DE CAPTURA SIN VENTANA NO SOLICITA UAC.
+    /** Decide si el proceso puede abrir la ventana, y sin token elevado relanza el ejecutable con UAC o muestra el aviso. */
     public static boolean allowGui(String[] args) {
         if (SMOKE || Privilege.elevated()) return true;
         if (!List.of(args).contains(ELEVATED_START)) {
@@ -143,14 +142,13 @@ public final class Elevate {
         return "\"" + argument.replaceAll("(\\\\*)\"", "$1$1\\\\\"").replaceAll("(\\\\+)$", "$1$1") + "\"";
     }
 
-    // ESTADO DEL LANZAMIENTO ELEVADO.
+    /** Estado del lanzamiento elevado. */
     public enum State {LAUNCHED, DECLINED, FAILED, UNAVAILABLE_IN_DEV}
 
-    // RESULTADO DEL LANZAMIENTO: ESTADO, PID, HANDLE ABIERTO Y CÓDIGO WIN32 DEL FALLO.
-    // EL LLAMADOR DEBE ESPERAR Y CERRAR EL HANDLE AL TERMINAR.
+    /** Resultado del lanzamiento con estado, PID, handle abierto y código Win32 del fallo. El llamador debe esperar y cerrar el handle al terminar. */
     public record Result(State state, long pid, long process, int error) {}
 
-    // INDICA SI EL ENLACE NATIVO CONTRA SHELL32 QUEDO ENLAZADO.
+    /** Indica si el enlace nativo contra Shell32 quedó enlazado. */
     public static boolean available() {
         return SHELL_EXEC != null;
     }
@@ -160,12 +158,12 @@ public final class Elevate {
         return "runtime".equals(System.getProperty("org.graalvm.nativeimage.imagecode"));
     }
 
-    // LANZA EL AYUDANTE CON ENDPOINT, SECRETO Y PID LOCAL; SIN ELEVACION PREVIA LA SESION LA AUTORIZA UAC.
-    // EN DESARROLLO REQUIERE ACTIVAR LA OPCIÓN DE ELEVACIÓN; SIN ELLA DEVUELVE UNAVAILABLE_IN_DEV.
+    /** Lanza el ayudante con endpoint, secreto y PID local, en desarrollo exige la opción de elevación o devuelve UNAVAILABLE_IN_DEV. */
     public static Result launch(String helperId, String token) {
         return launch(helperId, token, Boolean.getBoolean("nexus.dev.elevate"));
     }
 
+    /** Variante de launch con el modo de desarrollo indicado explícitamente. */
     public static Result launch(String helperId, String token, boolean development) {
         if (SHELL_EXEC == null) return new Result(State.FAILED, 0, 0, -1);
         boolean image = imageRuntime();
@@ -271,7 +269,7 @@ public final class Elevate {
         return List.copyOf(arguments);
     }
 
-    // ESPERA AL AYUDANTE HASTA EL PLAZO EN MILISEGUNDOS, LEE EL CÓDIGO DE SALIDA Y CIERRA EL HANDLE.
+    /** Espera al ayudante hasta el plazo, lee su código de salida y cierra el handle, devuelve -1 si falla. */
     public static int reap(long hProcess, int timeoutMs) {
         if (hProcess == 0 || WAIT_OBJECT == null) return -1;
         MemorySegment h = MemorySegment.ofAddress(hProcess);
