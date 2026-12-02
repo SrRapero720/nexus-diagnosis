@@ -4,6 +4,7 @@ import mx.nexus.diagnosis.component.Traceroute;
 import mx.nexus.diagnosis.data.Ip;
 import mx.nexus.diagnosis.data.Hop;
 import mx.nexus.diagnosis.data.State;
+import mx.nexus.diagnosis.support.Text;
 import mx.nexus.diagnosis.ui.screens.DashboardScreen;
 import mx.nexus.diagnosis.ui.screens.DashboardScreen.TraceRow;
 
@@ -154,6 +155,42 @@ class DiagnosisControllerTraceTest {
             view.updateTrace(DiagnosisController.displayHops(List.of(timeout(1)), false, 0), "traza nueva", false);
             assertEquals(1, view.traceHops.getChildren().size());
             assertFalse(text(view.traceHops).contains("192.0.2.1"));
+            return null;
+        });
+    }
+
+    @Test
+    void rememberedHopShowsItsLastRouterGrayWithABadgeAndNeverJoinsTheSilentRun() {
+        long seen = 1_700_000_000_000L;
+        List<Hop> hops = List.of(hop(1, "192.0.2.1"), timeout(2).recalled(Ip.parse("198.51.100.2"), seen), timeout(3), timeout(4),
+                hop(5, "203.0.113.5"));
+        List<TraceRow> rows = DiagnosisController.displayHops(hops, false, 0);
+
+        assertEquals(List.of("1", "2", "3–4", "5"), rows.stream().map(TraceRow::number).toList());
+        TraceRow known = rows.get(1);
+        assertEquals("198.51.100.2", known.address());
+        assertEquals(Traceroute.REMEMBERED, known.detail());
+        assertEquals(State.NEUTRAL, known.state(), "a remembered hop is no loss and never marks the card");
+        assertEquals("* · * · *", known.ms());
+        assertTrue(known.known().contains("198.51.100.2") && known.known().contains("ICMP")
+                && known.known().contains(Text.human(seen)), known.known());
+        assertEquals("sin respuesta x2", rows.get(2).detail(), "hops without memory keep the collapse rule");
+        assertTrue(rows.get(2).known().isEmpty());
+        assertEquals("::ffff:198.51.100.2", DiagnosisController.displayHops(hops, true, 0).get(1).address());
+    }
+
+    @Test
+    void rememberedHopRendersItsWarningBadgeWithoutRaisingTheTraceNotice() throws Exception {
+        runFx(() -> {
+            DashboardScreen view = new DashboardScreen();
+            List<Hop> hops = List.of(hop(1, "192.0.2.1"), timeout(2).recalled(Ip.parse("198.51.100.2"), 1_700_000_000_000L),
+                    hop(3, "192.0.2.3"));
+            view.updateTrace(DiagnosisController.displayHops(hops, false, 0), "traza", true);
+            Node badge = view.traceHops.lookup(".nx-trace-known");
+            assertTrue(badge instanceof Labeled label && label.getText().equals(Traceroute.REMEMBERED));
+            assertTrue(badge.getStyleClass().contains("nx-badge"));
+            assertTrue(badge.getAccessibleText().contains("198.51.100.2"), "the tooltip names the remembered router");
+            assertFalse(text(view.overviewNode()).contains("Traceroute"), "a remembered hop raises no notice");
             return null;
         });
     }

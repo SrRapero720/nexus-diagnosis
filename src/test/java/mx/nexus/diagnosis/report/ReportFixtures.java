@@ -4,6 +4,7 @@ package mx.nexus.diagnosis.report;
 import mx.nexus.diagnosis.orchestrator.ReportInput;
 import mx.nexus.diagnosis.component.DeepDiagnosis;
 import mx.nexus.diagnosis.data.State;
+import mx.nexus.diagnosis.support.ProbeFixtures;
 import mx.nexus.diagnosis.data.TopologyUpstream;
 import mx.nexus.diagnosis.data.PublicIdentity;
 import mx.nexus.diagnosis.data.Hop;
@@ -94,7 +95,9 @@ final class ReportFixtures {
 
         PingStats ping = new PingStats(12, 10, 14, 20, 5, 0, new double[]{10, 12, 14, 20});
         List<Hop> trace = List.of(new Hop(1, Ip.parse("192.168.1.1"), "router.lan", List.of(1.0, 1.0, 1.0)),
-                new Hop(2, null, "", List.of(-1.0, -1.0, -1.0)));
+                new Hop(2, null, "", List.of(-1.0, -1.0, -1.0)),
+                new Hop(3, null, "", List.of(-1.0, -1.0, -1.0)).recalled(Ip.parse("10.0.0.1"), now - 60_000),
+                new Hop(4, Ip.parse("1.1.1.1"), "one.one.one.one", List.of(9.0, 9.0, 9.0)));
         BandwidthResult bw = new BandwidthResult(95.5, 40.2, 3.1, true, "");
 
         Iphlp.IfStats stats = new Iphlp.IfStats(12, "Ethernet", "Marvell AQtion 10Gbit", 0, 0, 1, 1, 1,
@@ -207,7 +210,9 @@ final class ReportFixtures {
                 Ip.parse("100.64.1.5"), Ip.parse("192.168.1.1"), now,
                 snap, now,
                 pmtu, now, bloat, now, eye, ds, now, ping, now, trace, List.of(), now, bw, now, hw, now, lan,
-                dnsAggregates, dnsAt, health, interference, now, deep, now, ports, List.of(22, 443), now,
+                dnsAggregates, dnsAt, health, interference, now, deep, now,
+                ProbeFixtures.link(now), ProbeFixtures.tcp(now), ProbeFixtures.events(now), ProbeFixtures.nat(), ProbeFixtures.sipAlg(), now,
+                ProbeFixtures.upnp(), ProbeFixtures.tr064(), ProbeFixtures.router(), now, ports, List.of(22, 443), now,
                 events, topo, settings);
     }
 
@@ -215,7 +220,8 @@ final class ReportFixtures {
     static ReportInput emptyTraceInput() {
         return new ReportInput(NOW, null, null, null, null, null, 0,
                 null, 0, null, 0, null, 0, null, null, 0, null, 0, List.of(), List.of(), NOW, null, 0,
-                null, 0, null, Map.of(), Map.of(), List.of(), null, 0, null, 0, null, List.of(), 0,
+                null, 0, null, Map.of(), Map.of(), List.of(), null, 0, null, 0, null, null, null, null, null, 0, null, null, null, 0,
+                null, List.of(), 0,
                 null, new Computer(0, 0, List.of()), Draft.current());
     }
 }

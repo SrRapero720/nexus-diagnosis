@@ -10,8 +10,7 @@ import mx.nexus.diagnosis.data.Adapter;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
-// MAPEO PURO DE BUFFERBLOAT, DOBLE PILA, PMTU, NIC, WI-FI, RUTAS Y TÚNELES A ESTADOS Y TEXTO EN ESPAÑOL.
-// COMPARTE LOS VEREDICTOS DE LA INTERFAZ Y EL REPORTE SIN DEPENDER DE JAVAFX.
+/** Mapeo puro de bufferbloat, doble pila, PMTU, NIC, Wi-Fi, rutas y túneles a estados y texto, sin depender de JavaFX. */
 public final class PathVerdict {
     private PathVerdict() {}
 
@@ -22,7 +21,7 @@ public final class PathVerdict {
 
     // ===================== BUFFERBLOAT =====================
 
-    // NOTA WAVEFORM A ESTADO: A+/A/B PASAN (VERDE), C JUSTITO (AMBAR), D/F MAL (ROJO); N/A O SIN NOTA = NEUTRAL
+    /** Devuelve el estado de la nota Waveform, donde A+, A y B pasan, C es ámbar, D y F son rojo y sin nota es neutral. */
     public static State gradeState(String grade) {
         if (grade == null) return State.NEUTRAL;
         return switch (grade) {
@@ -35,6 +34,7 @@ public final class PathVerdict {
 
     // ===================== PMTU =====================
 
+    /** Devuelve el estado de la MTU de ruta frente a la MTU del enlace. */
     public static State pmtuState(Pmtu.PathMtu path, int linkMtu) {
         if (path == null || Pmtu.UNKNOWN.equals(path.verdict()) || path.mtu() <= 0) return State.NEUTRAL;
         if (Pmtu.BLACK_HOLE.equals(path.verdict())) return State.BAD;
@@ -42,6 +42,7 @@ public final class PathVerdict {
         return State.GOOD;
     }
 
+    /** Devuelve el texto de la MTU de ruta frente a la MTU del enlace. */
     public static String pmtuText(Pmtu.PathMtu path, int linkMtu) {
         if (path == null || Pmtu.UNKNOWN.equals(path.verdict()) || path.mtu() <= 0) return "Sin medir";
         String value = "PMTU " + path.mtu();
@@ -53,7 +54,7 @@ public final class PathVerdict {
         return value + (linkMtu > path.mtu() ? " · límite de la ruta" : " · sin pérdida por tamaño");
     }
 
-    // 1492 ES COMPATIBLE CON PPPOE, PERO LA DIFERENCIA DE MTU ENTRE FAMILIAS NO PRUEBA EL ENCAPSULADO.
+    /** Devuelve la pista de PPPoE si la MTU de ruta es 1492 y está reducida, o null si no aplica. */
     public static String pppoeHint(int mtuV4, int mtuV6, Pmtu.PathMtu pm) {
         if (pm == null || !Pmtu.REDUCED.equals(pm.verdict())) return null;
         if (pm.mtu() != 1492) return null;
@@ -62,6 +63,7 @@ public final class PathVerdict {
 
     // ===================== DOBLE PILA / HAPPY EYEBALLS =====================
 
+    /** Devuelve el estado del veredicto grueso de doble pila. */
     public static State dualStackState(DualStack.Verdict v) {
         if (v == null) return State.NEUTRAL;
         return switch (v) {
@@ -72,6 +74,7 @@ public final class PathVerdict {
         };
     }
 
+    /** Devuelve el texto del veredicto grueso de doble pila. */
     public static String dualStackText(DualStack.Verdict v) {
         if (v == null) return "Sin medir";
         return switch (v) {
@@ -83,7 +86,7 @@ public final class PathVerdict {
         };
     }
 
-    // VEREDICTO FINO DE Eyeballs: ES LA SEÑAL ACCIONABLE AUNQUE LA PILL GRUESA DE DOBLE PILA SE VEA SANA
+    /** Devuelve el estado del veredicto fino de Happy Eyeballs. */
     public static State eyeState(Eyeballs.Verdict v) {
         if (v == null) return State.NEUTRAL;
         return switch (v) {
@@ -94,27 +97,29 @@ public final class PathVerdict {
         };
     }
 
+    /** Devuelve el texto del veredicto fino de Happy Eyeballs. */
     public static String eyeText(Eyeballs.Verdict v) {
         if (v == null) return "Sin medir";
         return switch (v) {
             case V6_OK -> "IPv6 sana";
             case V6_SLOW -> "IPv6 lenta";
-            case V6_CONNECT_FAIL -> "IPv6 roto — algunas páginas cuelgan";
+            case V6_CONNECT_FAIL -> "IPv6 sin conexión: algunas páginas cuelgan";
             case V6_TLS_STALL -> "IPv6: TLS se atasca (agujero negro de MTU)";
             case V4_FAIL -> "IPv4 sin salida";
             case NO_V6 -> "Sin IPv6 global";
         };
     }
 
-    // ESTADO DE UNA PIERNA HACIA UN ANCLA: NO RESUELVE/NO CONECTA/TLS OK/TLS ATASCADO/TLS FALLA
+    /** Devuelve el texto de una pierna hacia un ancla. */
     public static String legText(Eyeballs.Leg l) {
-        if (l == null || !l.resolved()) return "—";
+        if (l == null || !l.resolved()) return "-";
         if (!l.connected()) return "sin conexión";
         if (l.tls()) return l.connectMs() + " ms · TLS correcto";
         if (l.tlsStall()) return l.connectMs() + " ms · TLS atasco";
         return l.connectMs() + " ms · TLS falla";
     }
 
+    /** Devuelve el estado de una pierna hacia un ancla. */
     public static State legState(Eyeballs.Leg l) {
         if (l == null || !l.resolved()) return State.NEUTRAL;
         if (!l.connected()) return State.BAD;
@@ -125,7 +130,7 @@ public final class PathVerdict {
 
     // ===================== NIC =====================
 
-    // AÑO DEL DRIVER A PARTIR DE UNA FECHA REG_SZ (M-D-AAAA O AAAA-M-D): PRIMER GRUPO DE 4 DIGITOS EN RANGO, O -1
+    /** Devuelve el año de un driver a partir de su fecha, o -1 si no se reconoce. */
     public static int driverYear(String date) {
         if (date == null || date.isBlank()) return -1;
         Matcher m = YEAR.matcher(date);
@@ -136,18 +141,20 @@ public final class PathVerdict {
         return -1;
     }
 
+    /** Indica si el driver supera la antigüedad máxima. */
     public static boolean driverOutdated(String date, int currentYear, int maxAgeYears) {
         int y = driverYear(date);
         return y > 0 && currentYear - y > maxAgeYears;
     }
 
+    /** Devuelve el estado de la antigüedad del driver, neutral si no hay fecha. */
     public static State driverState(String date, int currentYear) {
         int y = driverYear(date);
         if (y <= 0) return State.NEUTRAL;
         return currentYear - y > MAX_DRIVER_AGE ? State.AMBER : State.GOOD;
     }
 
-    // SALUD POR CONTADORES: TASA ACTUAL >0 = ROJO (ERRORES EN CURSO); SOLO ACUMULADO >0 = AMBAR; TODO 0 = VERDE
+    /** Devuelve el estado de los contadores de errores, rojo si hay tasa actual, ámbar si solo hay acumulado y verde si todo es cero. */
     public static State counterState(long inErrRate, long outErrRate, long inDiscRate, long outDiscRate,
                                      long inErr, long outErr, long inDisc, long outDisc) {
         if (inErrRate > 0 || outErrRate > 0 || inDiscRate > 0 || outDiscRate > 0) return State.BAD;
@@ -155,14 +162,14 @@ public final class PathVerdict {
         return State.GOOD;
     }
 
-    // ESTADO DEL MEDIO (mediaConnectState): 1 CONECTADO, 2 DESCONECTADO, OTRO DESCONOCIDO
+    /** Devuelve el estado del medio, donde 1 es conectado, 2 desconectado y otro valor desconocido. */
     public static State mediaState(int mediaConnectState) {
         if (mediaConnectState == 1) return State.GOOD;
         if (mediaConnectState == 2) return State.BAD;
         return State.NEUTRAL;
     }
 
-    // SOLO NICS FISICOS: EL BUS ES PCI O USB (SetupAPI TAMBIEN DEVUELVE MINIPUERTOS WAN Y VIRTUALES ROOT)
+    /** Indica si el bus corresponde a un NIC físico (PCI o USB). */
     public static boolean physicalBus(String busType) {
         if (busType == null) return false;
         String b = busType.toUpperCase();
@@ -171,7 +178,7 @@ public final class PathVerdict {
 
     // ===================== WIFI =====================
 
-    // CONTENCION DEL CANAL POR EMISORES ESTIMADOS COMPETIDORES: 0 LIMPIO, 1-2 AMBAR, >=3 ROJO
+    /** Devuelve el estado de la contención del canal, limpio con 0, ámbar con 1 o 2 y rojo desde 3. */
     public static State congestionState(int contention) {
         if (contention <= 0) return State.GOOD;
         return contention >= 3 ? State.BAD : State.AMBER;
@@ -179,6 +186,7 @@ public final class PathVerdict {
 
     // ===================== CGNAT =====================
 
+    /** Devuelve el texto de un criterio CGNAT. */
     public static String cgnatCriterionText(TopologyUpstream.CgnatCriterion c) {
         return switch (c) {
             case SHARED_RANGE -> "rango compartido 100.64/10 (a)";
@@ -189,7 +197,7 @@ public final class PathVerdict {
 
     // ===================== TUNEL / VPN EN LA RUTA POR DEFECTO =====================
 
-    // ¿HAY TUNEL/VIRTUAL EN LA RUTA POR DEFECTO? CATEGORIA TUNNEL/OTHER (PPP, WinTun) O BUS ROOT (VSWITCH, TAP)
+    /** Indica si hay un túnel o adaptador virtual en la ruta por defecto. */
     public static boolean tunnelInDefaultPath(Adapter.Category cat, String busType) {
         boolean virtualCat = cat == Adapter.Category.TUNNEL || cat == Adapter.Category.OTHER;
         boolean rootBus = busType != null && busType.equalsIgnoreCase("ROOT");

@@ -13,14 +13,13 @@ import mx.nexus.diagnosis.nativebridge.Wfp;
 import java.util.ArrayList;
 import java.util.List;
 
-// MAPEO PURO DE TLS, RAÍCES, PROXY, SERVICIOS, ETW Y DIAGNÓSTICO PROFUNDO A ESTADOS Y TEXTO EN ESPAÑOL.
-// COMPARTE LOS VEREDICTOS DE LA INTERFAZ Y EL REPORTE SIN DEPENDER DE JAVAFX.
+/** Mapeo puro de TLS, raíces, proxy, servicios, ETW y diagnóstico profundo a estados y texto, sin depender de JavaFX. */
 public final class InterferenceVerdict {
     private InterferenceVerdict() {}
 
     // ===================== TLS =====================
 
-    // SOLO INTERCEPTED Y UNTRUSTED_INTERCEPTOR SON ACUSACIONES (ALARMA); ANCHOR_GAP = INCONCLUSIVO
+    /** Devuelve el estado de TLS, donde solo la intercepción y el interceptor no confiable son alarma. */
     public static State tlsState(TlsInspect.State s) {
         if (s == null) return State.NEUTRAL;
         return switch (s) {
@@ -32,19 +31,20 @@ public final class InterferenceVerdict {
         };
     }
 
+    /** Devuelve el texto en español del veredicto TLS. */
     public static String tlsText(TlsInspect.State s) {
         if (s == null) return "Sin medir";
         return switch (s) {
             case CLEAN -> "Sin interceptación TLS";
-            case ANCHOR_GAP -> "Inconclusivo — desfase de generación cacerts";
+            case ANCHOR_GAP -> "Inconclusivo: desfase de generación cacerts";
             case DISTRUSTED_BY_WINDOWS -> "Nota: ancla confiada por cacerts, rechazada por Windows";
             case INTERCEPTED -> "Interceptación TLS detectada";
-            case UNTRUSTED_INTERCEPTOR -> "Interceptor no confiable — cadena rechazada por ambas tiendas";
-            case UNREACHABLE -> "Sin alcance — no se pudo medir";
+            case UNTRUSTED_INTERCEPTOR -> "Interceptor no confiable: cadena rechazada por ambas tiendas";
+            case UNREACHABLE -> "Sin alcance: no se pudo medir";
         };
     }
 
-    // SEVERIDAD DEL VEREDICTO TLS COMO ACUSACION: SOLO LAS VERDADERAS ALARMAS SON "alarm"
+    /** Devuelve la severidad del veredicto TLS, donde solo las alarmas reales dan "alarm". */
     public static String tlsSeverityLabel(TlsInspect.State s) {
         if (s == null) return "neutral";
         return switch (s) {
@@ -56,41 +56,43 @@ public final class InterferenceVerdict {
         };
     }
 
-    // TEXTO POR FILA DE CADENA TLS (ANCLA + ESTADO + DETALLE)
+    /** Devuelve el estado de una cadena TLS. */
     public static State chainState(TlsInspect.Chain c) {
         return tlsState(c.state());
     }
 
+    /** Devuelve el texto de estado de una cadena TLS. */
     public static String chainStateText(TlsInspect.Chain c) {
         return tlsText(c.state());
     }
 
     // ===================== ROOT STORE =====================
 
-    // BUCKET "SOSPECHOSO": ALARMA (ROJO) SI HAY >=1
+    /** Devuelve alarma si hay al menos una raíz sospechosa. */
     public static State suspiciousState(int count) {
         return count > 0 ? State.BAD : State.GOOD;
     }
 
-    // BUCKET "INSTALADO POR EL USUARIO": ALARMA SI HAY >=1 (SENAL FUERTE DE INTERCEPTACION LOCAL)
+    /** Devuelve alarma si hay raíces instaladas por el usuario, señal fuerte de interceptación local. */
     public static State userInstalledState(int count) {
         return count > 0 ? State.BAD : State.GOOD;
     }
 
-    // BUCKET "CADUCADO": NEUTRAL SIEMPRE (RAICES LEGACY CADUCADAS SON NORMALES EN WINDOWS)
+    /** Devuelve neutral siempre, porque las raíces legacy caducadas son normales en Windows. */
     public static State expiredState(List<RootStore.RootCert> suspicious) {
         // SOLO ES ALARMA SI ALGUNA CADUCADA TAMBIEN ES SOSPECHOSA
         for (RootStore.RootCert s: suspicious) if (s.expired()) return State.BAD;
         return State.NEUTRAL;
     }
 
-    // RESUMEN DEL ALMACEN DE RAICES: PEOR DE SOSPECHOSO Y USER-INSTALLED
+    /** Devuelve el peor estado entre las raíces sospechosas y las instaladas por el usuario. */
     public static State rootsOverall(RootStore.Audit a) {
         if (a == null) return State.NEUTRAL;
         if (!a.suspicious().isEmpty() || !a.userInstalled().isEmpty()) return State.BAD;
         return State.GOOD;
     }
 
+    /** Devuelve el resumen en texto de la auditoría del almacén de raíces. */
     public static String rootsText(RootStore.Audit a) {
         if (a == null) return "Sin auditoría";
         if (!a.userInstalled().isEmpty()) return a.userInstalled().size() + " raíz(ces) instalada(s) por el usuario";
@@ -100,8 +102,7 @@ public final class InterferenceVerdict {
 
     // ===================== PROXY / PAC / WPAD =====================
 
-    // autoDetect=true CON wpadResolves=false = POR DEFECTO DE WINDOWS (NEUTRAL); SI wpadResolves=true = CAUCION
-    // PROXY ACTIVO = INFORMACIONAL (NEUTRAL), NO UNA ALARMA POR SI SOLO
+    /** Devuelve el estado del proxy, neutral por defecto y con cautela si la autodetección WPAD resuelve. */
     public static State proxyState(ProxyConfig.ProxyState ps) {
         if (ps == null) return State.NEUTRAL;
         if (ps.wpadResolves()) return State.AMBER;
@@ -109,6 +110,7 @@ public final class InterferenceVerdict {
         return State.GOOD;
     }
 
+    /** Devuelve el texto del estado del proxy. */
     public static String proxyText(ProxyConfig.ProxyState ps) {
         if (ps == null) return "Sin datos de proxy";
         List<String> parts = new ArrayList<>();
@@ -121,19 +123,20 @@ public final class InterferenceVerdict {
             }
             if (p.autoDetect()) anyAutoDetect = true;
         }
-        if (ps.wpadResolves()) return "WPAD activo — algo contesta wpad en esta red";
+        if (ps.wpadResolves()) return "WPAD activo: algo contesta wpad en esta red";
         if (anyProxy) return "Proxy activo: " + String.join(", ", parts);
-        if (anyAutoDetect) return "WPAD activo — valor por defecto de Windows; sin respuesta WPAD en esta red";
+        if (anyAutoDetect) return "WPAD activo: valor por defecto de Windows, sin respuesta WPAD en esta red";
         return "Sin proxy configurado";
     }
 
-    // WPAD AUTO-DETECT: ESTADO PARA LA LINEA INFORMACIONAL
+    /** Devuelve el estado informativo de la autodetección WPAD. */
     public static State wpadState(ProxyConfig.ProxyState ps) {
         if (ps == null) return State.NEUTRAL;
         if (ps.wpadResolves()) return State.AMBER;
         return State.NEUTRAL;
     }
 
+    /** Devuelve el texto de la autodetección WPAD. */
     public static String wpadText(ProxyConfig.ProxyState ps) {
         if (ps == null) return "Sin datos";
         boolean autoDetect = false;
@@ -143,13 +146,13 @@ public final class InterferenceVerdict {
                 break;
             }
         if (!autoDetect) return "WPAD desactivado";
-        if (ps.wpadResolves()) return "WPAD activo — algo contesta wpad en esta red (¿quién?)";
-        return "WPAD activo — valor por defecto de Windows; sin respuesta WPAD en esta red";
+        if (ps.wpadResolves()) return "WPAD activo: algo contesta wpad en esta red (¿quién?)";
+        return "WPAD activo: valor por defecto de Windows, sin respuesta WPAD en esta red";
     }
 
     // ===================== SERVICIOS DE RED =====================
 
-    // BFE DETENIDO = CRITICO (RED ROTA); OTRO AUTO DETENIDO = CAUCION; TODO BIEN = VERDE
+    /** Devuelve el estado global de los servicios de red, crítico si BFE está detenido y con cautela si otro servicio automático lo está. */
     public static State serviceOverallState(List<NetServices.Service> services, boolean wifiPresent) {
         if (services == null || services.isEmpty()) return State.NEUTRAL;
         List<NetServices.Service> down = NetServices.stoppedButShouldRun(services, wifiPresent);
@@ -158,6 +161,7 @@ public final class InterferenceVerdict {
         return State.AMBER;
     }
 
+    /** Devuelve el texto del estado global de los servicios de red. */
     public static String serviceOverallText(List<NetServices.Service> services, boolean wifiPresent) {
         if (services == null || services.isEmpty()) return "Sin datos de servicios";
         List<NetServices.Service> down = NetServices.stoppedButShouldRun(services, wifiPresent);
@@ -167,7 +171,7 @@ public final class InterferenceVerdict {
         return "Detenido(s): " + String.join(", ", names);
     }
 
-    // ESTADO DE UN SERVICIO INDIVIDUAL: CORRIENDO = VERDE; DETENIDO+AUTO = ROJO; DETENIDO+MANUAL = NEUTRO
+    /** Devuelve el estado de un servicio, verde si corre, rojo si está detenido en automático y neutral si está detenido en manual. */
     public static State serviceState(NetServices.Service s) {
         if (s.running()) return State.GOOD;
         if (s.stopped() && s.automatic()) return State.BAD;
@@ -175,20 +179,21 @@ public final class InterferenceVerdict {
         return State.AMBER;
     }
 
+    /** Devuelve el texto del estado de un servicio. */
     public static String serviceStateText(NetServices.Service s) {
         return s.stateText() + " (" + s.startTypeText() + ")";
     }
 
     // ===================== ETW =====================
 
-    // ETW NO DISPONIBLE = ESPERADO PARA UN USUARIO ESTANDAR: INFORMACIONAL, NUNCA CAUCION
-    // CAPACIDAD EFECTIVA: UNA MUESTRA DEL HELPER YA INICIADA DEMUESTRA EL SEGUIMIENTO AUNQUE LA GUI SIGA SIN ELEVAR
+    /** Devuelve el estado de ETW, informativo si no está disponible y efectivo si una muestra del helper ya lo demostró. */
     public static State etwState(Etw.EtwCapability cap, Etw.Sample proven) {
         if (proven != null && proven.started()) return State.GOOD;
         if (cap == null) return State.NEUTRAL;
         return cap.available() ? State.GOOD : State.NEUTRAL;
     }
 
+    /** Devuelve el texto del estado de ETW. */
     public static String etwText(Etw.EtwCapability cap, Etw.Sample proven) {
         if (proven != null && proven.started())
             return "Seguimiento profundo disponible (mediante servicio auxiliar elevado)";
@@ -199,6 +204,7 @@ public final class InterferenceVerdict {
 
     // ===================== DIAGNOSTICO PROFUNDO =====================
 
+    /** Devuelve el estado del diagnóstico profundo. */
     public static State deepState(DeepDiagnosis.DeepResult r) {
         if (r == null) return State.NEUTRAL;
         return switch (r.state()) {
@@ -208,6 +214,7 @@ public final class InterferenceVerdict {
         };
     }
 
+    /** Devuelve el texto del diagnóstico profundo. */
     public static String deepText(DeepDiagnosis.DeepResult r) {
         if (r == null) return "Sin ejecutar";
         return switch (r.state()) {
@@ -217,7 +224,7 @@ public final class InterferenceVerdict {
         };
     }
 
-    // PUENTE REAL + DOS MEDIOS ACTIVOS ES RIESGO L2; ICS Y FORWARDING SON REENVIO L3 Y QUEDAN EN CAUCION.
+    /** Devuelve el estado de la auditoría de doble enlace, donde un puente real con dos medios activos es riesgo L2 y el reenvío queda con cautela. */
     public static State bridgeState(BridgeAudit.Audit audit) {
         if (audit == null) return State.NEUTRAL;
         return switch (audit.verdict()) {
@@ -228,6 +235,7 @@ public final class InterferenceVerdict {
         };
     }
 
+    /** Devuelve el texto de la auditoría de doble enlace. */
     public static String bridgeText(BridgeAudit.Audit audit) {
         if (audit == null) return "Sin verificar";
         return switch (audit.verdict()) {
@@ -240,14 +248,14 @@ public final class InterferenceVerdict {
         };
     }
 
-    // EL DETALLE ESTRUCTURADO USA UNA LÍNEA POR HECHO PARA QUE EL TOOLTIP NO SEA UNA FRANJA HORIZONTAL.
+    /** Devuelve el detalle de la auditoría de doble enlace con una línea por hecho. */
     public static String bridgeDetail(BridgeAudit.Audit audit) {
         if (audit == null || audit.reason() == null || audit.reason().isBlank())
             return "Auditoría de puente sin datos";
         return audit.reason().replace(" · ", "\n");
     }
 
-    // FILTROS WFP: RESUMEN INFORMACIONAL DE LA CAPA DE FILTRADO (¿QUIEN BLOQUEA?); VERDE = SE LEYERON TODAS LAS CAPAS
+    /** Devuelve el estado informativo del resumen de filtros WFP, verde si se leyeron todas las capas. */
     public static State filtersState(Wfp.FilterSummary f) {
         if (f == null || !f.opened()) return State.NEUTRAL;
         // CUALQUIER CAPA ALE DENEGADA (code!=0) ES LECTURA PARCIAL: AMBAR, NUNCA UN "SIN FILTROS" LIMPIO EN VERDE
@@ -255,6 +263,7 @@ public final class InterferenceVerdict {
         return f.total() > 0 ? State.GOOD : State.NEUTRAL;
     }
 
+    /** Devuelve el texto del resumen de filtros WFP. */
     public static String filtersText(Wfp.FilterSummary f) {
         if (f == null) return "Sin resumen de filtros";
         if (!f.opened()) return "Motor WFP no abierto · código " + f.code() + " (requiere elevación)";
@@ -276,12 +285,13 @@ public final class InterferenceVerdict {
         return b.toString();
     }
 
-    // MUESTRA ETW: SESION DE TRAZA ACOTADA DEL HELPER ELEVADO; VERDE = ARRANCO, NEUTRAL = REQUIERE ELEVACION
+    /** Devuelve el estado de la muestra ETW del helper elevado, verde si arrancó y neutral si requiere elevación. */
     public static State etwSampleState(Etw.Sample s) {
         if (s == null) return State.NEUTRAL;
         return s.started() ? State.GOOD : State.NEUTRAL;
     }
 
+    /** Devuelve el texto de la muestra ETW. */
     public static String etwSampleText(Etw.Sample s) {
         if (s == null) return "Sin muestra ETW";
         if (!s.started()) return "Sesión ETW no iniciada · código " + s.code() + " (requiere elevación)";
@@ -299,7 +309,7 @@ public final class InterferenceVerdict {
     private static final long RST_OUT_AMBER = 10;
     private static final long CONNFAIL_AMBER = 2, CONNFAIL_BAD = 8;
 
-    // RESUMEN DEL CONSUMIDOR POR EVENTO: NO INICIADO O SIN MAPEO = NEUTRAL HONESTO, NUNCA UN VERDE LIMPIO EN CERO
+    /** Devuelve el estado del consumidor de eventos ETW, neutral si no inició o no tiene mapeo. */
     public static State etwEventsState(Etw.Events e) {
         if (e == null || !e.started() || !e.mapped()) return State.NEUTRAL;
         if (e.retrans() >= RETRANS_BAD || e.rstIn() >= RST_IN_BAD || e.connFail() >= CONNFAIL_BAD) return State.BAD;
@@ -308,6 +318,7 @@ public final class InterferenceVerdict {
         return State.GOOD;
     }
 
+    /** Devuelve el texto del consumidor de eventos ETW. */
     public static String etwEventsText(Etw.Events e) {
         if (e == null) return "Sin resumen de eventos ETW";
         if (!e.started()) return "Consumidor ETW no iniciado · código " + e.code() + " (requiere elevación)";

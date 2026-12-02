@@ -92,6 +92,23 @@ class PdfReportTest {
     }
 
     @Test
+    void routerNatTcpLinkAndWindowsEventsPrintTheirFindingsTablesAndCounts() {
+        DiagnosisReport r = ReportCollector.collect(ReportFixtures.fullInput());
+        assertEquals(2, r.router().upnp().mappings().size());
+        assertEquals(State.BAD, r.router().fingerprint().state());
+        assertEquals(State.AMBER, r.nat().nat().state(), "the report keeps the raw NAT verdict");
+        assertEquals(State.NEUTRAL, ProbeVerdict.natNotice(r.nat().nat()), "a moderate NAT only informs");
+        assertEquals(3, r.windowsLog().recent().size());
+        String pdf = latin1(new PdfReportRenderer(false).render(r));
+        for (String text: List.of("Router y NAT", "UPnP IGD", "TR-064", "SIP ALG", "Salud TCP", "Enlace físico", "Eventos de red de Windows",
+                "Telnet abierto en el router", "Doble NAT", "10.13.99.146", "Xbox", "permanente", "Moderada", "Via: el puerto cambió",
+                "chrome.exe", "half duplex", "Deshabilitado", "Incidentes", "DHCPNAK", "10.0.0.1"))
+            assertTrue(pdf.contains(text), "falta en el PDF: " + text);
+        assertTrue(r.trace().hops().get(2).remembered());
+        assertTrue(pdf.contains("conocido"), "the remembered hop names itself in the trace table");
+    }
+
+    @Test
     void generatedReportLabelsAreInSpanish() {
         DiagnosisReport report = ReportCollector.collect(ReportFixtures.fullInput());
         String pdf = latin1(new PdfReportRenderer(false).render(report));
@@ -313,8 +330,9 @@ class PdfReportTest {
                                                        DiagnosisReport.LogExcerpt log) {
         return new DiagnosisReport(report.meta(), report.identity(), report.wans(), report.localConfig(),
                 report.ping(), report.trace(), report.bufferbloat(), report.bandwidth(), report.pmtu(),
-                report.dualStack(), report.hardware(), report.lan(), report.dnsChecks(), report.dns(),
-                report.interference(), report.topology(), report.portScan(), report.settings(), events, log);
+                report.dualStack(), report.tcp(), report.hardware(), report.link(), report.lan(), report.router(), report.nat(),
+                report.dnsChecks(), report.dns(), report.interference(), report.windowsLog(), report.topology(), report.portScan(),
+                report.settings(), events, log);
     }
 
     private static double baseline(String pdf, String text) {

@@ -96,7 +96,7 @@ class PathVerdictTest {
         assertTrue(PathVerdict.legText(stall).contains("atasco"));
         assertEquals(State.BAD, PathVerdict.legState(noConn));
         assertEquals(State.NEUTRAL, PathVerdict.legState(unres));
-        assertEquals("—", PathVerdict.legText(unres));
+        assertEquals("-", PathVerdict.legText(unres));
     }
 
     // ===================== NIC =====================

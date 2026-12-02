@@ -9,7 +9,17 @@ import mx.nexus.diagnosis.component.Eyeballs;
 import mx.nexus.diagnosis.data.State;
 import mx.nexus.diagnosis.nativebridge.NicHardware;
 import mx.nexus.diagnosis.nativebridge.Iphlp;
+import mx.nexus.diagnosis.component.Traceroute;
 import mx.nexus.diagnosis.data.EventLog;
+import mx.nexus.diagnosis.data.EventReport;
+import mx.nexus.diagnosis.data.Finding;
+import mx.nexus.diagnosis.data.FingerprintResult;
+import mx.nexus.diagnosis.data.LinkReport;
+import mx.nexus.diagnosis.data.NatResult;
+import mx.nexus.diagnosis.data.SipAlgResult;
+import mx.nexus.diagnosis.data.TcpReport;
+import mx.nexus.diagnosis.data.Tr064Result;
+import mx.nexus.diagnosis.data.UpnpResult;
 import mx.nexus.diagnosis.data.WifiLink;
 import mx.nexus.diagnosis.data.WifiState;
 import mx.nexus.diagnosis.data.LanAnomalies;
@@ -35,8 +45,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.zip.Deflater;
 
-// PDF 1.4 A4 SIN BIBLIOTECAS NI REFLEXIÓN: FUENTES BASE-14, WINANSI, PAGINACIÓN Y COMPRESIÓN DEFLATE.
-// USA LOS VEREDICTOS DEL MODELO; OMITE SECCIONES NULAS Y SEÑALA LAS MEDIDAS SIN RESULTADOS.
+/** Generador de PDF 1.4 A4 sin bibliotecas, con fuentes base-14, WinAnsi, paginación y compresión deflate. */
 public final class PdfReportRenderer {
 
     // ===================== GEOMETRIA A4 Y ESCALA =====================
@@ -83,6 +92,7 @@ public final class PdfReportRenderer {
 
     private final boolean compress;
 
+    /** Crea el generador. */
     public PdfReportRenderer() {
         this(true);
     }
@@ -92,7 +102,7 @@ public final class PdfReportRenderer {
         this.compress = compress;
     }
 
-    // GENERA EL PDF COMPLETO DEL REPORTE Y DEVUELVE SUS BYTES.
+    /** Genera el PDF completo del reporte y devuelve sus bytes. */
     public byte[] render(DiagnosisReport r) {
         Doc d = new Doc(compress);
         header(d, r.meta());
@@ -100,11 +110,14 @@ public final class PdfReportRenderer {
         if (r.wans() != null) wans(d, r.wans());
         if (r.localConfig() != null) localConfig(d, r.localConfig());
         if (r.lan() != null) lan(d, r.lan());
+        if (r.router() != null || r.nat() != null) routerAndNat(d, r.router(), r.nat());
         route(d, r);
         if (r.hardware() != null) hardware(d, r.hardware());
+        if (r.link() != null) link(d, r.link());
         if (r.dnsChecks() != null) dnsChecks(d, r.dnsChecks());
         if (r.dns() != null) dns(d, r.dns());
         if (r.interference() != null) interference(d, r.interference());
+        if (r.windowsLog() != null) windowsLog(d, r.windowsLog());
         if (r.topology() != null) topology(d, r.topology());
         if (r.portScan() != null) portScan(d, r.portScan());
         if (r.settings() != null) settings(d, r.settings());
@@ -114,7 +127,7 @@ public final class PdfReportRenderer {
         return d.build();
     }
 
-    // NOMBRE DE ARCHIVO PARA EL INSTANTE DADO EN MILISEGUNDOS DESDE EPOCH, CON LA ZONA HORARIA LOCAL.
+    /** Devuelve el nombre de archivo sugerido para el instante dado, con la zona horaria local. */
     public static String suggestedName(long atMillis) {
         return "nexus-diagnosis-report-" + Text.stamp(atMillis) + ".pdf";
     }
@@ -144,10 +157,10 @@ public final class PdfReportRenderer {
         PublicIdentity id = s.external();
         Asn asn = id == null ? null : id.asnV4(), egressAsn = s.upstream() == null ? null : s.upstream().egressAsn();
         d.field("ISP", Text.dash(id == null ? null : id.isp()) + (asn == null || asn.number() <= 0 ? "" : " · " + asn.label()), INK);
-        d.field("Prefijo ASN", asn == null ? "—" : join(text(asn.prefix()), asn.country(), " · "), INK);
+        d.field("Prefijo ASN", asn == null ? "-" : join(text(asn.prefix()), asn.country(), " · "), INK);
         d.field("IP pública v4", Text.dash(id == null ? null : text(id.publicV4())), INK);
         if (id != null && id.publicV6() != null) d.field("IP pública v6", id.publicV6().text(), INK);
-        d.field("Egreso", egressAsn == null ? "—" : Text.dash(egressAsn.name()) + (egressAsn.number() <= 0 ? "" : " · " + egressAsn.label()), INK);
+        d.field("Egreso", egressAsn == null ? "-" : Text.dash(egressAsn.name()) + (egressAsn.number() <= 0 ? "" : " · " + egressAsn.label()), INK);
         d.field("IP local v4", Text.dash(text(s.localV4())), INK);
         d.field("Puerta de enlace v4", Text.dash(text(s.gatewayV4())), INK);
         d.field("Capas NAT privadas", Integer.toString(s.upstream() == null ? 0 : s.upstream().privateLevels()), INK);
@@ -166,7 +179,7 @@ public final class PdfReportRenderer {
             String connection = Text.dash(link.name()) + "\nGUID: " + Text.dash(link.adapterId())
                     + "\nÍndice: " + link.ifIndex();
             String local = "IP local: " + link.source() + "\nPuerta de enlace: "
-                    + (link.gateway() == null ? "—" : link.gateway().text());
+                    + (link.gateway() == null ? "-" : link.gateway().text());
             String coverage = "Intentos/respuestas: " + path.attempted() + "/" + path.answered()
                     + "\nDestinos: " + path.destinations() + " · IP públicas: " + path.publics().size()
                     + "\nCobertura suficiente: " + yesNo(path.sufficient())
@@ -175,7 +188,7 @@ public final class PdfReportRenderer {
             for (Wan wan: path.wans())
                 wans.add((wan.hop() == null ? "Ruta privada no observada" : wan.hop().text()) + " → " + wan.publicIp()
                         + " · " + wan.flows() + " flujos · validada " + d.human(wan.validatedAt()));
-            rows.add(new String[]{connection, local, coverage, wans.isEmpty() ? "—" : String.join("\n", wans)});
+            rows.add(new String[]{connection, local, coverage, wans.isEmpty() ? "-" : String.join("\n", wans)});
         }
         d.table(new String[]{"Interfaz", "Ruta local", "Cobertura", "WAN validadas"},
                 new double[]{0.25, 0.22, 0.31, 0.22}, rows, "Sin conexiones candidatas · " + EMPTY);
@@ -187,10 +200,10 @@ public final class PdfReportRenderer {
         d.heading1("Configuración local");
         measured(d, s.at());
         Adapter primary = s.adapters().primary();
-        d.field("Adaptador activo", primary == null ? "—" : Text.dash(primary.friendly()), INK);
-        d.field("Puerta de enlace", primary == null ? "—" : join(text(primary.gatewayV4()), text(primary.gatewayV6()), " · "), INK);
+        d.field("Adaptador activo", primary == null ? "-" : Text.dash(primary.friendly()), INK);
+        d.field("Puerta de enlace", primary == null ? "-" : join(text(primary.gatewayV4()), text(primary.gatewayV6()), " · "), INK);
         d.field("MTU (v4 / v6)", primary == null ? "0 / 0" : primary.mtuV4() + " / " + primary.mtuV6(), INK);
-        d.field("DNS", primary == null ? "—" : list(primary.dns()), INK);
+        d.field("DNS", primary == null ? "-" : list(primary.dns()), INK);
         if (s.defaultRouteConflictV4()) d.field("Ruta por defecto", "conflicto: varias v4 empatadas en métrica", AMBER);
 
         d.heading2("Adaptadores");
@@ -217,7 +230,7 @@ public final class PdfReportRenderer {
         d.heading2("Rutas");
         List<String[]> rt = new ArrayList<>();
         for (Route r: s.adapters().routes()) {
-            rt.add(new String[]{r.destination().text(), r.nextHop() == null ? "—" : r.nextHop().text(),
+            rt.add(new String[]{r.destination().text(), r.nextHop() == null ? "-" : r.nextHop().text(),
                     Long.toString(r.metric()), Integer.toString(r.ifIndex()),
                     "Predeterminada: " + yesNo(r.isDefault()) + "\nBucle local: " + yesNo(r.loopback())});
         }
@@ -229,7 +242,7 @@ public final class PdfReportRenderer {
 
     private static void lan(Doc d, Lan s) {
         LanAnomalies lan = s.anomalies();
-        d.heading1("Anomalías de la LAN — Ethernet / Wi-Fi");
+        d.heading1("Anomalías de la LAN: Ethernet / Wi-Fi");
         measured(d, lan.at());
         d.field("Estado agregado", levelCode(s.level()), stateColor(state(s.level())));
 
@@ -343,11 +356,116 @@ public final class PdfReportRenderer {
                 new double[]{0.16, 0.16, 0.10, 0.25, 0.33}, conflicts, Text.dash(lan.conflictReason()));
     }
 
+    // ROUTER Y NAT: HUELLA, UPnP IGD CON SUS REDIRECCIONES, TR-064, NAT Y SIP ALG. CADA PARTE SIN MEDIR SE OMITE
+    private static void routerAndNat(Doc d, Router router, Nat nat) {
+        d.heading1("Router y NAT");
+        FingerprintResult fingerprint = router == null ? null : router.fingerprint();
+        if (fingerprint != null) {
+            d.heading2("Router");
+            measured(d, router.at());
+            d.field("Veredicto", Text.dash(fingerprint.summary()) + " [" + levelWord(fingerprint.state()) + "]", stateColor(fingerprint.state()));
+            d.field("Puerta de enlace", Text.dash(text(fingerprint.gateway())), INK);
+            d.field("Identidad", join(fingerprint.vendor(), fingerprint.model(), " ") + " · confianza " + fingerprint.confidence() + " %"
+                    + (fingerprint.firmware().isBlank() ? "" : " · firmware " + fingerprint.firmware()), INK);
+            d.field("Puertos abiertos", list(fingerprint.openPorts()), INK);
+            findings(d, fingerprint.findings());
+            List<String[]> evidence = new ArrayList<>();
+            for (FingerprintResult.Evidence signal: fingerprint.evidence())
+                evidence.add(new String[]{Text.dash(signal.source()), Text.dash(signal.value()), Text.dash(signal.vendor()),
+                        Integer.toString(signal.weight())});
+            d.table(new String[]{"Fuente", "Señal", "Fabricante", "Peso"}, new double[]{0.16, 0.50, 0.22, 0.12}, evidence,
+                    "Sin señales de identidad");
+        }
+        UpnpResult upnp = router == null ? null : router.upnp();
+        if (upnp != null) {
+            d.heading2("UPnP IGD");
+            if (fingerprint == null) measured(d, router.at());
+            d.field("Veredicto", Text.dash(upnp.summary()) + " [" + levelWord(upnp.state()) + "]", stateColor(upnp.state()));
+            if (upnp.present()) {
+                d.field("Equipo", join(Text.dash(upnp.friendlyName()), join(upnp.manufacturer(), upnp.modelName(), " "), " · ")
+                        + " · IGD:" + upnp.version() + " · " + Text.dash(text(upnp.host())), INK);
+                d.field("IP WAN del router", Text.dash(text(upnp.externalIp())) + (upnp.doubleNat() ? " · doble NAT"
+                        : upnp.cgnat() ? " · CGNAT del operador" : ""), upnp.doubleNat() || upnp.cgnat() ? AMBER : INK);
+                d.field("Conexión WAN", join(upnp.connectionStatus(), upnp.connectionType(), " · ") + " · NAT " + yesNo(upnp.natEnabled())
+                        + (upnp.uptimeSeconds() > 0 ? " · conectada hace " + EventLog.duration(upnp.uptimeSeconds() * 1000) : ""), INK);
+                if (upnp.downstreamBps() > 0 || upnp.upstreamBps() > 0)
+                    d.field("Enlace WAN", Text.dash(upnp.accessType()) + " · bajada " + rate(upnp.downstreamBps()) + " · subida "
+                            + rate(upnp.upstreamBps()), INK);
+            }
+            findings(d, upnp.findings());
+            if (upnp.present()) {
+                List<String[]> rows = new ArrayList<>();
+                for (UpnpResult.Mapping mapping: upnp.mappings())
+                    rows.add(new String[]{mapping.protocol() + " " + mapping.externalPort(), Text.dash(text(mapping.internalClient()))
+                            + ":" + mapping.internalPort(), yesNo(mapping.enabled()), mapping.leaseSeconds() == 0 ? "permanente"
+                            : EventLog.duration(mapping.leaseSeconds() * 1000), Text.dash(mapping.remoteHost()), Text.dash(mapping.description())});
+                d.table(new String[]{"Puerto público", "Equipo interno", "Activa", "Vence", "Remitente", "Descripción"},
+                        new double[]{0.14, 0.22, 0.09, 0.13, 0.14, 0.28}, rows, "Sin redirecciones de puertos");
+                if (upnp.truncated()) d.para("El router tiene más redirecciones de las que se leyeron.", F1, TBL, MUTED, 0);
+            }
+        }
+        Tr064Result tr064 = router == null ? null : router.tr064();
+        if (tr064 != null) {
+            d.heading2("TR-064");
+            if (fingerprint == null && upnp == null) measured(d, router.at());
+            d.field("Veredicto", Text.dash(tr064.summary()) + " [" + levelWord(tr064.state()) + "]", stateColor(tr064.state()));
+            if (tr064.present()) {
+                d.field("Equipo", join(tr064.manufacturer(), join(tr064.modelName(), tr064.modelNumber(), " "), " ") + " · puerto "
+                        + tr064.port() + " · HTTPS 49443 " + (tr064.https() ? "abierto" : "cerrado"), INK);
+                d.field("Versión", join(tr064.softwareVersion(), tr064.hardwareVersion(), " · "), INK);
+                d.field("Servicios", list(tr064.services()), INK);
+                List<String[]> rows = new ArrayList<>();
+                for (Tr064Result.Action action: tr064.actions())
+                    rows.add(new String[]{Text.dash(action.service()) + "\n" + Text.dash(action.action()), action.access().label(),
+                            Text.dash(action.detail())});
+                d.table(new String[]{"Acción", "Acceso", "Detalle"}, new double[]{0.34, 0.18, 0.48}, rows, "Sin acciones probadas");
+            }
+            findings(d, tr064.findings());
+        }
+        if (nat == null) return;
+        NatResult behavior = nat.nat();
+        if (behavior != null) {
+            d.heading2("NAT");
+            measured(d, nat.at());
+            d.field("Veredicto", "NAT " + behavior.gaming().label() + " · " + behavior.classic().label() + " [" + levelWord(behavior.state())
+                    + "]", stateColor(ProbeVerdict.natNotice(behavior)));
+            d.field("Explicación", Text.dash(behavior.summary()), INK);
+            d.field("Mapeo y filtrado", behavior.mapping().label() + " · " + behavior.filtering().label(), INK);
+            d.field("Hairpinning", behavior.hairpin().label(), INK);
+            d.field("Direcciones", "local " + Text.dash(text(behavior.localIp())) + ":" + behavior.localPort() + " · pública "
+                    + Text.dash(text(behavior.publicIp())) + ":" + behavior.publicPort() + (behavior.cgnat() ? " · CGNAT" : "")
+                    + (behavior.udpBlocked() ? " · UDP bloqueado" : ""), INK);
+            d.field("Servidor STUN", Text.dash(behavior.server()), MUTED);
+        }
+        SipAlgResult sip = nat.sipAlg();
+        if (sip == null) return;
+        d.heading2("SIP ALG");
+        if (behavior == null) measured(d, nat.at());
+        d.field("Veredicto", sip.verdict().label() + " [" + levelWord(sip.state()) + "]", stateColor(sip.state()));
+        d.field("Explicación", Text.dash(sip.summary()), INK);
+        if (!sip.advice().isBlank()) d.field("Consejo", sip.advice(), stateColor(sip.state()));
+        d.field("Prueba", "puerto local " + sip.localPort() + " · IP vista por los servidores " + Text.dash(text(sip.received())), INK);
+        List<String[]> rows = new ArrayList<>();
+        for (SipAlgResult.Probe probe: sip.probes())
+            rows.add(new String[]{Text.dash(probe.server()), probe.transport() + " " + probe.port(), probe.answered() ? "SIP " + probe.status()
+                    : "sin respuesta", probe.differences().isEmpty() ? "sin cambios" : String.join("\n", probe.differences())});
+        d.table(new String[]{"Servidor", "Transporte", "Respuesta", "Cabeceras alteradas"}, new double[]{0.26, 0.16, 0.16, 0.42}, rows,
+                "Sin peticiones enviadas");
+    }
+
+    // OBSERVACIONES DE UNA PRUEBA CON SU GRAVEDAD EN TEXTO: UNA NEUTRAL SOLO INFORMA
+    private static void findings(Doc d, List<Finding> findings) {
+        List<String[]> rows = new ArrayList<>();
+        for (Finding finding: findings)
+            rows.add(new String[]{ProbeVerdict.findingText(finding.state()), Text.dash(finding.title()), Text.dash(finding.detail())});
+        d.table(new String[]{"Gravedad", "Observación", "Detalle"}, new double[]{0.14, 0.28, 0.58}, rows, "Sin observaciones");
+    }
+
     // ===================== RUTA Y ENLACE (SECCIONES PLANAS AGRUPADAS) =====================
 
     private static void route(Doc d, DiagnosisReport r) {
         if (r.ping() == null && r.trace() == null && r.bufferbloat() == null && r.bandwidth() == null
-                && r.pmtu() == null && r.dualStack() == null) return;
+                && r.pmtu() == null && r.dualStack() == null && r.tcp() == null) return;
         d.heading1("Ruta y enlace");
         if (r.ping() != null) ping(d, r.ping());
         if (r.trace() != null) trace(d, r.trace());
@@ -355,6 +473,7 @@ public final class PdfReportRenderer {
         if (r.bandwidth() != null) bandwidth(d, r.bandwidth());
         if (r.pmtu() != null) pmtu(d, r.pmtu());
         if (r.dualStack() != null) dualStack(d, r.dualStack());
+        if (r.tcp() != null) tcp(d, r.tcp());
     }
 
     private static void ping(Doc d, Ping s) {
@@ -393,8 +512,10 @@ public final class PdfReportRenderer {
         List<String[]> rows = new ArrayList<>();
         for (int index = 0; index < hops.size(); index++) {
             Hop h = hops.get(index);
-            String ip = h.ok() ? h.ip().text() : "· · ·";
-            String est = h.ok() ? "respondió " + Text.dash(h.ms()) : "sin respuesta";
+            // UN SALTO MUDO DE UNA RUTA IGUAL A LA ANTERIOR NOMBRA SU ULTIMO ROUTER, SIN CONTAR COMO RESPUESTA
+            String ip = h.ok() ? h.ip().text() : h.remembered() ? h.known().text() : "· · ·";
+            String est = h.ok() ? "respondió " + Text.dash(h.ms()) : h.remembered()
+                    ? "sin respuesta · " + Traceroute.REMEMBERED + ", visto " + stamp(d, h.knownAt()) : "sin respuesta";
             rows.add(anyHost ? new String[]{Integer.toString(index + 1), ip, Text.dash(h.host()), est}
                     : new String[]{Integer.toString(index + 1), ip, est});
         }
@@ -426,7 +547,7 @@ public final class PdfReportRenderer {
         if (s.ok()) {
             d.field("Descarga", Text.dash(s.dlRate()), GREEN);
             d.field("Subida", Text.dash(s.ulRate()), GREEN);
-            d.field("Jitter", s.jitterMs() != null ? Math.round(s.jitterMs()) + " ms" : "—", INK);
+            d.field("Jitter", s.jitterMs() != null ? Math.round(s.jitterMs()) + " ms" : "-", INK);
         } else {
             d.field("Estado", "error", RED);
             d.field("Motivo", Text.dash(s.reason()), RED);
@@ -467,11 +588,35 @@ public final class PdfReportRenderer {
     }
 
     private static String legText(Eyeballs.Leg l, String text, State state) {
-        if (l == null) return "—";
+        if (l == null) return "-";
         return Text.dash(text) + " [" + Text.dash(text(state)) + "]\nDirección: " + Text.dash(l.addr() == null ? null : l.addr().text())
                 + "\nResuelta: " + yesNo(l.resolved()) + " · Conectada: " + yesNo(l.connected())
                 + " · TCP: " + l.connectMs() + " ms\nTLS: " + yesNo(l.tls()) + " · " + l.tlsMs()
                 + " ms · Bloqueo TLS: " + yesNo(l.tlsStall());
+    }
+
+    // SALUD TCP DE LAS CONEXIONES ACTIVAS: RETRANSMISION, RTT Y TIEMPO LIMITADO, CON LAS CONEXIONES DE MAS BYTES
+    private static void tcp(Doc d, TcpReport s) {
+        d.heading2("Salud TCP");
+        measured(d, s.at());
+        d.field("Veredicto", Text.dash(s.verdict()) + " [" + levelWord(s.state()) + "]", stateColor(s.state()));
+        d.field("Medición", ProbeVerdict.tcpOutcomeText(s.outcome()) + " · ventana " + s.windowMs() + " ms · " + s.sampled() + " de "
+                + s.established() + " conexiones", INK);
+        if (s.outcome() == TcpReport.Outcome.OK) {
+            d.field("Retransmisión", fmt(s.retransRatio() * 100) + " % (" + s.retransSegs() + " de " + s.segsOut() + " segmentos) · RTO "
+                    + s.timeouts() + " · rápidas " + s.fastRetrans(), INK);
+            d.field("RTT", Text.msOrDash(s.smoothedRttMs()) + " suavizado · mín " + Text.msOrDash(s.minRttMs()) + " · máx "
+                    + Text.msOrDash(s.maxRttMs()) + " · variación " + Text.msOrDash(s.rttVarMs()), INK);
+            d.field("Tiempo limitado", "receptor " + s.rwinLimitedMs() + " ms en " + s.rwinLimitedFlows() + " conexiones · congestión "
+                    + s.cwndLimitedMs() + " ms · emisor " + s.sndLimitedMs() + " ms", INK);
+        }
+        for (String note: s.notes()) d.field("Nota", note, MUTED);
+        List<String[]> rows = new ArrayList<>();
+        for (TcpReport.Flow flow: s.flows())
+            rows.add(new String[]{Text.dash(flow.process()) + " (" + flow.pid() + ")", Text.dash(text(flow.remote())) + ":" + flow.remotePort(),
+                    flow.bytes() + " B", fmt(flow.retransRatio() * 100) + " %", Text.msOrDash(flow.smoothedRttMs())});
+        if (!rows.isEmpty()) d.table(new String[]{"Proceso", "Remoto", "Bytes", "Retransmisión", "RTT"},
+                new double[]{0.28, 0.30, 0.16, 0.14, 0.12}, rows, EMPTY);
     }
 
     // ===================== HARDWARE =====================
@@ -480,7 +625,7 @@ public final class PdfReportRenderer {
         d.heading1("Hardware");
         measured(d, s.at());
         Nic n = s.nic();
-        d.heading2("NIC — hardware y controlador");
+        d.heading2("NIC: hardware y controlador");
         if (n == null) {
             d.para("Sin datos del NIC activo", F1, BODY, MUTED, 0);
         } else {
@@ -491,27 +636,27 @@ public final class PdfReportRenderer {
             d.field("Categoría", categoryWord(a.category()) + " [" + a.category() + "] · Activo: " + yesNo(a.up()), INK);
             d.field("Enlace TX/RX", rate(a.txSpeed()) + " / " + rate(a.rxSpeed()), INK);
             State media = n.mediaState();
-            String mediaWord = media == null ? "—" : switch (media) {
+            String mediaWord = media == null ? "-" : switch (media) {
                 case GOOD -> "conectado";
                 case BAD -> "desconectado";
-                case AMBER, NEUTRAL -> "desconocido";
+                case AMBER, NEUTRAL, DISABLED -> "desconocido";
             };
             d.field("Medio", mediaWord + " [" + media + "] · código " + (st == null ? -1 : st.mediaConnectState()), stateColor(media));
-            String drv = dev == null ? "—" : join(join(dev.driverProvider(), dev.driverVersion(), " "), dev.driverDate(), " · ");
+            String drv = dev == null ? "-" : join(join(dev.driverProvider(), dev.driverVersion(), " "), dev.driverDate(), " · ");
             d.field("Controlador", drv + " · año " + n.driverYear() + " · desactualizado: "
                     + yesNo(n.driverState() == State.AMBER) + " [" + n.driverState() + "]", stateColor(n.driverState()));
             d.field("Problema", Text.dash(dev == null ? null : dev.problemText()) + " · código " + (dev == null ? -1 : dev.problemCode()),
                     dev != null && dev.problemCode() > 0 ? RED : INK);
-            d.field("Contadores", st == null ? "—" : "errores entrada/salida " + st.inErrors() + "/" + st.outErrors()
+            d.field("Contadores", st == null ? "-" : "errores entrada/salida " + st.inErrors() + "/" + st.outErrors()
                     + " · descartes entrada/salida " + st.inDiscards() + "/" + st.outDiscards(), stateColor(n.counterState()));
-            d.field("Tasas de contadores", n.health().inErrorsPerSec() < 0 ? "—" : "errores entrada/salida " + n.health().inErrorsPerSec() + "/"
+            d.field("Tasas de contadores", n.health().inErrorsPerSec() < 0 ? "-" : "errores entrada/salida " + n.health().inErrorsPerSec() + "/"
                             + n.health().outErrorsPerSec() + " por s · descartes entrada/salida " + n.health().inDiscardsPerSec() + "/"
                             + n.health().outDiscardsPerSec() + " por s [" + n.counterState() + "]",
                     stateColor(n.counterState()));
         }
 
         Wifi w = s.wifi();
-        d.heading2("Wi-Fi — radio y congestión");
+        d.heading2("Wi-Fi: radio y congestión");
         if (w == null || !w.state().present()) {
             d.para("Sin radio Wi-Fi en el equipo", F1, BODY, MUTED, 0);
             return;
@@ -519,11 +664,11 @@ public final class PdfReportRenderer {
         WifiState radio = w.state();
         WifiLink l = radio.link();
         d.field("Estado de radio", "Presente: " + yesNo(radio.present()) + " · Conectada: " + yesNo(radio.connected()), INK);
-        d.field("Conexión", !radio.connected() ? "no asociado" : l == null ? "—"
+        d.field("Conexión", !radio.connected() ? "no asociado" : l == null ? "-"
                 : Text.dash(l.ssid()) + " · BSSID " + Text.dash(text(l.bssid())) + " · " + Text.dash(l.phy()) + " · " + w.signalPct() + "%", INK);
-        d.field("Enlace", l == null ? "—" : "RX " + l.rxKbps() + " / TX " + l.txKbps() + " kbps", INK);
-        d.field("Seguridad", l == null ? "—" : join(l.auth(), l.cipher(), " "), INK);
-        d.field("Canal", l == null ? "—" : l.channel() + " (" + Text.dash(l.band()) + ")", INK);
+        d.field("Enlace", l == null ? "-" : "RX " + l.rxKbps() + " / TX " + l.txKbps() + " kbps", INK);
+        d.field("Seguridad", l == null ? "-" : join(l.auth(), l.cipher(), " "), INK);
+        d.field("Canal", l == null ? "-" : l.channel() + " (" + Text.dash(l.band()) + ")", INK);
         d.field("Ocupación del canal", w.contention() + " emisores estimados competidores",
                 stateColor(w.congestionState()));
         List<String[]> scan = new ArrayList<>();
@@ -531,11 +676,33 @@ public final class PdfReportRenderer {
             List<String> bands = new ArrayList<>();
             for (WifiState.BandSignal band: point.bands())
                 bands.add(Text.dash(band.band()) + ": " + band.rssiDbm() + " dBm · canales " + list(band.channels()));
-            String ssids = point.ssids().isEmpty() ? "—" : String.join(" / ", point.ssids());
+            String ssids = point.ssids().isEmpty() ? "-" : String.join(" / ", point.ssids());
             scan.add(new String[]{ssids, list(point.bssids()), point.rssiDbm() + " dBm", list(bands)});
         }
         d.table(new String[]{"SSID", "BSSID", "RSSI agregado", "Bandas, RSSI y canales"},
                 new double[]{0.23, 0.25, 0.16, 0.36}, scan, "Sin APs visibles");
+    }
+
+    // ENLACE FISICO: VELOCIDAD, DUPLEX Y AJUSTE DE CADA PUERTO CON SUS ERRORES DE LA MUESTRA Y SUS HALLAZGOS
+    private static void link(Doc d, LinkReport s) {
+        d.heading1("Enlace físico (L1/L2)");
+        measured(d, s.at());
+        d.field("Veredicto", Text.dash(s.verdict()) + " [" + levelWord(s.state()) + "]", stateColor(s.state()));
+        d.field("Muestra", s.sampleMs() + " ms", INK);
+        List<String[]> rows = new ArrayList<>();
+        for (LinkReport.Port port: s.ports()) {
+            boolean wifi = port.medium() == LinkReport.Medium.WIFI;
+            String speed = !port.connected() ? "sin enlace" : rate(port.txBps()) + " / " + rate(port.rxBps())
+                    + (wifi ? "" : "\n" + ProbeVerdict.duplexText(port.duplex()) + (port.forced() ? "\nforzado: " + Text.dash(port.configured())
+                    : "\nautomático")) + (port.maxBps() > 0 ? "\nmáx. " + rate(port.maxBps()) : "");
+            String counters = port.packets() + " paquetes\nerrores " + port.inErrors() + "/" + port.outErrors() + " · descartes "
+                    + port.inDiscards() + "/" + port.outDiscards() + (port.signalPct() >= 0 ? "\nseñal " + port.signalPct() + " % · "
+                    + Text.dash(port.phy()) : "");
+            rows.add(new String[]{Text.dash(port.name()) + "\n" + Text.dash(port.description()), wifi ? "Wi-Fi" : "Ethernet", speed,
+                    counters, levelWord(port.state()) + "\n" + String.join("\n", port.findings())});
+        }
+        d.table(new String[]{"Puerto", "Medio", "Velocidad y dúplex", "Contadores", "Veredicto"},
+                new double[]{0.22, 0.10, 0.20, 0.20, 0.28}, rows, "Sin adaptadores físicos · " + EMPTY);
     }
 
     // ===================== SALUD DE DNS =====================
@@ -549,8 +716,8 @@ public final class PdfReportRenderer {
             String identity = Text.dash(resolver.name()) + "\n" + Text.dash(text(resolver.ip()))
                     + "\nMedido: " + stamp(d, resolver.at());
             String records = "Respuestas: " + resolver.ok() + "/" + resolver.total()
-                    + "\nPromedio: " + (resolver.averageMs() != null ? Text.ms(resolver.averageMs()) : "—");
-            String dnssec = "Latencia: " + (resolver.dnssecMs() >= 0 ? Text.ms(resolver.dnssecMs()) : "—")
+                    + "\nPromedio: " + (resolver.averageMs() != null ? Text.ms(resolver.averageMs()) : "-");
+            String dnssec = "Latencia: " + (resolver.dnssecMs() >= 0 ? Text.ms(resolver.dnssecMs()) : "-")
                     + "\nBandera AD: " + yesNo(resolver.ad()) + " · SERVFAIL: " + yesNo(resolver.dnssecFail());
             rows.add(new String[]{identity, records, dnssec});
         }
@@ -722,6 +889,32 @@ public final class PdfReportRenderer {
 
     // ===================== TOPOLOGIA =====================
 
+    // EVENTOS DE RED DE WINDOWS: CONTEOS POR CATEGORIA, CANALES LEIDOS Y LOS EVENTOS MAS RECIENTES
+    private static void windowsLog(Doc d, WindowsLog s) {
+        d.heading1("Eventos de red de Windows");
+        measured(d, s.at());
+        d.field("Veredicto", Text.dash(s.verdict()) + " [" + levelWord(s.state()) + "]", stateColor(s.state()));
+        d.field("Ventana", EventLog.duration(s.windowMs()), INK);
+        List<String[]> counts = new ArrayList<>();
+        for (EventReport.Count count: s.counts())
+            counts.add(new String[]{count.category().label(), Integer.toString(count.total()), Integer.toString(count.errors()),
+                    Integer.toString(count.warnings()), Integer.toString(count.lastHour()), Integer.toString(count.incidents())});
+        d.table(new String[]{"Categoría", "Total", "Errores", "Avisos", "Última hora", "Incidentes"},
+                new double[]{0.30, 0.14, 0.14, 0.14, 0.14, 0.14}, counts, "Sin eventos de red en la ventana");
+        List<String[]> channels = new ArrayList<>();
+        for (EventReport.Channel channel: s.channels())
+            channels.add(new String[]{channel.name(), ProbeVerdict.channelText(channel.status()) + (channel.code() == 0 ? ""
+                    : " · código " + channel.code()), channel.events() + (channel.truncated() ? " (tope)" : "")});
+        d.table(new String[]{"Canal", "Estado", "Eventos"}, new double[]{0.56, 0.26, 0.18}, channels, "Sin canales consultados");
+        List<String[]> recent = new ArrayList<>();
+        for (EventReport.Event event: s.recent())
+            recent.add(new String[]{stamp(d, event.at()), ProbeVerdict.levelText(event.level()) + (event.incident() ? "\nincidente" : ""),
+                    event.category().label(), Text.dash(event.explanation()) + "\n" + event.provider() + " " + event.id()
+                    + (event.message().isBlank() ? "" : "\n" + event.message())});
+        d.table(new String[]{"Fecha", "Nivel", "Categoría", "Evento"}, new double[]{0.22, 0.13, 0.15, 0.50}, recent,
+                "Sin eventos recientes");
+    }
+
     private static void topology(Doc d, Topology s) {
         d.heading1("Dispositivos en la red local");
         d.field("Actualización del inventario", stamp(d, s.at()), MUTED);
@@ -749,15 +942,15 @@ public final class PdfReportRenderer {
             for (Device dev: sub.devices()) {
                 String identity = "Nombre: " + Text.dash(dev.name().isBlank() ? dev.ip().text() : dev.name())
                         + "\nNombre anunciado: " + Text.dash(dev.hostname())
-                        + "\nTipo: " + (dev.kind() == null ? "—" : dev.kind().label()) + " · Fabricante: " + Text.dash(dev.vendor())
+                        + "\nTipo: " + (dev.kind() == null ? "-" : dev.kind().label()) + " · Fabricante: " + Text.dash(dev.vendor())
                         + "\nRouter: " + yesNo(dev.router()) + " · Respuesta reciente: " + yesNo(dev.presence() != Device.Presence.UNRESPONSIVE);
-                String addresses = "IPv4: " + (dev.ip().v6() ? "—" : dev.ip().text()) + "\nMAC: " + Text.dash(text(dev.mac()))
+                String addresses = "IPv4: " + (dev.ip().v6() ? "-" : dev.ip().text()) + "\nMAC: " + Text.dash(text(dev.mac()))
                         + "\nIPv6 pública: " + list(dev.v6(true)) + "\nIPv6 local: " + list(dev.v6(false));
-                String evidence = "—";
+                String evidence = "-";
                 if (dev.evidence() != null) {
                     evidence = Text.dash(dev.evidence().label()) + "\nFuente IPv6: "
                             + dev.evidence().ipv6Source().name() + "\nAnuncios de móvil: "
-                            + (dev.evidence().mobile() ? String.join(" + ", dev.evidence().sources()) : "—")
+                            + (dev.evidence().mobile() ? String.join(" + ", dev.evidence().sources()) : "-")
                             + " · ADB conecta/empareja/heredado: " + yesNo(dev.evidence().adbConnect()) + "/"
                             + yesNo(dev.evidence().adbPairing()) + "/" + yesNo(dev.evidence().adbLegacy())
                             + "\nModelo: " + Text.dash(dev.evidence().model()) + " · Nombre: " + Text.dash(dev.evidence().announcedName())
@@ -813,7 +1006,7 @@ public final class PdfReportRenderer {
         for (EventLog.Entry event: s.entries()) {
             String dates = "Inicio: " + stamp(d, event.at()) + "\nActualizado: " + stamp(d, event.updatedAt());
             String state = levelCode(event.state()) + "\nActivo: " + yesNo(event.active());
-            String incident = "Incidente relacionado: " + (event.incidentId() > 0 ? "#" + event.incidentId() : "—")
+            String incident = "Incidente relacionado: " + (event.incidentId() > 0 ? "#" + event.incidentId() : "-")
                     + "\nDuración: " + event.durationMs() + " ms\nSíntomas: " + event.symptoms();
             String detail = Text.dash(event.title()) + "\n" + Text.dash(event.detail());
             rows.add(new String[]{"#" + event.id(), dates, state, incident, detail});
@@ -846,7 +1039,7 @@ public final class PdfReportRenderer {
             case GOOD -> GREEN;
             case BAD -> RED;
             case AMBER -> AMBER;
-            case NEUTRAL -> MUTED;
+            case NEUTRAL, DISABLED -> MUTED;
         };
     }
 
@@ -868,6 +1061,7 @@ public final class PdfReportRenderer {
             case AMBER -> "advertencia";
             case BAD -> "problema";
             case NEUTRAL -> "inconcluso";
+            case DISABLED -> "deshabilitado";
         };
     }
 
@@ -883,7 +1077,7 @@ public final class PdfReportRenderer {
     }
 
     private static String categoryWord(Adapter.Category category) {
-        if (category == null) return "—";
+        if (category == null) return "-";
         return switch (category) {
             case ETHERNET -> "Ethernet";
             case WIFI -> "Wi-Fi";
@@ -919,15 +1113,15 @@ public final class PdfReportRenderer {
     }
 
     private static String rate(long bps) {
-        return bps >= 0 ? Text.rateLine(bps / 1_000_000.0) : "—";
+        return bps >= 0 ? Text.rateLine(bps / 1_000_000.0) : "-";
     }
 
     private static String number(Double value) {
-        return value != null ? fmt(value) : "—";
+        return value != null ? fmt(value) : "-";
     }
 
     private static String list(List<?> values) {
-        return values == null || values.isEmpty() ? "—" : String.join(", ", values.stream().map(String::valueOf).toList());
+        return values == null || values.isEmpty() ? "-" : String.join(", ", values.stream().map(String::valueOf).toList());
     }
 
     // TEXTO CANONICO DE UN VALOR TIPADO (IP, MAC, PREFIJO); null SI FALTA
@@ -937,7 +1131,7 @@ public final class PdfReportRenderer {
 
     private static String join(String a, String b, String sep) {
         boolean ba = a == null || a.isBlank(), bb = b == null || b.isBlank();
-        if (ba && bb) return "—";
+        if (ba && bb) return "-";
         if (ba) return b;
         if (bb) return a;
         return a + sep + b;
@@ -1037,7 +1231,7 @@ public final class PdfReportRenderer {
 
         // ETIQUETA EN NEGRITA + VALOR COLOREADO CON SANGRIA COLGANTE; SI LA ETIQUETA ES MUY LARGA, VALOR APARTE
         void field(String label, String value, double[] valColor) {
-            String v = value == null || value.isBlank() ? "—" : value;
+            String v = value == null || value.isBlank() ? "-" : value;
             double lead = leading(BODY);
             String lab = label + ":";
             double lw = textWidth(lab, F2, BODY);
@@ -1334,7 +1528,7 @@ public final class PdfReportRenderer {
             case '”' -> 0x94;
             case '•' -> 0x95;
             case '–' -> 0x96;
-            case '—' -> 0x97;
+            case 0x2014 -> 0x97;
             case '˜' -> 0x98;
             case '™' -> 0x99;
             case 'š' -> 0x9A;

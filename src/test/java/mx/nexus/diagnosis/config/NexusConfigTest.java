@@ -2,6 +2,7 @@ package mx.nexus.diagnosis.config;
 
 import me.srrapero720.waterconfig.ConfigSpec;
 import me.srrapero720.waterconfig.WaterConfig;
+import mx.nexus.diagnosis.config.NexusConfig.Background;
 import mx.nexus.diagnosis.config.NexusConfig.Bandwidth;
 import mx.nexus.diagnosis.config.NexusConfig.BandwidthTiming;
 import mx.nexus.diagnosis.config.NexusConfig.Deep;
@@ -71,12 +72,28 @@ class NexusConfigTest {
                 defaults.monitor().devicesSec}) assertEquals(5, seconds);
         assertEquals(15, defaults.monitor().dnsSec);
         assertTrue(defaults.timeouts().dualStackBudgetMs < defaults.monitor().dualStackSec * 1000L);
+        // LAS PRUEBAS DE ROUTER, NAT Y TCP GENERAN TRAFICO CADA DIEZ MINUTOS. LOS EVENTOS DE WINDOWS SON UNA LECTURA LOCAL
+        assertEquals(List.of(600, 600, 600, 60), List.of(defaults.monitor().tcpSec, defaults.monitor().natSec,
+                defaults.monitor().routerSec, defaults.monitor().eventsSec));
+        assertEquals(List.of(1500, 2500, 2500), List.of(defaults.timeouts().natMs, defaults.timeouts().sipMs, defaults.lan().upnpMs));
+        assertEquals("Router, UPnP y TR-064", NexusConfig.entry("monitor.routerSec").label());
+        // EL SEGUNDO PLANO ARRANCA APAGADO Y ES EL PRIMER GRUPO DEL ARCHIVO
+        assertFalse(defaults.background().scanner);
+        assertFalse(defaults.background().mcp);
+        assertFalse(defaults.background().enabled());
+        assertEquals(5, defaults.background().pingSec);
+        assertEquals(5, defaults.background().traceMin);
+        assertEquals("min", NexusConfig.entry("background.traceMin").unit());
+        assertEquals(300, NexusConfig.entry("background.pingSec").max());
+        assertEquals("Escáner persistente", NexusConfig.entry("background.scanner").label());
+        assertEquals("MCP en segundo plano", NexusConfig.entry("background.mcp").label());
+        assertEquals("Segundo plano", NexusConfig.group(Background.class).label());
     }
 
     @Test
     void groupsDescribeEveryTomlFieldWithLabelUnitAndBounds() {
         Set<String> ids = new HashSet<>();
-        assertEquals(List.of("ping", "traceroute", "vpn", "bandwidth", "wifi", "dns", "ipv6", "monitor", "timeouts", "lan",
+        assertEquals(List.of("background", "ping", "traceroute", "vpn", "bandwidth", "wifi", "dns", "ipv6", "monitor", "timeouts", "lan",
                 "bandwidthTiming", "deep"), GROUPS.stream().map(Group::name).toList());
         for (Group group: GROUPS) {
             assertFalse(group.label().isBlank(), group.name());
@@ -90,7 +107,7 @@ class NexusConfigTest {
                 if (entry.id().endsWith("Sec")) assertEquals("s", entry.unit(), entry.id());
             }
         }
-        assertEquals(68, ids.size());
+        assertEquals(79, ids.size());
         Entry sample = NexusConfig.entry("deep.etwSampleMs");
         assertEquals(Deep.ETW_MIN, sample.min());
         assertEquals(Deep.ETW_MAX, sample.max());
@@ -183,7 +200,15 @@ class NexusConfigTest {
                 draft -> draft.ipv6().hosts = Arrays.asList("example.com", null),
                 draft -> { List<String> hosts = new ArrayList<>(); for (int i = 0; i < 14; i++) hosts.add("probe" + i + ".example");
                     draft.ipv6().hosts = hosts; },
+                draft -> draft.background().pingSec = 0,
+                draft -> draft.background().pingSec = 301,
+                draft -> draft.background().traceMin = 0,
+                draft -> draft.background().traceMin = 61,
                 draft -> draft.monitor().gatewaySec = 0,
+                draft -> draft.monitor().natSec = 59,
+                draft -> draft.monitor().eventsSec = 3601,
+                draft -> draft.timeouts().sipMs = 30_001,
+                draft -> draft.lan().upnpMs = 99,
                 draft -> draft.timeouts().dnsMs = 60_001,
                 draft -> draft.lan().portMs = 99,
                 draft -> draft.bandwidthTiming().connectMs = Integer.MIN_VALUE,
@@ -356,7 +381,7 @@ class NexusConfigTest {
     }
 
     static Draft defaults() {
-        return new Draft(new Ping(), new Trace(), new Vpn(), new Bandwidth(), new Wifi(), new Lookup(), new Ipv6(), new Monitor(),
-                new Timeouts(), new Lan(), new BandwidthTiming(), new Deep());
+        return new Draft(new Background(), new Ping(), new Trace(), new Vpn(), new Bandwidth(), new Wifi(), new Lookup(), new Ipv6(),
+                new Monitor(), new Timeouts(), new Lan(), new BandwidthTiming(), new Deep());
     }
 }

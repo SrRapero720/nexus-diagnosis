@@ -84,13 +84,13 @@ class DiagnosisControllerMonitorViewTest {
             assertEquals("7ms/9ms", cell.getText());
             assertTrue(cell.getStyleClass().contains("nx-good"));
             view.resolver(server, new DnsAggregate(2, 3, 14, -1, false, false));
-            assertEquals("7ms/—", cell.getText());
+            assertEquals("7ms/-", cell.getText());
             assertTrue(cell.getStyleClass().contains("nx-warn"), "a failed record type degrades the resolver");
             view.resolver(server, new DnsAggregate(0, 3, 0, 9, false, false));
-            assertEquals("—/9ms", cell.getText());
+            assertEquals("-/9ms", cell.getText());
             assertTrue(cell.getStyleClass().contains("nx-bad"));
             view.resolver(server, null);
-            assertEquals("—/—", cell.getText());
+            assertEquals("-/-", cell.getText());
             assertTrue(cell.getStyleClass().contains("nx-neutral"));
             return null;
         });

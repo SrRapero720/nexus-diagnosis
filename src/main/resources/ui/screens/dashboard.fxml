@@ -2,7 +2,7 @@
 <?import javafx.scene.control.ScrollPane?>
 <?import javafx.scene.layout.StackPane?>
 <?import javafx.scene.layout.VBox?>
-<!-- CUERPO: DOS VISTAS CON SU PROPIO DESPLAZAMIENTO; EL SELECTOR DE LA CABECERA ELIGE CUÁL SE MUESTRA. -->
+<!-- CUERPO: TRES VISTAS CON SU PROPIO DESPLAZAMIENTO. EL SELECTOR DE LA CABECERA ELIGE CUÁL SE MUESTRA. -->
 <StackPane xmlns:fx="http://javafx.com/fxml/1" minWidth="0" minHeight="0">
     <!-- VISTA RED: ADAPTADORES, PRUEBAS, RUTA, DIAGNÓSTICO PROFUNDO Y DISPOSITIVOS. -->
     <ScrollPane fx:id="networkView" fitToWidth="true" styleClass="nx-edge-scroll">
@@ -16,6 +16,12 @@
             <VBox fx:id="toolsContent" styleClass="nx-view" />
         </content>
     </ScrollPane>
-    <!-- CAJÓN DE AVISOS: FLOTA BAJO LA CABECERA SOBRE LA VISTA ACTIVA; SU RECORTE LO ESCONDE TRAS ELLA SIN MOVER NADA. -->
+    <!-- VISTA ÁRBOL: TODAS LAS PRUEBAS CON SUS DEPENDENCIAS Y LA CAUSA REAL DE CADA FALLA. -->
+    <ScrollPane fx:id="treeView" fitToWidth="true" styleClass="nx-edge-scroll" visible="false" managed="false">
+        <content>
+            <VBox fx:id="treeContent" styleClass="nx-view" />
+        </content>
+    </ScrollPane>
+    <!-- CAJÓN DE AVISOS: FLOTA BAJO LA CABECERA SOBRE LA VISTA ACTIVA. SU RECORTE LO ESCONDE TRAS ELLA SIN MOVER NADA. -->
     <StackPane fx:id="notices" alignment="TOP_CENTER" styleClass="nx-notice-host" pickOnBounds="false" maxHeight="-Infinity" StackPane.alignment="TOP_CENTER" />
 </StackPane>

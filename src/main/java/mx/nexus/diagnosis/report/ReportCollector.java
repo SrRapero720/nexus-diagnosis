@@ -18,6 +18,7 @@ import mx.nexus.diagnosis.data.BufferbloatResult;
 import mx.nexus.diagnosis.data.Dns;
 import mx.nexus.diagnosis.data.DnsAggregate;
 import mx.nexus.diagnosis.data.DnsHealth;
+import mx.nexus.diagnosis.data.EventReport;
 import mx.nexus.diagnosis.component.Interference;
 import mx.nexus.diagnosis.data.Ip;
 import mx.nexus.diagnosis.data.LanAnomalies;
@@ -46,6 +47,7 @@ import java.nio.ByteBuffer;
 import java.nio.channels.FileChannel;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
 import java.time.Year;
@@ -53,14 +55,14 @@ import java.util.*;
 
 import static mx.nexus.diagnosis.config.NexusConfig.GROUPS;
 
-// ARMA EL REPORTE FUERA DEL HILO DE JAVAFX A PARTIR DE MEDICIONES RETENIDAS; NO EJECUTA SONDAS.
-// LAS SECCIONES AUSENTES SON NULAS Y LOS TEXTOS USAN LOS MISMOS MAPEADORES QUE LA INTERFAZ.
+/** Arma el reporte fuera del hilo de JavaFX a partir de las mediciones retenidas, sin ejecutar sondas. */
 public final class ReportCollector {
     // TOPE DEL EXTRACTO DE LOG: EL ULTIMO 64 KB DA CONTEXTO RECIENTE Y ACOTA EL TAMAÑO DEL REPORTE
     static final int MAX_LOG_BYTES = 64 * 1024;
 
     private ReportCollector() {}
 
+    /** Arma el reporte con las mediciones recibidas, dejando nulas las secciones ausentes. */
     public static DiagnosisReport collect(ReportInput in) {
         ReportMeta meta = new ReportMeta(in.now(), NexusDiagnosis.NAME, NexusDiagnosis.VERSION, blankToNull(in.host()),
                 System.getProperty("os.name"), System.getProperty("os.arch"), Runtime.version().toString());
@@ -91,13 +93,23 @@ public final class ReportCollector {
         PortScan portScan = in.portScan() != null && in.portScanAt() > 0 ? portScan(in) : null;
         EffectiveSettings settings = in.settings() != null ? settings(in) : null;
         EventHistory events = in.events() != null ? new EventHistory(in.now(), in.events()) : null;
+        // EQUIPO Y ENLACE VIAJAN COMO LOS MIDIO SU COMPONENTE, ROUTER Y NAT SOLO CON SU SELLO DE RONDA
+        Router router = in.routerAt() > 0 ? new Router(in.routerAt(), in.router(), in.upnp(), in.tr064()) : null;
+        Nat nat = in.natAt() > 0 ? new Nat(in.natAt(), in.nat(), in.sipAlg()) : null;
+        EventReport log = in.windowsEvents();
+        WindowsLog windowsLog = log == null ? null
+                : new WindowsLog(log.at(), log.windowMs(), log.state(), log.verdict(), log.channels(), log.counts(), log.events());
 
         String dir = System.getProperty("nexus.logdir", "logs");
         String file = System.getProperty("nexus.logfile", "nexus-diagnosis");
-        LogExcerpt log = logExcerpt(Path.of(dir, file + ".log"), in.now(), MAX_LOG_BYTES);
+        // SIN CARPETA SEGURA nexus.logdir ES UNA RUTA INVALIDA A PROPOSITO (NO HAY ARCHIVO DE LOG): EL REPORTE VA SIN EXTRACTO
+        LogExcerpt excerpt;
+        try { excerpt = logExcerpt(Path.of(dir, file + ".log"), in.now(), MAX_LOG_BYTES); }
+        catch (InvalidPathException unavailable) { excerpt = null; }
 
         return new DiagnosisReport(meta, identity, wans, localConfig, ping, trace, bufferbloat, bandwidth, pmtu,
-                dualStack, hardware, lan, dnsChecks, dns, interference, topology, portScan, settings, events, log);
+                dualStack, in.tcp(), hardware, in.link(), lan, router, nat, dnsChecks, dns, interference, windowsLog, topology,
+                portScan, settings, events, excerpt);
     }
 
     private static WanAnalysis wans(ReportInput in) {

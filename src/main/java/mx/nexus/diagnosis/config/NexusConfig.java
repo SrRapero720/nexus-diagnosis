@@ -44,6 +44,7 @@ public final class NexusConfig {
     // APLICAR Y COPIAR COMPARTEN ESTE CANDADO: NINGUNA COPIA VE UN GRUPO A MEDIO ESCRIBIR
     private static final Object LOCK = new Object();
 
+    @Spec.Field public static final Background BACKGROUND = new Background();
     @Spec.Field public static final Ping PING = new Ping();
     @Spec.Field public static final Trace TRACE = new Trace();
     @Spec.Field public static final Vpn VPN = new Vpn();
@@ -172,8 +173,8 @@ public final class NexusConfig {
     }
 
     /** Grupo editable de ajustes; cualquier copia es un borrador independiente de los valores vivos. */
-    public abstract static sealed class Holder permits Ping, Trace, Vpn, Bandwidth, Wifi, Lookup, Ipv6, Monitor, Timeouts, Lan,
-            BandwidthTiming, Deep {
+    public abstract static sealed class Holder permits Background, Ping, Trace, Vpn, Bandwidth, Wifi, Lookup, Ipv6, Monitor,
+            Timeouts, Lan, BandwidthTiming, Deep {
         /** Copia independiente de este grupo. */
         @SuppressWarnings("unchecked")
         public final <T extends Holder> T copy() {
@@ -251,6 +252,35 @@ public final class NexusConfig {
         }
     }
 
+    /** Ajustes del segundo plano. */
+    @Spec(value = "background", disableStatic = true)
+    @Comment("Segundo plano")
+    public static final class Background extends Holder {
+        @Spec.Field(control = Control.CHECKBOX)
+        @Comment({"Escáner persistente", "Sigue midiendo ping, traceroute y eventos de red con la ventana cerrada"})
+        public volatile boolean scanner = false;
+
+        @Spec.Field(control = Control.CHECKBOX)
+        @Comment({"MCP en segundo plano", "Sin diagnósticos, solo espera a los agentes autorizados"})
+        public volatile boolean mcp = false;
+
+        @Spec.Field(suffix = "s")
+        @Comment("Intervalo de ping")
+        @NumberConditions(minInt = 1, maxInt = 300)
+        public volatile int pingSec = 5;
+
+        @Spec.Field(suffix = "min")
+        @Comment("Intervalo de traceroute")
+        @NumberConditions(minInt = 1, maxInt = 60)
+        public volatile int traceMin = 5;
+
+        /** Verdadero si alguna opción mantiene a NeXus en segundo plano. */
+        public boolean enabled() {
+            return this.scanner || this.mcp;
+        }
+    }
+
+    /** Ajustes de ping. */
     @Spec(value = "ping", disableStatic = true)
     @Comment("Ping")
     public static final class Ping extends Holder {
@@ -284,6 +314,7 @@ public final class NexusConfig {
         }
     }
 
+    /** Ajustes de traceroute. */
     @Spec(value = "traceroute", disableStatic = true)
     @Comment("Traceroute")
     public static final class Trace extends Holder {
@@ -311,6 +342,7 @@ public final class NexusConfig {
         }
     }
 
+    /** Ajustes del descubrimiento VPN. */
     @Spec(value = "vpn", disableStatic = true)
     @Comment("Descubrimiento VPN")
     public static final class Vpn extends Holder {
@@ -350,6 +382,7 @@ public final class NexusConfig {
         }
     }
 
+    /** Ajustes de ancho de banda. */
     @Spec(value = "bandwidth", disableStatic = true)
     @Comment("Ancho de banda")
     public static final class Bandwidth extends Holder {
@@ -411,6 +444,7 @@ public final class NexusConfig {
         }
     }
 
+    /** Ajustes de Wi-Fi. */
     @Spec(value = "wifi", disableStatic = true)
     @Comment("Wi-Fi")
     public static final class Wifi extends Holder {
@@ -420,6 +454,7 @@ public final class NexusConfig {
         public volatile int refreshSec = 1;
     }
 
+    /** Ajustes de la comprobación DNS. */
     @Spec(value = "dns", disableStatic = true)
     @Comment("Comprobación DNS")
     public static final class Lookup extends Holder {
@@ -462,6 +497,7 @@ public final class NexusConfig {
         }
     }
 
+    /** Ajustes de doble pila IPv6. */
     @Spec(value = "ipv6", disableStatic = true)
     @Comment("Doble pila / IPv6")
     public static final class Ipv6 extends Holder {
@@ -500,6 +536,7 @@ public final class NexusConfig {
         }
     }
 
+    /** Ajustes de monitorización. */
     @Spec(value = "monitor", disableStatic = true)
     @Comment("Monitorización")
     public static final class Monitor extends Holder {
@@ -559,7 +596,7 @@ public final class NexusConfig {
         public volatile int interferenceSec = 60;
 
         @Spec.Field(suffix = "s")
-        @Comment("Hardware y errores de NIC")
+        @Comment("Hardware, enlace y errores de NIC")
         @NumberConditions(minInt = 5, maxInt = 3600)
         public volatile int nicSec = 60;
 
@@ -567,8 +604,29 @@ public final class NexusConfig {
         @Comment("MTU de ruta")
         @NumberConditions(minInt = 5, maxInt = 3600)
         public volatile int pmtuSec = 60;
+
+        @Spec.Field(suffix = "s")
+        @Comment("Eventos de red de Windows")
+        @NumberConditions(minInt = 10, maxInt = 3600)
+        public volatile int eventsSec = 60;
+
+        @Spec.Field(suffix = "s")
+        @Comment("Salud TCP")
+        @NumberConditions(minInt = 60, maxInt = 86_400)
+        public volatile int tcpSec = 600;
+
+        @Spec.Field(suffix = "s")
+        @Comment("NAT y SIP ALG")
+        @NumberConditions(minInt = 60, maxInt = 86_400)
+        public volatile int natSec = 600;
+
+        @Spec.Field(suffix = "s")
+        @Comment("Router, UPnP y TR-064")
+        @NumberConditions(minInt = 60, maxInt = 86_400)
+        public volatile int routerSec = 600;
     }
 
+    /** Tiempos de espera de las sondas. */
     @Spec(value = "timeouts", disableStatic = true)
     @Comment("Tiempos de espera de sondas")
     public static final class Timeouts extends Holder {
@@ -631,8 +689,19 @@ public final class NexusConfig {
         @Comment("Identidad pública / ASN por DNS")
         @NumberConditions(minInt = 100, maxInt = 60_000)
         public volatile int identityDnsMs = 2000;
+
+        @Spec.Field(suffix = "ms")
+        @Comment("Comportamiento NAT (STUN)")
+        @NumberConditions(minInt = 100, maxInt = 30_000)
+        public volatile int natMs = 1500;
+
+        @Spec.Field(suffix = "ms")
+        @Comment("Prueba SIP ALG")
+        @NumberConditions(minInt = 100, maxInt = 30_000)
+        public volatile int sipMs = 2500;
     }
 
+    /** Ajustes de la red local. */
     @Spec(value = "lan", disableStatic = true)
     @Comment("Red local")
     public static final class Lan extends Holder {
@@ -690,8 +759,14 @@ public final class NexusConfig {
         @Comment("Muestra de errores de NIC")
         @NumberConditions(minInt = 500, maxInt = 60_000)
         public volatile int nicSampleMs = 1000;
+
+        @Spec.Field(suffix = "ms")
+        @Comment("UPnP y TR-064 del router")
+        @NumberConditions(minInt = 100, maxInt = 30_000)
+        public volatile int upnpMs = 2500;
     }
 
+    /** Tiempos de las sondas de ancho de banda. */
     @Spec(value = "bandwidthTiming", disableStatic = true)
     @Comment("Tiempos de ancho de banda")
     public static final class BandwidthTiming extends Holder {
@@ -726,6 +801,7 @@ public final class NexusConfig {
         public volatile int dataMs = 5000;
     }
 
+    /** Ajustes del diagnóstico profundo. */
     @Spec(value = "deep", disableStatic = true)
     @Comment("Diagnóstico profundo")
     public static final class Deep extends Holder {
@@ -765,24 +841,26 @@ public final class NexusConfig {
     }
 
     /** Borrador completo: una copia independiente de cada grupo que solo se publica al aplicarlo. */
-    public record Draft(Ping ping, Trace trace, Vpn vpn, Bandwidth bandwidth, Wifi wifi, Lookup dns, Ipv6 ipv6, Monitor monitor,
-                        Timeouts timeouts, Lan lan, BandwidthTiming bandwidthTiming, Deep deep) {
+    public record Draft(Background background, Ping ping, Trace trace, Vpn vpn, Bandwidth bandwidth, Wifi wifi, Lookup dns, Ipv6 ipv6,
+                        Monitor monitor, Timeouts timeouts, Lan lan, BandwidthTiming bandwidthTiming, Deep deep) {
         /** Copia de los valores vivos. */
         public static Draft current() {
             synchronized (LOCK) {
-                return new Draft(PING, TRACE, VPN, BANDWIDTH, WIFI, DNS, IPV6, MONITOR, TIMEOUTS, LAN, BANDWIDTH_TIMING, DEEP).copy();
+                return new Draft(BACKGROUND, PING, TRACE, VPN, BANDWIDTH, WIFI, DNS, IPV6, MONITOR, TIMEOUTS, LAN, BANDWIDTH_TIMING, DEEP)
+                        .copy();
             }
         }
 
         /** Copia independiente de este borrador. */
         public Draft copy() {
-            return new Draft(ping.copy(), trace.copy(), vpn.copy(), bandwidth.copy(), wifi.copy(), dns.copy(), ipv6.copy(),
-                    monitor.copy(), timeouts.copy(), lan.copy(), bandwidthTiming.copy(), deep.copy());
+            return new Draft(background.copy(), ping.copy(), trace.copy(), vpn.copy(), bandwidth.copy(), wifi.copy(), dns.copy(),
+                    ipv6.copy(), monitor.copy(), timeouts.copy(), lan.copy(), bandwidthTiming.copy(), deep.copy());
         }
 
         /** Grupo de este borrador que corresponde al grupo declarado. */
         public Holder holder(Group group) {
-            for (Holder holder: List.of(ping, trace, vpn, bandwidth, wifi, dns, ipv6, monitor, timeouts, lan, bandwidthTiming, deep))
+            for (Holder holder: List.of(background, ping, trace, vpn, bandwidth, wifi, dns, ipv6, monitor, timeouts, lan, bandwidthTiming,
+                    deep))
                 if (holder.getClass() == group.live().getClass()) return holder;
             throw new IllegalArgumentException("Undeclared settings group: " + group.name());
         }

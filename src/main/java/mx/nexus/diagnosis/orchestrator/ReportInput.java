@@ -22,12 +22,22 @@ import mx.nexus.diagnosis.data.LanAnomalies;
 import mx.nexus.diagnosis.data.PingStats;
 import mx.nexus.diagnosis.config.NexusConfig.Draft;
 import mx.nexus.diagnosis.data.Adapter;
+import mx.nexus.diagnosis.data.EventReport;
+import mx.nexus.diagnosis.data.FingerprintResult;
+import mx.nexus.diagnosis.data.LinkReport;
+import mx.nexus.diagnosis.data.NatResult;
+import mx.nexus.diagnosis.data.SipAlgResult;
+import mx.nexus.diagnosis.data.TcpReport;
+import mx.nexus.diagnosis.data.Tr064Result;
+import mx.nexus.diagnosis.data.UpnpResult;
 
 import java.util.List;
 import java.util.Map;
 
-// RESULTADOS CRUDOS QUE RETIENEN EL DIAGNÓSTICO CONTINUO Y LAS ACCIONES DEL USUARIO PARA ARMAR EL REPORTE SIN LA INTERFAZ.
-// UN VALOR NULO O UN SELLO TEMPORAL CERO INDICA QUE LA SECCIÓN NO SE HA MEDIDO.
+/**
+ * Resultados crudos que retienen el diagnóstico continuo y las acciones del usuario para armar el reporte sin la interfaz.
+ * Un valor nulo o un sello temporal cero indica que la sección no se ha medido.
+ */
 public record ReportInput(long now, String host,
                           PublicIdentity publicIdentity, TopologyUpstream upstream, Ip localV4, Ip gatewayV4,
                           long identityAt,
@@ -44,6 +54,9 @@ public record ReportInput(long now, String host,
                           List<DnsHealth> dnsHealth,
                           Interference interference, long interferenceAt,
                           DeepDiagnosis.DeepResult deep, long deepAt,
+                          LinkReport link, TcpReport tcp, EventReport windowsEvents,
+                          NatResult nat, SipAlgResult sipAlg, long natAt,
+                          UpnpResult upnp, Tr064Result tr064, FingerprintResult router, long routerAt,
                           PortScanner.Summary portScan, List<Integer> openPorts, long portScanAt,
                           List<EventLog.Entry> events,
                           Computer topology, Draft settings) {}

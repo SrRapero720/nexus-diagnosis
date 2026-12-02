@@ -6,27 +6,30 @@ import mx.nexus.diagnosis.component.Interference;
 import mx.nexus.diagnosis.component.TlsInspect;
 import mx.nexus.diagnosis.data.Adapter;
 import mx.nexus.diagnosis.data.BufferbloatResult;
+import mx.nexus.diagnosis.data.Check;
+import mx.nexus.diagnosis.data.CheckStatus;
 import mx.nexus.diagnosis.data.Computer;
-import mx.nexus.diagnosis.data.Device;
 import mx.nexus.diagnosis.data.Dns;
 import mx.nexus.diagnosis.data.DnsHealth;
 import mx.nexus.diagnosis.data.Ip;
-import mx.nexus.diagnosis.data.Mac;
 import mx.nexus.diagnosis.data.PublicIdentity;
-import mx.nexus.diagnosis.data.Segment;
 import mx.nexus.diagnosis.data.State;
 import mx.nexus.diagnosis.data.TopologyUpstream;
-import mx.nexus.diagnosis.data.Wan;
 import mx.nexus.diagnosis.report.DnsVerdict;
 import mx.nexus.diagnosis.report.InterferenceVerdict;
 import mx.nexus.diagnosis.report.PathVerdict;
+import mx.nexus.diagnosis.ui.components.CheckBoard;
+import mx.nexus.diagnosis.ui.components.CheckTreePane;
 import mx.nexus.diagnosis.ui.components.DeepPane;
-import mx.nexus.diagnosis.ui.components.DeviceTable;
+import mx.nexus.diagnosis.ui.components.DevicesPane;
 import mx.nexus.diagnosis.ui.components.FxmlView;
 import mx.nexus.diagnosis.ui.components.HotVisorPane;
 import mx.nexus.diagnosis.ui.components.LatencyChart;
+import mx.nexus.diagnosis.ui.components.LinkPane;
 import mx.nexus.diagnosis.ui.components.NetworkPathPane;
+import mx.nexus.diagnosis.ui.components.RouterPane;
 import mx.nexus.diagnosis.ui.components.SpeedGauge;
+import mx.nexus.diagnosis.ui.components.ToolsView;
 import mx.nexus.diagnosis.ui.components.TraceMode;
 import java.util.*;
 import java.util.function.Consumer;
@@ -39,14 +42,15 @@ import javafx.css.PseudoClass;
 import javafx.geometry.Bounds;
 import javafx.geometry.Insets;
 import javafx.geometry.Pos;
+import javafx.geometry.Side;
+import javafx.scene.CacheHint;
 import javafx.scene.control.Button;
+import javafx.scene.control.ContextMenu;
 import javafx.scene.control.Label;
+import javafx.scene.control.MenuItem;
 import javafx.scene.control.ScrollPane;
-import javafx.scene.input.KeyCode;
 import javafx.scene.layout.*;
 import javafx.scene.Node;
-import javafx.scene.shape.Circle;
-import javafx.scene.shape.Line;
 import javafx.scene.shape.Rectangle;
 import javafx.util.Duration;
 
@@ -54,15 +58,13 @@ import static mx.nexus.diagnosis.config.NexusConfig.DNS;
 import static mx.nexus.diagnosis.config.NexusConfig.PING;
 import static mx.nexus.diagnosis.ui.components.Components.*;
 
-// VISTA PRINCIPAL: CABECERA DE VISTAS Y AVISOS, VISTA DE RED Y VISTA DE HERRAMIENTAS; CONSTRUYE EL ÁRBOL UNA VEZ.
-// EL CONTROLADOR ACTUALIZA LOS NODOS MUTABLES CON DATOS EN VIVO.
+/** Vista principal con cabecera de vistas y avisos, vista de red y vista de herramientas, cuyo árbol se construye una vez. */
 public final class DashboardScreen {
-    private static final PseudoClass ACTIVE = PseudoClass.getPseudoClass("active");
     private static final PseudoClass UPLOAD = PseudoClass.getPseudoClass("upload");
     private static final PseudoClass WARN = PseudoClass.getPseudoClass("warn");
     private static final PseudoClass GOOD = PseudoClass.getPseudoClass("good");
     private static final PseudoClass PAUSED = PseudoClass.getPseudoClass("paused");
-    public static final String HOT_WAITING = "Hot visor espera un traceroute completado…";
+    public static final String HOT_WAITING = "Esperando un traceroute completo…";
 
     // ESQUEMA DE COLUMNAS DE LA COMPROBACION DNS: NOMBRE E IP APILADOS, LATENCIAS EN UNA CELDA Y UN GLIFO POR SEÑAL DE
     // SEGURIDAD. CADA ANCHO FIJO ES SU CABECERA MAS 4 px: LA FILA MIDE 426 px Y ES LA QUE FIJA LOS UMBRALES DEL MOSAICO
@@ -85,17 +87,21 @@ public final class DashboardScreen {
     // MARCA DE UN CUERPO DE CARA: GUARDA COMO ELEGIR SU CARA PARA QUE reveal LA MUESTRE AL SALTAR A UN AVISO
     private static final Object FACE = new Object();
 
-    // VISTAS: CADA UNA CON SU PROPIO DESPLAZAMIENTO; EL SELECTOR DE LA CABECERA ELIGE LA VISIBLE
+    // VISTAS: CADA UNA CON SU PROPIO DESPLAZAMIENTO. EL SELECTOR DE LA CABECERA ELIGE LA VISIBLE
     private final StackPane views;
     private final Map<View, ScrollPane> pages = new EnumMap<>(View.class);
     private final Segmented<View> viewSelector;
     private View shownView = View.NETWORK;
     private final NetworkPathPane path;
     private final DeepPane deep;
+    private final RouterPane router;
+    private final LinkPane link;
 
     // RESUMEN GENERAL: RETIENE EL ULTIMO ESTADO MEDIDO POR DOMINIO Y APUNTA AL BLOQUE QUE EXPLICA CADA AVISO.
     // EL CAJON CUELGA BAJO LA CABECERA: OCULTO SIN AVISOS, ASOMA SU BORDE CON ELLOS Y SE DESPLIEGA BAJO EL PUNTERO
     private final Map<String, Notice> notices = new LinkedHashMap<>();
+    // AVISOS SIN TARJETA (EL MCP QUE NO ARRANCO): ELEGIRLOS CORRE SU ACCION EN LUGAR DE SALTAR A UN BLOQUE
+    private final Map<String, Runnable> alerts = new HashMap<>();
     private StackPane overviewIcon;
     private VBox overviewCard;
     private HBox overviewWarnings;
@@ -104,6 +110,15 @@ public final class DashboardScreen {
     private Drawer drawer = Drawer.HIDDEN;
     private TranslateTransition motion;
     private final Map<String, Button> overviewButtons = new HashMap<>();
+    // LOS AVISOS QUE NO CABEN EN LA TIRA QUEDAN TRAS "+N", QUE ABRE UN MENU CON CADA UNO
+    private Button overviewMore;
+    private final ContextMenu overviewMenu = new ContextMenu();
+    private List<Notice> overflow = List.of();
+    // ARBOL DE PRUEBAS: CADA AVISO CON id DE UNA PRUEBA LO ALIMENTA. UNA PRUEBA BLOQUEADA POR SU PRERREQUISITO SALE DEL
+    // CAJON Y SU DESTINO QUEDA GRIS CON EL MOTIVO. LA PESTAÑA ARBOL DIBUJA LA RESOLUCION COMPLETA
+    private final CheckBoard board = new CheckBoard();
+    private final CheckTreePane tree = new CheckTreePane(this::reveal);
+    private final Map<Region, String> held = new HashMap<>();
 
     // GRAFICAS Y CONTENEDORES DINAMICOS
     public final LatencyChart pingChart = new LatencyChart();
@@ -115,7 +130,6 @@ public final class DashboardScreen {
     private Segmented<TraceMode> traceModes;
     private Consumer<TraceMode> traceModeAction = mode -> {};
     public VBox dnsRows;
-    public VBox deviceRows;
     public Button traceRefresh, bwRefresh, bwCancel, pingClear;
 
     // ETIQUETAS MUTABLES (LAS ACTUALIZA LA LOGICA REAL)
@@ -124,7 +138,6 @@ public final class DashboardScreen {
     private Label pingSub, pingLast, pingMin, pingAvg, pingMax, pingJitter, pingLoss;
     private Label traceSub, bwSub;
     private Label bwCenterLabel, bwCenterNum, bwCenterUnit, bwPingLine, bwDl, bwUl, bwJitter, bwReposo, bwP95, bwGrade;
-    private Label deviceCount;
     // LATENCIA, ESTADO Y PILDORAS DE SEGURIDAD DNS EMPAREJADOS POR IP DE RESOLVER: UN BARRIDO TARDIO NUNCA ESCRIBE EN
     // LA FILA EQUIVOCADA
     private final Map<Ip, Label> dnsMs = new LinkedHashMap<>();
@@ -145,68 +158,74 @@ public final class DashboardScreen {
     private final ResponsiveGrid mosaic;
     private final VBox cardPing, cardBw, cardTrace, cardDeep, cardDns;
 
-    // SUBREDES DESCUBIERTAS: PESTAÑAS CLICABLES, CADA UNA CON SUS DISPOSITIVOS; TODAS CUELGAN DEL NODO FIJO "ESTA PC"
-    private VBox topologyRoots;
-    private ScrollPane topologyScroll;
-    private SubnetTab origin;
-    private List<Segment> subnets = new ArrayList<>();
-    private String selectedSubnetId = PLACEHOLDER_ID;
-    private static final String PLACEHOLDER_ID = "Buscando…", PC_ID = "pc";
-    private DeviceActions deviceActions = new DeviceActions() {
-        @Override public void portal(String connection, Device device, String url) {}
-        @Override public void ping(String connection, Device device, Ip address) {}
-        @Override public void wake(String connection, Device device) {}
-        @Override public void scan(String connection, Device device) {}
-    };
-    private final Map<DeviceKey, DeviceNode> deviceNodes = new HashMap<>();
-    private List<TopologyLink> renderedTree = List.of();
-    private final Map<String, SubnetTab> subnetTabs = new HashMap<>();
+    // CROQUIS DE RUTAS Y TABLA DE DISPOSITIVOS. PAGINA DE HERRAMIENTAS
+    private final DevicesPane devices = new DevicesPane();
+    private final ToolsView tools = new ToolsView();
     private List<Dns> configuredResolvers = List.of();
 
-    // CUERPO: EL FXML DECLARA LAS DOS VISTAS Y EL CONTROLADOR SOLO CONECTA DATOS Y ACCIONES.
+    /** Crea la vista con el FXML que declara las tres vistas. */
     public DashboardScreen() {
         FxmlView view = new FxmlView("/ui/screens/dashboard.fxml");
         views = view.root();
         pages.put(View.NETWORK, view.node("networkView"));
         pages.put(View.TOOLS, view.node("toolsView"));
+        pages.put(View.TREE, view.node("treeView"));
+        view.<VBox>node("treeContent").getChildren().setAll(tree.node());
         overviewDrawer(view.node("notices"));
-        // ICONO Y TEXTO POR VISTA; EL SELECTOR NUNCA SE COMPRIME: LA MARCA DE LA BARRA DE TITULO CEDE ANTES QUE EL
+        // ICONO Y TEXTO POR VISTA. EL SELECTOR NUNCA SE COMPRIME: LA MARCA DE LA BARRA DE TITULO CEDE ANTES QUE EL
         viewSelector = markedSegmented(List.of(View.values()), View::label, next -> glyph(next.glyph(), 15), View.NETWORK, this::view);
         viewSelector.node().setId("dashboard-view");
         viewSelector.node().setMinSize(Region.USE_PREF_SIZE, Region.USE_PREF_SIZE);
         viewSelector.node().setMaxSize(Region.USE_PREF_SIZE, Region.USE_PREF_SIZE);
-        path = new NetworkPathPane(this::updateNotice);
-        deep = new DeepPane(this::updateNotice);
+        // LOS PANELES PUBLICAN POR EL MISMO EMBUDO Y EL RESUMEN OPCIONAL SOLO VIAJA AL ARBOL DE PRUEBAS
+        NoticeSink sink = new NoticeSink() {
+            @Override
+            public void update(String id, String title, State state, boolean measured, Node target) {
+                updateNotice(id, title, state, measured, target, "");
+            }
+
+            @Override
+            public void update(String id, String title, State state, boolean measured, Node target, String summary) {
+                updateNotice(id, title, state, measured, target, summary);
+            }
+        };
+        path = new NetworkPathPane(sink);
+        deep = new DeepPane(sink);
         cardPing = pingCard();
         cardBw = bwCard();
         cardTrace = traceCard();
         cardDeep = deep.node();
         cardDns = dnsCard();
-        // ANCHO: TRACEROUTE OCUPA DOS FILAS A LA DERECHA CON DIAGNOSTICO PROFUNDO DEBAJO; DNS Y DOBLE PILA, A MITADES IGUALES, VAN BAJO
-        // PING Y ANCHO DE BANDA. LOS UMBRALES GARANTIZAN QUE LA TABLA DNS QUEPA EN SU CELDA. CUARTETO: COLUMNA, FILA, ANCHO Y ALTO
-        mosaic = ResponsiveGrid.cards(cardPing, cardBw, cardTrace, cardDeep, cardDns, path.dualNode(), path.wifiNode())
-                .layout(1490, 6, 0, 0, 2, 1, 2, 0, 2, 1, 4, 0, 2, 2, 4, 2, 2, 1, 0, 1, 2, 1, 2, 1, 2, 1, 0, 2, 4, 1)
-                .layout(1000, 2, 0, 0, 1, 1, 1, 0, 1, 1, 0, 1, 2, 1, 0, 2, 2, 1, 0, 3, 1, 1, 1, 3, 1, 1, 0, 4, 2, 1)
-                .layout(680, 2, 0, 0, 1, 1, 1, 0, 1, 1, 0, 1, 2, 1, 0, 2, 1, 1, 0, 3, 2, 1, 1, 2, 1, 1, 0, 4, 2, 1)
+        router = new RouterPane(sink);
+        link = new LinkPane(sink);
+        // ANCHO: TRACEROUTE OCUPA DOS FILAS A LA DERECHA CON DIAGNOSTICO PROFUNDO DEBAJO. DNS Y DOBLE PILA, A MITADES IGUALES, VAN BAJO
+        // PING Y ANCHO DE BANDA. ROUTER Y NAT JUNTO A EQUIPO Y ENLACE CIERRAN EL MOSAICO CON LAS MISMAS PROPORCIONES QUE WI-FI Y
+        // DIAGNOSTICO PROFUNDO. LOS UMBRALES GARANTIZAN QUE LA TABLA DNS QUEPA EN SU CELDA. CUARTETO: COLUMNA, FILA, ANCHO Y ALTO
+        mosaic = ResponsiveGrid.cards(cardPing, cardBw, cardTrace, cardDeep, cardDns, path.dualNode(), path.wifiNode(), router.node(),
+                        link.node())
+                .layout(1490, 6, 0, 0, 2, 1, 2, 0, 2, 1, 4, 0, 2, 2, 4, 2, 2, 1, 0, 1, 2, 1, 2, 1, 2, 1, 0, 2, 4, 1, 0, 3, 4, 1, 4, 3, 2, 1)
+                .layout(1000, 2, 0, 0, 1, 1, 1, 0, 1, 1, 0, 1, 2, 1, 0, 2, 2, 1, 0, 3, 1, 1, 1, 3, 1, 1, 0, 4, 2, 1, 0, 5, 1, 1, 1, 5, 1, 1)
+                .layout(680, 2, 0, 0, 1, 1, 1, 0, 1, 1, 0, 1, 2, 1, 0, 2, 1, 1, 0, 3, 2, 1, 1, 2, 1, 1, 0, 4, 2, 1, 0, 5, 1, 1, 1, 5, 1, 1)
                 .layout(0, 1);
         mosaic.reflow(1300);
         resolvers(DNS.resolvers);
-        view.<VBox>node("networkContent").getChildren().setAll(path.adaptersNode(), mosaic.node(), devicesCard());
-        // HERRAMIENTAS: LA VISTA SOLO ANUNCIA QUE AUN NO HAY UTILIDADES; LAS FUTURAS HERRAMIENTAS DE RED LOCAL VAN AQUI
-        VBox tools = card(new FxmlView("/ui/screens/dashboard-tools.fxml").root(), I_TOOLS, "Herramientas NeXus",
-                styled("Utilidades de red local", "nx-sub"), null);
-        tools.setId("tools-card");
-        view.<VBox>node("toolsContent").getChildren().setAll(tools);
+        view.<VBox>node("networkContent").getChildren().setAll(path.adaptersNode(), mosaic.node(), devices.node());
+        // HERRAMIENTAS: SU REJILLA SIGUE EL ANCHO DE SU PROPIA PAGINA Y EL HISTORIAL SE RECARGA AL MOSTRARLA
+        view.<VBox>node("toolsContent").getChildren().setAll(tools.node());
+        pages.get(View.TOOLS).viewportBoundsProperty().addListener((observable, previous, bounds) -> tools.reflow(bounds.getWidth()));
+        pages.get(View.TOOLS).visibleProperty().addListener((observable, previous, visible) -> tools.shown(visible));
         pages.get(View.NETWORK).viewportBoundsProperty().addListener((observable, previous, bounds) -> {
             mosaic.reflow(bounds.getWidth());
             path.reflow(bounds.getWidth());
         });
     }
 
+    /** Libera los recursos de la vista. */
     public void close() {
         gauge.close();
     }
 
+    /** Devuelve el nodo raíz de la vista. */
     public Node node() {
         return views;
     }
@@ -216,6 +235,7 @@ public final class DashboardScreen {
         return viewSelector.node();
     }
 
+    /** Devuelve el nodo de la vista de resumen. */
     public Node overviewNode() {
         return overviewCard;
     }
@@ -225,55 +245,99 @@ public final class DashboardScreen {
         return drawer;
     }
 
+    /** Devuelve la vista activa. */
     public View view() {
         return shownView;
     }
 
-    /** Muestra una vista y sincroniza su selector; cada vista conserva su propio desplazamiento. */
+    /** Muestra una vista y sincroniza su selector. Cada vista conserva su propio desplazamiento. */
     public void view(View next) {
         shownView = next;
         viewSelector.select(next);
         for (Map.Entry<View, ScrollPane> page: pages.entrySet()) show(page.getValue(), page.getKey() == next);
     }
 
+    /** Estado efectivo de cada prueba del árbol con sus dependencias aplicadas, en una foto inmutable segura desde cualquier hilo. */
+    public Map<Check, CheckStatus> checks() {
+        return board.resolved();
+    }
+
+    /** Publica en el cajón un aviso medido que no pertenece a ninguna tarjeta: elegirlo corre {@code open}. */
+    public void alert(String id, String title, State state, Runnable open) {
+        alerts.put(id, Objects.requireNonNull(open));
+        updateNotice(id, title, state, true, null);
+    }
+
+    /** Lleva a la tarjeta que muestra la prueba y la resalta. Si un prerrequisito la deshabilita, lleva a la de su causa real. */
+    public void reveal(Check check) {
+        CheckStatus status = board.resolved().get(check);
+        Notice notice = notices.get((status != null && status.blocked() ? status.cause() : check).id());
+        if (notice == null) notice = notices.get(check.id());
+        if (notice != null) reveal(notice.target());
+        else view(View.NETWORK);
+    }
+
+    /** Registra la acción de elegir el adaptador de pruebas. */
     public void testAdapterAction(Consumer<Adapter> action) {
         path.testAdapterAction(action);
     }
 
+    /** Marca el adaptador de pruebas. */
     public void updateTestAdapter(String guid) {
         path.updateTestAdapter(guid);
     }
 
+    /** Devuelve el panel de ruta y enlace. */
     public NetworkPathPane path() {
         return path;
     }
 
-    /** Etiqueta de progreso de la sonda elevada dentro de su tarjeta; vacía se oculta. */
+    /** Devuelve la tarjeta "Router y NAT". */
+    public RouterPane routerPane() {
+        return router;
+    }
+
+    /** Devuelve la tarjeta "Equipo y enlace". */
+    public LinkPane linkPane() {
+        return link;
+    }
+
+    /** Etiqueta de progreso de la sonda elevada dentro de su tarjeta. Vacía se oculta. */
     public Label deepProgress() {
         return deep.progress();
     }
 
-    /** Receptor de los detalles que abren las píldoras clicables del adaptador y del diagnóstico profundo. */
+    /** Receptor de los detalles que abren las píldoras clicables del adaptador, del diagnóstico profundo, del router y del enlace. */
     public void detailAction(Consumer<Detail> action) {
         path.detailAction(action);
         deep.detailAction(action);
+        router.detailAction(action);
+        link.detailAction(action);
     }
 
+    /** Registra la acción de editar la IP de un adaptador. */
     public void ipEditAction(Consumer<Adapter> action) {
         path.ipEditAction(action);
     }
 
+    /** Registra las acciones de ajustes y de informe de un adaptador. */
     public void adapterActions(Consumer<Adapter> settings, Consumer<Adapter> report) {
         path.adapterActions(settings, report);
     }
 
-    public void deviceActions(DeviceActions actions) {
-        deviceActions = actions;
+    /** Tarjeta de rutas y dispositivos: tramos, tabla, acciones de fila y conflictos de IP. */
+    public DevicesPane devices() {
+        return devices;
+    }
+
+    /** Página Herramientas: historial, Netfix y diagnóstico de impresoras. */
+    public ToolsView tools() {
+        return tools;
     }
 
     // ===================== ESTADO GENERAL =====================
 
-    // CAJON DE AVISOS: ESTADO GLOBAL Y BOTONES QUE REVELAN SU BLOQUE; EL RECORTE DEL ANFITRION LO ESCONDE TRAS LA CABECERA
+    // CAJON DE AVISOS: ESTADO GLOBAL Y BOTONES QUE REVELAN SU BLOQUE. EL RECORTE DEL ANFITRION LO ESCONDE TRAS LA CABECERA
     private void overviewDrawer(StackPane host) {
         FxmlView view = new FxmlView("/ui/screens/dashboard-overview.fxml");
         overviewCard = view.root();
@@ -291,17 +355,35 @@ public final class DashboardScreen {
         StackPane.setMargin(overviewCard, new Insets(0, 20, 0, 20));
         host.getChildren().add(overviewCard);
         motion = new TranslateTransition(Duration.millis(260), overviewCard);
-        motion.setOnFinished(event -> overviewCard.setVisible(drawer != Drawer.HIDDEN));
-        // RECOGIDO SOLO SU BORDE ES ALCANZABLE: ENTRAR CON EL PUNTERO LO DESPLIEGA Y SALIR LO RECOGE. MIENTRAS SE RECOGE
-        // TRAS ELEGIR UN AVISO, EL BORDE PASA BAJO EL PUNTERO QUIETO Y NO DEBE VOLVER A ABRIRLO
+        // LA SOMBRA Y LOS BOTONES SOLO SE TRASLADAN: CACHEADOS MIENTRAS SE DESLIZA, LA SOMBRA NO SE RECALCULA POR FOTOGRAMA
+        motion.setOnFinished(event -> {
+            overviewCard.setCache(false);
+            overviewCard.setVisible(drawer != Drawer.HIDDEN);
+        });
+        overviewMore = button("", null, false);
+        overviewMore.setId("overview-more");
+        overviewMore.getStyleClass().add("nx-overview-more");
+        overviewMore.setMinWidth(Region.USE_PREF_SIZE);
+        tip(overviewMore, "Más avisos");
+        // EL MENU TAMBIEN ABRE CON CLIC DERECHO. SIN VENTANA (PRUEBAS Y CAPTURAS) NO PUEDE MOSTRARSE PERO SUS ENTRADAS EXISTEN
+        overviewMore.setContextMenu(overviewMenu);
+        overviewMore.setOnAction(event -> {
+            if (overviewMore.getScene() != null && overviewMore.getScene().getWindow() != null)
+                overviewMenu.show(overviewMore, Side.BOTTOM, 0, 4);
+        });
+        overviewMenu.setOnHidden(event -> {
+            if (drawer == Drawer.OPEN && !overviewCard.isHover()) slide(Drawer.PEEK);
+        });
+        // RECOGIDO SOLO SU BORDE ES ALCANZABLE: ENTRAR CON EL PUNTERO LO DESPLIEGA Y SALIR LO RECOGE, SALVO CON EL MENU
+        // ABIERTO. MIENTRAS SE RECOGE TRAS ELEGIR UN AVISO, EL BORDE PASA BAJO EL PUNTERO QUIETO Y NO DEBE REABRIRLO
         overviewCard.setOnMouseEntered(event -> {
             if (drawer == Drawer.PEEK && motion.getStatus() != Animation.Status.RUNNING) slide(Drawer.OPEN);
         });
         overviewCard.setOnMouseExited(event -> {
-            if (drawer == Drawer.OPEN) slide(Drawer.PEEK);
+            if (drawer == Drawer.OPEN && !overviewMenu.isShowing()) slide(Drawer.PEEK);
         });
         // LA ALTURA Y LA POSICION DEL BORDE SOLO SE CONOCEN AL DISPONER Y CAMBIAN CON LOS AVISOS: EL DESTINO SE RECALCULA
-        // SIN ANIMAR; EL BORDE SE COLOCA DESPUES DE MEDIR EL CAJON, POR ESO AMBOS AVISAN
+        // SIN ANIMAR. EL BORDE SE COLOCA DESPUES DE MEDIR EL CAJON, POR ESO AMBOS AVISAN
         overviewCard.heightProperty().addListener((observable, previous, height) -> settle());
         overviewEdge.layoutYProperty().addListener((observable, previous, layoutY) -> settle());
     }
@@ -319,7 +401,7 @@ public final class DashboardScreen {
         }
     }
 
-    // BAJA CON ease-out (ASOMAR, DESPLEGAR) Y SUBE CON ease-in (RECOGER, ESCONDER); SIN MEDIR, EL OYENTE DE ALTURA LO COLOCA
+    // BAJA CON ease-out (ASOMAR, DESPLEGAR) Y SUBE CON ease-in (RECOGER, ESCONDER). SIN MEDIR, EL OYENTE DE ALTURA LO COLOCA
     private void slide(Drawer next) {
         boolean lowering = next.ordinal() > drawer.ordinal();
         drawer = next;
@@ -329,13 +411,15 @@ public final class DashboardScreen {
             return;
         }
         overviewCard.setVisible(true);
+        overviewCard.setCacheHint(CacheHint.SPEED);
+        overviewCard.setCache(true);
         motion.stop();
         motion.setToY(target);
         motion.setInterpolator(lowering ? Interpolator.EASE_OUT : Interpolator.EASE_IN);
         motion.playFromStart();
     }
 
-    // DESTINO VERTICAL DEL ESTADO: TODO EL CAJON TRAS LA CABECERA, SOLO SU BORDE A LA VISTA O DESPLEGADO; NaN SIN MEDIR
+    // DESTINO VERTICAL DEL ESTADO: TODO EL CAJON TRAS LA CABECERA, SOLO SU BORDE A LA VISTA O DESPLEGADO. NaN SIN MEDIR
     private double target() {
         double height = overviewCard.getHeight();
         if (height <= 0) return Double.NaN;
@@ -347,18 +431,30 @@ public final class DashboardScreen {
     }
 
     private void updateNotice(String id, String title, State state, boolean measured, Node target) {
-        Notice notice = new Notice(id, title, state, measured, target);
-        // LAS SONDAS REPITEN EL MISMO AVISO VARIAS VECES POR SEGUNDO; SIN CAMBIOS NO SE RECONSTRUYE LA TIRA
+        updateNotice(id, title, state, measured, target, "");
+    }
+
+    private void updateNotice(String id, String title, State state, boolean measured, Node target, String summary) {
+        Notice notice = new Notice(id, title, state, measured, target, summary == null ? "" : summary);
+        // LAS SONDAS REPITEN EL MISMO AVISO VARIAS VECES POR SEGUNDO. SIN CAMBIOS NO SE RECONSTRUYE LA TIRA
         if (notice.equals(notices.put(id, notice))) return;
+        Check check = Check.of(id);
+        if (check != null && board.put(check, state, measured, notice.summary())) tree.update(board.resolved());
+        holdBlocked();
+        // UNA PRUEBA DESHABILITADA POR SU PRERREQUISITO NO AVISA: LA CAUSA REAL VA PRIMERO, LUEGO GRAVEDAD Y ORDEN DEL ARBOL
+        Map<Check, CheckStatus> resolved = board.resolved();
         List<Notice> problems = notices.values().stream()
                 .filter(n -> n.measured() && (n.state() == State.BAD || n.state() == State.AMBER))
-                .sorted((a, b) -> {
-                    int bySeverity = Integer.compare(b.state().severity(true), a.state().severity(true));
-                    return bySeverity != 0 ? bySeverity : Integer.compare(priority(a.id()), priority(b.id()));
-                })
+                .filter(n -> Check.of(n.id()) == null || resolved.get(Check.of(n.id())).state() != State.DISABLED)
+                .sorted(Comparator.comparing((Notice n) -> Check.of(n.id()) == null || !board.cause(Check.of(n.id())))
+                        .thenComparing(n -> -n.state().severity(true))
+                        .thenComparing(n -> Check.of(n.id()) == null ? Integer.MAX_VALUE : Check.of(n.id()).ordinal()))
                 .toList();
         overviewIcon.getStyleClass().removeAll("nx-overview-warn", "nx-overview-bad");
         if (problems.isEmpty()) {
+            overflow = List.of();
+            overviewMenu.hide();
+            overviewMenu.getItems().clear();
             overviewWarnings.getChildren().clear();
             if (drawer != Drawer.HIDDEN) slide(Drawer.HIDDEN);
             return;
@@ -371,15 +467,36 @@ public final class DashboardScreen {
         int visible = Math.min(2, problems.size());
         List<Node> buttons = new ArrayList<>(visible + 1);
         for (int i = 0; i < visible; i++) buttons.add(overviewButton(problems.get(i)));
-        if (problems.size() > visible) buttons.add(tag("+" + (problems.size() - visible), "nx-tag-neutral"));
-        overviewWarnings.getChildren().setAll(buttons);
+        // LOS AVISOS QUE NO CABEN VAN AL MENU DE "+N": CADA ENTRADA LLEVA SU ESTADO Y REVELA SU TARJETA
+        List<Notice> hidden = List.copyOf(problems.subList(visible, problems.size()));
+        if (!hidden.equals(overflow)) {
+            overflow = hidden;
+            List<MenuItem> items = new ArrayList<>(hidden.size());
+            for (final Notice entry: hidden) {
+                Label mark = glyph(stateGlyph(entry.state()), 13);
+                tint(mark, entry.state());
+                MenuItem item = new MenuItem(entry.title(), mark);
+                item.setOnAction(chosen -> {
+                    slide(Drawer.PEEK);
+                    if (alerts.get(entry.id()) instanceof Runnable action) action.run();
+                    else reveal(entry.target());
+                });
+                items.add(item);
+            }
+            overviewMenu.getItems().setAll(items);
+        }
+        if (!hidden.isEmpty()) {
+            overviewMore.setText("+" + hidden.size());
+            buttons.add(overviewMore);
+        } else overviewMenu.hide();
+        if (!overviewWarnings.getChildren().equals(buttons)) overviewWarnings.getChildren().setAll(buttons);
         if (drawer == Drawer.HIDDEN) slide(Drawer.PEEK);
     }
 
-    // CADA AVISO CONSERVA SU BOTON, SU GLIFO Y SU TOOLTIP; UNA ACTUALIZACION SOLO CAMBIA TEXTO Y CLASES DE ESTADO
+    // CADA AVISO CONSERVA SU BOTON, SU GLIFO Y SU TOOLTIP. UNA ACTUALIZACION SOLO CAMBIA TEXTO Y CLASES DE ESTADO
     private Button overviewButton(Notice notice) {
         Button button = overviewButtons.computeIfAbsent(notice.id(), id -> {
-            Label glyph = glyph(stateGlyph(notice.state()), 18);
+            Label glyph = glyph(stateGlyph(notice.state()), 15);
             glyph.getStyleClass().add("nx-status-glyph");
             Button created = button("Aviso", glyph, null, false);
             created.getStyleClass().add("nx-overview-notice");
@@ -395,9 +512,10 @@ public final class DashboardScreen {
         // ELEGIR UN AVISO RECOGE EL CAJON ANTES DE SALTAR A SU BLOQUE
         button.setOnAction(e -> {
             slide(Drawer.PEEK);
-            reveal(notice.target());
+            if (alerts.get(notice.id()) instanceof Runnable action) action.run();
+            else reveal(notice.target());
         });
-        return tip(button, "Ir a " + notice.title());
+        return tip(button, (alerts.containsKey(notice.id()) ? "Ver " : "Ir a ") + notice.title());
     }
 
     // CAMBIA A LA VISTA QUE CONTIENE EL DESTINO, ELIGE LA CARA QUE LO ALOJA Y DESPLAZA Y RESALTA UN MOMENTO SU TARJETA
@@ -423,18 +541,38 @@ public final class DashboardScreen {
             double range = Math.max(1, content.getBoundsInLocal().getHeight() - page.getViewportBounds().getHeight());
             // EL BLOQUE QUEDA BAJO EL BORDE DEL CAJON RECOGIDO, NUNCA TAPADO POR EL
             page.setVvalue(Math.clamp((bounds.getMinY() - 24) / range, 0, 1));
-            block.getStyleClass().remove("nx-jump-target");
-            block.getStyleClass().add("nx-jump-target");
+            // LA TARJETA PULSA Y, SI EL AVISO APUNTA A UNA PILDORA DENTRO DE ELLA, LA PILDORA TAMBIEN
+            List<Node> marked = target == block || !target.getStyleClass().contains("nx-state-badge") ? List.of(block) : List.of(block, target);
+            for (Node node: marked) {
+                node.getStyleClass().remove("nx-jump-target");
+                node.getStyleClass().add("nx-jump-target");
+            }
             PauseTransition pulse = new PauseTransition(Duration.seconds(1.2));
-            pulse.setOnFinished(e -> block.getStyleClass().remove("nx-jump-target"));
+            pulse.setOnFinished(e -> marked.forEach(node -> node.getStyleClass().remove("nx-jump-target")));
             pulse.play();
         });
     }
 
-    private static int priority(String id) {
-        if (id.startsWith("connection-") || id.equals("routes") || id.equals("nic")) return 0;
-        if (id.equals("dns") || id.equals("dns-security") || id.equals("roots") || id.equals("services")) return 1;
-        return 2;
+    // UN DESTINO CUYAS PRUEBAS ESTAN TODAS DESHABILITADAS POR UN PRERREQUISITO QUEDA GRIS CON EL MOTIVO. COMPARTIDO CON UNA
+    // PRUEBA LIBRE (O SIN ARBOL) CONSERVA SU ESTADO. AL DESBLOQUEARSE RECUPERA EL ESTADO Y EL TOOLTIP DE SU DUEÑO
+    private void holdBlocked() {
+        Map<Check, CheckStatus> resolved = board.resolved();
+        Map<Region, String> reasons = new HashMap<>();
+        for (Notice notice: notices.values()) {
+            if (!(notice.target() instanceof Region target)) continue;
+            Check check = Check.of(notice.id());
+            CheckStatus status = check == null ? null : resolved.get(check);
+            if (status == null || !status.blocked()) reasons.put(target, null);
+            else if (!reasons.containsKey(target)) reasons.put(target, status.summary());
+        }
+        held.keySet().removeIf(target -> {
+            if (reasons.get(target) != null) return false;
+            hold(target, null);
+            return true;
+        });
+        reasons.forEach((target, reason) -> {
+            if (reason != null && !reason.equals(held.put(target, reason))) hold(target, reason);
+        });
     }
 
     // ===================== MOSAICO DE PRUEBAS =====================
@@ -454,7 +592,7 @@ public final class DashboardScreen {
         view.<HBox>node("maximum").getChildren().addFirst(icon(I_UP, 16, Tone.WARN));
         pingSub = styled("→ " + PING.host, "nx-sub");
         // SOLO UN PING TEMPORAL A UN DISPOSITIVO OFRECE VOLVER AL DESTINO DE LA CONFIGURACION
-        pingClear = tip(button("Limpiar", I_X_C, false), "Volver a hacer ping al destino de la configuración");
+        pingClear = tip(button("Limpiar", I_X_C, false), "Volver al destino configurado");
         pingClear.setId("ping-clear");
         pingClear.getStyleClass().add("nx-btn-sm");
         pingClear.setDisable(true);
@@ -464,7 +602,7 @@ public final class DashboardScreen {
 
     private VBox traceCard() {
         FxmlView view = new FxmlView("/ui/screens/dashboard-traceroute.fxml");
-        traceSub = styled("Ejecutando al iniciar…", "nx-sub");
+        traceSub = styled("Iniciando…", "nx-sub");
         traceRefresh = refreshButton();
         traceHops = view.node("hops");
         traceHops.getChildren().add(hint("Ejecutando traceroute…"));
@@ -490,13 +628,22 @@ public final class DashboardScreen {
         Tone tone = h.state() == State.NEUTRAL ? Tone.SUBTLE : Tone.of(h.state());
         Label detail = styled(h.detail(), "nx-sub");
         if (h.state() == State.AMBER) tint(detail, h.state());
-        VBox names = new VBox(copyCell(h.address(), SCALE_LABEL, h.pending() ? Tone.SUBTLE : Tone.TEXT), detail);
+        // UN SALTO MUDO RECORDADO MUESTRA SU ULTIMO ROUTER EN GRIS CON UN DISTINTIVO AMBAR: NO RESPONDIO EN ESTA TRAZA
+        boolean known = !h.known().isEmpty();
+        Node line = detail;
+        if (known) {
+            Label mark = tip(badge(h.detail(), BadgeVariant.AMBER), h.known());
+            mark.getStyleClass().add("nx-trace-known");
+            mark.setMinWidth(Region.USE_PREF_SIZE);
+            line = mark;
+        }
+        VBox names = new VBox(copyCell(h.address(), SCALE_LABEL, h.pending() || known ? Tone.SUBTLE : Tone.TEXT), line);
         names.setMinWidth(0);
         HBox.setHgrow(names, Priority.ALWAYS);
-        // LA TUPLA DE LATENCIAS NUNCA SE TRUNCA: ES LA MEDIDA; EL NOMBRE Y EL DETALLE CEDEN ANCHO CON PUNTOS SUSPENSIVOS
+        // LA TUPLA DE LATENCIAS NUNCA SE TRUNCA: ES LA MEDIDA. EL NOMBRE Y EL DETALLE CEDEN ANCHO CON PUNTOS SUSPENSIVOS
         Label ms = colored(h.ms(), SCALE_LABEL, tone);
         ms.setMinWidth(Region.USE_PREF_SIZE);
-        HBox row = new HBox(12, num, icon(I_DOT, 9, tone), names, ms);
+        HBox row = new HBox(12, num, icon(I_DOT, 9, known ? Tone.WARN : tone), names, ms);
         row.setAlignment(Pos.CENTER_LEFT);
         row.setPadding(new Insets(8, 0, 8, 0));
         row.getStyleClass().add("nx-row-rule");
@@ -525,46 +672,49 @@ public final class DashboardScreen {
         bwGrade = view.node("grade");
         view.<HBox>node("downloadStat").getChildren().addFirst(icon(I_DOWN, 16, Tone.ACCENT));
         view.<HBox>node("uploadStat").getChildren().addFirst(icon(I_UP, 16, Tone.INFO));
-        // NUMERO DESTACADO CENTRAL SEGUN EL VALOR ANIMADO DE LA AGUJA (Mbps / Gbps); EL COLOR LO FIJA :upload
+        // NUMERO DESTACADO CENTRAL SEGUN EL VALOR ANIMADO DE LA AGUJA (Mbps / Gbps). EL COLOR LO FIJA :upload
         gauge.onValue(v -> {
             bwCenterNum.setText(v >= 1000 ? String.format(Locale.US, "%.2f", v / 1000) : Long.toString(Math.round(v)));
             bwCenterUnit.setText(v >= 1000 ? "Gbps" : "Mbps");
         });
         gauge.value(0, false);
-        return card(view.root(), I_SPEED, "Ancho de banda", bwSub, new HBox(6, bwCancel, bwRefresh));
+        return info(card(view.root(), I_SPEED, "Ancho de banda", bwSub, new HBox(6, bwCancel, bwRefresh)),
+                "Solo mide al pulsar Reanalizar, contra un servidor de terceros. Mientras corre, las sondas automáticas se pausan.");
     }
 
     private VBox dnsCard() {
         Table table = table(DNS_COLS);
         dnsRows = table.rows();
         // EL TITULO YA NOMBRA CADA CARA: SU VEREDICTO ES SOLO ICONO Y EL RESUMEN VIVE EN EL TOOLTIP
-        dnsSecurityV = verdictRow();
+        dnsSecurityV = verdictRow(18);
         show(dnsSecurityV.value(), false);
         dnsSecurityV.pill().node.getStyleClass().add("nx-icon-only");
-        tlsV = verdictRow();
+        tlsV = verdictRow(18);
         show(tlsV.value(), false);
         tlsV.pill().node.getStyleClass().add("nx-icon-only");
         tlsTable = table(TLS_COLS);
-        tlsTable.rows().getChildren().setAll(hint("Sin datos de inspección TLS"));
+        tlsTable.rows().getChildren().setAll(hint("Sin datos"));
         VBox card = faceted(I_GLOBE, "dns-facet",
-                new Face("Comprobación DNS", "Resolución, latencia y seguridad por servidor", dnsSecurityV.pill().node, table.node()),
-                new Face("Interceptación TLS", "Verificación de cadena contra cacerts y Windows", tlsV.pill().node, tlsTable.node()));
+                new Face("Comprobación DNS", "Resolución y latencia de cada servidor, con DoH, DoT, DNSSEC y canal DNS/53. "
+                        + "Un servidor sin DoH, DoT o DNSSEC es informativo, no un fallo.", dnsSecurityV.pill().node, table.node()),
+                new Face("Interceptación TLS", "Compara la cadena de cada host con cacerts del JDK y el almacén de Windows.",
+                        tlsV.pill().node, tlsTable.node()));
         card.setId("dns-check-card");
         return card;
     }
 
-    // TARJETA DE DOS CARAS: EL SELECTOR DE ICONOS DE LA CABECERA CAMBIA TITULO, SUBTITULO, VEREDICTO Y CUERPO; CADA CUERPO
-    // RECUERDA COMO ELEGIR SU CARA PARA QUE reveal LA MUESTRE AL SALTAR A UN AVISO
+    // TARJETA DE DOS CARAS: EL SELECTOR DE ICONOS DE LA CABECERA CAMBIA TITULO, INFORMACION, VEREDICTO Y CUERPO. CADA
+    // CUERPO RECUERDA COMO ELEGIR SU CARA PARA QUE reveal LA MUESTRE AL SALTAR A UN AVISO
     private VBox faceted(String glyph, String selectorId, Face network, Face security) {
-        Label subtitle = styled(network.subtitle(), "nx-sub");
         HBox trailing = new HBox(8, network.verdict(), security.verdict());
         trailing.setAlignment(Pos.CENTER_RIGHT);
-        VBox card = card(card(12, network.body(), security.body()), glyph, network.title(), subtitle, trailing);
+        VBox card = info(card(card(12, network.body(), security.body()), glyph, network.title(), null, trailing), network.info());
         Label title = (Label) card.lookup(".nx-card-title");
+        Label info = (Label) card.lookup(".nx-card-info");
         Consumer<Facet> swap = facet -> {
             Face shown = facet == Facet.NETWORK ? network : security;
             title.setText(shown.title());
-            subtitle.setText(shown.subtitle());
+            info.setText(shown.info());
             show(network.verdict(), facet == Facet.NETWORK);
             show(security.verdict(), facet == Facet.SECURITY);
             show(network.body(), facet == Facet.NETWORK);
@@ -585,7 +735,7 @@ public final class DashboardScreen {
         return card;
     }
 
-    // RECONSTRUYE LA TABLA DNS DESDE LOS RESOLVERS CONFIGURADOS; LATENCIA, ESTADO Y PILDORAS SE RELLENAN AL SONDEAR
+    /** Reconstruye la tabla DNS con los resolvers configurados, y latencia, estado y píldoras se rellenan al sondear. */
     public void resolvers(List<Dns> list) {
         if (configuredResolvers.equals(list)) return;
         configuredResolvers = List.copyOf(list);
@@ -612,263 +762,36 @@ public final class DashboardScreen {
         refreshDnsOverview();
     }
 
-    // ===================== DISPOSITIVOS DE LA RED LOCAL =====================
-
-    private VBox devicesCard() {
-        FxmlView view = new FxmlView("/ui/screens/dashboard-devices.fxml");
-        deviceCount = tag("0 conectados", "nx-tag-neutral");
-        topologyRoots = view.node("topology");
-        topologyScroll = view.node("topologyScroll");
-        // ORIGEN DEL ESQUEMA: EL PROPIO EQUIPO NO SE SELECCIONA NI RECIBE FOCO; SOLO ANCLA LAS RUTAS
-        FxmlView pc = new FxmlView("/ui/components/topology-tab.fxml");
-        HBox node = pc.root();
-        node.setId("topology-origin");
-        node.getStyleClass().add("nx-subnet-tab-origin");
-        node.setUserData(PC_ID);
-        node.setFocusTraversable(false);
-        node.setMouseTransparent(true);
-        node.setAccessibleText("Esta PC");
-        Label glyph = glyph(I_PC, 18);
-        pc.<StackPane>node("icon").getChildren().add(glyph);
-        origin = new SubnetTab(node, pc.node("title"), pc.node("detail"), pc.node("count"), glyph);
-        origin.title().setText("Esta PC");
-        show(origin.count(), false);
-        topologyRoots.layoutBoundsProperty().addListener((observable, oldBounds, bounds) ->
-                topologyScroll.setPrefViewportHeight(Math.min(350, Math.max(76, bounds.getHeight() + 12))));
-        Table table = DeviceTable.table();
-        deviceRows = table.rows();
-        VBox card = view.root();
-        card.getChildren().add(table.node());
-        subnets(List.of(new Segment(PLACEHOLDER_ID, "", null, "Explorando la red local", Segment.Kind.PRIMARY_DHCP,
-                Segment.Layout.CHAIN, 0, List.of(), "", PLACEHOLDER_ID)));
-        return card(card, I_DEVICES, "Conexiones, rutas y dispositivos",
-                styled("Croquis de la LAN y dispositivos conectados", "nx-sub"), deviceCount);
-    }
-
-    // LA SELECCION PERTENECE A LA RUTA ESTABLE, NUNCA A SU CIDR NI A SU POSICION EN EL ARBOL.
-    public void subnets(List<Segment> list) {
-        subnets = list.isEmpty() ? new ArrayList<>(List.of(new Segment(PLACEHOLDER_ID, "", null, "Sin redes activas",
-                Segment.Kind.PRIMARY_DHCP, Segment.Layout.CHAIN, 0, List.of(), "", PLACEHOLDER_ID))) : new ArrayList<>(list);
-        subnets.sort(Comparator.comparingInt(Segment::order).thenComparing(Segment::id));
-        Set<String> present = new HashSet<>();
-        for (Segment subnet: subnets) present.add(subnet.id());
-        deviceNodes.keySet().removeIf(key -> !present.contains(key.subnetId()));
-        int index = indexOfId(selectedSubnetId);
-        if (index < 0 || subnets.get(index).kind() == Segment.Kind.TRANSIT)
-            selectedSubnetId = subnets.stream().filter(subnet -> subnet.kind() != Segment.Kind.TRANSIT)
-                    .map(Segment::id).findFirst().orElse("");
-        renderTopology();
-        showSubnet();
-    }
-
-    public String selectedSubnetId() {
-        return selectedSubnetId;
-    }
-
-    public void selectSubnet(String id) {
-        int index = indexOfId(id);
-        if (index < 0 || subnets.get(index).kind() == Segment.Kind.TRANSIT) return;
-        selectedSubnetId = id;
-        renderTopology();
-        showSubnet();
-    }
-
+    /** Aplica la foto de red con adaptadores, croquis de dispositivos e IP candidatas del diagnóstico de impresoras. */
     public void applyNetwork(Computer snapshot) {
         path.updateNetwork(snapshot);
-        // EL PROPIO EQUIPO ES LA FILA DE LA LAN PRINCIPAL QUE LLEVA LA MAC DE SU ADAPTADOR
-        String host = "";
-        for (Computer.Link link: snapshot.adapters()) for (Segment network: link.networks())
-            if (network.kind() == Segment.Kind.PRIMARY_DHCP && link.adapter().mac() != null)
-                for (Device device: network.devices()) if (link.adapter().mac().equals(device.mac())) host = device.hostname();
-        origin.detail().setText(host);
-        subnets(snapshot.adapters().stream().flatMap(adapter -> adapter.networks().stream()).toList());
-    }
-
-    private int indexOfId(String id) {
-        for (int i = 0; i < subnets.size(); i++) if (subnets.get(i).id().equals(id)) return i;
-        return -1;
-    }
-
-    private void renderTopology() {
-        Map<String, Segment> indexed = new LinkedHashMap<>();
-        List<TopologyLink> links = new ArrayList<>();
-        for (Segment subnet: subnets) {
-            indexed.put(subnet.id(), subnet);
-            links.add(new TopologyLink(subnet.id(), subnet.parentId(), subnet.layout(), subnet.order(),
-                    subnet.kind() == Segment.Kind.TRANSIT ? subnet.label() : ""));
-            if (subnet.kind() == Segment.Kind.TRANSIT) {
-                subnetTabs.remove(subnet.id());
-                continue;
-            }
-            SubnetTab tab = subnetTabs.computeIfAbsent(subnet.id(), id -> {
-                FxmlView view = new FxmlView("/ui/components/topology-tab.fxml");
-                HBox node = view.root();
-                Label glyph = glyph(kindGlyph(subnet.kind()), 18);
-                view.<StackPane>node("icon").getChildren().add(glyph);
-                node.setUserData(id);
-                node.setOnMouseClicked(event -> selectSubnet(id));
-                node.setOnKeyPressed(event -> {
-                    if (event.getCode() == KeyCode.ENTER || event.getCode() == KeyCode.SPACE) {
-                        selectSubnet(id);
-                        event.consume();
-                    }
-                });
-                return new SubnetTab(node, view.node("title"), view.node("detail"), view.node("count"), glyph);
-            });
-            boolean active = subnet.id().equals(selectedSubnetId);
-            // CADA WAN DE LA RAMA SE ANOTA COMO SU RUTA PRIVADA Y LA IP PUBLICA QUE VALIDO; NUNCA COMO UN NODO PROPIO
-            StringBuilder detail = new StringBuilder(subnet.detail());
-            for (Wan wan: subnet.wans()) detail.append(detail.isEmpty() ? "" : "\n").append(wan.hop()).append(" → ").append(wan.publicIp());
-            tab.title().setText(subnet.label());
-            tab.detail().setText(detail.toString());
-            tab.count().setText(Integer.toString(subnet.devices().size()));
-            tab.glyph().setText(kindGlyph(subnet.kind()));
-            tab.node().pseudoClassStateChanged(ACTIVE, active);
-            tab.node().setAccessibleText(subnet.label() + " · " + detail);
-            tab.node().setAccessibleHelp(subnet.coverage());
-        }
-        subnetTabs.keySet().retainAll(indexed.keySet());
-        if (renderedTree.equals(links)) return;
-        renderedTree = List.copyOf(links);
-        // CADA RAIZ (Y CADA TRAMO CUYO PADRE YA NO EXISTE) CUELGA DEL PROPIO EQUIPO
-        Map<String, List<Segment>> children = new LinkedHashMap<>();
-        for (Segment subnet: subnets) {
-            String parent = indexed.containsKey(subnet.parentId()) ? subnet.parentId() : PC_ID;
-            children.computeIfAbsent(parent, ignored -> new ArrayList<>()).add(subnet);
-        }
-        topologyRoots.getChildren().setAll(topologyPath(PC_ID, indexed, children, new HashSet<>()));
-    }
-
-    // LOS HIJOS DE UN MISMO ROUTER COMPARTEN COLUMNA; CADA RAMA PUEDE CONTINUAR HORIZONTALMENTE POR SU PROPIA RUTA.
-    private HBox topologyPath(String id, Map<String, Segment> indexed, Map<String, List<Segment>> children, Set<String> visited) {
-        HBox path = new HBox(8);
-        path.setAlignment(Pos.TOP_LEFT);
-        path.setUserData(id);
-        path.getStyleClass().add("nx-topology-path");
-        if (!visited.add(id)) return path;
-        Segment first = indexed.get(id);
-        Node head;
-        if (first == null) head = origin.node();
-        else if (first.kind() == Segment.Kind.TRANSIT) {
-            Label gap = colored(first.label(), SCALE_VALUE, Tone.MUTED);
-            gap.getStyleClass().add("nx-topology-transit");
-            gap.setMinSize(36, 46);
-            gap.setAlignment(Pos.CENTER);
-            gap.setMouseTransparent(true);
-            gap.setFocusTraversable(false);
-            head = gap;
-        } else head = subnetTabs.get(id).node();
-        VBox column = new VBox(head);
-        column.setUserData(id);
-        column.getStyleClass().add("nx-topology-column");
-        path.getChildren().add(column);
-        VBox routes = new VBox(7);
-        routes.setUserData(id);
-        routes.getStyleClass().add("nx-route-branches");
-        List<Segment> following = new ArrayList<>(children.getOrDefault(id, List.of()).stream()
-                .sorted(Comparator.comparingInt(subnet -> subnet.layout() == Segment.Layout.CHAIN ? 0 : 1)).toList());
-        // UN CICLO DE PADRES NUNCA ALCANZA EL ORIGEN: SUS TRAMOS SIN VISITAR TAMBIEN CUELGAN DEL EQUIPO
-        if (first == null) following.addAll(subnets);
-        for (Segment child: following) {
-            if (visited.contains(child.id())) continue;
-            HBox branch = new HBox(8, chainLink(), topologyPath(child.id(), indexed, children, visited));
-            branch.setAlignment(Pos.TOP_LEFT);
-            routes.getChildren().add(branch);
-        }
-        if (!routes.getChildren().isEmpty()) {
-            StackPane fork = new StackPane(routes);
-            fork.setAlignment(Pos.TOP_LEFT);
-            if (routes.getChildren().size() > 1) {
-                Line spine = new Line(10, 23, 10, 23);
-                spine.getStyleClass().addAll("nx-topology-edge", "nx-topology-spine");
-                spine.setManaged(false);
-                spine.setMouseTransparent(true);
-                spine.endYProperty().bind(routes.getChildren().getLast().layoutYProperty().add(23));
-                fork.getChildren().addFirst(spine);
-            }
-            path.getChildren().add(fork);
-        }
-        return path;
-    }
-
-    // CONECTOR TIPO NODO/CADENA ENTRE PESTAÑAS DE LA JERARQUIA (IZQUIERDA A DERECHA)
-    private Node chainLink() {
-        Line seg = new Line(0, 0, 16, 0);
-        seg.getStyleClass().add("nx-topology-edge");
-        Circle node = new Circle(3);
-        node.getStyleClass().add("nx-topology-junction");
-        StackPane link = new StackPane(seg, node);
-        link.setMinWidth(20);
-        link.setMinHeight(46);
-        link.setPrefHeight(46);
-        link.setMaxHeight(46);
-        return link;
-    }
-
-    private void showSubnet() {
-        int index = indexOfId(selectedSubnetId);
-        if (index < 0) return;
-        Segment s = subnets.get(index);
-        int online = 0;
-        List<Node> rows = new ArrayList<>();
-        Set<DeviceKey> present = new HashSet<>();
-        for (Device d: s.devices()) {
-            if (d.presence() == Device.Presence.OBSERVED) online++;
-            // LA IP PUBLICA SE ANOTA EN EL ROUTER DE SU RAMA PRIVADA; NUNCA CREA UNA FILA NI UN NODO PROPIO
-            List<Wan> wans = s.wans().stream().filter(wan -> d.ip().same(wan.hop())).toList();
-            DeviceKey key = new DeviceKey(s.id(), d.ip(), d.mac());
-            present.add(key);
-            DeviceNode previous = deviceNodes.get(key);
-            // LOS TIEMPOS DE OBSERVACION CAMBIAN EN CADA RONDA PERO NO SE MUESTRAN: SOLO LO VISIBLE RECONSTRUYE LA FILA
-            Device shown = previous == null ? null : previous.data();
-            if (shown == null || !previous.wans().equals(wans) || !shown.ip().equals(d.ip()) || !Objects.equals(shown.mac(), d.mac())
-                    || shown.router() != d.router() || !shown.addresses().equals(d.addresses()) || !shown.name().equals(d.name())
-                    || shown.kind() != d.kind() || !shown.hostname().equals(d.hostname()) || !shown.vendor().equals(d.vendor())
-                    || !shown.evidence().equals(d.evidence()) || shown.presence() != d.presence()) {
-                previous = new DeviceNode(d, wans, DeviceTable.row(d, wans, selectedSubnetId, deviceActions == null ? null : new DeviceTable.Actions() {
-                    public void portal(String link, Device row, String url) { deviceActions.portal(link, row, url); }
-                    public void ping(String connection, Device row, Ip address) { deviceActions.ping(connection, row, address); }
-                    public void wake(String link, Device row) { deviceActions.wake(link, row); }
-                    public void scan(String connection, Device row) { deviceActions.scan(connection, row); }
-                }));
-                deviceNodes.put(key, previous);
-            }
-            rows.add(previous.node());
-        }
-        deviceNodes.keySet().removeIf(key -> key.subnetId().equals(s.id()) && !present.contains(key));
-        boolean upstream = s.kind() == Segment.Kind.UPSTREAM_ROUTER || s.kind() == Segment.Kind.ONT || s.kind() == Segment.Kind.WAN;
-        deviceCount.setText(online + (upstream ? " observados" : " conectados"));
-        if (!deviceRows.getChildren().equals(rows)) deviceRows.getChildren().setAll(rows);
-    }
-
-    private static String kindGlyph(Segment.Kind kind) {
-        return switch (kind) {
-            case PRIMARY_DHCP, LAN -> I_NETWORK;
-            case ONT, SECONDARY_ROUTER, UPSTREAM_ROUTER, WAN, TRANSIT -> I_ROUTE;
-            case VPN -> I_STREAM;
-        };
+        devices.network(snapshot);
+        tools.network(snapshot);
     }
 
     // ===================== ACTUALIZACIONES EN VIVO =====================
 
+    /** Actualiza la identidad pública asociada al adaptador. */
     public void updateIdentity(PublicIdentity identity, String guid, String v6Guid) {
         path.updateIdentity(identity, guid, v6Guid);
     }
 
+    /** Agrega un criterio CGNAT cumplido. */
     public void cgnat(TopologyUpstream.CgnatCriterion reason) {
         path.cgnat(reason);
     }
 
+    /** Actualiza la etiqueta del ASN de salida. */
     public void updateEgressAsn(String label) {
         path.updateEgressAsn(label);
     }
 
-    // BUFFERBLOAT: null = SIN MEDIR (NEUTRAL); "N/A" = SIN ICMP/OFFLINE (NEUTRAL, DISTINTO DE APROBADO); RESTO = MEDIDO
+    /** Actualiza el bufferbloat, donde null es sin medir y "N/A" es sin ICMP u offline, ambos neutrales. */
     public void updateBufferbloat(BufferbloatResult r) {
         if (r == null || "N/A".equals(r.grade())) {
-            bwReposo.setText("—");
-            bwP95.setText("—");
-            bwGrade.setText(r == null ? "—" : "N/A");
+            bwReposo.setText("-");
+            bwP95.setText("-");
+            bwGrade.setText(r == null ? "-" : "N/A");
             tint(bwGrade, State.NEUTRAL);
             boxState(cardBw, State.NEUTRAL);
             updateNotice("bufferbloat", "Bufferbloat", State.NEUTRAL, false, cardBw);
@@ -897,13 +820,14 @@ public final class DashboardScreen {
         };
     }
 
+    /** Actualiza los valores y la gráfica del ping. */
     public void updatePing(int last, int min, int avg, int max, int jitter, int lossPct, double[] samples) {
         boolean reachable = samples.length > 0;
-        pingLast.setText(reachable ? Integer.toString(last) : "—");
-        pingMin.setText(reachable ? Integer.toString(min) : "—");
-        pingAvg.setText(reachable ? Integer.toString(avg) : "—");
-        pingMax.setText(reachable ? Integer.toString(max) : "—");
-        pingJitter.setText(reachable ? Integer.toString(jitter) : "—");
+        pingLast.setText(reachable ? Integer.toString(last) : "-");
+        pingMin.setText(reachable ? Integer.toString(min) : "-");
+        pingAvg.setText(reachable ? Integer.toString(avg) : "-");
+        pingMax.setText(reachable ? Integer.toString(max) : "-");
+        pingJitter.setText(reachable ? Integer.toString(jitter) : "-");
         pingLoss.setText(lossPct + "% pérdida");
         pingLoss.pseudoClassStateChanged(WARN, lossPct != 0);
         pingLoss.pseudoClassStateChanged(GOOD, lossPct == 0);
@@ -913,7 +837,7 @@ public final class DashboardScreen {
         updateNotice("ping", "Pérdida de paquetes", state, true, cardPing);
     }
 
-    // EMPAREJADO POR IP DE RESOLVER: UN BARRIDO TARDIO TRAS EDITAR LA LISTA NO ESCRIBE EN LA FILA EQUIVOCADA
+    /** Actualiza la fila del resolver emparejada por IP, para que un barrido tardío no escriba en la fila equivocada. */
     public void updateResolver(Ip ip, String latency, DnsStatus status) {
         Label ms = dnsMs.get(ip);
         if (ms == null) return;
@@ -921,61 +845,63 @@ public final class DashboardScreen {
         tint(ms, status.state);
         StatePill state = dnsState.get(ip);
         if (state != null) state.set(status.state, switch (status) {
-            case OK -> "Resolver: Correcto";
-            case DEGRADED -> "Resolver: Degradado";
-            case ERROR -> "Resolver: Error";
-            case DISABLED -> "No hay registros seleccionados";
+            case OK -> "Resolución correcta";
+            case DEGRADED -> "Resolución degradada";
+            case ERROR -> "Resolución con error";
+            case DISABLED -> "Sin registros seleccionados";
         });
         resolverStates.put(ip, status);
         refreshDnsOverview();
     }
 
-    // RESUMEN (PEOR CASO) Y PILDORAS POR IP DE UN BARRIDO DnsHealth; UN RESOLVER EDITADO FUERA YA NO TIENE FILA
+    /** Actualiza las píldoras por IP de un barrido DnsHealth y el resumen del canal. */
     public void updateDnsHealth(List<DnsHealth> batch) {
-        State doh = DnsVerdict.aggregate(batch, DnsVerdict::doh);
-        State dot = DnsVerdict.aggregate(batch, DnsVerdict::dot);
-        State dnssec = DnsVerdict.aggregate(batch, DnsVerdict::dnssec);
-        State leaks = DnsVerdict.aggregate(batch, DnsVerdict::leaks);
-        State overall = State.worst(true, doh, dot, dnssec, leaks);
-        boolean complete = !batch.isEmpty() && doh != State.NEUTRAL && dot != State.NEUTRAL
-                && dnssec != State.NEUTRAL && leaks != State.NEUTRAL;
-        // LA FALTA DE CIFRADO O VALIDACION NO CORTA LA CONEXION: COMO MUCHO ES UNA ADVERTENCIA
-        State state = overall == State.BAD ? State.AMBER : overall;
-        boolean measured = complete || state == State.AMBER;
+        // SOLO EL CANAL (SECUESTRO, DIVERGENCIA U HOSTS) AVISA Y TIÑE: SIN DoH, DoT O DNSSEC ES INFORMATIVO. UN CANAL
+        // ALTERADO NO CORTA LA RESOLUCION, ASI QUE COMO MUCHO ES UNA ADVERTENCIA
+        State channel = DnsVerdict.aggregate(batch, DnsVerdict::leaks);
+        State state = channel == State.BAD ? State.AMBER : channel;
+        boolean measured = !batch.isEmpty();
+        int doh = 0, dot = 0, dnssec = 0;
         for (DnsHealth h: batch) {
+            State validated = DnsVerdict.dnssec(h);
+            if (h.doh() == DnsHealth.Probe.SUPPORTED) doh++;
+            if (h.dot() == DnsHealth.Probe.SUPPORTED) dot++;
+            if (validated == State.GOOD) dnssec++;
             DnsPills p = dnsPills.get(h.ip());
             if (p == null) continue;
-            p.doh().set(DnsVerdict.doh(h), "DoH: " + probeText(h.doh()));
-            p.dot().set(DnsVerdict.dot(h), "DoT: " + probeText(h.dot()));
-            p.dnssec().set(DnsVerdict.dnssec(h), "DNSSEC: " + dnssecText(h));
+            p.doh().set(DnsVerdict.doh(h), probeMark(h.doh()), "DoH: " + probeText(h.doh()));
+            p.dot().set(DnsVerdict.dot(h), probeMark(h.dot()), "DoT: " + probeText(h.dot()));
+            p.dnssec().set(validated, validated != State.GOOD && h.dnssecProbed() ? I_MINUS_C : stateGlyph(validated),
+                    "DNSSEC: " + dnssecText(h));
             p.leaks().set(DnsVerdict.leaks(h), "Canal DNS: " + channelText(h));
         }
+        int total = batch.size();
         String summary = !measured ? "Sondeando…" : switch (state) {
-            case GOOD -> "Cifrado y validación correctos";
-            case AMBER, BAD -> "Con observaciones";
-            case NEUTRAL -> "Inconcluso";
+            case AMBER -> "Canal alterado";
+            case NEUTRAL -> "Canal inconcluso";
+            default -> doh == total && dot == total && dnssec == total ? "Protegido" : "Canal directo";
         };
         dnsSecurity = measured ? state : State.NEUTRAL;
-        updateVerdict(dnsSecurityV, dnsSecurity, summary, "Seguridad DNS: " + summary + " · DoH " + word(doh) + " · DoT "
-                + word(dot) + " · DNSSEC " + word(dnssec) + " · Canal " + word(leaks));
+        updateVerdict(dnsSecurityV, dnsSecurity, summary, !measured ? "Seguridad DNS: sondeando…" : "Seguridad DNS: " + summary
+                + " · DoH " + doh + "/" + total + " · DoT " + dot + "/" + total + " · DNSSEC " + dnssec + "/" + total);
         dnsTint();
         updateNotice("dns-security", "Seguridad DNS", state, measured, cardDns);
     }
 
-    /** Foto de interferencia: la inspección TLS va a la cara de seguridad del bloque DNS; raíces y servicios, al profundo. */
+    /** Foto de interferencia: la inspección TLS va a la cara de seguridad del bloque DNS. Raíces y servicios, al profundo. */
     public void updateInterference(Interference it, boolean wifiPresent) {
         if (it == null) return;
         updateTls(it.tls());
         deep.updateInterference(it, wifiPresent);
     }
 
-    // INSPECCION TLS: VEREDICTO GLOBAL EN LA CABECERA DE LA CARA DE SEGURIDAD Y UNA FILA POR HOST; EL AVISO APUNTA AL
+    // INSPECCION TLS: VEREDICTO GLOBAL EN LA CABECERA DE LA CARA DE SEGURIDAD Y UNA FILA POR HOST. EL AVISO APUNTA AL
     // CUERPO DE LA CARA PARA QUE reveal LA ELIJA
     private void updateTls(TlsInspect.Verdict v) {
         if (v == null) {
-            updateVerdict(tlsV, State.NEUTRAL, "Sin datos", "Inspección TLS sin datos");
+            updateVerdict(tlsV, State.NEUTRAL, "Sin datos", "Interceptación TLS: sin datos");
             displayedChains = null;
-            tlsTable.rows().getChildren().setAll(hint("Sin datos de inspección TLS"));
+            tlsTable.rows().getChildren().setAll(hint("Sin datos"));
             tlsState = State.NEUTRAL;
             dnsTint();
             updateNotice("tls", "Interceptación TLS", State.NEUTRAL, false, tlsTable.node());
@@ -983,8 +909,8 @@ public final class DashboardScreen {
         }
         tlsState = InterferenceVerdict.tlsState(v.overall());
         updateVerdict(tlsV, tlsState, InterferenceVerdict.tlsText(v.overall()),
-                "Veredicto global: " + InterferenceVerdict.tlsText(v.overall())
-                        + (!v.flaggedHosts().isEmpty() ? " — hosts: " + String.join(", ", v.flaggedHosts()) : ""));
+                "Interceptación TLS: " + InterferenceVerdict.tlsText(v.overall())
+                        + (!v.flaggedHosts().isEmpty() ? " · hosts: " + String.join(", ", v.flaggedHosts()) : ""));
         if (!v.chains().equals(displayedChains)) {
             List<Node> rows = new ArrayList<>();
             for (TlsInspect.Chain chain: v.chains()) {
@@ -1008,7 +934,7 @@ public final class DashboardScreen {
         boxState(cardDns, State.worst(false, dnsResolution, dnsSecurity, tlsState));
     }
 
-    // LA RESOLUCION JUZGA LAS FILAS: TODOS LOS SERVIDORES FALLAN = ERROR; ALGUNO FALLA O DEGRADA = AVISO
+    // LA RESOLUCION JUZGA LAS FILAS: TODOS LOS SERVIDORES FALLAN = ERROR. ALGUNO FALLA O DEGRADA = AVISO
     private void refreshDnsOverview() {
         boolean complete = !dnsState.isEmpty() && resolverStates.size() == dnsState.size()
                 && resolverStates.values().stream().anyMatch(status -> status != DnsStatus.DISABLED);
@@ -1030,12 +956,12 @@ public final class DashboardScreen {
         return p;
     }
 
-    private static String word(State state) {
-        return switch (state) {
-            case GOOD -> "correcto";
-            case AMBER -> "con observaciones";
-            case BAD -> "con fallas";
-            case NEUTRAL -> "sin sondear";
+    // UN PROTOCOLO QUE EL SERVIDOR NO OFRECE YA ESTA MEDIDO: SU GLIFO NO ES EL DE "SIN SONDEAR"
+    private static String probeMark(DnsHealth.Probe p) {
+        return switch (p) {
+            case SUPPORTED -> I_CHECK_C;
+            case UNKNOWN -> I_MORE;
+            case REFUSED, UNSUPPORTED, TIMEOUT -> I_MINUS_C;
         };
     }
 
@@ -1050,13 +976,9 @@ public final class DashboardScreen {
     }
 
     private static String dnssecText(DnsHealth h) {
-        return switch (DnsVerdict.dnssec(h)) {
-            case GOOD -> "valida y exige";
-            case AMBER -> h.dnssecValidates() ? "valida, no exige"
-                    : h.dnssecEnforces() ? "exige, no valida" : "sin protección DNSSEC";
-            case BAD -> "sin protección DNSSEC";
-            case NEUTRAL -> h.dns53Untrusted() ? "inconcluso: canal DNS/53 alterado" : "sin sondear";
-        };
+        if (!h.dnssecProbed()) return h.dns53Untrusted() ? "inconcluso, canal DNS/53 alterado" : "sin sondear";
+        if (h.dnssecValidates()) return h.dnssecEnforces() ? "valida y exige" : "valida, no exige";
+        return h.dnssecEnforces() ? "exige, no valida" : "no compatible";
     }
 
     private static String channelText(DnsHealth h) {
@@ -1069,15 +991,15 @@ public final class DashboardScreen {
         return f.isEmpty() ? "directo" : String.join(" · ", f);
     }
 
-    /** Muestra el nuevo destino del ping sin medidas; {@code override} indica una IP temporal que Limpiar descarta. */
+    /** Muestra el nuevo destino del ping sin medidas. {@code override} indica una IP temporal que Limpiar descarta. */
     public void pingTarget(String host, boolean override) {
         pingSub.setText("→ " + host);
         // EL FOCO SALE DEL BOTON ANTES DE OCULTARLO PARA QUE EL DESPLAZAMIENTO NO SALTE AL SIGUIENTE CONTROL
         if (!override && pingClear.isFocused()) cardPing.requestFocus();
         pingClear.setDisable(!override);
         show(pingClear, override);
-        for (Label value: List.of(pingLast, pingMin, pingAvg, pingMax, pingJitter)) value.setText("—");
-        pingLoss.setText("— pérdida");
+        for (Label value: List.of(pingLast, pingMin, pingAvg, pingMax, pingJitter)) value.setText("-");
+        pingLoss.setText("- pérdida");
         pingLoss.pseudoClassStateChanged(WARN, false);
         pingLoss.pseudoClassStateChanged(GOOD, false);
         pingChart.samples(new double[0]);
@@ -1085,15 +1007,17 @@ public final class DashboardScreen {
         updateNotice("ping", "Pérdida de paquetes", State.NEUTRAL, false, cardPing);
     }
 
+    /** Muestra la tarjeta de ping. */
     public void showPing() {
         reveal(cardPing);
     }
 
+    /** Registra la acción al cambiar el modo de traza. */
     public void traceModeAction(Consumer<TraceMode> action) {
         traceModeAction = action;
     }
 
-    /** Muestra el cuerpo del modo y avisa al controlador; es idempotente para el mismo modo. */
+    /** Muestra el cuerpo del modo y avisa al controlador. Es idempotente para el mismo modo. */
     public void traceMode(TraceMode mode) {
         boolean hot = mode == TraceMode.HOT_VISOR;
         traceModes.select(mode);
@@ -1102,10 +1026,12 @@ public final class DashboardScreen {
         traceModeAction.accept(mode);
     }
 
+    /** Actualiza las filas del hot visor. */
     public void updateHotVisor(List<HotVisor.Row> rows) {
         hotPane.update(rows);
     }
 
+    /** Fija el texto de ayuda del hot visor. */
     public void hotVisorHint(String text) {
         hotPane.hint(text);
     }
@@ -1117,11 +1043,12 @@ public final class DashboardScreen {
         pingChart.pseudoClassStateChanged(PAUSED, paused);
     }
 
+    /** Fija el destino de la traza. */
     public void traceTarget(String host) {
         traceSub.setText("→ " + host + " · listo");
     }
 
-    // SOLO LAS FILAS CUYO DATO CAMBIÓ SE RECONSTRUYEN: LA TRAZA EN VIVO ACTUALIZA SALTOS SUELTOS SIN REPINTAR LA LISTA
+    /** Actualiza la traza y reconstruye solo las filas cuyo dato cambió. */
     public void updateTrace(List<TraceRow> hops, String sub, boolean complete) {
         traceSub.setText(sub);
         List<Node> nodes = traceHops.getChildren();
@@ -1141,7 +1068,7 @@ public final class DashboardScreen {
         }
         if (nodes.size() > hops.size()) nodes.subList(hops.size(), nodes.size()).clear();
         traceRendered = List.copyOf(hops);
-        // UN SALTO CON PÉRDIDA O UN DISPARO DE LATENCIA MARCA LA TARJETA; LOS SALTOS MUDOS O EN MEDICIÓN NO PESAN
+        // UN SALTO CON PÉRDIDA O UN DISPARO DE LATENCIA MARCA LA TARJETA. LOS SALTOS MUDOS O EN MEDICIÓN NO PESAN
         State state = State.worst(false, hops.stream().map(TraceRow::state).toArray(State[]::new));
         boxState(cardTrace, state);
         updateNotice("trace", "Traceroute", state, complete, cardTrace);
@@ -1152,14 +1079,25 @@ public final class DashboardScreen {
         deep.updateDeep(r);
     }
 
+    /** Actualiza el velocímetro y las líneas de la prueba de ancho de banda. */
     public void updateBandwidth(double mbps, boolean upload, String centerLabel, String pingLine, String phaseSub) {
         bwCenterNum.pseudoClassStateChanged(UPLOAD, upload);
         gauge.value(mbps, upload);
         bwCenterLabel.setText(centerLabel);
         bwPingLine.setText(pingLine);
         bwSub.setText(phaseSub);
+        // PRUEBA DEL ARBOL: LA ULTIMA CORRIDA MANUAL. AL COMPLETAR, LAS TASAS DE CADA FASE YA ESTAN EN SU FILA DE RESULTADOS
+        switch (centerLabel) {
+            case "COMPLETADO" -> updateNotice("bandwidth", "Ancho de banda", State.GOOD, true, cardBw,
+                    "↓ " + bwDl.getText() + " · ↑ " + bwUl.getText());
+            case "ERROR" -> updateNotice("bandwidth", "Ancho de banda", State.AMBER, true, cardBw, "No se pudo medir: " + phaseSub);
+            case "SIN MEDIR", "CANCELADO" -> updateNotice("bandwidth", "Ancho de banda", State.NEUTRAL, false, cardBw,
+                    "SIN MEDIR".equals(centerLabel) ? "Sin medir" : "Prueba detenida");
+            default -> updateNotice("bandwidth", "Ancho de banda", State.NEUTRAL, false, cardBw, "Midiendo…");
+        }
     }
 
+    /** Marca si la prueba de ancho de banda está en curso. */
     public void bandwidthRunning(boolean running) {
         bwRefresh.setDisable(running);
         show(bwRefresh, !running);
@@ -1167,6 +1105,7 @@ public final class DashboardScreen {
         show(bwCancel, running);
     }
 
+    /** Actualiza la etiqueta central y el subtítulo de la fase. */
     public void updateBandwidthPhase(boolean upload, String centerLabel, String phaseSub) {
         bwCenterNum.pseudoClassStateChanged(UPLOAD, upload);
         gauge.phase(upload);
@@ -1175,14 +1114,16 @@ public final class DashboardScreen {
         bwSub.setText(phaseSub);
     }
 
+    /** Anima el velocímetro hasta cero y avisa al terminar. */
     public void transitionBandwidthToZero(boolean upload, boolean nextPhase, Runnable onComplete) {
         bwCenterNum.pseudoClassStateChanged(UPLOAD, upload);
         gauge.transitionToZero(upload, onComplete);
         bwCenterLabel.setText(nextPhase ? "PREPARANDO" : "FINALIZANDO");
         bwPingLine.setText("");
-        bwSub.setText(nextPhase ? "Preparando subida…" : "Finalizando…");
+        bwSub.setText(nextPhase ? "Descarga medida" : "Subida medida");
     }
 
+    /** Muestra los resultados de descarga, subida y jitter. */
     public void bandwidthResults(String dl, String ul, String jitter) {
         bwDl.setText(dl);
         bwUl.setText(ul);
@@ -1196,26 +1137,31 @@ public final class DashboardScreen {
     }
 
     // TIPOS: IDENTIDAD DE FILAS Y CONTRATO DE DATOS DEL CONTROLADOR.
-    private record DeviceNode(Device data, List<Wan> wans, HBox node) {}
+    private record Notice(String id, String title, State state, boolean measured, Node target, String summary) {}
 
-    private record DeviceKey(String subnetId, Ip ip, Mac mac) {}
-
-    private record SubnetTab(HBox node, Label title, Label detail, Label count, Label glyph) {}
-
-    private record TopologyLink(String id, String parentId, Segment.Layout layout, int order, String transit) {}
-
-    private record Notice(String id, String title, State state, boolean measured, Node target) {}
-
-    // CARA DE UNA TARJETA: TITULO, SUBTITULO, VEREDICTO DE CABECERA Y CUERPO QUE SE MUESTRAN JUNTOS
-    private record Face(String title, String subtitle, Node verdict, Node body) {}
+    // CARA DE UNA TARJETA: TITULO, TEXTO INFORMATIVO, VEREDICTO DE CABECERA Y CUERPO QUE SE MUESTRAN JUNTOS
+    private record Face(String title, String info, Node verdict, Node body) {}
 
     // CUATRO PILDORAS DE SEGURIDAD DE UNA FILA DNS (DoH, DoT, DNSSEC, CANAL), REPINTADAS POR IP AL LLEGAR CADA BARRIDO
     private record DnsPills(StatePill doh, StatePill dot, StatePill dnssec, StatePill leaks) {}
 
-    /** Fila visible de traceroute: posición en el trayecto, estado, dirección, detalle, tupla de latencias y si aún mide. */
-    public record TraceRow(String number, State state, String address, String detail, String ms, boolean pending) {}
+    /**
+     * Fila visible de traceroute: posición en el trayecto, estado, dirección, detalle, tupla de latencias, si aún mide y,
+     * en un salto mudo que muestra su último router conocido, el texto de su distintivo (vacío en el resto).
+     */
+    public record TraceRow(String number, State state, String address, String detail, String ms, boolean pending, String known) {
+        /** Normaliza known nulo a vacío. */
+        public TraceRow {
+            known = known == null ? "" : known;
+        }
 
-    // ESTADO DNS: CORRECTO, DEGRADADO SI FALLAN ALGUNOS REGISTROS, ERROR SI FALLAN TODOS O DESACTIVADO.
+        /** Fila sin memoria de una traza anterior. */
+        public TraceRow(String number, State state, String address, String detail, String ms, boolean pending) {
+            this(number, state, address, detail, ms, pending, "");
+        }
+    }
+
+    /** Estado DNS: correcto, degradado si fallan algunos registros, error si fallan todos o desactivado. */
     public enum DnsStatus {
         OK(State.GOOD), DEGRADED(State.AMBER), ERROR(State.BAD), DISABLED(State.NEUTRAL);
         final State state;
@@ -1230,9 +1176,9 @@ public final class DashboardScreen {
         HIDDEN, PEEK, OPEN
     }
 
-    /** Vistas del diagnóstico con su icono; el orden define el del selector de la cabecera. */
+    /** Vistas del diagnóstico con su icono. El orden define el del selector de la cabecera. */
     public enum View {
-        NETWORK("Red", I_NETWORK), TOOLS("Herramientas", I_TOOLS);
+        NETWORK("Red", I_NETWORK), TOOLS("Herramientas", I_TOOLS), TREE("Árbol", I_SITEMAP);
 
         private final String label, glyph;
 
@@ -1241,12 +1187,14 @@ public final class DashboardScreen {
             this.glyph = glyph;
         }
 
+        /** Devuelve la etiqueta del estado. */
         public String label() { return label; }
 
+        /** Devuelve el glifo del estado. */
         public String glyph() { return glyph; }
     }
 
-    // CARAS DE UNA TARJETA DE DOS CARAS: RED (LA COMPROBACION) Y SEGURIDAD (LA INSPECCION); SOLO ICONO CON SU TOOLTIP
+    // CARAS DE UNA TARJETA DE DOS CARAS: RED (LA COMPROBACION) Y SEGURIDAD (LA INSPECCION). SOLO ICONO CON SU TOOLTIP
     private enum Facet {
         NETWORK("Red", I_NETWORK), SECURITY("Seguridad", I_SHIELD);
 
@@ -1260,16 +1208,5 @@ public final class DashboardScreen {
         String label() { return label; }
 
         String glyph() { return glyph; }
-    }
-
-    // ACCIONES PUNTUALES DE UNA FILA LAN; LA VISTA SOLO ENTREGA EL DISPOSITIVO Y NUNCA EJECUTA RED.
-    public interface DeviceActions {
-        void portal(String connection, Device device, String url);
-
-        void ping(String connection, Device device, Ip address);
-
-        void wake(String connection, Device device);
-
-        void scan(String connection, Device device);
     }
 }

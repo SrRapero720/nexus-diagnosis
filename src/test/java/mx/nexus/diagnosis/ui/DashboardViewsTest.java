@@ -16,6 +16,7 @@ import mx.nexus.diagnosis.ui.components.Components;
 import mx.nexus.diagnosis.ui.components.Components.Detail;
 import mx.nexus.diagnosis.ui.screens.DashboardScreen;
 import mx.nexus.diagnosis.ui.screens.DashboardScreen.Drawer;
+import mx.nexus.diagnosis.support.ProbeFixtures;
 import mx.nexus.diagnosis.ui.screens.DashboardScreen.TraceRow;
 import mx.nexus.diagnosis.ui.screens.DashboardScreen.View;
 import java.time.Instant;
@@ -50,7 +51,7 @@ import org.junit.jupiter.api.Test;
 import static mx.nexus.diagnosis.config.NexusConfig.PING;
 import static org.junit.jupiter.api.Assertions.*;
 
-// VERIFICA LAS VISTAS RED | HERRAMIENTAS: SELECTOR, DESPLAZAMIENTO PROPIO, AVISOS QUE VUELVEN A SU TARJETA, LA TARJETA
+// VERIFICA LAS VISTAS RED | HERRAMIENTAS | ARBOL: SELECTOR, DESPLAZAMIENTO PROPIO, AVISOS QUE VUELVEN A SU TARJETA, LA TARJETA
 // DNS DE DOS CARAS Y EL DIAGNOSTICO PROFUNDO CON SUS PILDORAS BAJO EL TRACEROUTE.
 class DashboardViewsTest {
     private static final Ip CLOUDFLARE = Ip.parse("1.1.1.1");
@@ -69,12 +70,16 @@ class DashboardViewsTest {
             HBox selector = (HBox) root.lookup("#dashboard-view");
             ToggleButton networkButton = (ToggleButton) selector.getChildren().get(0);
             ToggleButton toolsButton = (ToggleButton) selector.getChildren().get(1);
+            ToggleButton treeButton = (ToggleButton) selector.getChildren().get(2);
+            ScrollPane tree = (ScrollPane) root.lookup("#treeView");
             assertEquals(View.NETWORK, dashboard.view());
             assertTrue(network.isVisible() && network.isManaged());
             assertFalse(tools.isVisible() || tools.isManaged());
-            // CADA OPCION LLEVA SU ICONO Y SU TEXTO; LA VISTA DE SEGURIDAD Y EL BOTON DE HERRAMIENTAS NEXUS YA NO EXISTEN
-            assertEquals(List.of("Red", "Herramientas"), List.of(networkButton.getText(), toolsButton.getText()));
+            assertFalse(tree.isVisible() || tree.isManaged());
+            // CADA OPCION LLEVA SU ICONO Y SU TEXTO. LA VISTA DE SEGURIDAD Y EL BOTON DE HERRAMIENTAS NEXUS YA NO EXISTEN
+            assertEquals(List.of("Red", "Herramientas", "Árbol"), List.of(networkButton.getText(), toolsButton.getText(), treeButton.getText()));
             assertEquals(Components.I_TOOLS, ((Label) toolsButton.getGraphic()).getText());
+            assertEquals(Components.I_SITEMAP, ((Label) treeButton.getGraphic()).getText());
             assertNull(root.lookup("#securityView"));
             assertNull(root.lookup("#nexus-tools-button"));
 
@@ -85,11 +90,10 @@ class DashboardViewsTest {
             toolsButton.fire();
             assertTrue(toolsButton.isSelected(), "pressing the active view keeps it selected");
             assertEquals(View.TOOLS, dashboard.view());
-            // LA VISTA DE HERRAMIENTAS HEREDA EL CONTENIDO DEL ANTIGUO DIALOGO: UNA TARJETA QUE ANUNCIA QUE AUN NO HAY UTILIDADES
-            Node card = card(tools, "Herramientas NeXus");
-            assertSame(card, tools.lookup("#tools-card"));
-            List<String> labels = card.lookupAll(".label").stream().map(Label.class::cast).map(Label::getText).toList();
-            assertTrue(labels.containsAll(List.of("Utilidades de red local", "Sin herramientas disponibles por ahora")), labels.toString());
+            // HERRAMIENTAS: HISTORIAL, NETFIX Y DIAGNOSTICO DE IMPRESORAS, CADA UNO EN SU TARJETA
+            assertSame(card(tools, "Historial"), tools.lookup("#tools-history"));
+            assertSame(card(tools, "Netfix"), tools.lookup("#tools-netfix"));
+            assertSame(card(tools, "Diagnóstico de impresoras"), tools.lookup("#tools-printer"));
 
             dashboard.view(View.NETWORK);
             assertTrue(networkButton.isSelected() && !toolsButton.isSelected());
@@ -101,9 +105,13 @@ class DashboardViewsTest {
             assertEquals(View.TOOLS, dashboard.view());
             assertTrue(toolsButton.isFocusTraversable() && !networkButton.isFocusTraversable());
             selector.fireEvent(new KeyEvent(KeyEvent.KEY_PRESSED, "", "", KeyCode.RIGHT, false, false, false, false));
+            assertEquals(View.TREE, dashboard.view());
+            assertTrue(tree.isVisible() && tree.isManaged());
+            assertFalse(tools.isVisible() || network.isVisible());
+            selector.fireEvent(new KeyEvent(KeyEvent.KEY_PRESSED, "", "", KeyCode.RIGHT, false, false, false, false));
             assertEquals(View.NETWORK, dashboard.view());
             selector.fireEvent(new KeyEvent(KeyEvent.KEY_PRESSED, "", "", KeyCode.LEFT, false, false, false, false));
-            assertEquals(View.TOOLS, dashboard.view());
+            assertEquals(View.TREE, dashboard.view());
         });
     }
 
@@ -115,7 +123,7 @@ class DashboardViewsTest {
             holder[0] = new DashboardScreen();
             roots[0] = frame(holder[0], 1320);
             holder[0].view(View.TOOLS);
-            // UN BFE DETENIDO ES EL AVISO MAS GRAVE DE LOS SERVICIOS; SU PILDORA VIVE EN EL DIAGNOSTICO PROFUNDO
+            // UN BFE DETENIDO ES EL AVISO MAS GRAVE DE LOS SERVICIOS. SU PILDORA VIVE EN EL DIAGNOSTICO PROFUNDO
             holder[0].updateInterference(new Interference(null, null, null,
                     List.of(new NetServices.Service("BFE", "Motor de filtrado de base", 1, 2)), new Etw.EtwCapability(true, "")), false);
             assertTrue(holder[0].overviewNode().isVisible());
@@ -226,6 +234,42 @@ class DashboardViewsTest {
         });
     }
 
+    // LA TIRA MUESTRA DOS AVISOS Y "+N" ABRE UN MENU CON LOS DEMAS: NINGUN AVISO QUEDA INALCANZABLE
+    @Test
+    void overflowNoticesStayReachableThroughTheMoreMenu() throws Exception {
+        DashboardScreen[] holder = new DashboardScreen[1];
+        StackPane[] roots = new StackPane[1];
+        fx(() -> {
+            holder[0] = new DashboardScreen();
+            roots[0] = frame(holder[0], 1320);
+            DashboardScreen dashboard = holder[0];
+            dashboard.updatePing(10, 10, 10, 10, 0, 10, new double[]{10, 10});
+            dashboard.updateTrace(List.of(new TraceRow("1", State.AMBER, "192.168.1.1", "router.local", "9.00 ms · * · *", false)),
+                    "→ 1.1.1.1 · 1 salto", true);
+            dashboard.resolvers(List.of(Dns.of("Cloudflare", List.of(CLOUDFLARE))));
+            dashboard.updateResolver(CLOUDFLARE, "10ms/-", DashboardScreen.DnsStatus.DEGRADED);
+            dashboard.updateDnsHealth(List.of(new DnsHealth("Cloudflare", CLOUDFLARE, false, false, false, false,
+                    true, true, true, DnsHealth.Probe.SUPPORTED, DnsHealth.Probe.SUPPORTED, true, 1)));
+            HBox strip = (HBox) dashboard.overviewNode().lookup(".nx-overview-notices");
+            Button more = (Button) strip.lookup("#overview-more");
+            assertNotNull(more, "four notices overflow the two-button strip");
+            assertEquals("+2", more.getText());
+            assertEquals(3, strip.getChildren().size());
+            List<String> hidden = more.getContextMenu().getItems().stream().map(item -> item.getText()).toList();
+            assertEquals(2, hidden.size());
+            assertTrue(hidden.contains("Traceroute"), hidden.toString());
+            more.getContextMenu().getItems().get(hidden.indexOf("Traceroute")).fire();
+            assertEquals(Drawer.PEEK, dashboard.drawer(), "choosing a hidden notice retracts the drawer");
+            dashboard.updatePing(10, 10, 10, 10, 0, 0, new double[]{10, 10});
+            assertEquals("+1", more.getText(), "the counter follows the remaining notices");
+            assertEquals(1, more.getContextMenu().getItems().size());
+        });
+        fx(() -> {
+            Node trace = card(roots[0], "Traceroute");
+            assertTrue(trace.getStyleClass().contains("nx-jump-target"), "the menu entry revealed its card");
+        });
+    }
+
     @Test
     void dnsResolutionAndDnsSecurityShareOneCardButRaiseSeparateNotices() throws Exception {
         fx(() -> {
@@ -238,19 +282,27 @@ class DashboardViewsTest {
             assertNull(root.lookup("#dns-security-card"), "the security view no longer has its own DNS table");
             assertEquals(List.of("Servidor", "Latencia/DNSSEC", "Estado", "DoH", "DoT", "DNSSEC", "Canal"), heads(card));
             assertTrue(card.getStyleClass().contains("nx-box-good"), "resolution alone paints the card");
+            // SIN DoH, DoT NI DNSSEC ES INFORMATIVO: NI TIÑE LA TARJETA NI ENTRA AL CAJON
             dashboard.updateDnsHealth(List.of(new DnsHealth("Cloudflare", CLOUDFLARE, false, false, false, false,
                     false, false, true, DnsHealth.Probe.UNSUPPORTED, DnsHealth.Probe.UNSUPPORTED, false, 1)));
-            assertTrue(card.getStyleClass().contains("nx-box-warn"), "unencrypted DNS turns the shared card amber");
+            assertTrue(card.getStyleClass().contains("nx-box-good"), "missing encryption is informational");
+            assertThrows(AssertionError.class, () -> notice(dashboard, "Seguridad DNS"));
+            assertEquals("DoH: no compatible", card.lookupAll(".nx-status-glyph").stream()
+                    .map(Node::getAccessibleText).filter(text -> text != null && text.startsWith("DoH")).findFirst().orElseThrow());
+            // UN CANAL REALMENTE ALTERADO (HOSTS SOMBREANDO EL NOMBRE) SI AVISA
+            dashboard.updateDnsHealth(List.of(new DnsHealth("Cloudflare", CLOUDFLARE, false, false, false, false,
+                    false, false, true, DnsHealth.Probe.UNSUPPORTED, DnsHealth.Probe.UNSUPPORTED, true, 2)));
+            assertTrue(card.getStyleClass().contains("nx-box-warn"), "a shadowed name turns the shared card amber");
             Label latency = (Label) card.lookup(".nx-dns-ms");
             assertEquals("10ms/12ms", latency.getText(), "average and DNSSEC latency share one cell");
             assertTrue(latency.getStyleClass().contains("nx-good"), "the cell keeps the resolver tone");
             assertNotNull(notice(dashboard, "Seguridad DNS"));
             assertThrows(AssertionError.class, () -> notice(dashboard, "DNS"));
-            dashboard.updateResolver(CLOUDFLARE, "10ms/—", DashboardScreen.DnsStatus.DEGRADED);
-            assertEquals("10ms/—", latency.getText());
+            dashboard.updateResolver(CLOUDFLARE, "10ms/-", DashboardScreen.DnsStatus.DEGRADED);
+            assertEquals("10ms/-", latency.getText());
             assertTrue(latency.getStyleClass().contains("nx-warn") && !latency.getStyleClass().contains("nx-good"));
             assertNotNull(notice(dashboard, "DNS"), "a degraded resolver raises the resolution notice");
-            dashboard.updateResolver(CLOUDFLARE, "—/—", DashboardScreen.DnsStatus.ERROR);
+            dashboard.updateResolver(CLOUDFLARE, "-/-", DashboardScreen.DnsStatus.ERROR);
             assertTrue(card.getStyleClass().contains("nx-box-bad"), "a failed resolution outranks the security warning");
         });
     }
@@ -266,7 +318,7 @@ class DashboardViewsTest {
             VBox card = (VBox) roots[0].lookup("#dns-check-card");
             HBox faces = (HBox) card.lookup("#dns-facet");
             ToggleButton network = (ToggleButton) faces.getChildren().get(0), security = (ToggleButton) faces.getChildren().get(1);
-            // MISMO SELECTOR QUE TUVO LA CABECERA: SOLO ICONOS CON SU TOOLTIP Y RED ELEGIDA; LA VISTA DE SEGURIDAD YA NO TIENE TLS
+            // MISMO SELECTOR QUE TUVO LA CABECERA: SOLO ICONOS CON SU TOOLTIP Y RED ELEGIDA. LA VISTA DE SEGURIDAD YA NO TIENE TLS
             assertTrue(network.isSelected() && network.getText().isEmpty() && security.getText().isEmpty());
             assertEquals(List.of("Red", "Seguridad"), List.of(network.getTooltip().getText(), security.getTooltip().getText()));
             assertEquals("Comprobación DNS", title(card));
@@ -346,16 +398,18 @@ class DashboardViewsTest {
 
     @Test
     void oneMosaicPutsTracerouteOverDeepDiagnosisAndDualStackBesideDns() throws Exception {
-        // CUARTETOS DE COLUMNA, FILA, ANCHO Y ALTO EN EL ORDEN DE titles; 1500 Y 1010 SON LOS ANCHOS MINIMOS DE SU DISPOSICION
+        // CUARTETOS DE COLUMNA, FILA, ANCHO Y ALTO EN EL ORDEN DE titles. 1500 Y 1010 SON LOS ANCHOS MINIMOS DE SU DISPOSICION
         List<String> titles = List.of("Ping", "Ancho de banda", "Traceroute", "Diagnóstico profundo", "Comprobación DNS",
-                "Doble pila / IPv6", "Wi-Fi");
+                "Doble pila / IPv6", "Wi-Fi", "Router y NAT", "Equipo y enlace");
         Map<Integer, int[]> layouts = Map.of(
-                1500, new int[]{0, 0, 2, 1, 2, 0, 2, 1, 4, 0, 2, 2, 4, 2, 2, 1, 0, 1, 2, 1, 2, 1, 2, 1, 0, 2, 4, 1},
-                1010, new int[]{0, 0, 1, 1, 1, 0, 1, 1, 0, 1, 2, 1, 0, 2, 2, 1, 0, 3, 1, 1, 1, 3, 1, 1, 0, 4, 2, 1},
-                800, new int[]{0, 0, 1, 1, 1, 0, 1, 1, 0, 1, 2, 1, 0, 2, 1, 1, 0, 3, 2, 1, 1, 2, 1, 1, 0, 4, 2, 1});
+                1500, new int[]{0, 0, 2, 1, 2, 0, 2, 1, 4, 0, 2, 2, 4, 2, 2, 1, 0, 1, 2, 1, 2, 1, 2, 1, 0, 2, 4, 1, 0, 3, 4, 1, 4, 3, 2, 1},
+                1010, new int[]{0, 0, 1, 1, 1, 0, 1, 1, 0, 1, 2, 1, 0, 2, 2, 1, 0, 3, 1, 1, 1, 3, 1, 1, 0, 4, 2, 1, 0, 5, 1, 1, 1, 5, 1, 1},
+                800, new int[]{0, 0, 1, 1, 1, 0, 1, 1, 0, 1, 2, 1, 0, 2, 1, 1, 0, 3, 2, 1, 1, 2, 1, 1, 0, 4, 2, 1, 0, 5, 1, 1, 1, 5, 1, 1},
+                560, new int[]{0, 0, 1, 1, 0, 1, 1, 1, 0, 2, 1, 1, 0, 3, 1, 1, 0, 4, 1, 1, 0, 5, 1, 1, 0, 6, 1, 1, 0, 7, 1, 1, 0, 8, 1, 1});
         for (Map.Entry<Integer, int[]> layout: layouts.entrySet()) fx(() -> {
             DashboardScreen dashboard = new DashboardScreen();
             populate(dashboard);
+            populateProbes(dashboard);
             StackPane root = frame(dashboard, layout.getKey());
             GridPane mosaic = (GridPane) root.lookup("#dns-check-card").getParent();
             VBox content = (VBox) ((ScrollPane) root.lookup("#networkView")).getContent();
@@ -379,16 +433,22 @@ class DashboardViewsTest {
             Bounds ping = card(mosaic, "Ping").getBoundsInParent(), bw = card(mosaic, "Ancho de banda").getBoundsInParent(),
                     trace = card(mosaic, "Traceroute").getBoundsInParent(), deep = card(mosaic, "Diagnóstico profundo").getBoundsInParent(),
                     check = card(mosaic, "Comprobación DNS").getBoundsInParent(), dual = card(mosaic, "Doble pila / IPv6").getBoundsInParent(),
-                    wifi = card(mosaic, "Wi-Fi").getBoundsInParent();
+                    wifi = card(mosaic, "Wi-Fi").getBoundsInParent(), router = card(mosaic, "Router y NAT").getBoundsInParent(),
+                    link = card(mosaic, "Equipo y enlace").getBoundsInParent();
             assertEquals(check.getMinY(), dual.getMinY(), 0.5, "Dual stack shares the row of the DNS check");
             assertTrue(dual.getMinY() > bw.getMaxY() && dual.getMinX() >= bw.getMinX() - 0.5 && dual.getMaxX() <= bw.getMaxX() + 0.5,
                     "Dual stack sits below Ancho de banda");
             assertTrue(deep.getMinY() > trace.getMaxY(), "Deep diagnosis sits right below Traceroute");
+            // ROUTER Y NAT JUNTO A EQUIPO Y ENLACE CIERRAN EL MOSAICO BAJO WI-FI
+            assertEquals(router.getMinY(), link.getMinY(), 0.5, "Router y NAT shares its row with Equipo y enlace");
+            assertTrue(router.getMinY() > wifi.getMaxY() && router.getMinX() == wifi.getMinX(), "Router y NAT sits below Wi-Fi");
             if (layout.getKey() < 1490) return;
             assertEquals(ping.getMinY(), trace.getMinY(), 0.5, "Traceroute starts with the first row");
             assertEquals(dual.getMaxY(), trace.getMaxY(), 0.5, "Traceroute spans the first two rows instead of reaching the devices");
             assertEquals(trace.getMinX(), deep.getMinX(), 0.5, "Deep diagnosis shares the Traceroute column");
-            assertEquals(wifi.getMinY(), deep.getMinY(), 0.5, "Wi-Fi and the deep diagnosis share the last row");
+            assertEquals(wifi.getMinY(), deep.getMinY(), 0.5, "Wi-Fi and the deep diagnosis share a row");
+            assertEquals(deep.getMinX(), link.getMinX(), 0.5, "Equipo y enlace sits below the deep diagnosis");
+            assertEquals(wifi.getWidth(), router.getWidth(), 0.5, "Router y NAT keeps the Wi-Fi proportion");
         });
     }
 
@@ -415,9 +475,10 @@ class DashboardViewsTest {
         for (int width: new int[]{1500, 1010, 560}) for (View view: View.values()) fx(() -> {
             DashboardScreen dashboard = new DashboardScreen();
             populate(dashboard);
+            populateProbes(dashboard);
             dashboard.view(view);
             StackPane root = frame(dashboard, width);
-            ScrollPane page = (ScrollPane) root.lookup(view == View.NETWORK ? "#networkView" : "#toolsView");
+            ScrollPane page = (ScrollPane) root.lookup("#" + view.name().toLowerCase() + "View");
             double viewport = page.getViewportBounds().getWidth();
             for (Node card: page.getContent().lookupAll(".nx-card")) {
                 Bounds bounds = card.localToScene(card.getLayoutBounds());
@@ -434,7 +495,7 @@ class DashboardViewsTest {
                 ThemeTest.snapshot(card, "dns-check-card-" + width);
             }
             ThemeTest.snapshot(root.getScene(), "dashboard-" + view.name().toLowerCase() + "-" + width);
-            // LA CAPTURA DE LA ESCENA SOLO CUBRE LA VENTANA; EL CONTENIDO COMPLETO MUESTRA EL MOSAICO HASTA LOS DISPOSITIVOS
+            // LA CAPTURA DE LA ESCENA SOLO CUBRE LA VENTANA. EL CONTENIDO COMPLETO MUESTRA EL MOSAICO HASTA LOS DISPOSITIVOS
             ThemeTest.snapshot(page.getContent(), "dashboard-" + view.name().toLowerCase() + "-" + width + "-full");
         });
     }
@@ -468,7 +529,7 @@ class DashboardViewsTest {
                 .anyMatch(label -> title.equals(((Label) label).getText()))).findFirst().orElseThrow();
     }
 
-    // ETIQUETA DE TEXTO DE UNA PILDORA CLICABLE DEL DIAGNOSTICO PROFUNDO; SU PADRE ES LA PILDORA QUE RECIBE EL CLIC
+    // ETIQUETA DE TEXTO DE UNA PILDORA CLICABLE DEL DIAGNOSTICO PROFUNDO. SU PADRE ES LA PILDORA QUE RECIBE EL CLIC
     private static Label badge(Node card, String id) {
         return (Label) card.lookup("#" + id).lookup(".nx-verdict-val");
     }
@@ -496,7 +557,7 @@ class DashboardViewsTest {
         Ip google = Ip.parse("8.8.8.8");
         dashboard.resolvers(List.of(Dns.of("Cloudflare", List.of(CLOUDFLARE)), Dns.of("Google", List.of(google))));
         dashboard.updateResolver(CLOUDFLARE, "9ms/14ms", DashboardScreen.DnsStatus.OK);
-        dashboard.updateResolver(google, "21ms/—", DashboardScreen.DnsStatus.DEGRADED);
+        dashboard.updateResolver(google, "21ms/-", DashboardScreen.DnsStatus.DEGRADED);
         dashboard.updateDnsHealth(List.of(
                 new DnsHealth("Cloudflare", CLOUDFLARE, false, false, false, false, true, true, true,
                         DnsHealth.Probe.SUPPORTED, DnsHealth.Probe.SUPPORTED, false, 1),
@@ -504,7 +565,9 @@ class DashboardViewsTest {
                         DnsHealth.Probe.SUPPORTED, DnsHealth.Probe.TIMEOUT, false, 1)));
         dashboard.updatePing(12, 9, 12, 31, 3, 0, new double[]{10, 12, 9, 31, 11, 12});
         dashboard.updateTrace(List.of(new TraceRow("1", State.GOOD, "192.168.1.1", "router.local", "1.00 ms · 1.10 ms · 1.00 ms", false),
-                new TraceRow("2–3", State.NEUTRAL, "· · ·", "sin respuesta x2", "", false),
+                new TraceRow("2", State.NEUTRAL, "10.0.0.1", "último salto conocido", "* · * · *", false,
+                        "Último salto conocido: 10.0.0.1"),
+                new TraceRow("3", State.NEUTRAL, "· · ·", "sin respuesta", "", false),
                 new TraceRow("4", State.AMBER, "1.1.1.1", "one.one.one.one · posible pérdida de paquetes", "9.00 ms · * · *", false)),
                 "→ 1.1.1.1 · 4 saltos", true);
         dashboard.bandwidthResults("940 Mbps", "38 Mbps", "2 ms");
@@ -526,6 +589,16 @@ class DashboardViewsTest {
                         new NetServices.Service("Dnscache", "Cliente DNS", 4, 2),
                         new NetServices.Service("Dhcp", "Cliente DHCP", 4, 2)),
                 new Etw.EtwCapability(true, "")), false);
+    }
+
+    // ROUTER Y NAT, EQUIPO Y ENLACE CON LOS MISMOS RESULTADOS SINTETICOS DEL REPORTE: APARTE PORQUE SUS AVISOS LLENAN EL CAJON
+    private static void populateProbes(DashboardScreen dashboard) {
+        long at = System.currentTimeMillis();
+        dashboard.routerPane().updateRouter(ProbeFixtures.upnp(), ProbeFixtures.tr064(), ProbeFixtures.router());
+        dashboard.routerPane().updateNat(ProbeFixtures.nat(), ProbeFixtures.sipAlg());
+        dashboard.linkPane().updateLink(ProbeFixtures.link(at));
+        dashboard.linkPane().updateTcp(ProbeFixtures.tcp(at));
+        dashboard.linkPane().updateEvents(ProbeFixtures.events(at));
     }
 
     private static void fx(Step action) throws Exception {

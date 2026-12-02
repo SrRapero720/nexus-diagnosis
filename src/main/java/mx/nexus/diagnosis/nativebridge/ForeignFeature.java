@@ -17,8 +17,7 @@ import java.lang.foreign.FunctionDescriptor;
 import java.util.List;
 import java.util.stream.Stream;
 
-// REGISTRA LAS LLAMADAS FFM DE LA IMAGEN NATIVA CON LOS DESCRIPTORES DE EJECUCIÓN, SIN CARGAR DLL NI CREAR ENLACES.
-// UNICA CLASE DE nativebridge QUE IMPORTA PAQUETES SUPERIORES: COMO FEATURE DE COMPILACION RECORRE TODO EL GRAFO REFLEXIVO
+/** Registra las llamadas FFM de la imagen nativa con los descriptores de ejecución sin cargar DLL ni crear enlaces. */
 public final class ForeignFeature implements Feature {
 
     @Override
@@ -50,6 +49,8 @@ public final class ForeignFeature implements Feature {
         RuntimeForeignAccess.registerForDowncall(InstanceGuard.Desc.FIND_WINDOW);
         RuntimeForeignAccess.registerForDowncall(InstanceGuard.Desc.WINDOW_PID);
         RuntimeForeignAccess.registerForDowncall(InstanceGuard.Desc.FOREGROUND);
+        RuntimeForeignAccess.registerForDowncall(InstanceGuard.Desc.GET_SECURITY);
+        RuntimeForeignAccess.registerForDowncall(InstanceGuard.Desc.SID_TEXT);
         RuntimeForeignAccess.registerForDowncall(Elevate.Desc.MESSAGE_BOX);
 
         // --- NexusDiagnosis (kernel32 GetCommandLineW): DETECTA EL MODO HELPER EN LA IMAGEN NATIVA ---
@@ -66,6 +67,17 @@ public final class ForeignFeature implements Feature {
         // --- WindowChrome (user32, dwmapi) ---
         RuntimeForeignAccess.registerForDowncall(WindowChrome.Desc.FIND_WINDOW);
         RuntimeForeignAccess.registerForDowncall(WindowChrome.Desc.DWM_SET);
+
+        // --- Tray (user32, shell32, kernel32): VENTANA OCULTA, BUCLE DE MENSAJES, ICONO Y MENU. WNDPROC ES UN UPCALL ---
+        RuntimeForeignAccess.registerForUpcall(Tray.Desc.WNDPROC);
+        RuntimeForeignAccess.registerForDowncall(Tray.Desc.WNDPROC);
+        RuntimeForeignAccess.registerForDowncall(Tray.Desc.NOTIFY, Tray.Desc.CAPTURE);
+        RuntimeForeignAccess.registerForDowncall(Tray.Desc.REGISTER, Tray.Desc.CAPTURE);
+        RuntimeForeignAccess.registerForDowncall(Tray.Desc.CREATE, Tray.Desc.CAPTURE);
+        for (FunctionDescriptor shape: List.of(Tray.Desc.UNREGISTER, Tray.Desc.POINTER, Tray.Desc.GET_MESSAGE, Tray.Desc.DISPATCH,
+                Tray.Desc.POST, Tray.Desc.QUIT, Tray.Desc.MODULE, Tray.Desc.ICON, Tray.Desc.MENU, Tray.Desc.APPEND, Tray.Desc.TRACK,
+                Tray.Desc.METRIC, Tray.Desc.SET_TIMER, Tray.Desc.KILL_TIMER, Tray.Desc.FILTER))
+            RuntimeForeignAccess.registerForDowncall(shape);
         RuntimeForeignAccess.registerForDowncall(UserFolders.Desc.KNOWN_FOLDER);
         RuntimeForeignAccess.registerForDowncall(UserFolders.Desc.FREE);
 
@@ -88,6 +100,11 @@ public final class ForeignFeature implements Feature {
         RuntimeForeignAccess.registerForDowncall(Iphlp.Desc.RESOLVE_NEIGHBOR);
         RuntimeForeignAccess.registerForDowncall(Iphlp.Desc.FREE_MIB);
 
+        // --- TcpEstats (iphlpapi): TABLA DE CONEXIONES CON PID Y ESTATS POR CONEXION (MISMA FORMA PARA IPV4 E IPV6) ---
+        RuntimeForeignAccess.registerForDowncall(TcpEstats.Desc.TABLE);
+        RuntimeForeignAccess.registerForDowncall(TcpEstats.Desc.GET);
+        RuntimeForeignAccess.registerForDowncall(TcpEstats.Desc.SET);
+
         // --- DHCP RAW (ws2_32): CAPTURA SIO_RCVALL Y DHCPINFORM SIN OCUPAR UDP/68 ---
         RuntimeForeignAccess.registerForDowncall(DhcpRaw.Desc.STARTUP);
         RuntimeForeignAccess.registerForDowncall(DhcpRaw.Desc.CLEANUP);
@@ -103,16 +120,27 @@ public final class ForeignFeature implements Feature {
         RuntimeForeignAccess.registerForDowncall(Ras.Desc.ENUM);
         RuntimeForeignAccess.registerForDowncall(Ras.Desc.STATUS);
         RuntimeForeignAccess.registerForDowncall(Ras.Desc.PROJECTION);
+        // AGENDA, MARCADO Y CREDENCIALES RAS (ENUM Y STATUS CUBREN TAMBIEN DialParams, EnumDevices, Delete Y Validate)
+        RuntimeForeignAccess.registerForDowncall(Ras.Desc.ENUM_ENTRIES);
+        RuntimeForeignAccess.registerForDowncall(Ras.Desc.GET_PROPERTIES);
+        RuntimeForeignAccess.registerForDowncall(Ras.Desc.SET_PROPERTIES);
+        RuntimeForeignAccess.registerForDowncall(Ras.Desc.SET_CREDENTIALS);
+        RuntimeForeignAccess.registerForDowncall(Ras.Desc.DIAL);
+        RuntimeForeignAccess.registerForDowncall(Ras.Desc.HANG_UP);
+        RuntimeForeignAccess.registerForDowncall(Ras.Desc.ERROR_TEXT);
 
-        // --- NetConfig (iphlpapi, kernel32, advapi32): RUTA PRIVILEGIADA DE ESCRITURA, NOMBRE, DIRECTORIO Y DUEÑO ---
+        // --- NetConfig (iphlpapi, kernel32): RUTA PRIVILEGIADA DE ESCRITURA Y NOMBRE ---
         RuntimeForeignAccess.registerForDowncall(NetConfig.Desc.ROW_OP);
         RuntimeForeignAccess.registerForDowncall(NetConfig.Desc.SET_DNS);
         RuntimeForeignAccess.registerForDowncall(NetConfig.Desc.SET_NAME);
-        RuntimeForeignAccess.registerForDowncall(NetConfig.Desc.CREATE_DIR);
-        RuntimeForeignAccess.registerForDowncall(NetConfig.Desc.STR_TO_SD);
-        RuntimeForeignAccess.registerForDowncall(NetConfig.Desc.LOCAL_FREE);
-        RuntimeForeignAccess.registerForDowncall(NetConfig.Desc.GET_SEC_INFO);
-        RuntimeForeignAccess.registerForDowncall(NetConfig.Desc.SID_TO_STR);
+
+        // --- SecureFolder (kernel32, advapi32): CARPETAS PROTEGIDAS DEL PROCESO ELEVADO, DUEÑO, DACL Y PUNTOS DE REANALISIS ---
+        RuntimeForeignAccess.registerForDowncall(SecureFolder.Desc.OPEN, SecureFolder.Desc.CAPTURE);
+        RuntimeForeignAccess.registerForDowncall(SecureFolder.Desc.PAIR, SecureFolder.Desc.CAPTURE);
+        RuntimeForeignAccess.registerForDowncall(SecureFolder.Desc.MOVE, SecureFolder.Desc.CAPTURE);
+        for (FunctionDescriptor shape: List.of(SecureFolder.Desc.PAIR, SecureFolder.Desc.CLOSE, SecureFolder.Desc.FREE, SecureFolder.Desc.TO_DESCRIPTOR,
+                SecureFolder.Desc.TO_TEXT, SecureFolder.Desc.GET_SECURITY, SecureFolder.Desc.SET_SECURITY, SecureFolder.Desc.DACL))
+            RuntimeForeignAccess.registerForDowncall(shape);
 
         // --- Elevate (shell32, kernel32, ole32) ---
         RuntimeForeignAccess.registerForDowncall(Elevate.Desc.SHELL_EXEC, Elevate.Desc.CAPTURE);
@@ -213,11 +241,16 @@ public final class ForeignFeature implements Feature {
         RuntimeForeignAccess.registerForUpcall(Etw.Desc.EVENT_RECORD_CB);
         RuntimeForeignAccess.registerForUpcall(Etw.Desc.BUFFER_CB);
 
-        // TCPIP4199 (WEVTAPI): CONSULTA INCREMENTAL DEL REGISTRO SYSTEM SIN PROCESOS AUXILIARES.
-        RuntimeForeignAccess.registerForDowncall(Tcpip4199.Desc.QUERY);
-        RuntimeForeignAccess.registerForDowncall(Tcpip4199.Desc.NEXT);
-        RuntimeForeignAccess.registerForDowncall(Tcpip4199.Desc.RENDER);
-        RuntimeForeignAccess.registerForDowncall(Tcpip4199.Desc.CLOSE);
+        // --- Wevt (wevtapi): CONSULTA, RENDERIZADO, MENSAJE Y CANAL. TODOS MENOS EvtClose CAPTURAN GetLastError ---
+        RuntimeForeignAccess.registerForDowncall(Wevt.Desc.QUERY, Wevt.Desc.CAPTURE);
+        RuntimeForeignAccess.registerForDowncall(Wevt.Desc.NEXT, Wevt.Desc.CAPTURE);
+        RuntimeForeignAccess.registerForDowncall(Wevt.Desc.RENDER, Wevt.Desc.CAPTURE);
+        RuntimeForeignAccess.registerForDowncall(Wevt.Desc.CLOSE);
+        RuntimeForeignAccess.registerForDowncall(Wevt.Desc.CONTEXT, Wevt.Desc.CAPTURE);
+        RuntimeForeignAccess.registerForDowncall(Wevt.Desc.PUBLISHER, Wevt.Desc.CAPTURE);
+        RuntimeForeignAccess.registerForDowncall(Wevt.Desc.FORMAT, Wevt.Desc.CAPTURE);
+        RuntimeForeignAccess.registerForDowncall(Wevt.Desc.CHANNEL, Wevt.Desc.CAPTURE);
+        RuntimeForeignAccess.registerForDowncall(Wevt.Desc.CHANNEL_PROPERTY, Wevt.Desc.CAPTURE);
 
         // --- Wifi (wlanapi) ---
         RuntimeForeignAccess.registerForDowncall(Wifi.Desc.OPEN);
@@ -226,5 +259,38 @@ public final class ForeignFeature implements Feature {
         RuntimeForeignAccess.registerForDowncall(Wifi.Desc.BSS);
         RuntimeForeignAccess.registerForDowncall(Wifi.Desc.FREE);
         RuntimeForeignAccess.registerForDowncall(Wifi.Desc.CLOSE);
+        // CONTROL WI-FI: BARRIDO, REDES, PERFILES, CONEXION Y TEXTO DE MOTIVOS
+        RuntimeForeignAccess.registerForDowncall(Wifi.Desc.SCAN);
+        RuntimeForeignAccess.registerForDowncall(Wifi.Desc.AVAILABLE);
+        RuntimeForeignAccess.registerForDowncall(Wifi.Desc.CONNECT);
+        RuntimeForeignAccess.registerForDowncall(Wifi.Desc.DISCONNECT);
+        RuntimeForeignAccess.registerForDowncall(Wifi.Desc.GET_PROFILE);
+        RuntimeForeignAccess.registerForDowncall(Wifi.Desc.SET_PROFILE);
+        RuntimeForeignAccess.registerForDowncall(Wifi.Desc.REASON);
+
+        // --- Win32Exception (kernel32 FormatMessageW): TEXTO DE SISTEMA DE LOS CODIGOS WIN32 Y HRESULT ---
+        RuntimeForeignAccess.registerForDowncall(Win32Exception.Desc.FORMAT);
+
+        // --- Bluetooth (BluetoothApis, kernel32): DISPOSITIVOS EMPAREJADOS Y SERVICIO NAP. LAS BUSQUEDAS CAPTURAN GetLastError ---
+        RuntimeForeignAccess.registerForDowncall(Bluetooth.Desc.FIND_FIRST, Bluetooth.Desc.CAPTURE);
+        RuntimeForeignAccess.registerForDowncall(Bluetooth.Desc.FIND_NEXT);
+        RuntimeForeignAccess.registerForDowncall(Bluetooth.Desc.CLOSE);
+        RuntimeForeignAccess.registerForDowncall(Bluetooth.Desc.SET_SERVICE);
+        RuntimeForeignAccess.registerForDowncall(Bluetooth.Desc.INSTALLED);
+
+        // --- Hotspot (combase, kernel32): ACTIVACION WINRT, HSTRING Y ESPERA QUE BOMBEA EL STA ---
+        RuntimeForeignAccess.registerForDowncall(Hotspot.Desc.CREATE_STRING);
+        RuntimeForeignAccess.registerForDowncall(Hotspot.Desc.DELETE_STRING);
+        RuntimeForeignAccess.registerForDowncall(Hotspot.Desc.RAW_BUFFER);
+        RuntimeForeignAccess.registerForDowncall(Hotspot.Desc.FACTORY);
+        RuntimeForeignAccess.registerForDowncall(Hotspot.Desc.WAIT);
+        RuntimeForeignAccess.registerForDowncall(Hotspot.Desc.EVENT);
+
+        // --- WinInet (wininet): PROXY POR USUARIO CON GetLastError ---
+        RuntimeForeignAccess.registerForDowncall(WinInet.Desc.SET_OPTION, WinInet.Desc.CAPTURE);
+
+        // --- NetFlush (dnsapi, iphlpapi): CACHE DNS Y TABLA DE VECINOS ---
+        RuntimeForeignAccess.registerForDowncall(NetFlush.Desc.DNS);
+        RuntimeForeignAccess.registerForDowncall(NetFlush.Desc.NEIGHBORS);
     }
 }
