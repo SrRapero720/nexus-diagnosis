@@ -3,6 +3,7 @@ package mx.nexus.diagnosis.component;
 import mx.nexus.diagnosis.data.Hop;
 import mx.nexus.diagnosis.data.Ip;
 import mx.nexus.diagnosis.data.State;
+import mx.nexus.diagnosis.support.BoundedCache;
 import mx.nexus.diagnosis.support.Threads;
 import mx.nexus.diagnosis.nativebridge.IcmpEcho;
 import mx.nexus.diagnosis.nativebridge.Ras;
@@ -21,8 +22,10 @@ import java.util.function.Function;
 import static mx.nexus.diagnosis.NexusDiagnosis.LOGGER;
 import static mx.nexus.diagnosis.config.NexusConfig.TIMEOUTS;
 
-// TRACEROUTE NATIVO POR ICMP (IPHLPAPI) CON EL TTL FORZADO SALTO A SALTO POR IP_OPTION_INFORMATION.
-// LOS TTL SE SONDEAN EN UNA VENTANA DESLIZANTE Y CADA SONDA PUBLICA LA LISTA COMPLETA PARA VERLA EN VIVO.
+/**
+ * Traceroute nativo por ICMP (IPHLPAPI) con el TTL forzado salto a salto por IP_OPTION_INFORMATION.
+ * Los TTL se sondean en una ventana deslizante y cada sonda publica la lista completa para verla en vivo.
+ */
 public final class Traceroute {
     private static final Marker IT = MarkerManager.getMarker(Traceroute.class.getSimpleName());
     /** Latencia añadida (ms) sobre el salto anterior que, si persiste hasta el destino, marca la traza con aviso. */
@@ -30,10 +33,16 @@ public final class Traceroute {
     // TTL EN VUELO A LA VEZ: UN SALTO MUDO NO DETIENE LA VISTA Y LA RUTA NO RECIBE TREINTA SONDAS DE GOLPE.
     // UNA RACHA DE ESTE TAMAÑO SIN RESPUESTA TRAS EL ULTIMO SALTO QUE CONTESTO DA LA TRAZA POR TERMINADA
     static final int WINDOW = 6;
+    /** Motivo que acompaña a un salto mudo que muestra el último router conocido en su TTL. */
+    public static final String REMEMBERED = "último salto conocido";
+    // MEMORIA COMPARTIDA DE LAS TRAZAS DE LA VENTANA Y DEL MCP: ULTIMA RUTA POR INTERFAZ, ORIGEN Y DESTINO
+    private static final Memory MEMORY = new Memory(32);
 
     private Traceroute() {}
 
+    /** Tramo de una ruta: tipo, etiqueta, destino, interfaz, origen, saltos y detalle. */
     public record Leg(String kind, String label, Ip target, int interfaceIndex, Ip source, List<Hop> hops, String detail) {
+        /** Copia la lista de saltos para que el tramo sea inmutable. */
         public Leg { hops = List.copyOf(hops); }
         Leg measured(List<Hop> result) { return new Leg(kind, label, target, interfaceIndex, source, result, detail); }
     }
@@ -41,6 +50,7 @@ public final class Traceroute {
     /** Veredicto de un salto: estado y motivo del aviso (vacío sin aviso). */
     public record Verdict(State state, String reason) {}
 
+    /** Planea los saltos hacia el destino desde el origen elegido, con el túnel VPN y su portadora cuando aplica. */
     public static List<Leg> plan(Adapter.Snapshot adapters, List<Ras.Connection> tunnels,
                                  InetAddress destination, int selectedIndex) {
         Diagnostics.Source source = Diagnostics.source(adapters, destination, selectedIndex);
@@ -69,6 +79,7 @@ public final class Traceroute {
         return List.copyOf(legs);
     }
 
+    /** Traza la ruta hacia el host por tramos y devuelve cada tramo con sus saltos. */
     public static List<Leg> path(String host, int maxHops, boolean resolveNames, boolean ipv6, int selectedIndex,
                                  Consumer<List<Leg>> progress) throws IOException, InterruptedException {
         if (!IcmpEcho.available()) throw new IOException("native ICMP (iphlpapi) is not available");
@@ -89,6 +100,11 @@ public final class Traceroute {
             }, (name, v6) -> destination, (address, ttl, timeout) -> source == null
                     ? IcmpEcho.probe(address, ttl, timeout) : IcmpEcho.probe(source, address, ttl, timeout),
                     SystemInfo::reverseName);
+            // LA FOTO FINAL DEL TRAMO CONSULTA Y ACTUALIZA LA MEMORIA: LOS SALTOS MUDOS DE UNA RUTA IGUAL MUESTRAN SU ULTIMO ROUTER
+            Leg traced = legs.get(position);
+            legs.set(position, traced.measured(MEMORY.remember(traced.interfaceIndex(), traced.source(), traced.target(), traced.hops(),
+                    System.currentTimeMillis())));
+            progress.accept(List.copyOf(legs));
         }
         return List.copyOf(legs);
     }
@@ -104,7 +120,7 @@ public final class Traceroute {
         for (int index = 0; index < hops.size(); index++) {
             Hop hop = hops.get(index);
             if (!hop.ok()) {
-                verdicts.add(new Verdict(State.NEUTRAL, ""));
+                verdicts.add(new Verdict(State.NEUTRAL, hop.remembered() ? REMEMBERED : ""));
                 continue;
             }
             double mean = hop.mean(), added = Double.isNaN(previous) ? mean : Math.max(0, mean - previous);
@@ -251,5 +267,51 @@ public final class Traceroute {
             state[3] = 1;
             onUpdate.accept(List.copyOf(snapshot));
         }
+    }
+
+    // MEMORIA ACOTADA DE LA ULTIMA RUTA POR INTERFAZ, ORIGEN Y DESTINO: LA IP Y LA HORA EN QUE RESPONDIO CADA TTL. UN SALTO
+    // MUDO RECUPERA SU ULTIMO ROUTER SOLO SI CADA SALTO QUE RESPONDIO COINCIDE CON LA RUTA RECORDADA EN SU MISMO TTL
+    static final class Memory {
+        private final BoundedCache<Key, List<Seen>> routes;
+
+        Memory(final int capacity) {
+            this.routes = new BoundedCache<>(capacity);
+        }
+
+        // DEVUELVE LA TRAZA CON SUS MUDOS RECORDADOS Y GUARDA LO QUE RESPONDIO. UNA RUTA DISTINTA BORRA LO RECORDADO Y LOS
+        // MUDOS DEL FINAL NUNCA SE RELLENAN: PUEDEN SER UNA CAIDA REAL Y NO UN ROUTER QUE DEJO DE RESPONDER ICMP
+        synchronized List<Hop> remember(final int interfaceIndex, final Ip source, final Ip target, final List<Hop> hops, final long now) {
+            if (target == null || hops.isEmpty()) return hops;
+            final Key key = new Key(interfaceIndex, source == null ? null : source.identity(), target.identity());
+            final List<Seen> previous = this.routes.get(key);
+            int last = -1, matches = 0;
+            boolean changed = false;
+            for (int i = 0; i < hops.size(); i++) {
+                final Hop hop = hops.get(i);
+                if (!hop.ok()) continue;
+                last = i;
+                final Seen seen = previous == null || i >= previous.size() ? null : previous.get(i);
+                if (seen == null) continue;
+                if (seen.ip().same(hop.ip())) matches++;
+                else changed = true;
+            }
+            // UNA TRAZA TODA MUDA NO PRUEBA NADA: CONSERVA LA RUTA RECORDADA PERO NO LA MUESTRA
+            final boolean recall = previous != null && !changed && matches > 0;
+            final List<Seen> next = previous == null || changed ? new ArrayList<>() : new ArrayList<>(previous);
+            while (next.size() < hops.size()) next.add(null);
+            final List<Hop> result = new ArrayList<>(hops.size());
+            for (int i = 0; i < hops.size(); i++) {
+                final Hop hop = hops.get(i);
+                if (hop.ok()) next.set(i, new Seen(hop.ip().identity(), now));
+                final Seen seen = recall && !hop.ok() && hop.complete() && i < last && i < previous.size() ? previous.get(i) : null;
+                result.add(seen == null ? hop : hop.recalled(seen.ip(), seen.at()));
+            }
+            this.routes.put(key, next);
+            return List.copyOf(result);
+        }
+
+        private record Key(int interfaceIndex, Ip source, Ip target) {}
+
+        private record Seen(Ip ip, long at) {}
     }
 }

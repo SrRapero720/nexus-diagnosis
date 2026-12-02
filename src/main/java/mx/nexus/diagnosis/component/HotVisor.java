@@ -35,11 +35,13 @@ public final class HotVisor {
      * eco directo y si alguna sonda TTL respondió desde otra dirección (la ruta cambió).
      */
     public record Sample(Target target, double mean, boolean visible, boolean changed) {
+        /** Indica si ningún eco respondió desde la IP del salto. */
         public boolean silent() { return Double.isNaN(mean); }
     }
 
     /** Latencia añadida respecto al salto anterior que respondió y su proporción sobre el máximo de la ronda. */
     public record Row(Target target, double mean, double added, double ratio, boolean peak, boolean visible, boolean changed) {
+        /** Indica si ningún eco respondió desde la IP del salto. */
         public boolean silent() { return Double.isNaN(mean); }
     }
 
