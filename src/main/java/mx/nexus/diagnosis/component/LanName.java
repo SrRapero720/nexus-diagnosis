@@ -19,26 +19,35 @@ import mx.nexus.diagnosis.nativebridge.InterfaceDatagram;
 import static mx.nexus.diagnosis.NexusDiagnosis.LOGGER;
 import static mx.nexus.diagnosis.config.NexusConfig.LAN;
 
-// NOMBRE LOCAL ANUNCIADO POR UN DISPOSITIVO DE LA LAN, CUANDO EL DNS INVERSO (PTR) NO LO CONOCE. BLOQUEA: FUERA DEL HILO FX.
+/**
+ * Nombre local anunciado por un dispositivo de la LAN cuando el DNS inverso (PTR) no lo conoce.
+ * Bloquea, por lo que debe llamarse fuera del hilo FX.
+ */
 public final class LanName {
     private static final Marker IT = MarkerManager.getMarker(LanName.class.getSimpleName());
 
     private static final int NBNS_PORT = 137;
     // QU BIT (RESPUESTA UNICAST): BIT ALTO DE LA CLASE EN LA PREGUNTA mDNS, PARA QUE LA RESPUESTA LLEGUE A NUESTRO PUERTO
     private static final int MDNS_UNICAST = 0x8000;
-    // SUFIJO 0x00 = SERVICIO WORKSTATION; EL NOMBRE UNICO CON ESE SUFIJO ES EL DEL EQUIPO (LOS DE GRUPO LLEVAN EL BIT G)
-    private static final int NB_SUFFIX_WORKSTATION = 0x00, NB_GROUP_FLAG = 0x8000;
+    // SUFIJO 0x00 = SERVICIO WORKSTATION. EL NOMBRE UNICO CON ESE SUFIJO ES EL DEL EQUIPO (LOS DE GRUPO LLEVAN EL BIT G).
+    // 0x20 = SERVICIO SERVER: EL EQUIPO COMPARTE ARCHIVOS O IMPRESORAS POR SMB
+    private static final int NB_SUFFIX_WORKSTATION = 0x00, NB_SUFFIX_SERVER = 0x20, NB_GROUP_FLAG = 0x8000;
 
     // PETICION NBSTAT FIJA (50 BYTES): NOMBRE "*" RELLENO A 16 BYTES Y CODIFICADO EN PRIMER NIVEL, TIPO 0x0021, CLASE IN
     private static final byte[] NBSTAT_REQUEST = buildNbstatRequest();
 
     private LanName() {}
 
-    public record Identity(String name, Mac mac) {
-        public static final Identity NONE = new Identity("", null);
+    /**
+     * Respuesta NBSTAT de un equipo: su nombre único de estación, el UNIT_ID que anuncia y si registra el servicio
+     * Server (sufijo 0x20) de compartición de archivos o impresoras.
+     */
+    public record Identity(String name, Mac mac, boolean server) {
+        public static final Identity NONE = new Identity("", null, false);
     }
     private record Query(Ip ip, Ip source, int interfaceIndex, int timeout) {}
 
+    /** Devuelve el nombre del equipo por NetBIOS y luego por mDNS, vacío si ninguno responde. */
     public static String query(Ip ip, Ip source, int ifIndex) {
         if (Thread.currentThread().isInterrupted() || ip == null || source == null || ifIndex <= 0) return "";
         int timeout = LAN.nameMs;
@@ -47,6 +56,7 @@ public final class LanName {
         return name;
     }
 
+    /** Consulta el estado de nodo NetBIOS de la IP, solo en IPv4 y dentro de redes internas, y devuelve la identidad anunciada. */
     public static Identity nodeStatus(Ip ip, Ip source, int ifIndex, int timeout) {
         // NETBIOS SOLO EXISTE EN IPV4 Y SOLO SE PREGUNTA DENTRO DE REDES INTERNAS (RFC 1918 O EL ESPACIO CGNAT)
         if (ip == null || source == null || ip.v6() || ip.scope() != Ip.Scope.PRIVATE && ip.scope() != Ip.Scope.SHARED
@@ -146,16 +156,19 @@ public final class LanName {
         int count = r[p++] & 255;
         if (1 + count * 18 + 6 > length) return Identity.NONE;
         String name = "";
+        boolean server = false;
         for (int i = 0; i < count; i++, p += 18) {
             int flags = ((r[p + 16] & 255) << 8) | (r[p + 17] & 255);
-            if (r[p + 15] == NB_SUFFIX_WORKSTATION && (flags & NB_GROUP_FLAG) == 0) {
+            if ((flags & NB_GROUP_FLAG) != 0) continue;
+            if (r[p + 15] == NB_SUFFIX_SERVER) server = true;
+            if (r[p + 15] == NB_SUFFIX_WORKSTATION) {
                 String candidate = new String(r, p, 15, StandardCharsets.US_ASCII).trim();
                 if (!candidate.equals("*") && candidate.chars().allMatch(c -> c >= 32 && c < 127)) name = candidate;
             }
         }
         // UNIT_ID ES ANUNCIADO POR EL HOST REMOTO; NO ES LA MAC DEL SIGUIENTE SALTO ARP.
         Mac mac = Mac.of(Arrays.copyOfRange(r, p, p + 6));
-        return new Identity(name, mac != null && mac.unicast() ? mac : null);
+        return new Identity(name, mac != null && mac.unicast() ? mac : null, server);
     }
 
     // ARMA LA PETICION NBSTAT: HEADER + NOMBRE "*" (16 BYTES) CODIFICADO EN PRIMER NIVEL (CADA BYTE -> DOS NIBBLES+'A')

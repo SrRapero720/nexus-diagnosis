@@ -23,6 +23,7 @@ import java.util.Arrays;
 import java.util.Base64;
 import java.util.HexFormat;
 import java.util.List;
+import java.util.Set;
 import java.util.concurrent.atomic.AtomicInteger;
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -107,6 +108,67 @@ class ServiceProbeTest {
         assertEquals("HP", info.vendor());
         assertEquals("HP LaserJet Flow MFP E52645", info.model());
         assertEquals("NPI123.local", info.hostname());
+    }
+
+    @Test
+    void mdnsScannerServicesAreSignalsButNotAPrinter() throws Exception {
+        Message scanner = new Message(0);
+        Name escl = Name.fromString("Scanner._uscan._tcp.local.");
+        scanner.addRecord(new SRVRecord(escl, DClass.IN, 120, 0, 0, 80, Name.fromString("scan.local.")), Section.ANSWER);
+        scanner.addRecord(new TXTRecord(escl, DClass.IN, 120, List.of("ty=Canon LiDE 400", "rs=eSCL")), Section.ADDITIONAL);
+        ServiceInfo info = ServiceProbe.mdnsInfo(scanner);
+        assertFalse(info.printer());
+        assertEquals(Set.of(HostEvidence.Signal.ESCL), info.signals());
+        assertEquals("Canon LiDE 400", info.model());
+        assertEquals(DeviceKind.SCANNER, DeviceKind.classify(null, "", false, HostEvidence.NONE, info));
+        Message mfp = new Message(0);
+        Name print = Name.fromString("MFP._ipps._tcp.local.");
+        mfp.addRecord(new SRVRecord(print, DClass.IN, 120, 0, 0, 443, Name.fromString("mfp.local.")), Section.ANSWER);
+        mfp.addRecord(new SRVRecord(escl, DClass.IN, 120, 0, 0, 80, Name.fromString("mfp.local.")), Section.ANSWER);
+        ServiceInfo both = ServiceProbe.mdnsInfo(mfp);
+        assertTrue(both.printer());
+        assertEquals(Set.of(HostEvidence.Signal.IPP, HostEvidence.Signal.ESCL), both.signals());
+        assertEquals(DeviceKind.PRINTER, DeviceKind.classify(null, "", false, HostEvidence.NONE, both));
+    }
+
+    @Test
+    void ippDecoderKeepsMultipleValuesIntegersAndSkipsCollections() throws Exception {
+        ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+        DataOutputStream out = new DataOutputStream(bytes);
+        out.write(new byte[]{2, 0, 0, 0, 0, 0, 0, 1, 4});
+        attribute(out, 0x23, "printer-state", ByteBuffer.allocate(4).putInt(5).array());
+        attribute(out, 0x44, "printer-state-reasons", "media-jam-error".getBytes(StandardCharsets.UTF_8));
+        attribute(out, 0x44, "", "toner-low-warning".getBytes(StandardCharsets.UTF_8));
+        // UNA COLECCION (media-col-database) Y SUS MIEMBROS NO SE CONFUNDEN CON EL ATRIBUTO ANTERIOR NI EL SIGUIENTE
+        attribute(out, 0x34, "media-col-database", new byte[0]);
+        attribute(out, 0x4A, "", "media-size".getBytes(StandardCharsets.UTF_8));
+        attribute(out, 0x34, "", new byte[0]);
+        attribute(out, 0x4A, "", "x-dimension".getBytes(StandardCharsets.UTF_8));
+        attribute(out, 0x21, "", ByteBuffer.allocate(4).putInt(21_000).array());
+        attribute(out, 0x37, "", new byte[0]);
+        attribute(out, 0x37, "", new byte[0]);
+        attribute(out, 0x21, "marker-levels", ByteBuffer.allocate(4).putInt(-3).array());
+        byte[] info = "Oficina\u0007".getBytes(StandardCharsets.UTF_8);
+        attribute(out, 0x35, "printer-info", ByteBuffer.allocate(4 + 2 + info.length).putShort((short) 2).put("es".getBytes(StandardCharsets.US_ASCII))
+                .putShort((short) info.length).put(info).array());
+        out.writeByte(3);
+        ServiceProbe.Ipp reply = ServiceProbe.ipp(bytes.toByteArray());
+        assertNotNull(reply);
+        assertEquals(0x0200, reply.version());
+        assertEquals(List.of(5), reply.attributes().get("printer-state"));
+        assertEquals(List.of("media-jam-error", "toner-low-warning"), reply.attributes().get("printer-state-reasons"));
+        assertEquals(List.of(-3), reply.attributes().get("marker-levels"));
+        assertFalse(reply.attributes().containsKey("media-col-database"));
+        assertEquals("Oficina", reply.text("printer-info"), "text with language drops its tag and control characters");
+        byte[] request = ServiceProbe.ippRequest("ipp://192.168.0.67:631/ipp/print", 0x0200, List.of("printer-state", "marker-levels"));
+        assertEquals(0x0200, ByteBuffer.wrap(request).getShort(0));
+        assertNotNull(ServiceProbe.ipp(new byte[]{2, 0, 0, 0, 0, 0, 0, 1, 3}), "an empty but complete reply is valid");
+        assertNull(ServiceProbe.ipp(new byte[]{2, 0, 0, 0, 0, 0, 0, 2, 3}), "a foreign request id is rejected");
+    }
+
+    private static void attribute(DataOutputStream out, int tag, String name, byte[] value) throws Exception {
+        byte[] label = name.getBytes(StandardCharsets.UTF_8);
+        out.writeByte(tag); out.writeShort(label.length); out.write(label); out.writeShort(value.length); out.write(value);
     }
 
     @Test

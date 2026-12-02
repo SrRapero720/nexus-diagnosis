@@ -31,6 +31,7 @@ public record Device(String id, Ip ip, Mac mac, boolean router, Ip v6, Ip v6Loca
     /** Presencia del equipo en las rondas medidas de su red. */
     public enum Presence {OBSERVED, PENDING, UNRESPONSIVE}
 
+    /** Exige la IP y normaliza los campos opcionales nulos. */
     public Device {
         Objects.requireNonNull(ip);
         id = id == null ? "" : id;

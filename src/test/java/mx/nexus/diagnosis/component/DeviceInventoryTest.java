@@ -1,6 +1,7 @@
 package mx.nexus.diagnosis.component;
 
 import mx.nexus.diagnosis.data.DeviceKind;
+import mx.nexus.diagnosis.data.HostEvidence;
 import mx.nexus.diagnosis.data.Ip;
 import mx.nexus.diagnosis.data.Mac;
 import mx.nexus.diagnosis.data.Device;
@@ -112,5 +113,50 @@ class DeviceInventoryTest {
         assertFalse(inventory.snapshot("vpn").getFirst().name().equals("fresh"));
         assertEquals(ServiceInfo.NONE, inventory.snapshot("vpn").getFirst().evidence().services());
         assertEquals(1, inventory.snapshot("vpn").getFirst().addresses().size());
+    }
+
+    @Test
+    void userKindReplacesTheAutomaticOneOnlyWhenPublished() {
+        DeviceOverrides overrides = new DeviceOverrides(null);
+        DeviceInventory inventory = new DeviceInventory(overrides);
+        inventory.update("lan", List.of(seed(HOST, MAC_A), seed(MOVED, null)), true, 1);
+        inventory.enrich("lan", HOST, MAC_A, "DESKTOP-4F2K9", null, "", "DESKTOP-4F2K9", ServiceInfo.NONE, 2);
+        Device automatic = inventory.snapshot("lan").getFirst();
+        assertEquals(DeviceKind.DESKTOP, automatic.kind());
+        overrides.kind("lan", automatic, DeviceKind.NAS);
+        overrides.kind("lan", inventory.snapshot("lan").getLast(), DeviceKind.PRINTER);
+        // UNA RONDA Y UN ENRIQUECIMIENTO NUEVOS NO PISAN LO QUE ELIGIO EL USUARIO
+        inventory.update("lan", List.of(seed(HOST, MAC_A), seed(MOVED, null)), true, 3);
+        inventory.enrich("lan", HOST, MAC_A, "", DeviceKind.LAPTOP, "", "", ServiceInfo.NONE, 4);
+        Device chosen = inventory.snapshot("lan").getFirst();
+        assertEquals(DeviceKind.NAS, chosen.kind());
+        assertTrue(chosen.evidence().chosen());
+        assertEquals(DeviceKind.PRINTER, inventory.snapshot("lan").getLast().kind(), "a device without MAC is keyed by its IP in its network");
+        assertEquals(DeviceKind.GENERIC, new DeviceInventory(overrides).update("other", List.of(seed(MOVED, null)), true, 1)
+                .getFirst().kind(), "the same IP in another network is another device");
+        overrides.kind("lan", chosen, null);
+        Device restored = inventory.snapshot("lan").getFirst();
+        assertEquals(DeviceKind.DESKTOP, restored.kind(), "clearing the choice brings back the automatic kind");
+        assertFalse(restored.evidence().chosen());
+    }
+
+    @Test
+    void roundsAndEnrichmentAgreeOnTheAccumulatedIdentity() {
+        DeviceInventory inventory = new DeviceInventory();
+        inventory.update("lan", List.of(seed(HOST, MAC_A)), true, 1);
+        inventory.enrich("lan", HOST, MAC_A, "DESKTOP-4F2K9", DeviceKind.DESKTOP, "", "DESKTOP-4F2K9", ServiceInfo.NONE, 2);
+        // QUICK SHARE DE WINDOWS DECLARA "LAPTOP" PARA CUALQUIER PC: LA RONDA YA NO CAMBIA EL TIPO QUE DIO EL NOMBRE
+        Device shared = new Device(HOST, MAC_A, false, null, null, HostEvidence.NONE.withMobile(false, false,
+                false, true, false, HostEvidence.Form.LAPTOP, "", ""));
+        inventory.update("lan", List.of(shared), true, 3);
+        assertEquals(DeviceKind.DESKTOP, inventory.snapshot("lan").getFirst().kind());
+        // UNA IMPRESORA IDENTIFICADA SIGUE SIENDOLO AUNQUE LA SIGUIENTE SONDA NO RESPONDA
+        inventory.update("lan", List.of(seed(MOVED, MAC_B)), true, 4);
+        inventory.enrich("lan", MOVED, MAC_B, "", DeviceKind.PRINTER, "HP", "", new ServiceInfo("Oficina", "", "HP LaserJet M404",
+                "HP", true, List.of(), "IPP"), 5);
+        inventory.enrich("lan", MOVED, MAC_B, "", DeviceKind.GENERIC, "", "", ServiceInfo.NONE, 6);
+        Device printer = inventory.snapshot("lan").stream().filter(device -> device.ip().equals(MOVED)).findFirst().orElseThrow();
+        assertEquals(DeviceKind.PRINTER, printer.kind());
+        assertEquals("Oficina", printer.name());
     }
 }

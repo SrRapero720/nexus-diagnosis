@@ -6,6 +6,8 @@ import mx.nexus.diagnosis.data.ServiceInfo;
 import mx.nexus.diagnosis.nativebridge.InterfaceDatagram;
 import mx.nexus.diagnosis.data.DeviceKind;
 import mx.nexus.diagnosis.data.Endpoint;
+import mx.nexus.diagnosis.data.HostEvidence;
+import mx.nexus.diagnosis.support.Text;
 import mx.nexus.diagnosis.support.Threads;
 import java.io.ByteArrayOutputStream;
 import java.io.DataOutputStream;
@@ -23,12 +25,14 @@ import java.security.cert.X509Certificate;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.EnumSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.*;
+import java.util.stream.IntStream;
 import javax.naming.InvalidNameException;
 import javax.naming.ldap.LdapName;
 import javax.naming.ldap.Rdn;
@@ -48,12 +52,28 @@ import org.xbill.DNS.TXTRecord;
 import org.xbill.DNS.Type;
 import static mx.nexus.diagnosis.config.NexusConfig.LAN;
 
-// CONSULTAS DE IDENTIDAD SIN AUTENTICACION: IPP GET-PRINTER-ATTRIBUTES, SNMP GET, TITULO WEB Y CERTIFICADO TLS; NUNCA
-// ENVIA IMPRESIONES NI DATOS POR UN TLS SIN VALIDAR.
+/**
+ * Consultas de identidad sin autenticación: IPP Get-Printer-Attributes, SNMP Get, título web y certificado TLS.
+ * Nunca envía impresiones ni datos por un TLS sin validar.
+ */
 public final class ServiceProbe {
     private static final int BODY_LIMIT = 65_536;
     private static final int[] PORTS = {443, 80, 8006, 5001, 5000, 8080, 8081, 8001, 8000, 8181, 631};
     private static final Set<Integer> TLS_PORTS = Set.of(443, 8006, 5001, 8081, 8001);
+    // PUERTOS DE SERVICIO QUE NO SON PORTALES: SOLO SE CONECTAN Y CIERRAN, NUNCA SE ENVIAN DATOS (UN RAW 9100 IMPRIMIRIA)
+    // 62078 ES lockdownd DE iOS (IPHONE E IPAD), 8060 ES ROKU ECP Y 8008/8009 SON GOOGLE CAST
+    private static final Map<Integer, HostEvidence.Signal> SERVICE_PORTS = Map.ofEntries(Map.entry(631, HostEvidence.Signal.IPP),
+            Map.entry(9100, HostEvidence.Signal.RAW), Map.entry(515, HostEvidence.Signal.LPD), Map.entry(445, HostEvidence.Signal.SMB),
+            Map.entry(3389, HostEvidence.Signal.RDP), Map.entry(548, HostEvidence.Signal.AFP), Map.entry(8008, HostEvidence.Signal.CAST),
+            Map.entry(8009, HostEvidence.Signal.CAST), Map.entry(8060, HostEvidence.Signal.ROKU), Map.entry(7000, HostEvidence.Signal.AIRPLAY),
+            Map.entry(62078, HostEvidence.Signal.IOS));
+    // SERVICIOS mDNS DE IMPRESION Y ESCANEO QUE SE PREGUNTAN AL EQUIPO Y LA SEÑAL DE CADA UNO
+    private static final Map<String, HostEvidence.Signal> MDNS_SERVICES = Map.of("_ipp._tcp.local.", HostEvidence.Signal.IPP,
+            "_ipps._tcp.local.", HostEvidence.Signal.IPP, "_printer._tcp.local.", HostEvidence.Signal.LPD,
+            "_pdl-datastream._tcp.local.", HostEvidence.Signal.RAW, "_uscan._tcp.local.", HostEvidence.Signal.ESCL,
+            "_uscans._tcp.local.", HostEvidence.Signal.ESCL, "_scanner._tcp.local.", HostEvidence.Signal.SCANNER);
+    // CODIFICACION IPP (RFC 8010): RESPUESTA ACOTADA EN VALORES Y TEXTO DE CADA VALOR
+    private static final int IPP_VALUES = 1_024, IPP_TEXT = 256;
     // SUJETOS DE RELLENO DE OPENSSL Y CA PUBLICAS: NUNCA NOMBRAN AL EQUIPO NI A SU FABRICANTE
     private static final Set<String> CERTIFICATE_NOISE = Set.of("internet widgits pty ltd", "default company ltd", "some-state",
             "localhost", "localhost.localdomain", "example.com", "example", "unknown", "none", "n/a", "self-signed", "selfsigned",
@@ -65,14 +85,26 @@ public final class ServiceProbe {
             "1.3.6.1.2.1.25.3.2.1.2.1", "1.3.6.1.2.1.25.3.2.1.3.1", "1.3.6.1.2.1.43.5.1.1.16.1");
     private ServiceProbe() {}
 
+    /** Identidad de interfaz anunciada por el agente SNMP: MAC y direcciones. */
     public record InterfaceIdentity(Mac mac, List<Ip> addresses) {
         public static final InterfaceIdentity NONE = new InterfaceIdentity(null, List.of());
+        /** Copia la lista de direcciones para que el registro sea inmutable. */
         public InterfaceIdentity { addresses = List.copyOf(addresses); }
     }
-    private record SnmpValue(int tag, byte[] bytes) {}
+    record SnmpValue(int tag, byte[] bytes) {}
     @FunctionalInterface
     interface SnmpQuery { byte[] query(byte[] request) throws IOException, InterruptedException; }
+    // RESPUESTA IPP DECODIFICADA: VERSION, ESTADO Y VALORES POR ATRIBUTO (TEXTO, Integer O Boolean). LAS COLECCIONES SE OMITEN
+    record Ipp(int version, int status, Map<String, List<Object>> attributes) {
+        String text(String name) {
+            List<Object> values = attributes.getOrDefault(name, List.of());
+            return values.isEmpty() || !(values.getFirst() instanceof String text) ? "" : text;
+        }
+    }
+    // SALUDO TLS LEIDO SIN VALIDAR: PROTOCOLO NEGOCIADO Y CERTIFICADO DE HOJA
+    record Tls(String protocol, X509Certificate leaf) {}
 
+    /** Devuelve la identidad de interfaz que el equipo anuncia para la IP según la IP-MIB. */
     public static InterfaceIdentity interfaceIdentity(Ip ip, Ip source, int ifIndex, int timeout) {
         if (ip == null || source == null || ip.v6() != source.v6()) return InterfaceIdentity.NONE;
         InetAddress target = ip.zoned(ifIndex).inet(), origin = source.zoned(ifIndex).inet();
@@ -84,16 +116,7 @@ public final class ServiceProbe {
         if (!ip.v6()) indices.add("1.3.6.1.2.1.4.20.1.2." + ip.text());
         long deadline = System.nanoTime() + Math.max(1, timeout) * 1_000_000L;
         try (InterfaceDatagram socket = new InterfaceDatagram(ifIndex, origin, new InetSocketAddress(target, 161))) {
-            return interfaceIdentity(indices, column, (request) -> {
-                if (Thread.currentThread().isInterrupted() || System.nanoTime() >= deadline) return null;
-                socket.send(request);
-                while (System.nanoTime() < deadline && !Thread.currentThread().isInterrupted()) {
-                    byte[] bytes = socket.receive();
-                    if (bytes != null) return bytes;
-                    Thread.sleep(5);
-                }
-                return null;
-            }, deadline);
+            return interfaceIdentity(indices, column, snmpSocket(socket, deadline), deadline);
         } catch (InterruptedException interrupted) { Thread.currentThread().interrupt(); }
         catch (IOException | IllegalArgumentException unavailable) { /* EL EQUIPO PUEDE NO PUBLICAR IP-MIB O IF-MIB. */ }
         return InterfaceIdentity.NONE;
@@ -136,13 +159,29 @@ public final class ServiceProbe {
         return new InterfaceIdentity(mac != null && mac.unicast() ? mac : null, addresses);
     }
 
-    private static Map<String, SnmpValue> snmpExchange(SnmpQuery query, List<String> oids, int operation)
+    // UNA PETICION SNMP (0xA0 GET, 0xA1 GETNEXT) CON ID ALEATORIO. LA RESPUESTA DEBE TRAER ESE ID Y ERROR 0
+    static Map<String, SnmpValue> snmpExchange(SnmpQuery query, List<String> oids, int operation)
             throws IOException, InterruptedException {
         if (Thread.currentThread().isInterrupted()) throw new InterruptedException();
         int id = ThreadLocalRandom.current().nextInt(1, Integer.MAX_VALUE);
         return snmpValues(query.query(snmpRequest(id, oids, operation)), id);
     }
 
+    // CADA CONSULTA ENVIA UN DATAGRAMA Y ESPERA SU RESPUESTA DENTRO DEL PLAZO COMUN. null SI NO LLEGA
+    static SnmpQuery snmpSocket(InterfaceDatagram socket, long deadline) {
+        return request -> {
+            if (Thread.currentThread().isInterrupted() || System.nanoTime() >= deadline) return null;
+            socket.send(request);
+            while (System.nanoTime() < deadline && !Thread.currentThread().isInterrupted()) {
+                byte[] bytes = socket.receive();
+                if (bytes != null) return bytes;
+                Thread.sleep(5);
+            }
+            return null;
+        };
+    }
+
+    /** Consulta los servicios del equipo y devuelve lo que anuncia, o {@code ServiceInfo.NONE} si el destino no es consultable. */
     public static ServiceInfo inspect(Ip ip, Ip source, int ifIndex) {
         if (ip == null || source == null || ip.v6() != source.v6() || ip.scope() == Ip.Scope.MULTICAST
                 || ip.scope() == Ip.Scope.UNSPECIFIED) return ServiceInfo.NONE;
@@ -157,8 +196,15 @@ public final class ServiceProbe {
             Future<ServiceInfo> mdns = workers.submit(() -> mdns(target, local, ifIndex, timeout));
             launched.add(snmp);
             launched.add(mdns);
-            List<Integer> answered = Topology.openPorts(local, target, PORTS, timeout, false), open = new ArrayList<>();
+            // NETBIOS SOLO EXISTE EN IPV4 INTERNA. LA CONSULTA SE COMPARTE CON LA DEL NOMBRE (MISMA CLAVE Y PLAZO)
+            Future<LanName.Identity> netbios = ip.v6() || !ip.scope().internal() ? null
+                    : workers.submit(() -> LanName.nodeStatus(ip, source, ifIndex, LAN.nameMs));
+            if (netbios != null) launched.add(netbios);
+            int[] probed = IntStream.concat(Arrays.stream(PORTS), SERVICE_PORTS.keySet().stream().mapToInt(Integer::intValue)).distinct().toArray();
+            List<Integer> answered = Topology.openPorts(local, target, probed, timeout, false), open = new ArrayList<>();
             for (int port: PORTS) if (answered.contains(port)) open.add(port);
+            Set<HostEvidence.Signal> signals = EnumSet.noneOf(HostEvidence.Signal.class);
+            for (int port: answered) if (SERVICE_PORTS.containsKey(port)) signals.add(SERVICE_PORTS.get(port));
             List<String> portals = new ArrayList<>();
             for (int port: open) if (port != 631) portals.add(portal(ip, port));
             // EL CERTIFICADO DE UN PORTAL HTTPS NOMBRA AL EQUIPO Y A SU FABRICANTE (PROXMOX, iDRAC, NAS, CAMARAS) AUNQUE
@@ -197,7 +243,23 @@ public final class ServiceProbe {
                 found = found.merge(new ServiceInfo(found.name().isBlank() ? landing : "", "",
                         printer && found.model().isBlank() ? landing : "", vendor(landing), printer, List.of(), "HTTP"));
             }
-            return new ServiceInfo(found.name(), found.hostname(), found.model(), found.vendor(), found.printer(), portals, found.source());
+            List<String> origins = new ArrayList<>();
+            if (!found.source().isEmpty()) origins.add(found.source());
+            if (!signals.isEmpty()) origins.add("TCP");
+            LanName.Identity node = LanName.Identity.NONE;
+            if (netbios != null) {
+                try { node = netbios.get(LAN.nameMs + 500L, TimeUnit.MILLISECONDS); }
+                catch (ExecutionException | TimeoutException silent) { netbios.cancel(true); }
+            }
+            // UNA RESPUESTA NBSTAT ES UNA PILA NETBIOS (WINDOWS, SAMBA O IMPRESORA). EL SUFIJO 0x20 COMPARTE POR SMB
+            if (!node.equals(LanName.Identity.NONE)) {
+                signals.add(HostEvidence.Signal.NETBIOS);
+                if (node.server()) signals.add(HostEvidence.Signal.SMB);
+                origins.add("NBNS");
+            }
+            signals.addAll(found.signals());
+            return new ServiceInfo(found.name(), found.hostname(), found.model(), found.vendor(), found.printer(), portals,
+                    String.join("+", origins), signals);
         } catch (InterruptedException | CancellationException failure) {
             Thread.currentThread().interrupt();
             return ServiceInfo.NONE;
@@ -212,6 +274,7 @@ public final class ServiceProbe {
         catch (ExecutionException | TimeoutException failed) { pending.cancel(true); return ServiceInfo.NONE; }
     }
 
+    /** Devuelve la URL del portal del equipo para el puerto, o vacío si el puerto no es de portal. */
     public static String portal(Ip ip, int port) {
         if (ip == null || Arrays.stream(PORTS).noneMatch(value -> value == port)) return "";
         boolean secure = port == 443 || port == 8006 || port == 5001 || port == 8081 || port == 8001;
@@ -255,20 +318,27 @@ public final class ServiceProbe {
     }
 
     static byte[] ippRequest(Ip ip, String path) throws IOException {
+        return ippRequest("ipp://" + host(ip) + path, 0x0101,
+                List.of("printer-name", "printer-make-and-model", "printer-info", "printer-uri-supported", "printer-more-info"));
+    }
+
+    // GET-PRINTER-ATTRIBUTES (0x000B, RFC 8011 4.2.5): CHARSET Y IDIOMA PRIMERO, LUEGO printer-uri Y LOS ATRIBUTOS PEDIDOS.
+    // LOS VALORES ADICIONALES DE UN ATRIBUTO LLEVAN NOMBRE VACIO (RFC 8010 3.1.5)
+    static byte[] ippRequest(String printerUri, int version, List<String> attributes) throws IOException {
         ByteArrayOutputStream bytes = new ByteArrayOutputStream();
         DataOutputStream out = new DataOutputStream(bytes);
-        out.writeShort(0x0101);
+        out.writeShort(version);
         out.writeShort(0x000B);
         out.writeInt(1);
         out.writeByte(1);
         for (var item: List.of(Map.entry("attributes-charset", "utf-8"), Map.entry("attributes-natural-language", "en"),
-                Map.entry("printer-uri", "ipp://" + host(ip) + path))) {
+                Map.entry("printer-uri", printerUri))) {
             out.writeByte(item.getKey().equals("attributes-charset") ? 0x47 : item.getKey().equals("printer-uri") ? 0x45 : 0x48);
             byte[] name = item.getKey().getBytes(StandardCharsets.UTF_8), value = item.getValue().getBytes(StandardCharsets.UTF_8);
             out.writeShort(name.length); out.write(name); out.writeShort(value.length); out.write(value);
         }
         String key = "requested-attributes";
-        for (String attribute: List.of("printer-name", "printer-make-and-model", "printer-info", "printer-uri-supported", "printer-more-info")) {
+        for (String attribute: attributes) {
             byte[] name = key.getBytes(StandardCharsets.UTF_8), value = attribute.getBytes(StandardCharsets.UTF_8);
             out.writeByte(0x44); out.writeShort(name.length); out.write(name); out.writeShort(value.length); out.write(value);
             key = "";
@@ -277,34 +347,67 @@ public final class ServiceProbe {
         return bytes.toByteArray();
     }
 
-    static ServiceInfo ippInfo(byte[] bytes) {
-        if (bytes == null || bytes.length < 9 || bytes.length > BODY_LIMIT) return ServiceInfo.NONE;
+    // RESPUESTA IPP: VERSION(2) ESTADO(2) ID(4) Y GRUPOS. UN TAG < 0x10 DELIMITA GRUPO Y 0x03 CIERRA. CADA VALOR ES
+    // TAG, NOMBRE(LARGO+BYTES) Y VALOR(LARGO+BYTES). LAS COLECCIONES (0x34..0x37) SE SALTAN CONTANDO SU PROFUNDIDAD
+    static Ipp ipp(byte[] bytes) {
+        if (bytes == null || bytes.length < 9 || bytes.length > BODY_LIMIT) return null;
         ByteBuffer input = ByteBuffer.wrap(bytes);
         int version = input.getShort() & 0xFFFF;
-        if ((version >>> 8) < 1 || (version >>> 8) > 2 || (version & 255) > 2) return ServiceInfo.NONE;
-        if ((input.getShort() & 0xFFFF) > 0x00FF || input.getInt() != 1) return ServiceInfo.NONE;
-        Map<String, String> attributes = new LinkedHashMap<>();
+        if ((version >>> 8) < 1 || (version >>> 8) > 2 || (version & 255) > 2) return null;
+        int status = input.getShort() & 0xFFFF;
+        if (input.getInt() != 1) return null;
+        Map<String, List<Object>> attributes = new LinkedHashMap<>();
         String name = "";
-        boolean complete = false;
+        int depth = 0, values = 0;
         try {
             while (input.hasRemaining()) {
                 int tag = input.get() & 255;
-                if (tag == 3) { complete = true; break; }
-                if (tag < 0x10) continue;
-                int length = input.getShort() & 0xFFFF;
-                if (length > 0) { byte[] text = new byte[length]; input.get(text); name = new String(text, StandardCharsets.UTF_8); }
-                length = input.getShort() & 0xFFFF;
-                byte[] value = new byte[length]; input.get(value);
-                if (tag >= 0x40 && tag <= 0x49) attributes.put(name, new String(value, StandardCharsets.UTF_8));
+                if (tag == 3) return new Ipp(version, status, attributes);
+                if (tag < 0x10) { name = ""; continue; }
+                if (tag == 0x7F) return null;
+                byte[] label = new byte[input.getShort() & 0xFFFF]; input.get(label);
+                byte[] value = new byte[input.getShort() & 0xFFFF]; input.get(value);
+                if (tag == 0x34) {
+                    if (depth++ == 0 && label.length > 0) name = new String(label, StandardCharsets.UTF_8);
+                    continue;
+                }
+                if (tag == 0x37) { depth = Math.max(0, depth - 1); continue; }
+                if (depth > 0) continue;
+                if (label.length > 0) name = new String(label, StandardCharsets.UTF_8);
+                if (name.isEmpty() || ++values > IPP_VALUES) continue;
+                // ENTERO Y ENUM DE 4 BYTES CON SIGNO, BOOLEANO DE 1 BYTE, TEXTO CON IDIOMA (LARGO+IDIOMA, LARGO+TEXTO) Y TEXTOS
+                Object decoded = switch (tag) {
+                    case 0x21, 0x23 -> value.length == 4 ? ByteBuffer.wrap(value).getInt() : null;
+                    case 0x22 -> value.length == 1 ? value[0] != 0 : null;
+                    case 0x35, 0x36 -> {
+                        ByteBuffer pair = ByteBuffer.wrap(value);
+                        pair.position(2 + (pair.getShort() & 0xFFFF));
+                        byte[] text = new byte[pair.getShort() & 0xFFFF]; pair.get(text);
+                        yield ippText(text);
+                    }
+                    case 0x30, 0x41, 0x42, 0x44, 0x45, 0x46, 0x47, 0x48, 0x49 -> ippText(value);
+                    default -> null;
+                };
+                if (decoded != null) attributes.computeIfAbsent(name, ignored -> new ArrayList<>()).add(decoded);
             }
-        } catch (RuntimeException malformed) { return ServiceInfo.NONE; }
-        if (!complete) return ServiceInfo.NONE;
-        String model = attributes.getOrDefault("printer-make-and-model", ""), label = attributes.getOrDefault("printer-name", "");
+        } catch (RuntimeException malformed) { return null; }
+        return null;
+    }
+
+    // TEXTO ANUNCIADO POR LA IMPRESORA: SIN CONTROLES NI FORMATO Y ACOTADO
+    private static String ippText(byte[] value) {
+        return Text.clean(new String(value, StandardCharsets.UTF_8), IPP_TEXT);
+    }
+
+    static ServiceInfo ippInfo(byte[] bytes) {
+        Ipp reply = ipp(bytes);
+        if (reply == null || reply.status() > 0x00FF) return ServiceInfo.NONE;
+        String model = reply.text("printer-make-and-model"), label = reply.text("printer-name");
         if (model.isBlank() && label.isBlank()) return ServiceInfo.NONE;
         String hostname = "";
         for (String key: List.of("printer-uri-supported", "printer-more-info")) {
             try {
-                String host = URI.create(attributes.getOrDefault(key, "")).getHost();
+                String host = URI.create(reply.text(key)).getHost();
                 // UN HOST ENTRE CORCHETES ES UNA IPV6 LITERAL EN LA URI, NO UN NOMBRE
                 if (host != null && !host.startsWith("[") && Ip.parse(host) == null && !"localhost".equalsIgnoreCase(host)) { hostname = host; break; }
             } catch (IllegalArgumentException invalid) { /* UNA URI ANUNCIADA INVALIDA NO BORRA EL MODELO DE IMPRESORA. */ }
@@ -331,7 +434,7 @@ public final class ServiceProbe {
     private static ServiceInfo mdns(InetAddress target, InetAddress source, int ifIndex, int timeout) {
         try (InterfaceDatagram socket = new InterfaceDatagram(ifIndex, source, new InetSocketAddress(target, Endpoint.MDNS_V4.port()))) {
             Message query = new Message(0);
-            for (String service: List.of("_ipp._tcp.local.", "_ipps._tcp.local.", "_printer._tcp.local.", "_pdl-datastream._tcp.local."))
+            for (String service: MDNS_SERVICES.keySet())
                 query.addRecord(Record.newRecord(Name.fromString(service), Type.PTR, DClass.IN | 0x8000), Section.QUESTION);
             socket.send(query.toWire());
             long deadline = System.nanoTime() + timeout * 1_000_000L;
@@ -348,14 +451,19 @@ public final class ServiceProbe {
         return ServiceInfo.NONE;
     }
 
+    // UN SERVICIO DE IMPRESION ANUNCIADO MARCA IMPRESORA. UNO DE ESCANEO SOLO APORTA SU SEÑAL Y SU MODELO
     static ServiceInfo mdnsInfo(Message response) {
         String model = "", name = "", hostname = "", vendor = "";
         boolean printer = false;
+        Set<HostEvidence.Signal> signals = EnumSet.noneOf(HostEvidence.Signal.class);
         for (int section = Section.ANSWER; section <= Section.ADDITIONAL; section++) {
             for (Record record: response.getSection(section)) {
                 String owner = record.getName().toString().toLowerCase(Locale.ROOT);
-                if (!(owner.contains("_ipp.") || owner.contains("_ipps.") || owner.contains("_printer.") || owner.contains("_pdl-datastream."))) continue;
-                printer = true;
+                HostEvidence.Signal signal = null;
+                for (var service: MDNS_SERVICES.entrySet()) if (owner.endsWith(service.getKey())) signal = service.getValue();
+                if (signal == null) continue;
+                signals.add(signal);
+                printer |= signal == HostEvidence.Signal.IPP || signal == HostEvidence.Signal.LPD || signal == HostEvidence.Signal.RAW;
                 if (record instanceof SRVRecord service) hostname = service.getTarget().toString(true);
                 if (record instanceof TXTRecord text) for (String field: text.getStrings()) {
                     int equal = field.indexOf('=');
@@ -367,8 +475,8 @@ public final class ServiceProbe {
                 }
             }
         }
-        if (!printer) return ServiceInfo.NONE;
-        return new ServiceInfo(name, hostname, model, vendor.isBlank() ? vendor(model) : vendor, true, List.of(), "mDNS");
+        if (signals.isEmpty()) return ServiceInfo.NONE;
+        return new ServiceInfo(name, hostname, model, vendor.isBlank() ? vendor(model) : vendor, printer, List.of(), "mDNS", signals);
     }
 
     static byte[] snmpRequest(int id) throws IOException {
@@ -500,7 +608,16 @@ public final class ServiceProbe {
 
     // SALUDO TLS SIN VALIDAR NI SNI (IP LITERAL) PARA LEER EL CERTIFICADO DE HOJA; SE CIERRA SIN ENVIAR DATOS
     private static ServiceInfo certificate(InetAddress source, InetAddress target, int port, int timeout) {
-        if (CAPTURE_TLS == null) return ServiceInfo.NONE;
+        try {
+            Tls tls = handshake(source, target, port, timeout);
+            return tls.leaf() == null ? ServiceInfo.NONE : certificateInfo(tls.leaf());
+        } catch (IOException | RuntimeException unavailable) { /* UN PORTAL SIN TLS LEGIBLE NO INVALIDA LAS OTRAS FUENTES. */ }
+        return ServiceInfo.NONE;
+    }
+
+    // SALUDO DE CAPTURA: SOLO LEE PROTOCOLO Y CERTIFICADO, NO CONFIA EN ELLOS Y CIERRA SIN ENVIAR DATOS DE APLICACION
+    static Tls handshake(InetAddress source, InetAddress target, int port, int timeout) throws IOException {
+        if (CAPTURE_TLS == null) throw new IOException("TLS capture context unavailable");
         try (Socket plain = new Socket()) {
             if (source != null) plain.bind(new InetSocketAddress(source, 0));
             plain.connect(new InetSocketAddress(target, port), timeout);
@@ -509,10 +626,9 @@ public final class ServiceProbe {
                 secure.setSoTimeout(timeout);
                 secure.startHandshake();
                 Certificate[] chain = secure.getSession().getPeerCertificates();
-                return chain.length > 0 && chain[0] instanceof X509Certificate leaf ? certificateInfo(leaf) : ServiceInfo.NONE;
+                return new Tls(secure.getSession().getProtocol(), chain.length > 0 && chain[0] instanceof X509Certificate leaf ? leaf : null);
             }
-        } catch (IOException | RuntimeException unavailable) { /* UN PORTAL SIN TLS LEGIBLE NO INVALIDA LAS OTRAS FUENTES. */ }
-        return ServiceInfo.NONE;
+        }
     }
 
     // SUJETO: O NOMBRA AL FABRICANTE Y CN AL EQUIPO; EN UN AUTOFIRMADO SIN O VALE EL DEL EMISOR, NUNCA EL DE UNA CA PUBLICA
@@ -555,7 +671,7 @@ public final class ServiceProbe {
         }
     }
 
-    private static String vendor(String model) {
+    static String vendor(String model) {
         String value = model.toLowerCase(Locale.ROOT);
         if (value.contains("hewlett") || value.startsWith("hp ") || value.contains("laserjet")) return "HP";
         for (String vendor: List.of("Brother", "Lexmark", "Epson", "Canon", "Kyocera", "Xerox", "Ricoh", "Samsung"))

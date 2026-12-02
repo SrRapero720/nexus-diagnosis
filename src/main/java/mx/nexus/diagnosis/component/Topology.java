@@ -47,8 +47,7 @@ import static mx.nexus.diagnosis.config.NexusConfig.TIMEOUTS;
 import static mx.nexus.diagnosis.config.NexusConfig.TRACE;
 import static mx.nexus.diagnosis.config.NexusConfig.VPN;
 
-// DESCUBRIMIENTO DE TOPOLOGIA SIN PRIVILEGIOS: BARRE UN SEGMENTO IPV4
-// ON-LINK Y CONSERVA UNA CADENA SOLO CUANDO CADA NODO ES LOCALMENTE VERIFICABLE.
+/** Descubrimiento de topología sin privilegios: barre un segmento IPv4 on-link y conserva una cadena solo cuando cada nodo es localmente verificable. */
 public final class Topology {
     private static final Marker IT = MarkerManager.getMarker(Topology.class.getSimpleName());
     private static final int MAX_SWEEP_HOSTS = 254;
@@ -66,11 +65,12 @@ public final class Topology {
 
     private Topology() {}
 
+    /** Vacía la caché de etiquetas de routers. */
     public static void invalidateNames() {
         ROUTER_LABEL_CACHE.clear();
     }
 
-    // EL VALIDADOR WAN DESCUBRE LAS RUTAS; ESTE PASO SOLO INVENTARIA SUS DISPOSITIVOS.
+    /** Inventaría los dispositivos de las rutas que descubre el validador WAN. */
     public static List<Segment> discoverUpstream(BooleanSupplier current, List<Segment> retained) {
         Adapter.Snapshot snapshot = AdapterFacts.capture();
         List<Adapter> adapters = snapshot.nics();
@@ -479,8 +479,7 @@ public final class Topology {
     // RESULTADO PURO DEL FILTRADO DE LA TRAZA: LOS ROUTERS VISIBLES DEL CLIENTE Y LA EVIDENCIA DEL OPERADOR, AUN SIN ASN
     record UpstreamPlan(List<Segment> visible, TopologyUpstream evidence) {}
 
-    // BARRE TODAS LAS SUBREDES PRIVADAS ON-LINK DE NICS FISICOS; LA PRIMARIA SIGUE LA RUTA DEFAULT Y LAS DEMAS SON RAMAS
-    // ENTRE PASOS COMPRUEBA current: UNA RONDA SUSPENDIDA O CON OTRA INTERFAZ DE PRUEBAS NO SIGUE BARRIENDO
+    /** Barre todas las subredes privadas on-link de NICs físicos, la primaria sigue la ruta por defecto y las demás son ramas. Entre pasos consulta {@code current} para detener una ronda suspendida o con otra interfaz de pruebas. */
     public static void discoverAll(Consumer<Segment> onSubnet, BooleanSupplier current) {
         Adapter.Snapshot snapshot = AdapterFacts.capture();
         List<LocalNetwork> networks = localNetworks(snapshot);
@@ -507,7 +506,7 @@ public final class Topology {
                     network.primary() ? Kind.PRIMARY_DHCP : Kind.SECONDARY_ROUTER, network.primary() ? Layout.CHAIN : Layout.BRANCH,
                     network.primary() ? 0 : branchOrder++, hosts,
                     "Ventana de sondeo del enlace local " + window + "; ICMP, vecinos válidos de la misma interfaz, "
-                            + "validación GUA EUI-64 y anuncios mDNS de móviles (ADB, Quick Share, Apple) no intrusivos; el descubrimiento es incompleto.", ""));
+                            + "validación GUA EUI-64 y anuncios mDNS y SSDP no intrusivos. El descubrimiento es incompleto.", ""));
         }
         // LAS REDES FISICAS OBSERVADAS GANAN A UNA HEURISTICA DE DOBLE NAT: ASI NO SE ETIQUETA COMO DHCP 2 UN SEGUNDO NIC REAL
         for (LocalNetwork network: networks) {
@@ -618,7 +617,7 @@ public final class Topology {
         return new ArrayList<>(pools.values());
     }
 
-    // CONSTRUYE Y EMITE SOLO LA CADENA LOCAL POR ENCIMA DEL GATEWAY A PARTIR DE LOS SALTOS DE UN TRACEROUTE (IPS EN ORDEN DE TTL).
+    /** Construye y emite solo la cadena local por encima del gateway a partir de los saltos de un traceroute (IPs en orden de TTL). */
     public static TopologyUpstream emitUpstream(Ip localV4, Ip gateway, List<Ip> hopIps,
                                                 Consumer<Segment> onSubnet) {
         UpstreamPlan plan = planUpstream(gateway, hopIps, localNetworks(localV4));
@@ -828,8 +827,10 @@ public final class Topology {
                 Set.copyOf(reasons)));
     }
 
-    // CRITERIO (C) DE CGNAT AFINADO CON ASN: HAY CGNAT SI EXISTE AL MENOS UNA CAPA PRIVADA SOBRE EL GATEWAY Y EL PRIMER
-    // SALTO PUBLICO PERTENECE AL MISMO AS QUE LA IP PUBLICA (LA RED DEL ISP ARRANCA SOLO TRAS LAS CAPAS DE NAT DEL OPERADOR).
+    /**
+     * Criterio (C) de CGNAT afinado con ASN: hay CGNAT si existe al menos una capa privada sobre el gateway y el primer salto público pertenece al mismo AS que la IP pública.
+     * La red del ISP arranca solo tras las capas de NAT del operador.
+     */
     public static boolean cgnatByAsn(int privateLevels, Asn firstPublic, Asn publicIp) {
         return privateLevels >= 1 && firstPublic != null && publicIp != null
                 && firstPublic.number() > 0 && firstPublic.number() == publicIp.number();
@@ -1004,7 +1005,7 @@ public final class Topology {
                 HostEvidence.Form form = evidence.form() != HostEvidence.Form.UNKNOWN ? evidence.form() : found.form();
                 evidence = evidence.withMobile(evidence.adbConnect() || found.connect(), evidence.adbPairing() || found.pairing(),
                         evidence.adbLegacy() || found.legacy(), evidence.quickShare() || found.quickShare(),
-                        evidence.apple() || found.apple(), form, model, name);
+                        evidence.apple() || found.apple(), form, model, name).withSignals(found.signals());
             }
             enriched.add(evidence.equals(host.evidence()) ? host
                     : new Device(host.ip(), host.mac(), host.router(), host.v6(), host.v6Local(), evidence));
@@ -1014,7 +1015,7 @@ public final class Topology {
 
     // EL ANUNCIO IDENTIFICA AL HOST POR CUALQUIERA DE SUS IP O POR LA MAC QUE ARP/NDP ASOCIA A ESA IP
     private static boolean mobileMatches(Device host, MobileDiscovery.Evidence evidence, Map<Ip, Mac> macByAddress) {
-        if (evidence == null || !evidence.mobile()) return false;
+        if (evidence == null || !evidence.announced()) return false;
         for (Ip address: evidence.addresses()) {
             if (address.same(host.ip()) || address.same(host.v6()) || address.same(host.v6Local())) return true;
             Mac mac = macByAddress.get(address.identity());

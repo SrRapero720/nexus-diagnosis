@@ -241,9 +241,9 @@ class TopologyCgnatTest {
                         Ip.parse("2806:2f0:71c0:f527:18a9:2ff:fef6:f4b6"), Ip.parse("fe80::18a9:2ff:fef6:f4b6"), v6),
                 new Device(Ip.parse("192.168.1.43"), Mac.parse("AA:BB:CC:DD:EE:FF"), false, null, null, HostEvidence.NONE));
         MobileDiscovery.Evidence adb = new MobileDiscovery.Evidence(ips("192.168.1.42"), "Pixel 8", "Jorge Pixel",
-                true, false, false, false, false, HostEvidence.Form.UNKNOWN);
+                true, false, false, false, false, HostEvidence.Form.UNKNOWN, null);
         MobileDiscovery.Evidence share = new MobileDiscovery.Evidence(ips("192.168.1.42"), "", "Pixel de Jorge",
-                false, false, false, true, false, HostEvidence.Form.PHONE);
+                false, false, false, true, false, HostEvidence.Form.PHONE, null);
 
         List<Device> enriched = Topology.applyMobile(hosts, List.of(adb, share), ipv6Adapter(), List.of());
 

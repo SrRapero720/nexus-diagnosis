@@ -15,15 +15,25 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 
-// AUTORIDAD DE IDENTIDAD, PRESENCIA Y METADATOS PARA UI Y REPORTE.
+/**
+ * Autoridad de identidad, presencia y metadatos para la UI y el reporte.
+ * El tipo elegido por el usuario se aplica al publicar y la clasificación automática sigue viva debajo y vuelve si el usuario lo quita.
+ */
 public final class DeviceInventory {
     private static final int UNRESPONSIVE_MISSES = 3;
     private static final long RETENTION_MS = 30 * 60_000L;
     private final Map<String, Scope> scopes = new LinkedHashMap<>();
+    private final DeviceOverrides overrides;
 
-    // UNA RONDA MEDIDA ACTUALIZA LA PRESENCIA DE TODA LA RED; LOS EQUIPOS SIN TIPO SE CLASIFICAN POR SU EVIDENCIA
+    /** Inventario que publica solo el tipo automático. */
+    public DeviceInventory() { this(null); }
+
+    /** Inventario que publica el tipo elegido por el usuario en {@code overrides}, o solo el automático con null. */
+    public DeviceInventory(DeviceOverrides overrides) { this.overrides = overrides; }
+
+    /** Actualiza la presencia de toda la red con una ronda medida y clasifica cada equipo con todo lo que se sabe de él. */
     public synchronized List<Device> update(String scopeId, List<Device> seeds, boolean measured, long now) {
-        Scope scope = scopes.computeIfAbsent(scopeId, ignored -> new Scope());
+        Scope scope = scopes.computeIfAbsent(scopeId, Scope::new);
         if (!measured) return snapshot(scope);
         Map<Ip, Device> incoming = new LinkedHashMap<>();
         Map<Mac, Integer> macCounts = new HashMap<>();
@@ -62,13 +72,13 @@ public final class DeviceInventory {
             }
             if (normalized != null) state.mac = normalized;
             state.router = seed.router();
-            DeviceKind kind = seed.kind() != null ? seed.kind() : DeviceKind.classify(null,
-                    seed.evidence().model() + ' ' + seed.evidence().announcedName(), seed.router(), seed.evidence(), seed.evidence().services());
-            if (state.kind == null || kind != DeviceKind.GENERIC) state.kind = kind;
             if (state.name.isEmpty()) state.name = seed.ip().text();
             if (seed.v6() != null) state.v6 = seed.v6();
             if (seed.v6Local() != null) state.v6Local = seed.v6Local();
             state.evidence = state.evidence.merge(seed.evidence());
+            // LA RONDA VE LA EVIDENCIA ACUMULADA, EL NOMBRE Y EL FABRICANTE: ASI NO CONTRADICE LO QUE DEDUJO enrich
+            DeviceKind kind = seed.kind() != null ? seed.kind() : classify(state);
+            if (state.kind == null || kind != DeviceKind.GENERIC) state.kind = kind;
             state.misses = 0;
             state.unresponsiveAt = 0;
             state.seenAt = now;
@@ -82,13 +92,13 @@ public final class DeviceInventory {
         return snapshot(scope);
     }
 
+    /** Enriquece un equipo con nombre, tipo, fabricante, host y servicios, o devuelve false si ya no coincide su MAC. */
     public synchronized boolean enrich(String scopeId, Ip ip, Mac expectedMac, String name, DeviceKind kind,
                                        String vendor, String hostname, ServiceInfo services, long now) {
         Scope scope = scopes.get(scopeId);
         State state = scope == null ? null : scope.byIp.get(ip);
         if (state == null || !Objects.equals(state.mac, station(expectedMac))) return false;
         if (name != null && !name.isBlank()) state.name = name;
-        if (kind != null && (kind != DeviceKind.GENERIC || state.kind == null)) state.kind = kind;
         if (vendor != null && !vendor.isBlank()) state.vendor = vendor;
         if (hostname != null && !hostname.isBlank()) state.hostname = hostname;
         state.evidence = state.evidence.withServices(services);
@@ -100,20 +110,25 @@ public final class DeviceInventory {
         }
         ServiceInfo known = state.evidence.services();
         if (known.printer() && !state.router) {
-            state.kind = DeviceKind.PRINTER;
             if (!known.name().isBlank()) state.name = known.name();
             else if (!known.model().isBlank()) state.name = known.model();
             if (!known.vendor().isBlank()) state.vendor = known.vendor();
         }
+        // LO ACUMULADO (SERVICIOS DE RONDAS ANTERIORES INCLUIDOS) DECIDE. EL TIPO DEL LLAMADOR SOLO CUBRE UN EQUIPO SIN PISTAS
+        DeviceKind derived = classify(state);
+        if (derived != DeviceKind.GENERIC) state.kind = derived;
+        else if (kind != null && (kind != DeviceKind.GENERIC || state.kind == null)) state.kind = kind;
         state.metadataAt = now;
         return true;
     }
 
+    /** Devuelve la foto de los equipos de un ámbito, vacía si no existe. */
     public synchronized List<Device> snapshot(String scopeId) {
         Scope scope = scopes.get(scopeId);
         return scope == null ? List.of() : snapshot(scope);
     }
 
+    /** Marca un equipo como visto y reinicia sus fallos de presencia. */
     public synchronized void seen(String scopeId, Ip ip, long now) {
         Scope scope = scopes.get(scopeId);
         State state = scope == null ? null : scope.byIp.get(ip);
@@ -123,7 +138,7 @@ public final class DeviceInventory {
         state.seenAt = now;
     }
 
-    // EL AGENTE SNMP DEL EQUIPO PUEDE ANUNCIAR SU PROPIA MAC Y SUS DIRECCIONES; UN CAMBIO DE MAC ES OTRO EQUIPO
+    /** Aplica la identidad que anuncia el agente SNMP del equipo, un cambio de MAC es otro equipo. */
     public synchronized boolean interfaceIdentity(String scopeId, Ip ip, Mac expectedMac, Mac value, List<Ip> addresses) {
         Scope scope = scopes.get(scopeId);
         State state = scope == null ? null : scope.byIp.get(ip);
@@ -144,24 +159,37 @@ public final class DeviceInventory {
         return true;
     }
 
+    /** Elimina un ámbito del inventario. */
     public synchronized void removeScope(String scopeId) { scopes.remove(scopeId); }
 
+    /** Conserva solo los ámbitos indicados. */
     public synchronized void retainScopes(Set<String> scopeIds) { scopes.keySet().retainAll(scopeIds); }
 
+    /** Vacía el inventario. */
     public synchronized void clear() { scopes.clear(); }
 
-    private static List<Device> snapshot(Scope scope) {
+    // UNICO LUGAR QUE CONSTRUYE LOS EQUIPOS PUBLICADOS: EL TIPO ELEGIDO POR EL USUARIO REEMPLAZA AL AUTOMATICO Y SE MARCA
+    private List<Device> snapshot(Scope scope) {
         List<Device> out = new ArrayList<>(scope.byIp.size());
         for (State state: scope.byIp.values()) {
             Device.Presence presence = state.misses >= UNRESPONSIVE_MISSES
                     ? Device.Presence.UNRESPONSIVE : state.misses == 0
                     ? Device.Presence.OBSERVED : Device.Presence.PENDING;
-            out.add(new Device(identity(state), state.ip, state.mac == null ? state.reportedMac : state.mac, state.router,
+            Device device = new Device(identity(state), state.ip, state.mac == null ? state.reportedMac : state.mac, state.router,
                     state.v6, state.v6Local, state.reportedAddresses, state.name, state.kind, state.hostname, state.vendor,
-                    state.evidence, presence, state.seenAt, state.metadataAt));
+                    state.evidence, presence, state.seenAt, state.metadataAt);
+            DeviceKind chosen = overrides == null ? null : overrides.kind(scope.id, device);
+            out.add(chosen == null ? device : new Device(device.id(), device.ip(), device.mac(), device.router(), device.v6(),
+                    device.v6Local(), device.reported(), device.name(), chosen, device.hostname(), device.vendor(),
+                    device.evidence().withChosen(), device.presence(), device.seenAt(), device.metadataAt()));
         }
         out.sort(Comparator.comparing(Device::ip));
         return List.copyOf(out);
+    }
+
+    // TODO LO QUE SE SABE DEL EQUIPO: FABRICANTE, NOMBRES, EVIDENCIA DEL ENLACE Y LOS SERVICIOS QUE ESA EVIDENCIA YA ACUMULA
+    private static DeviceKind classify(State state) {
+        return DeviceKind.classify(state.vendor, state.name + ' ' + state.hostname, state.router, state.evidence, null);
     }
 
     private static String identity(State state) {
@@ -174,7 +202,11 @@ public final class DeviceInventory {
         return mac != null && mac.unicast() ? mac : null;
     }
 
-    private static final class Scope { final Map<Ip, State> byIp = new LinkedHashMap<>(); }
+    private static final class Scope {
+        final String id;
+        final Map<Ip, State> byIp = new LinkedHashMap<>();
+        Scope(String id) { this.id = id; }
+    }
     private static final class State {
         Ip ip;
         Mac mac;

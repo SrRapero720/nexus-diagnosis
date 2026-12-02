@@ -3,6 +3,7 @@ package mx.nexus.diagnosis.orchestrator;
 import mx.nexus.diagnosis.component.AdapterFacts;
 import mx.nexus.diagnosis.component.Diagnostics;
 import mx.nexus.diagnosis.component.DeviceInventory;
+import mx.nexus.diagnosis.component.DeviceOverrides;
 import mx.nexus.diagnosis.component.HostIdentity;
 import mx.nexus.diagnosis.component.LanName;
 import mx.nexus.diagnosis.component.NetworkMap;
@@ -47,10 +48,11 @@ import java.util.stream.Collectors;
 import static mx.nexus.diagnosis.NexusDiagnosis.LOGGER;
 import static mx.nexus.diagnosis.config.NexusConfig.LAN;
 
-// SESIÓN CANÓNICA: COMPONE, RETIENE Y PUBLICA UNA ÚNICA FOTO INMUTABLE DE RED.
+/** Sesión canónica que compone, retiene y publica una única foto inmutable de red. */
 public final class NetworkDiagnosis implements AutoCloseable {
     private volatile Computer computer = new Computer(0, 0, List.of());
-    private final DeviceInventory inventory = new DeviceInventory();
+    private final DeviceOverrides overrides;
+    private final DeviceInventory inventory;
     private final MetadataRetries retries = new MetadataRetries();
     private final NetworkMap map = new NetworkMap();
     private final WanValidator validator = new WanValidator();
@@ -64,20 +66,51 @@ public final class NetworkDiagnosis implements AutoCloseable {
     private volatile long generation;
     private volatile String networkContext = "";
 
+    /** Crea la sesión con el inspector de metadatos por defecto. */
     public NetworkDiagnosis() { this(null); }
 
-    NetworkDiagnosis(MetadataInspector inspector) { this.inspector = inspector == null ? this::inspectFields : inspector; }
+    NetworkDiagnosis(MetadataInspector inspector) { this(inspector, DeviceOverrides.shared()); }
 
+    NetworkDiagnosis(MetadataInspector inspector, DeviceOverrides overrides) {
+        this.inspector = inspector == null ? this::inspectFields : inspector;
+        this.overrides = overrides;
+        this.inventory = new DeviceInventory(overrides);
+    }
+
+    /** Devuelve la última foto de red publicada. */
     public Computer snapshot() { return computer; }
+    /** Devuelve la generación vigente, que avanza al limpiar los metadatos. */
     public long generation() { return generation; }
 
+    /** Devuelve los tipos elegidos por el usuario y el orden manual de cada red (el orden lo aplica la interfaz). */
+    public DeviceOverrides overrides() { return overrides; }
+
+    /**
+     * Fija el tipo que eligió el usuario para un equipo de la red {@code segmentId} (null vuelve al automático), lo
+     * guarda y publica la foto ya corregida sin esperar la siguiente ronda.
+     */
+    public Computer kind(String segmentId, Device device, DeviceKind kind) {
+        overrides.kind(segmentId, device, kind);
+        Computer snapshot;
+        synchronized (this) {
+            if (closed) return computer;
+            snapshot = compose();
+        }
+        notify(snapshot);
+        return snapshot;
+    }
+
+    /** Resultado de un descubrimiento: tramos, topología ascendente, adaptadores y contexto de red. */
     public record Discovery(List<Segment> subnets, TopologyUpstream upstream,
                             Adapter.Snapshot adapters, String context) {
+        /** Copia defensivamente los tramos. */
         public Discovery { subnets = List.copyOf(subnets); }
     }
 
+    /** Metadatos medidos de un equipo, con la utilidad del nombre y de los servicios para el reintento. */
     public record Metadata(String name, DeviceKind kind, String vendor, String hostname, ServiceInfo services,
                            boolean nameUseful, boolean serviceUseful, Mac reportedMac, List<Ip> addresses) {
+        /** Copia defensivamente las direcciones. */
         public Metadata { addresses = List.copyOf(addresses); }
     }
 
@@ -85,6 +118,7 @@ public final class NetworkDiagnosis implements AutoCloseable {
         Metadata inspect(Segment subnet, Device host, Adapter.Snapshot adapters, Set<MetadataRetries.Field> fields);
     }
 
+    /** Inspecciona todos los campos de metadatos de un equipo. */
     public Metadata inspect(Segment subnet, Device host, Adapter.Snapshot adapters) {
         return inspectFields(subnet, host, adapters, EnumSet.allOf(MetadataRetries.Field.class));
     }
@@ -133,6 +167,7 @@ public final class NetworkDiagnosis implements AutoCloseable {
         return new Metadata(name, kind, vendor, hostname, services, named, !services.equals(ServiceInfo.NONE), reportedMac, network.addresses());
     }
 
+    /** Completa los metadatos vencidos de los equipos del tramo dentro del presupuesto y publica la foto resultante. */
     public void enrich(Segment subnet, Adapter.Snapshot adapters,
                        ExecutorService executor, ScheduledExecutorService scheduler, long budgetMs,
                        BooleanSupplier current, Consumer<Computer> published) {
@@ -235,6 +270,7 @@ public final class NetworkDiagnosis implements AutoCloseable {
             return compose();
         }
     }
+    /** Descubre los tramos locales o ascendentes y devuelve null si la ronda dejó de ser vigente o la red cambió. */
     public Discovery discover(boolean local, BooleanSupplier current) {
         if (closed || !current.getAsBoolean()) throw new CancellationException("Network discovery cancelled");
         Adapter.Snapshot before = AdapterFacts.capture();
@@ -253,6 +289,7 @@ public final class NetworkDiagnosis implements AutoCloseable {
         return new Discovery(subnets, upstream, after, context);
     }
 
+    /** Registra un oyente que recibe cada foto publicada. */
     public void listen(Consumer<Computer> listener) { listeners.add(Objects.requireNonNull(listener)); }
 
     /**
@@ -323,6 +360,7 @@ public final class NetworkDiagnosis implements AutoCloseable {
         return snapshot;
     }
 
+    /** Cancela los lotes en curso y descarta los reintentos de metadatos. */
     public synchronized void clearMetadata() {
         generation++;
         for (Batch batch: batches) batch.cancel();
@@ -347,7 +385,9 @@ public final class NetworkDiagnosis implements AutoCloseable {
         return wanPaths;
     }
 
+    /** Devuelve el marco de red vigente. */
     public NetworkMap.Frame frame() { return frame; }
+    /** Devuelve los tramos retenidos del mapa. */
     public List<Segment> retained() { return map.retained(); }
 
     // UNA FOTO INMUTABLE POR PUBLICACION: CADA ADAPTADOR CON SUS TRAMOS, SUS EQUIPOS RETENIDOS Y SUS WAN. UNA WAN SOLO SE
