@@ -40,16 +40,15 @@ Notas rápidas de sesión para J-RAP y el asistente. Los puntos de extensión de
 - [x] Tareas Gradle `javadocsCheck` y `getChangelogText` (`2c76ac1`, con la tarea `releaseNotes`).
 - [x] `/token` y `/token.*` en `.gitignore` (`d07c6c9`).
 - [ ] `release.yml` usa `sed` para las notas: cambiarlo por `gradle releaseNotes`.
-- [ ] Verificar `nativeCompile` y el exe: downcalls y upcall nuevos (`Tray`, `Wevt`, `TcpEstats`, `SecureFolder`, `Hotspot`, `Bluetooth`, `WinInet`, `NetFlush`, `Wifi`, `Ras`), reflexión de `ToggleSwitch`, `native_runtime_init` ampliado y `DeviceKind` sin `Normalizer`.
+- [x] `nativeCompile` e instalador generados (exe de 126 MB, setup de 41 MB). `--self-test` y capturas SMOKE de Red, Herramientas y Árbol correctas en el exe.
+- [ ] Verificar en el exe instalado y elevado los bindings que solo corren con diagnóstico real (`Tray`, `Wevt`, `TcpEstats`, `SecureFolder`, `Hotspot`, `Bluetooth`, `WinInet`, `NetFlush`, `Wifi`, `Ras`).
 - [ ] Verificaciones con elevación o instalación: habilitar ESTATS, `%ProgramData%\NeXus Diagnosis` real, tarea `\NeXus\NeXus Diagnosis (inicio)`, menú de bandeja y `TaskbarCreated`, marcador `Pid-<pid>` y foco desde un lanzador medio, mutaciones de `SystemControl`.
-- [ ] `CHANGELOG.md` (`RELEASE 1.1.0` en stage): revisión final y bump.
-- [ ] Revisión semántica (Javadocs públicos, sin guiones largos ni ";" en prosa, `javadocsCheck` en 0). Tres agentes de limpieza trabajan en ello.
-- [ ] `removeSemicolonSpace`, `gradle build` y commits localizados por cambio.
+- [ ] Bump a `1.1.0` (`CHANGELOG.md` con `RELEASE 1.1.0` ya en stage).
+- [x] Revisión semántica en tres agentes: Javadocs públicos, sin guiones largos ni ";" en prosa, `javadocsCheck` en 0.
+- [x] `removeSemicolonSpace` y commits localizados por cambio (`5abb77d` a `4ca258d`).
 
-### En curso (sin commit al escribir este mapa)
-- Este mapa refleja el árbol de trabajo sobre HEAD `aef4e96`: 121 archivos modificados (+10181 / -3736) y unas 110 clases, FXML y pruebas nuevas, más `CHANGELOG.md` en stage. Suite completa al cierre de la sesión: 1285 pruebas, 0 fallos, 8 omitidas por entorno (2 dic 00:02).
-- Tres agentes de limpieza añaden Javadocs y quitan guiones largos sin cambiar comportamiento, así que los conteos de líneas del mapa son aproximados.
-- Registrar cada commit en la Bitácora al hacerlo.
+### Estado
+- Trabajo de la sesión commiteado. Suite completa: 1285 pruebas, 0 fallos, 9 omitidas por entorno (elevación, red o Wi-Fi).
 
 ## IDEAS DESCARTADAS
 - `netsh` y PowerShell (`windows/*.ps1`) para escribir IP, rutas, DHCP, tareas y accesos directos: sustituidos por COM/WMI nativos (`NetTcpip`, `Wmi`, Task Scheduler COM, `IShellLinkW`, SetupDi), sin procesos con entorno manipulable ni salida localizada (`5b6c80c`, `9acfdf6`).
@@ -1379,6 +1378,20 @@ Observaciones y rarezas encontradas al leer el código, una por línea. No son p
 ## Bitácora
 Un hito por commit, del más nuevo al más viejo.
 
+- `4ca258d` 2026-12-02: Javadocs en español para toda la API pública (`javadocsCheck` en 0), sin guiones largos y con guion simple para valores vacíos.
+- `2295f95` 2026-12-02: CODE-MAP al día, `NOTICE.md` con los servidores STUN RFC 5780 y SIP, `javadocsCheck` con tipos de una línea y pruebas con texto en gris.
+- `f786925` 2026-12-02: MCP rediseñado, 59 herramientas `nexus_*` compactas, confirmación humana para cambios al sistema, alcances lectura y control, caducidad de accesos.
+- `4c69642` 2026-12-02: diagnósticos nuevos integrados en `Monitoring`, tarjetas "Router y NAT" y "Equipo y enlace", ajustes nuevos y secciones del PDF.
+- `bfaa2e3` 2026-12-02: tabla de dispositivos nueva con selector de tipo y arrastre, herramientas Netfix, impresoras e historial.
+- `d4294b0` 2026-12-02: revamp de UI con texto en gris y Semibold, interruptores, píldoras cápsula, cajas de información, DNS cifrado informativo y menú "+N".
+- `3002739` 2026-12-02: árbol de dependencias de pruebas con estado gris, vista Árbol y memoria del traceroute.
+- `0d59ab0` 2026-12-02: escáner persistente con bandeja, historial de 14 días, modo MCP en segundo plano y tarea de inicio de sesión creada solo por el usuario.
+- `23e1f0a` 2026-12-02: carpeta protegida por usuario en `%ProgramData%\NeXus Diagnosis\<SID>` para todo lo que escribe el proceso elevado.
+- `e2a06c2` 2026-12-02: detección ampliada a 20 tipos por puntuación, tipo elegido por el usuario y diagnóstico de impresoras.
+- `74e7c15` 2026-12-02: controles de sistema (Wi-Fi, PAN, VPN, hotspot, proxy, categoría de red, bindings) y Netfix, hilo `nexus-control` y apartamento COM aislado.
+- `9cb43bb` 2026-12-02: diagnósticos TCP ESTATS, eventos de Windows con `Wevt` y enlace L1/L2 con dúplex.
+- `5abb77d` 2026-12-02: diagnósticos NAT RFC 5780, SIP ALG, UPnP IGD, TR-064 y huella del router, con `Xml` y `Ssdp` compartidos.
+- `aef4e96` 2026-11-30: CODE-MAP V2 inicial y fusión de `ARCHITECTURE.md`, `UI-SPEC.md` y `CODE_REVIEW.md`.
 - `d07c6c9` 2026-11-30: `.gitignore` ignora `/token` y `/token.*`.
 - `2c76ac1` 2026-11-30: tareas `javadocsCheck` y `releaseNotes` (con `getChangelogText()`), `mcpClasspath` con grupo y descripción.
 - `ce28208` 2026-11-30: rebranding a marca de ReplicatedStudios (registro del instalador, autor de la tarea, User-Agent, `NOTICE.md`, `DIAGNOSIS.md`) e instalador con `banner-diagnosis.png` en lugar de `banner-telecomm.png`.
