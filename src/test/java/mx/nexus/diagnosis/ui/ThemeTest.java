@@ -3,6 +3,8 @@ package mx.nexus.diagnosis.ui;
 import mx.nexus.diagnosis.ui.dialogs.SettingsDialog;
 
 import mx.nexus.diagnosis.ui.components.Components;
+import mx.nexus.diagnosis.ui.components.ToggleSwitch;
+import mx.nexus.diagnosis.data.State;
 
 import mx.nexus.diagnosis.config.NexusConfig.Draft;
 import javafx.application.Platform;
@@ -11,7 +13,6 @@ import javafx.geometry.Insets;
 import javafx.scene.Scene;
 import javafx.scene.Node;
 import javafx.scene.control.Button;
-import javafx.scene.control.CheckBox;
 import javafx.scene.control.ComboBox;
 import javafx.scene.control.Label;
 import javafx.scene.control.ScrollPane;
@@ -21,6 +22,7 @@ import javafx.scene.control.ToggleGroup;
 import javafx.scene.image.WritableImage;
 import javafx.scene.layout.FlowPane;
 import javafx.scene.layout.HBox;
+import javafx.scene.layout.Region;
 import javafx.scene.layout.StackPane;
 import javafx.scene.layout.VBox;
 import javafx.scene.paint.Color;
@@ -71,8 +73,11 @@ class ThemeTest {
             Button compact = Components.button("", Components.I_SETTING, true);
             compact.getStyleClass().add("nx-btn-icon");
             TextField input = new TextField("192.0.2.10");
-            CheckBox check = new CheckBox("Automatic");
+            ToggleSwitch check = new ToggleSwitch("Automatic");
             check.setSelected(true);
+            ToggleSwitch offSwitch = new ToggleSwitch("Manual");
+            ToggleSwitch locked = new ToggleSwitch("Locked");
+            locked.setDisable(true);
             ComboBox<String> combo = new ComboBox<>();
             combo.getItems().addAll("Cloudflare", "Google", "Quad9");
             combo.getSelectionModel().selectFirst();
@@ -85,11 +90,20 @@ class ThemeTest {
             HBox segment = new HBox(ipv4, ipv6);
             segment.getStyleClass().add("nx-seg");
             Label title = Components.styled("Nexus components", "nx-card-title");
+            // UNA TARJETA DESHABILITADA SE OSCURECE PERO SU TEXTO SIGUE LEGIBLE
+            VBox off = Components.card(Components.card(8, Components.pill(State.DISABLED, "No aplica", ""),
+                    Components.styled("Depende de una prueba fallida", "nx-sub")), Components.I_SHIELD, "Seguridad DNS", null, null);
+            Components.boxState(off, State.DISABLED);
             VBox panel = Components.card(20, title, icons, new HBox(12, accent, standard, disabled, compact),
-                    new HBox(12, input, combo, segment, check));
+                    new HBox(12, input, combo, segment, check, offSwitch, locked),
+                    Components.infoBox("Informative box with a wrapped explanation for the theme snapshot."),
+                    new HBox(8, Components.pill(State.GOOD, "Conectado", ""), Components.pill(State.AMBER, "Sin respuesta", ""),
+                            Components.pill(State.BAD, "Conflicto IP", ""), Components.pill(State.NEUTRAL, "Pendiente", ""),
+                            Components.pill(State.DISABLED, "Deshabilitado", ""), Components.tag("6", "nx-tag-neutral"),
+                            Components.badge("CGNAT"), Components.infoBox(State.AMBER, "Aviso")), off);
             StackPane root = new StackPane(panel);
             root.setPadding(new Insets(20));
-            Scene scene = scene(root, 1100, 720);
+            Scene scene = scene(root, 1100, 760);
             for (Field field: Components.class.getDeclaredFields()) {
                 if (!field.getName().startsWith("I_")) continue;
                 Label glyph = (Label) root.lookup("#" + field.getName());
@@ -100,10 +114,22 @@ class ThemeTest {
             }
             assertEquals(Color.web("#8C5DC4"), accent.getBackground().getFills().getFirst().getFill());
             assertEquals(Color.WHITE, accent.getTextFill());
+            // TITULOS EN BOLD Y CUERPO EN SEMIBOLD, ELEGIDO POR NOMBRE DE FAMILIA PORQUE JAVAFX NO MAPEA EL PESO 600
             assertEquals("Segoe UI", title.getFont().getFamily());
+            assertTrue(title.getFont().getStyle().contains("Bold"), title.getFont().getStyle());
+            assertEquals("Segoe UI Semibold", check.getFont().getFamily(), "body text uses the semibold face");
+            // SIN VENTANA VISIBLE EL PULGAR NO SE ANIMA: QUEDA DIRECTO EN SU EXTREMO
+            Region track = (Region) check.lookup(".nx-switch-track");
+            assertEquals(36, track.getWidth(), 0.5);
+            assertEquals(20, track.getHeight(), 0.5);
+            assertEquals(16, check.lookup(".nx-switch-thumb").getTranslateX(), 0.01);
+            assertEquals(0, offSwitch.lookup(".nx-switch-thumb").getTranslateX(), 0.01);
+            offSwitch.fire();
+            assertEquals(16, offSwitch.lookup(".nx-switch-thumb").getTranslateX(), 0.01, "a hidden window snaps the thumb");
             assertNotEquals(accent.getBackground(), disabled.getBackground());
-            assertEquals(44, compact.getWidth());
-            assertEquals(44, compact.getHeight());
+            assertEquals(40, compact.getWidth());
+            assertEquals(40, compact.getHeight());
+            assertEquals(36, standard.getHeight(), 0.5);
             double width = standard.getWidth();
             double height = standard.getHeight();
             standard.pseudoClassStateChanged(PseudoClass.getPseudoClass("focused"), true);
@@ -122,7 +148,7 @@ class ThemeTest {
                     "A long subtitle must not truncate the card action");
 
             for (int size: new int[]{1320, 560}) {
-                SettingsDialog config = new SettingsDialog(Draft.current(), settings -> {}, () -> {});
+                SettingsDialog config = new SettingsDialog(Draft.current(), settings -> {}, () -> {}, null);
                 StackPane owner = new StackPane();
                 Scene configScene = scene(owner, size, 860);
                 Runnable dismiss = Components.popup(owner, config.node(), 1100, 780, () -> {});

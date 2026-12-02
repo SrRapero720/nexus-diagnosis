@@ -17,7 +17,7 @@ import javafx.application.Platform;
 import javafx.scene.Node;
 import javafx.scene.Parent;
 import javafx.scene.control.Button;
-import javafx.scene.control.CheckBox;
+import mx.nexus.diagnosis.ui.components.ToggleSwitch;
 import javafx.scene.control.ComboBox;
 import javafx.scene.control.Labeled;
 import javafx.scene.control.ScrollPane;
@@ -42,6 +42,7 @@ import java.util.List;
 import java.util.concurrent.Callable;
 import java.util.concurrent.FutureTask;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 
 import static mx.nexus.diagnosis.config.NexusConfig.BANDWIDTH_TIMING;
@@ -70,7 +71,7 @@ class SettingsDialogTest {
         List<Holder> timings = List.of(MONITOR, TIMEOUTS, LAN, BANDWIDTH_TIMING, DEEP);
         AtomicReference<Draft> published = new AtomicReference<>();
         runFx(() -> {
-            SettingsDialog config = new SettingsDialog(live, published::set, () -> {});
+            SettingsDialog config = new SettingsDialog(live, published::set, () -> {}, null);
             Scene scene = new Scene(new StackPane(config.node()));
             scene.getRoot().applyCss();
             for (Holder timing: timings)
@@ -85,7 +86,7 @@ class SettingsDialogTest {
             ((ToggleButton) config.node().lookup("#ping-ipv6")).setSelected(true);
             field(config, "trace-host").setText("trace.example");
             field(config, "trace-max-hops").setText("12");
-            ((CheckBox) config.node().lookup("#trace-resolve")).setSelected(true);
+            ((ToggleSwitch) config.node().lookup("#trace-resolve")).setSelected(true);
             ((ToggleButton) config.node().lookup("#trace-ipv6")).setSelected(true);
             @SuppressWarnings("unchecked") ComboBox<String> server = (ComboBox<String>) config.node().lookup("#bandwidth-server");
             server.getSelectionModel().select(Endpoint.IPERF_DALLAS.name());
@@ -140,7 +141,7 @@ class SettingsDialogTest {
 
         AtomicReference<Draft> canceled = new AtomicReference<>();
         runFx(() -> {
-            SettingsDialog config = new SettingsDialog(live, canceled::set, () -> {});
+            SettingsDialog config = new SettingsDialog(live, canceled::set, () -> {}, null);
             Scene scene = new Scene(new StackPane(config.node()));
             scene.getRoot().applyCss();
             field(config, "ping-host").setText("discarded.example");
@@ -151,12 +152,45 @@ class SettingsDialogTest {
         assertEquals("old.example", live.ping().host);
     }
 
+    // EL SEGUNDO PLANO ENCABEZA EL DIALOGO: SUS INTERRUPTORES Y SUS INTERVALOS LLEGAN AL BORRADOR
+    @Test
+    void backgroundSectionLeadsTheDialogAndPublishesItsSwitchesAndIntervals() throws Exception {
+        Draft live = Draft.current();
+        live.background().scanner = false;
+        live.background().mcp = false;
+        AtomicReference<Draft> published = new AtomicReference<>();
+        runFx(() -> {
+            SettingsDialog config = new SettingsDialog(live, published::set, () -> {}, null);
+            Scene scene = new Scene(new StackPane(config.node()));
+            scene.getRoot().applyCss();
+            VBox first = configCards(config)[0];
+            assertEquals("Segundo plano", ((Labeled) first.lookup(".nx-card-title")).getText());
+            ToggleSwitch scanner = (ToggleSwitch) config.node().lookup("#setting-background-scanner");
+            ToggleSwitch mcp = (ToggleSwitch) config.node().lookup("#setting-background-mcp");
+            assertFalse(scanner.isSelected());
+            assertTrue(field(config, "timing-background-pingSec").isDisabled(), "the intervals only apply to the scanner");
+            scanner.fire();
+            mcp.fire();
+            assertFalse(field(config, "timing-background-pingSec").isDisabled());
+            field(config, "timing-background-pingSec").setText("9");
+            field(config, "timing-background-traceMin").setText("12");
+            click(config, "Guardar cambios");
+            return null;
+        });
+        assertNotNull(published.get());
+        assertTrue(published.get().background().scanner);
+        assertTrue(published.get().background().mcp);
+        assertEquals(9, published.get().background().pingSec);
+        assertEquals(12, published.get().background().traceMin);
+        assertFalse(live.background().scanner, "the live settings stay untouched until applied");
+    }
+
     @Test
     void iperfDurationBecomesEvenButHttpKeepsTheRequestedSeconds() throws Exception {
         runFx(() -> {
             for (boolean http: new boolean[]{false, true}) {
                 AtomicReference<Draft> published = new AtomicReference<>();
-                SettingsDialog config = new SettingsDialog(Draft.current(), published::set, () -> {});
+                SettingsDialog config = new SettingsDialog(Draft.current(), published::set, () -> {}, null);
                 Scene scene = new Scene(new StackPane(config.node()));
                 scene.getRoot().applyCss();
                 if (http) {
@@ -176,7 +210,7 @@ class SettingsDialogTest {
     void dialogKeepsHeaderAndActionsOutsideTheSingleScrollableSettingsArea() throws Exception {
         runFx(() -> {
             for (int width: new int[]{1320, 560}) {
-                SettingsDialog config = new SettingsDialog(Draft.current(), ignored -> {}, () -> {});
+                SettingsDialog config = new SettingsDialog(Draft.current(), ignored -> {}, () -> {}, null);
                 Button opener = new Button("Settings");
                 StackPane root = new StackPane(opener);
                 Scene scene = themedScene(root, width, width == 560 ? 520 : 860);
@@ -216,7 +250,7 @@ class SettingsDialogTest {
     @Test
     void cardsBalanceByManagedHeightAndReturnToOneColumnAtNarrowWidth() throws Exception {
         runFx(() -> {
-            SettingsDialog wide = new SettingsDialog(Draft.current(), ignored -> {}, () -> {});
+            SettingsDialog wide = new SettingsDialog(Draft.current(), ignored -> {}, () -> {}, null);
             StackPane wideRoot = new StackPane();
             themedScene(wideRoot, 1320, 860);
             Runnable closeWide = Components.popup(wideRoot, wide.node(), 1100, 780, () -> {});
@@ -244,7 +278,7 @@ class SettingsDialogTest {
             assertTrue(balanced < alternating, "balanced=" + balanced + ", alternating=" + alternating);
             closeWide.run();
 
-            SettingsDialog narrow = new SettingsDialog(Draft.current(), ignored -> {}, () -> {});
+            SettingsDialog narrow = new SettingsDialog(Draft.current(), ignored -> {}, () -> {}, null);
             StackPane narrowRoot = new StackPane();
             themedScene(narrowRoot, 560, 860);
             Runnable closeNarrow = Components.popup(narrowRoot, narrow.node(), 1100, 780, () -> {});
@@ -267,7 +301,7 @@ class SettingsDialogTest {
         AtomicReference<List<Node>> collapsedLeftRef = new AtomicReference<>();
         AtomicReference<List<Node>> collapsedRightRef = new AtomicReference<>();
         double collapsed = runFx(() -> {
-            SettingsDialog config = new SettingsDialog(Draft.current(), ignored -> {}, () -> {});
+            SettingsDialog config = new SettingsDialog(Draft.current(), ignored -> {}, () -> {}, null);
             StackPane root = new StackPane();
             themedScene(root, 1320, 860);
             closeRef.set(Components.popup(root, config.node(), 1100, 780, () -> {}));
@@ -277,7 +311,8 @@ class SettingsDialogTest {
             viewRef.set(config);
             VBox fields = (VBox) field(config, "timing-timeouts-dnsMs").getParent().getParent();
             VBox timingCard = (VBox) fields.getParent();
-            Button toggle = (Button) timingCard.getChildren().get(timingCard.getChildren().size() - 2);
+            assertTrue(timingCard.getStyleClass().contains("nx-card"));
+            Button toggle = (Button) config.node().lookup("#timing-toggle-timeouts");
             toggleRef.set(toggle);
             assertFalse(fields.isVisible());
             assertFalse(fields.isManaged());
@@ -330,7 +365,7 @@ class SettingsDialogTest {
     void invalidDraftOpensTheNestedValidationPopupWithoutPublishing() throws Exception {
         AtomicReference<Draft> published = new AtomicReference<>();
         runFx(() -> {
-            SettingsDialog config = new SettingsDialog(Draft.current(), published::set, () -> {});
+            SettingsDialog config = new SettingsDialog(Draft.current(), published::set, () -> {}, null);
             StackPane root = new StackPane(new Button("Dashboard"));
             themedScene(root, 800, 600);
             Runnable close = Components.popup(root, config.node(), 1100, 780, () -> {});
@@ -340,7 +375,7 @@ class SettingsDialogTest {
             assertNull(published.get());
             assertNotNull(root.lookup("#message-popup"));
             String message = visibleText(root);
-            assertTrue(message.contains("Parámetro de análisis no válido"), message);
+            assertTrue(message.contains("Ajuste no válido"), message);
             assertFalse(message.contains("Invalid analysis setting"), message);
             assertEquals(3, root.getChildren().size());
             assertTrue(config.node().isDisabled());
@@ -360,7 +395,7 @@ class SettingsDialogTest {
             runFx(() -> {
                 Draft live = Draft.current();
                 if (selected == 3) live.dns().records = List.of();
-                SettingsDialog config = new SettingsDialog(live, published::set, () -> {});
+                SettingsDialog config = new SettingsDialog(live, published::set, () -> {}, null);
                 StackPane root = new StackPane(config.node());
                 themedScene(root, 800, 600);
                 root.applyCss();
@@ -383,7 +418,7 @@ class SettingsDialogTest {
         runFx(() -> {
             Draft live = Draft.current();
             live.ipv6().hosts = List.of();
-            SettingsDialog config = new SettingsDialog(live, published::set, () -> {});
+            SettingsDialog config = new SettingsDialog(live, published::set, () -> {}, null);
             StackPane root = new StackPane(config.node());
             themedScene(root, 800, 600);
             root.applyCss();
@@ -411,7 +446,7 @@ class SettingsDialogTest {
         runFx(() -> {
             for (String value: List.of("0", "-1", "6", "2147483648", "invalid", "")) {
                 AtomicReference<Draft> published = new AtomicReference<>();
-                SettingsDialog config = new SettingsDialog(Draft.current(), published::set, () -> {});
+                SettingsDialog config = new SettingsDialog(Draft.current(), published::set, () -> {}, null);
                 Scene scene = new Scene(new StackPane(config.node()));
                 scene.getRoot().applyCss();
                 field(config, "bandwidth-retries").setText(value);
@@ -431,7 +466,7 @@ class SettingsDialogTest {
             for (String id: List.of("ping-count", "ping-interval", "ping-timeout", "trace-max-hops", "bandwidth-duration", "timing-timeouts-dualStackBudgetMs")) {
                 for (String value: List.of("-1", "0", "2147483648", "invalid", "")) {
                     AtomicReference<Draft> published = new AtomicReference<>();
-                    SettingsDialog config = new SettingsDialog(Draft.current(), published::set, () -> {});
+                    SettingsDialog config = new SettingsDialog(Draft.current(), published::set, () -> {}, null);
                     Scene scene = new Scene(new StackPane(config.node()));
                     scene.getRoot().applyCss();
                     field(config, id).setText(value);
@@ -446,15 +481,17 @@ class SettingsDialogTest {
     @Test
     void visibleSettingsTextIsInSpanish() throws Exception {
         runFx(() -> {
-            SettingsDialog config = new SettingsDialog(Draft.current(), ignored -> {}, () -> {});
+            SettingsDialog config = new SettingsDialog(Draft.current(), ignored -> {}, () -> {}, null);
             Scene scene = new Scene(new StackPane(config.node()));
             scene.getRoot().applyCss();
             String text = visibleText(config.node());
             assertTrue(text.contains("Monitorización"), text);
-            assertTrue(text.contains("Comprobaciones automáticas de conexión"), text);
-            assertTrue(text.contains("Tiempos de espera y ventanas de medición"), text);
+            assertTrue(text.contains("Segundo plano"), text);
+            assertTrue(text.contains("Escáner persistente"), text);
+            assertTrue(text.contains("MCP en segundo plano"), text);
             assertFalse(text.contains("Permitir pruebas automáticas"), text);
-            assertTrue(text.contains("Duración total (s; iPerf usa valores pares)"), text);
+            assertTrue(text.contains("Duración (s)"), text);
+            assertFalse(text.contains("Se conservan los tres destinos"), text);
             assertTrue(text.contains("Comprobación DNS"), text);
             for (String english: List.of("Saved intervals", "Automatic connection checks", "Edit time limits",
                     "Timeouts and measurement windows", "Allow automatic tests", "Total duration",
@@ -493,6 +530,23 @@ class SettingsDialogTest {
         return height;
     }
 
+    @Test
+    void revokeButtonCallsTheMcpOnlyWhenItRuns() throws Exception {
+        AtomicInteger revoked = new AtomicInteger();
+        runFx(() -> {
+            SettingsDialog running = new SettingsDialog(Draft.current(), ignored -> {}, () -> {}, revoked::incrementAndGet);
+            new Scene(new StackPane(running.node())).getRoot().applyCss();
+            Button revoke = (Button) running.node().lookup("#config-mcp-revoke");
+            assertNotNull(revoke, "the background card offers to revoke MCP grants");
+            assertFalse(revoke.isDisabled());
+            revoke.fire();
+            SettingsDialog stopped = new SettingsDialog(Draft.current(), ignored -> {}, () -> {}, null);
+            new Scene(new StackPane(stopped.node())).getRoot().applyCss();
+            assertTrue(((Button) stopped.node().lookup("#config-mcp-revoke")).isDisabled(), "without MCP the button is disabled");
+            return null;
+        });
+        assertEquals(1, revoked.get());
+    }
     private static double scrollExtent(SettingsDialog view) {
         ScrollPane scroll = (ScrollPane) view.node().lookup("#config-scroll");
         return Math.max(0, scroll.getContent().getLayoutBounds().getHeight() - scroll.getViewportBounds().getHeight());

@@ -16,7 +16,7 @@ import javafx.geometry.Bounds;
 import javafx.scene.Node;
 import javafx.scene.Scene;
 import javafx.scene.control.Button;
-import javafx.scene.control.CheckBox;
+import mx.nexus.diagnosis.ui.components.ToggleSwitch;
 import javafx.scene.control.Label;
 import javafx.scene.control.ScrollPane;
 import javafx.scene.control.TextField;
@@ -43,7 +43,7 @@ class IpConfigDialogTest {
 
     private record Popup(StackPane root, Scene scene, List<IpConfigDialog.Request> applied, List<Boolean> closed) {
         TextField field(String id) { return (TextField) root.lookup('#' + id); }
-        CheckBox check(String id) { return (CheckBox) root.lookup('#' + id); }
+        ToggleSwitch check(String id) { return (ToggleSwitch) root.lookup('#' + id); }
         Button button(String id) { return (Button) root.lookup('#' + id); }
         Label label(String id) { return (Label) root.lookup('#' + id); }
     }
@@ -334,7 +334,7 @@ class IpConfigDialogTest {
             for (String suffix: List.of("1::2::3", "::xyz", "1:2:3:4:5")) {
                 popup.field("ip-config-ipv6-suffix").setText(suffix);
                 popup.button("ip-config-apply").fire();
-                assertEquals("—", popup.label("ip-config-ipv6-preview").getText());
+                assertEquals("-", popup.label("ip-config-ipv6-preview").getText());
                 assertTrue(popup.applied().isEmpty());
                 assertFalse(popup.label("ip-config-error").getText().isBlank());
             }
@@ -377,7 +377,7 @@ class IpConfigDialogTest {
                 popup.root().applyCss();
                 popup.root().layout();
                 String[] labels = {"12 ms", "100 ms", "500 ms", "Sin respuesta", "No disponible", "No disponible"};
-                String[] colors = {Components.GREEN, Components.AMBER, Components.RED, Components.N400, Components.N400, Components.N400};
+                String[] colors = {Components.GREEN, Components.AMBER, Components.RED, Components.N300, Components.N300, Components.N300};
                 for (Dns preset: Dns.PRESETS) {
                     Label latency = popup.label("ip-config-dns-" + preset.name().toLowerCase(Locale.ROOT) + "-ping");
                     assertEquals(labels[Dns.PRESETS.indexOf(preset)], latency.getText(), preset.name());
@@ -462,7 +462,7 @@ class IpConfigDialogTest {
                     .filter(text -> preset.name().equals(text.getText())).findFirst()
                     .orElseThrow(() -> new AssertionError(preset.name() + " name is truncated at " + popup.scene().getWidth()));
             Bounds buttonBounds = button.localToScene(button.getLayoutBounds());
-            assertEquals(42, button.getHeight(), 1, "preset must use the ordinary single-line button height");
+            assertEquals(36, button.getHeight(), 1, "preset must use the ordinary single-line button height");
             Bounds nameBounds = name.localToScene(name.getBoundsInLocal());
             Bounds latencyBounds = latency.localToScene(latency.getLayoutBounds());
             assertTrue(buttonBounds.contains(nameBounds), preset.name() + " name must fit inside the button");

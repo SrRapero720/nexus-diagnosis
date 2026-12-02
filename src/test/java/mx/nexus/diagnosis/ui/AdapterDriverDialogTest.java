@@ -9,7 +9,7 @@ import javafx.geometry.Bounds;
 import javafx.scene.Node;
 import javafx.scene.Scene;
 import javafx.scene.control.Button;
-import javafx.scene.control.CheckBox;
+import mx.nexus.diagnosis.ui.components.ToggleSwitch;
 import javafx.scene.control.ComboBox;
 import javafx.scene.control.Label;
 import javafx.scene.control.TableView;
@@ -57,7 +57,7 @@ class AdapterDriverDialogTest {
             assertEquals(2, root.lookupAll("#adapter-driver-readonly").size());
             for (Node node: root.lookupAll("#adapter-driver-readonly")) {
                 Label status = (Label) node;
-                assertEquals("Sólo lectura", status.getText());
+                assertEquals("Solo lectura", status.getText());
                 assertTrue(status.getStyleClass().contains("nx-badge"));
                 HBox heading = assertInstanceOf(HBox.class, status.getParent());
                 assertEquals(status, heading.getChildren().getLast());
@@ -69,7 +69,7 @@ class AdapterDriverDialogTest {
             @SuppressWarnings("unchecked")
             ComboBox<AdapterDriver.Choice> mode = (ComboBox<AdapterDriver.Choice>) setting(root, "*SpeedDuplex");
             mode.setValue(snapshot.settings().getFirst().choices().getLast());
-            ((CheckBox) root.lookup("#adapter-driver-restart")).setSelected(false);
+            ((ToggleSwitch) root.lookup("#adapter-driver-restart")).setSelected(false);
             assertFalse(apply.isDisabled());
             apply.fire();
             assertEquals(1, edits.size());
@@ -137,7 +137,7 @@ class AdapterDriverDialogTest {
             root.layout();
             Label help = (Label) root.lookup("#adapter-driver-setting-help");
             assertTrue(help.getText().contains("No puede quedar vacío"));
-            assertTrue(help.getText().contains("Sólo mayúsculas"));
+            assertTrue(help.getText().contains("Solo mayúsculas"));
             TextField text = (TextField) setting(root, "ProfileCode");
             Button apply = (Button) root.lookup("#adapter-driver-settings-apply");
             for (String invalid: List.of("", "lower")) {

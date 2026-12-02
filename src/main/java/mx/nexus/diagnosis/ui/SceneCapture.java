@@ -11,10 +11,11 @@ import java.nio.file.Path;
 import java.util.zip.CRC32;
 import java.util.zip.DeflaterOutputStream;
 
-// PNG RGBA SIN TOOLKIT AWT: LA CAPTURA NATIVA USA LOS MISMOS PÍXELES QUE RENDERIZÓ JAVAFX.
+/** Escritor de PNG RGBA sin AWT, con los mismos píxeles que renderizó JavaFX. */
 public final class SceneCapture {
     private SceneCapture() {}
 
+    /** Escribe la imagen como PNG en la ruta indicada. */
     public static void write(WritableImage image, Path target) throws IOException {
         int width = (int) image.getWidth(), height = (int) image.getHeight();
         if (width < 1 || height < 1 || width > 32768 || height > 32768) throw new IOException("Invalid screenshot dimensions");

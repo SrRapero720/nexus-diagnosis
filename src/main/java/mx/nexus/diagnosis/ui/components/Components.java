@@ -33,13 +33,13 @@ import org.apache.logging.log4j.MarkerManager;
 
 import static mx.nexus.diagnosis.NexusDiagnosis.LOGGER;
 
-// FÁBRICA DE COMPONENTES NEXUS CON PALETA FLUENT E ICONOS FONT AWESOME.
-// FUENTE ÚNICA DE LOS COLORES, PUBLICADOS COMO CONSTANTES Y TOKENS CSS.
+/** Fábrica de componentes NeXus con paleta Fluent e iconos Font Awesome. */
 public final class Components {
     private static final Marker IT = MarkerManager.getMarker(Components.class.getSimpleName());
     private static final Object POPUPS = new Object();
     private static final Object DISMISS = new Object();
     private static final Object TIP = new Object();
+    private static final Object HELD = new Object();
     private static final String COPY_HINT = "Clic o Intro para copiar";
     public static final String DETAIL_HINT = "\nClic o Intro para ver el detalle";
 
@@ -47,11 +47,20 @@ public final class Components {
     public static final String ICON_FONT = iconFamily("/fonts/fa-solid-900.ttf");
     public static final String BRAND_FONT = iconFamily("/fonts/fa-brands-400.ttf");
 
-    // ESCALA TIPOGRAFICA (ARGUMENTOS Java DE TAMANO): LOS MISMOS NUMEROS VIVEN EN LAS CLASES nx-* DE nexus.css
-    public static final double SCALE_VALUE = 15;   // VALORES PRINCIPALES: NOMBRES, IPs, UNIDADES
-    public static final double SCALE_LABEL = 13.5;   // VALORES SECUNDARIOS Y ETIQUETAS
-    public static final double SCALE_TAG = 12.5;     // TAGS, PIES DE ESTADISTICA Y PILDORAS DE TEXTO
-    public static final double SCALE_MICRO = 11.5; // NOTAS DIMINUTAS (LECTURA CENTRAL DEL VELOCIMETRO, SUBTEXTO MONO)
+    // nexus.css ELIGE EL PESO POR NOMBRE DE FAMILIA: SI WINDOWS NO TRAE UNA, JAVAFX CAE A LA FUENTE DEL SISTEMA EN SILENCIO
+    static {
+        final List<String> families = Font.getFamilies();
+        LOGGER.debug(IT, "Text font families: {} of {}", families.stream()
+                .filter(family -> family.startsWith("Segoe UI") || family.startsWith("Consolas")).toList(), families.size());
+        for (final String family: List.of("Segoe UI", "Segoe UI Semibold", "Consolas"))
+            if (!families.contains(family)) LOGGER.warn(IT, "Text font family {} is missing, the system font replaces it", family);
+    }
+
+    // ESCALA TIPOGRAFICA EN px ENTEROS (PRISM REDONDEA LOS AVANCES): LA MISMA ESCALA DE LAS CLASES nx-* DE nexus.css
+    public static final double SCALE_VALUE = 14;   // VALORES PRINCIPALES: NOMBRES, IPs, UNIDADES
+    public static final double SCALE_LABEL = 13;   // VALORES SECUNDARIOS Y ETIQUETAS
+    public static final double SCALE_TAG = 12;     // TAGS, PIES DE ESTADISTICA Y PILDORAS DE TEXTO
+    public static final double SCALE_MICRO = 11;   // NOTAS DIMINUTAS (LECTURA CENTRAL DEL VELOCIMETRO, SUBTEXTO MONO)
 
     // ===================== PALETA (FUENTE UNICA) =====================
     // BASE
@@ -63,6 +72,7 @@ public final class Components {
     public static final String N300 = "rgba(255,255,255,0.85)";
     public static final String N400 = "rgba(255,255,255,0.65)";
     public static final String N500 = "rgba(255,255,255,0.50)";
+    public static final String N600 = "rgba(255,255,255,0.18)";
     public static final String N700 = "rgba(255,255,255,0.12)";
     public static final String N800 = "rgba(255,255,255,0.07)";
     public static final String N900 = "#1c1c1c";
@@ -84,6 +94,7 @@ public final class Components {
     public static final String WARN_BORDER = "rgba(224,180,0,0.22)";
     public static final String BAD_BORDER = "rgba(196,43,28,0.28)";
     public static final String INFO_BORDER = "rgba(58,142,186,0.50)";
+    public static final String INFO_SURFACE = "rgba(58,142,186,0.12)";
     public static final String INFO_FG = "#7CC0E0";
     public static final String SUCCESS = "#5BA66B";
     public static final String WARNING = "#E0B400";
@@ -110,7 +121,7 @@ public final class Components {
     public static final Color C_SURFACE = Color.web(SURFACE);
     public static final Color C_INFO_BASE = Color.web(INFO);
 
-    // GLIFOS DE FONT AWESOME FREE 5.15.3 SOLID (SIL OFL); LA MISMA FAMILIA VISUAL DE NEXUS
+    // GLIFOS DE FONT AWESOME FREE 5.15.3 SOLID (SIL OFL). LA MISMA FAMILIA VISUAL DE NEXUS
     public static final String I_SETTING = "\uF013", I_REFRESH = "\uF2F1", I_GLOBE = "\uF0AC",
             I_NETWORK = "\uF6FF", I_UNLOCK = "\uF09C", I_LOCK = "\uF023", I_SHIELD = "\uF3ED", I_HEART = "\uF21E",
             I_ROUTE = "\uF4D7", I_SPEED = "\uF3FD", I_CHECK_C = "\uF058", I_X_C = "\uF057", I_WARN = "\uF071",
@@ -120,13 +131,18 @@ public final class Components {
             I_VIDEO = "\uF03D", I_HDD = "\uF0A0", I_BACK = "\uF060", I_WATCH = "\uF2F2",
             I_ADD = "\uF067", I_DELETE = "\uF2ED", I_CHECK = "\uF00C", I_STREAM = "\uF550",
             I_EDIT = "\uF044", I_POWER = "\uF011", I_PORTS = "\uF796";
+    // TABLETA (tablet-alt), ESCANER (fax) Y REPRODUCTOR DE STREAMING (play-circle)
+    public static final String I_TABLET = "\uF3FA", I_SCANNER = "\uF1AC", I_MEDIA = "\uF144";
 
-    public static final String I_MORE = "\uF141", I_EYE = "\uF06E", I_EYE_SLASH = "\uF070", I_TOOLS = "\uF7D9";
+    public static final String I_MORE = "\uF141", I_EYE = "\uF06E", I_EYE_SLASH = "\uF070", I_TOOLS = "\uF7D9", I_BAN = "\uF05E";
     public static final String I_WIFI = "\uF1EB", I_BLUETOOTH = "\uF293";
     // GLIFOS QUE VIVEN EN LA FUENTE DE MARCAS, NO EN LA SOLIDA
     private static final Set<String> BRAND_GLYPHS = Set.of(I_BLUETOOTH);
     public static final String I_SAVE = "\uF0C7";
     public static final String I_HOPS = "\uF0CB", I_HOT = "\uF7E4", I_DOT = "\uF111";
+    public static final String I_INFO = "\uF05A", I_MINUS_C = "\uF056";
+    // ARBOL DE PRUEBAS (sitemap)
+    public static final String I_SITEMAP = "\uF0E8";
 
     private Components() {}
 
@@ -145,6 +161,7 @@ public final class Components {
     // COLORES BUSCABLES -nx-* PARA LA HOJA DE PALETA QUE SE APLICA A CADA ESCENA
     private static final String TOKENS = buildTokens();
 
+    /** Devuelve los tokens CSS de la paleta. */
     public static String tokens() {
         return TOKENS;
     }
@@ -164,6 +181,8 @@ public final class Components {
         tok(b, "warn-border", WARN_BORDER);
         tok(b, "bad-border", BAD_BORDER);
         tok(b, "info-border", INFO_BORDER);
+        tok(b, "info-surface", INFO_SURFACE);
+        tok(b, "thumb", N600);
         tok(b, "bg-side", SIDE);
         tok(b, "bg-card", CARD);
         tok(b, "bg-cardh", CARD_HOVER);
@@ -204,7 +223,7 @@ public final class Components {
         return BRAND_GLYPHS.contains(glyph);
     }
 
-    // GLIFO SIN COLOR INLINE: EL TONO LO FIJA UNA CLASE CSS DE ESTADO (PILDORAS CONMUTABLES)
+    /** Crea un glifo sin color inline, cuyo tono fija una clase CSS de estado. */
     public static Label glyph(String glyph, double size) {
         Label l = new Label(glyph);
         boolean brand = brandGlyph(glyph);
@@ -215,20 +234,21 @@ public final class Components {
         return l;
     }
 
+    /** Crea un icono del tamaño y el tono indicados. */
     public static Label icon(String glyph, double size, Tone tone) {
         Label l = glyph(glyph, size);
         l.getStyleClass().add(tone.style);
         return l;
     }
 
-    // ETIQUETA CON CLASE DE ESTILO
+    /** Crea una etiqueta con una clase de estilo. */
     public static Label styled(String text, String styleClass) {
         Label l = new Label(text);
         l.getStyleClass().add(styleClass);
         return l;
     }
 
-    // ETIQUETA CON TAMANO INLINE Y TONO DE LA PALETA
+    /** Crea una etiqueta con tamaño inline y tono de la paleta. */
     public static Label colored(String text, double size, Tone tone) {
         Label l = new Label(text);
         l.setStyle("-fx-font-size: " + size + "px;");
@@ -236,46 +256,49 @@ public final class Components {
         return l;
     }
 
-    // LINEA TENUE DE MARCADOR MIENTRAS AUN NO HAY DATOS REALES
+    /** Crea una línea tenue de marcador mientras no hay datos reales. */
     public static Label hint(String text) {
         Label l = colored(text, SCALE_LABEL, Tone.SUBTLE);
         l.setPadding(new Insets(10, 0, 10, 2));
         return l;
     }
 
-    // TAG PILDORA
+    /** Crea una etiqueta en forma de píldora con la variante indicada. */
     public static Label tag(String text, String variant) {
         Label l = new Label(text);
         l.getStyleClass().addAll("nx-tag", variant);
         return l;
     }
 
-    // BADGE: PILDORA PEQUEÑA CON BORDE AMBAR (CGNAT, NAT DE OPERADOR, ETC.)
+    /** Crea una insignia pequeña con borde ámbar. */
     public static Label badge(String text) {
         Label l = new Label(text);
         l.getStyleClass().add("nx-badge");
         return l;
     }
 
-    // CREA UNA INSIGNIA CON EL TONO SEMÁNTICO INDICADO; AMBER USA EL ESTILO PREDETERMINADO.
+    /** Crea una insignia con el tono semántico indicado, y ámbar usa el estilo predeterminado. */
     public static Label badge(String text, BadgeVariant variant) {
         Label l = badge(text);
         if (variant != null && variant != BadgeVariant.AMBER) l.getStyleClass().add(variant.styleClass);
         return l;
     }
 
-    // ICONO SEGUN EL TIPO DE DISPOSITIVO DETECTADO POR LA HEURISTICA DeviceKind
+    /** Devuelve el icono según el tipo de dispositivo detectado. */
     public static String glyphFor(DeviceKind kind) {
         return switch (kind) {
-            // ROUTER U ONT CON EL MISMO GLIFO DE RUTA QUE EL BOSQUEJO; LOS PUNTOS DE ACCESO CON EL DE WI-FI
+            // ROUTER U ONT CON EL MISMO GLIFO DE RUTA QUE EL BOSQUEJO. LOS PUNTOS DE ACCESO CON EL DE WI-FI
             case ROUTER -> I_ROUTE;
             case ACCESS_POINT -> I_WIFI;
             case LAPTOP -> I_LAPTOP;
-            case DESKTOP -> I_PC;
+            case DESKTOP, COMPUTER -> I_PC;
             case PHONE, ANDROID, IPHONE -> I_PHONE;
+            case TABLET -> I_TABLET;
             case WATCH -> I_WATCH;
             case TV -> I_TV;
+            case STREAMER -> I_MEDIA;
             case PRINTER -> I_PRINT;
+            case SCANNER -> I_SCANNER;
             case CONSOLE -> I_CONSOLE;
             case SPEAKER -> I_SPEAKER;
             case IOT -> I_BULB;
@@ -287,11 +310,12 @@ public final class Components {
 
     // ===================== VALORES COPIABLES =====================
 
+    /** Crea una celda de texto que se copia al hacer clic. */
     public static Label copyCell(String text, double size, Tone tone) {
         return copyCell(text, text, null, size, tone);
     }
 
-    // CLIC O INTRO COPIAN copyText Y LA CELDA PARPADEA "Copiado"; detail ENCABEZA SU UNICO TOOLTIP
+    /** Crea una celda donde clic o intro copian copyText y parpadea "Copiado", con detail encabezando su único tooltip. */
     public static Label copyCell(String text, String copyText, String detail, double size, Tone tone) {
         Label l = new Label(text);
         l.setStyle("-fx-font-size: " + size + "px;");
@@ -315,7 +339,7 @@ public final class Components {
         return l;
     }
 
-    // LINEA DE VALOR ALINEADA A LA DERECHA QUE SE RECORTA CON ELIPSIS; COPIABLE SOLO CUANDO copy TIENE TEXTO
+    /** Crea una línea de valor alineada a la derecha y recortada con elipsis, copiable solo si copy tiene texto. */
     public static HBox valueLine(String shown, String copy, String detail, Tone tone, Node marker) {
         Label value = copy != null && !copy.isBlank() ? copyCell(shown, copy, detail, SCALE_TAG, tone)
                 : detail == null ? colored(shown, SCALE_TAG, tone) : tip(colored(shown, SCALE_TAG, tone), detail);
@@ -332,6 +356,7 @@ public final class Components {
         return line;
     }
 
+    /** Copia el texto al portapapeles del sistema. */
     public static void clipboard(String text) {
         ClipboardContent content = new ClipboardContent();
         content.putString(text);
@@ -340,11 +365,12 @@ public final class Components {
 
     // ===================== BOTONES Y SELECTORES =====================
 
-    // BOTONES: TEXTO, ICONO Y BADGE COMPARTEN ESTILO Y ACCESIBILIDAD.
+    /** Crea un botón con texto, icono y badge opcionales, con estilo y accesibilidad compartidos. */
     public static Button button(String text, String glyph, boolean accent) {
-        return button(text, glyph == null ? null : glyph(glyph, 18), null, accent);
+        return button(text, glyph == null ? null : glyph(glyph, 15), null, accent);
     }
 
+    /** Crea un botón con texto, gráfico y badge opcionales. */
     public static Button button(String text, Node graphic, Label badge, boolean accent) {
         Button button = new Button(text);
         button.getStyleClass().add("nx-btn");
@@ -367,32 +393,37 @@ public final class Components {
         return button;
     }
 
+    /** Crea un botón de texto que ejecuta la acción. */
     public static Button textButton(String text, Runnable action) {
         Button button = button(text, null, false);
         button.setOnAction(event -> action.run());
         return button;
     }
 
+    /** Crea un botón de icono con tooltip que ejecuta la acción. */
     public static Button iconButton(String glyph, String hint, Runnable action) {
-        Label graphic = glyph(glyph, 20);
+        Label graphic = glyph(glyph, 18);
         graphic.setMinSize(Region.USE_PREF_SIZE, Region.USE_PREF_SIZE);
         return iconButton(graphic, hint, action);
     }
 
+    /** Crea un botón con un gráfico propio y tooltip que ejecuta la acción. */
     public static Button iconButton(Node graphic, String hint, Runnable action) {
         Button button = tip(button("", graphic, null, false), hint);
         button.setOnAction(event -> action.run());
         return button;
     }
 
+    /** Crea un botón de icono conmutable con tooltip. */
     public static ToggleButton iconToggleButton(String glyph, String hint) {
         ToggleButton button = new ToggleButton();
-        button.setGraphic(glyph(glyph, 20));
+        button.setGraphic(glyph(glyph, 18));
         button.setContentDisplay(ContentDisplay.GRAPHIC_ONLY);
         button.getStyleClass().addAll("nx-btn", "nx-btn-icon");
         return tip(button, hint);
     }
 
+    /** Crea un selector segmentado con las opciones dadas. */
     public static <T> Segmented<T> segmented(List<T> options, Function<T, String> label, Function<T, String> glyph,
                                              T selected, Consumer<T> onSelect) {
         return new Segmented<>(options, label, glyph, null, selected, onSelect);
@@ -432,24 +463,35 @@ public final class Components {
 
     // ===================== TOOLTIPS Y VISIBILIDAD =====================
 
+    /** Crea un tooltip vacío que se queda mientras el puntero repose sobre el nodo. */
     public static Tooltip tooltip() {
         return tooltip("");
     }
 
-    // JAVAFX OCULTA UN TOOLTIP A LOS 5 S POR DEFECTO: AQUI SE QUEDA MIENTRAS EL PUNTERO REPOSE SOBRE EL NODO
+    /** Crea un tooltip con el texto que se queda mientras el puntero repose sobre el nodo. */
     public static Tooltip tooltip(String text) {
         Tooltip tooltip = new Tooltip(text == null ? "" : text);
-        tooltip.setShowDelay(Duration.seconds(1));
+        tooltip.setShowDelay(Duration.millis(500));
+        tooltip.setHideDelay(Duration.millis(100));
         tooltip.setShowDuration(Duration.INDEFINITE);
         tooltip.setWrapText(true);
         tooltip.setMinWidth(0);
-        tooltip.setMaxWidth(520);
+        tooltip.setMaxWidth(360);
         return tooltip;
     }
 
-    // UN SOLO TOOLTIP POR NODO: LOS CAMBIOS DE TEXTO REUTILIZAN LA INSTANCIA Y SE REFLEJAN EN LECTORES DE PANTALLA
+    /** Asigna un único tooltip al nodo y reutiliza la instancia en los cambios de texto. */
     public static <T extends Node> T tip(T node, String text) {
         String value = text == null ? "" : text;
+        // UN NODO RETENIDO POR UN PRERREQUISITO CONSERVA "Requiere ..." Y GUARDA EL TEXTO PROPIO PARA CUANDO SE LIBERE
+        if (node.hasProperties() && node.getProperties().get(HELD) instanceof Held held) {
+            held.tip = value;
+            return node;
+        }
+        return install(node, value);
+    }
+
+    private static <T extends Node> T install(final T node, final String value) {
         Tooltip current = node instanceof Control control ? control.getTooltip() : (Tooltip) node.getProperties().get(TIP);
         if (current != null) current.setText(value);
         else if (node instanceof Control control) control.setTooltip(tooltip(value));
@@ -462,13 +504,13 @@ public final class Components {
         return node;
     }
 
-    // MOSTRAR Y OCUPAR ESPACIO VAN JUNTOS: UN NODO OCULTO NO DEJA HUECO EN SU CONTENEDOR
+    /** Muestra u oculta el nodo y deja que un nodo oculto no ocupe espacio. */
     public static void show(Node node, boolean shown) {
         node.setVisible(shown);
         node.setManaged(shown);
     }
 
-    // UNA ETIQUETA VACIA NO SE MUESTRA NI OCUPA ESPACIO
+    /** Oculta la etiqueta si está vacía para que no ocupe espacio. */
     public static <T extends Labeled> T collapseEmpty(T label) {
         label.visibleProperty().bind(label.textProperty().isNotEmpty());
         label.managedProperty().bind(label.visibleProperty());
@@ -477,7 +519,7 @@ public final class Components {
 
     // ===================== DIALOGOS =====================
 
-    // PILDORA CLICABLE: ABRE SU DETALLE CON CLIC, INTRO O ESPACIO; EL CUERPO SE ARMA AL ABRIR CON LOS DATOS VIGENTES
+    /** Vuelve clicable una píldora que abre su detalle con clic, intro o espacio. */
     public static <T extends Region> T clickable(T pill, String id, Runnable open) {
         pill.setId(id);
         pill.getStyleClass().add("nx-clickable");
@@ -491,11 +533,12 @@ public final class Components {
         return pill;
     }
 
+    /** Crea una píldora de estado clicable que abre su detalle. */
     public static Region detailPill(String id, State state, String text, String tip, Runnable open) {
         return clickable(pill(state, text, tip + DETAIL_HINT), id, open);
     }
 
-    // CUERPO DEL DETALLE: SECCIONES CLAVE-VALOR DENTRO DE UN DESPLAZAMIENTO VERTICAL
+    /** Crea el cuerpo de un detalle con secciones clave-valor dentro de un desplazamiento vertical. */
     public static Region detailBody(List<Node> sections) {
         VBox content = new VBox(6);
         content.getChildren().addAll(sections);
@@ -506,11 +549,11 @@ public final class Components {
         return scroll;
     }
 
-    // FILA CLAVE-VALOR DEL DETALLE: EL VALOR SE PARTE EN LINEAS EN LUGAR DE RECORTARSE; COPY LO HACE COPIABLE
+    /** Crea una fila clave-valor de detalle cuyo valor se parte en líneas, y copy lo vuelve copiable. */
     public static HBox detailRow(String key, String value, boolean copy) {
         boolean missing = value == null || value.isBlank();
         Label text = copy && !missing ? copyCell(value, SCALE_TAG, Tone.SOFT)
-                : colored(missing ? "—" : value, SCALE_TAG, missing ? Tone.SUBTLE : Tone.SOFT);
+                : colored(missing ? "-" : value, SCALE_TAG, missing ? Tone.SUBTLE : Tone.SOFT);
         text.setWrapText(true);
         text.setMinSize(0, Region.USE_PREF_SIZE);
         text.setMaxWidth(Double.MAX_VALUE);
@@ -520,6 +563,7 @@ public final class Components {
         return line;
     }
 
+    /** Crea un texto de detalle atenuado que se ajusta a varias líneas. */
     public static Label detailText(String text) {
         Label label = colored(text, SCALE_TAG, Tone.MUTED);
         label.setWrapText(true);
@@ -528,9 +572,10 @@ public final class Components {
         return label;
     }
 
+    /** Crea el panel de un diálogo con icono, título, subtítulo, cuerpo y botones. */
     public static VBox dialogPanel(String glyph, String title, String subtitle, Region body, Button... buttons) {
         FxmlView view = new FxmlView("/ui/components/dialog.fxml");
-        view.<StackPane>node("icon").getChildren().add(icon(glyph, 24, Tone.ACCENT));
+        view.<StackPane>node("icon").getChildren().add(icon(glyph, 20, Tone.ACCENT));
         view.<Label>node("title").setText(title);
         Label detail = view.node("subtitle");
         detail.setText(subtitle);
@@ -541,7 +586,7 @@ public final class Components {
         return view.root();
     }
 
-    /** Abre un diálogo modal estándar; los botones sin acción al abrirlo quedan como botones de cierre. */
+    /** Abre un diálogo modal estándar. Los botones sin acción al abrirlo quedan como botones de cierre. */
     public static Dialog dialog(StackPane owner, String glyph, String title, String subtitle, Region body,
                                 double width, double height, Runnable onClose, Button... buttons) {
         return dialog(owner, dialogPanel(glyph, title, subtitle, body, buttons), width, height, onClose);
@@ -555,6 +600,7 @@ public final class Components {
         return new Dialog(panel, dismiss);
     }
 
+    /** Muestra un mensaje modal sobre el propietario y devuelve la acción que lo cierra. */
     public static Runnable message(StackPane owner, String glyph, State state, String title, String message) {
         Label description = styled(message, "nx-body");
         description.setWrapText(true);
@@ -570,7 +616,7 @@ public final class Components {
         return dialog.dismiss();
     }
 
-    // SOLO LA ULTIMA CAPA RECIBE ENTRADA; UN RESULTADO ASINCRONO PUEDE CERRAR UNA CAPA ANTERIOR.
+    /** Muestra un popup modal sobre el propietario y devuelve la acción que lo cierra, y solo la última capa recibe entrada. */
     public static Runnable popup(StackPane owner, Region panel, double width, double height, Runnable onClose) {
         Node focused = owner.getScene() == null ? null : owner.getScene().getFocusOwner();
         PopupState state = (PopupState) owner.getProperties().computeIfAbsent(POPUPS, key -> {
@@ -626,6 +672,7 @@ public final class Components {
         return dismiss;
     }
 
+    /** Cierra todos los popups del propietario, del más reciente al más antiguo. */
     public static void dismissPopups(StackPane owner) {
         PopupState state = (PopupState) owner.getProperties().get(POPUPS);
         if (state == null) return;
@@ -637,7 +684,7 @@ public final class Components {
 
     // ===================== TARJETAS, TABLAS Y REJILLAS =====================
 
-    // TARJETA CON HIJOS APILADOS
+    /** Crea una tarjeta con los hijos apilados. */
     public static VBox card(double spacing, Node... children) {
         VBox v = new VBox(spacing, children);
         v.getStyleClass().add("nx-card");
@@ -655,10 +702,10 @@ public final class Components {
         return card;
     }
 
-    // ENCABEZADO DE TARJETA CON SUBTITULO MUTABLE Y ACCESORIO OPCIONAL QUE NUNCA SE RECORTA
+    /** Crea el encabezado de una tarjeta con subtítulo mutable y un accesorio opcional que nunca se recorta. */
     public static HBox cardHeader(String glyph, String title, Node subtitle, Node trailing) {
         FxmlView view = new FxmlView("/ui/components/card-header.fxml");
-        view.<StackPane>node("icon").getChildren().add(icon(glyph, 24, Tone.ACCENT));
+        view.<StackPane>node("icon").getChildren().add(icon(glyph, 20, Tone.ACCENT));
         view.<Label>node("title").setText(title);
         // EL SUBTITULO SE PARTE EN LINEAS ANTES QUE RECORTARSE EN TARJETAS ESTRECHAS
         if (subtitle instanceof Label label) {
@@ -674,11 +721,46 @@ public final class Components {
         return header;
     }
 
+    /** Crea el encabezado de una tarjeta con subtítulo de texto. */
     public static HBox cardHeader(String glyph, String title, String subtitle) {
         return cardHeader(glyph, title, subtitle == null ? null : styled(subtitle, "nx-sub"), null);
     }
 
-    /** Celda de tabla con icono y líneas apiladas (nombre sobre dirección); el icono nunca se recorta. */
+    /** Añade junto al título de una tarjeta o diálogo un botón que despliega el texto en una caja informativa bajo su cabecera. */
+    public static <T extends VBox> T info(final T owner, final String text) {
+        final Label box = infoBox(text);
+        box.getStyleClass().add("nx-card-info");
+        show(box, false);
+        final ToggleButton chip = new ToggleButton();
+        chip.getStyleClass().setAll("nx-info-chip");
+        chip.setGraphic(glyph(I_INFO, 13));
+        chip.setContentDisplay(ContentDisplay.GRAPHIC_ONLY);
+        chip.setMinSize(Region.USE_PREF_SIZE, Region.USE_PREF_SIZE);
+        chip.selectedProperty().addListener((observable, before, open) -> show(box, open));
+        tip(chip, "Más información");
+        // LA PRIMERA FILA DEL DUEÑO ES SU CABECERA Y LA CAJA QUEDA ENTRE ELLA Y EL CUERPO
+        ((Pane) owner.getChildren().getFirst().lookup(".nx-title-row")).getChildren().add(chip);
+        owner.getChildren().add(1, box);
+        return owner;
+    }
+
+    /** Caja informativa azul con su glifo y un texto que se parte en líneas en lugar de recortarse. */
+    public static Label infoBox(final String text) {
+        return infoBox(null, text);
+    }
+
+    /** Caja informativa con el tono del estado indicado, o azul informativo con null. */
+    public static Label infoBox(final State tone, final String text) {
+        final Label box = new Label(text, glyph(tone == null || tone == State.NEUTRAL ? I_INFO : stateGlyph(tone), 14));
+        box.getStyleClass().add("nx-info-box");
+        if (tone != null) surface(box, tone);
+        box.setWrapText(true);
+        box.setMinHeight(Region.USE_PREF_SIZE);
+        box.setMaxWidth(Double.MAX_VALUE);
+        return box;
+    }
+
+    /** Celda de tabla con icono y líneas apiladas (nombre sobre dirección). El icono nunca se recorta. */
     public static HBox iconCell(String glyph, Node... lines) {
         Label icon = icon(glyph, 18, Tone.ACCENT);
         icon.setMinWidth(Region.USE_PREF_SIZE);
@@ -706,7 +788,7 @@ public final class Components {
         return new Table(scroll, rows);
     }
 
-    // FILA DE TABLA CON COLUMNAS: CADA CELDA SE DIMENSIONA POR SU TableColumnSpec (ANCHO FIJO O ELASTICO CON MINIMO BASE)
+    /** Crea una fila de tabla donde cada celda se dimensiona por su TableColumnSpec. */
     public static HBox columnRow(boolean rule, TableColumnSpec[] cols, Node... cells) {
         HBox row = new HBox(8);
         row.setAlignment(Pos.CENTER_LEFT);
@@ -730,13 +812,14 @@ public final class Components {
         return row;
     }
 
+    /** Crea la fila de encabezado de una tabla. */
     public static HBox headerRow(TableColumnSpec[] cols) {
         Node[] cells = new Node[cols.length];
         for (int i = 0; i < cols.length; i++) cells[i] = styled(cols[i].title(), "nx-table-head");
         return columnRow(false, cols, cells);
     }
 
-    // N COLUMNAS EQUIREPARTIDAS Y ELASTICAS; VACIA LA REJILLA PARA QUE EL LLAMADOR RECOLOQUE
+    /** Aplica N columnas equirrepartidas y elásticas, y vacía la rejilla para que el llamador recoloque. */
     public static void applyGridColumns(GridPane grid, int cols) {
         grid.getChildren().clear();
         grid.getColumnConstraints().clear();
@@ -750,74 +833,130 @@ public final class Components {
 
     // ===================== ESTADOS =====================
 
+    /** Devuelve el glifo del estado. */
     public static String stateGlyph(State s) {
         return switch (s) {
             case GOOD -> I_CHECK_C;
             case BAD -> I_X_C;
             case AMBER -> I_WARN;
             case NEUTRAL -> I_MORE;
+            case DISABLED -> I_BAN;
         };
     }
 
+    /** Devuelve la clase CSS de texto del estado. */
     public static String stateClass(State s) {
         return Tone.of(s).style;
     }
 
+    /** Devuelve la clase CSS de superficie del estado. */
     public static String stateSurfaceClass(State state) {
         return switch (state) {
             case GOOD -> "nx-state-good";
             case BAD -> "nx-state-bad";
             case AMBER -> "nx-state-warn";
             case NEUTRAL -> "nx-state-neutral";
+            case DISABLED -> "nx-state-disabled";
         };
     }
 
-    // FONDO Y BORDE SEMANTICOS DE UNA PILDORA O FILA
+    /** Aplica el fondo y el borde semánticos del estado a una píldora o fila. */
     public static void surface(Styleable node, State state) {
-        swap(node, stateSurfaceClass(state), "nx-state-good", "nx-state-warn", "nx-state-bad", "nx-state-neutral");
+        swap(node, stateSurfaceClass(state), "nx-state-good", "nx-state-warn", "nx-state-bad", "nx-state-neutral", "nx-state-disabled");
     }
 
-    // COLOR DE TEXTO O GLIFO SEGUN EL ESTADO
+    /** Aplica el color de texto o glifo según el estado. */
     public static void tint(Styleable node, State state) {
-        swap(node, stateClass(state), "nx-good", "nx-warn", "nx-bad", "nx-neutral");
+        swap(node, stateClass(state), "nx-good", "nx-warn", "nx-bad", "nx-neutral", "nx-tone-subtle");
     }
 
-    // FONDO Y BORDE DE UNA TARJETA SEGUN EL ESTADO DE LO QUE MUESTRA
+    /** Aplica el fondo y el borde de una tarjeta según el estado de lo que muestra. */
     public static void boxState(Region box, State state) {
-        swap(box, switch (state) {
+        // UN NODO RETENIDO GUARDA EL ESTADO QUE PIDE SU DUEÑO Y SIGUE GRIS HASTA QUE SU PRERREQUISITO SE LIBERE
+        if (box.hasProperties() && box.getProperties().get(HELD) instanceof Held held) {
+            held.box = state;
+            return;
+        }
+        swap(box, boxClass(state), "nx-box-good", "nx-box-warn", "nx-box-bad", "nx-box-neutral", "nx-box-disabled");
+    }
+
+    /**
+     * Pinta en gris una tarjeta o píldora cuyo prerrequisito falló, con el motivo como tooltip. Mientras está retenida,
+     * boxState y tip guardan lo que pide su dueño y null la libera con ese estado y ese tooltip.
+     */
+    public static void hold(final Region node, final String reason) {
+        Held held = node.hasProperties() && node.getProperties().get(HELD) instanceof Held current ? current : null;
+        if (reason == null) {
+            if (held == null) return;
+            node.getProperties().remove(HELD);
+            node.getStyleClass().remove("nx-box-disabled");
+            if (held.box != null) boxState(node, held.box);
+            if (held.tip != null) install(node, held.tip);
+            else if (node instanceof Control control) control.setTooltip(null);
+            else if (node.getProperties().remove(TIP) instanceof Tooltip tooltip) {
+                Tooltip.uninstall(node, tooltip);
+                node.setAccessibleText(null);
+            }
+            return;
+        }
+        if (held == null) {
+            // EL ESTADO PROPIO SALE DE SU CLASE nx-box-*. UNA PILDORA SIN ELLA SOLO RECIBE LA CLASE GRIS Y LA SUELTA AL LIBERARSE
+            State box = null;
+            for (final State state: State.values())
+                if (node.getStyleClass().contains(boxClass(state))) box = state;
+            final Tooltip current = node instanceof Control control ? control.getTooltip() : (Tooltip) node.getProperties().get(TIP);
+            held = new Held(box, current == null ? null : current.getText());
+            if (box != null) swap(node, "nx-box-disabled", "nx-box-good", "nx-box-warn", "nx-box-bad", "nx-box-neutral");
+            else node.getStyleClass().add("nx-box-disabled");
+            node.getProperties().put(HELD, held);
+        }
+        install(node, reason);
+    }
+
+    private static String boxClass(final State state) {
+        return switch (state) {
             case GOOD -> "nx-box-good";
             case BAD -> "nx-box-bad";
             case AMBER -> "nx-box-warn";
             case NEUTRAL -> "nx-box-neutral";
-        }, "nx-box-good", "nx-box-warn", "nx-box-bad", "nx-box-neutral");
+            case DISABLED -> "nx-box-disabled";
+        };
     }
 
-    // DEJA SOLO wanted DE SU FAMILIA; SIN CAMBIO REAL NO TOCA LA LISTA Y JAVAFX NO REAPLICA CSS
+    // DEJA SOLO wanted DE SU FAMILIA. SIN CAMBIO REAL NO TOCA LA LISTA Y JAVAFX NO REAPLICA CSS
     private static void swap(Styleable node, String wanted, String... family) {
         List<String> classes = node.getStyleClass();
         for (String style: family) if (!style.equals(wanted)) classes.remove(style);
         if (!classes.contains(wanted)) classes.add(wanted);
     }
 
+    /** Aplica el estado a un badge. */
     public static void badgeState(Region badge, State state) {
         if (!badge.getStyleClass().contains("nx-state-badge")) badge.getStyleClass().add("nx-state-badge");
         surface(badge, state);
         if (badge instanceof Label label) tint(label, state);
     }
 
+    /** Crea el glifo de estado de 18 px con su tooltip. */
     public static Label statusIcon(State state, String message) {
         return statusIcon(state, message, 18);
     }
 
-    /** Glifo de estado con su tooltip; por debajo de 18 px ocupa la caja compacta de 18 × 18 de las filas clave-valor. */
+    /** Glifo de estado con su tooltip. Por debajo de 18 px ocupa la caja compacta de 18 × 18 de las filas clave-valor. */
     public static Label statusIcon(State state, String message, double size) {
         Label icon = glyph(stateGlyph(state), size);
         icon.getStyleClass().addAll(size < 18 ? "nx-status-glyph-sm" : "nx-status-glyph", stateClass(state), stateSurfaceClass(state));
         return tip(icon, message);
     }
 
+    /** Crea una fila de veredicto con glifo de 12 px. */
     public static VerdictRow verdictRow() {
-        Label g = glyph(stateGlyph(State.NEUTRAL), 18);
+        return verdictRow(12);
+    }
+
+    /** Píldora de veredicto con su glifo al tamaño indicado, mayor en las de cabecera que solo muestran el glifo. */
+    public static VerdictRow verdictRow(final double glyphSize) {
+        Label g = glyph(stateGlyph(State.NEUTRAL), glyphSize);
         Label v = styled("Sin medir", "nx-verdict-val");
         HBox box = new HBox(6, g, v);
         box.setAlignment(Pos.CENTER_LEFT);
@@ -828,13 +967,13 @@ public final class Components {
         return new VerdictRow(p, v);
     }
 
-    // FIJA TEXTO + ESTADO (COLOR/GLIFO) + TOOLTIP DE UNA LINEA DE VEREDICTO EN UNA SOLA LLAMADA
+    /** Fija el texto, el estado y el tooltip de una línea de veredicto en una sola llamada. */
     public static void updateVerdict(VerdictRow ln, State st, String text, String tip) {
         ln.value().setText(text);
         ln.pill().set(st, tip);
     }
 
-    // PILDORA DE ESTADO INMUTABLE: GLIFO, TEXTO Y DETALLE EN TOOLTIP
+    /** Crea una píldora de estado inmutable con glifo, texto y detalle en tooltip. */
     public static Region pill(State state, String text, String tip) {
         VerdictRow line = verdictRow();
         updateVerdict(line, state, text, tip);
@@ -844,11 +983,24 @@ public final class Components {
     // TIPOS DE COMPONENTES Y ESTADO INTERNO
     private record PopupState(Map<Node, Boolean> disabled, List<StackPane> layers, Node focus) {}
 
+    // ESTADO Y TOOLTIP PROPIOS DE UN NODO RETENIDO EN GRIS. SU DUEÑO LOS SIGUE ACTUALIZANDO MIENTRAS DURA LA RETENCION
+    private static final class Held {
+        private State box;
+        private String tip;
+
+        private Held(final State box, final String tip) {
+            this.box = box;
+            this.tip = tip;
+        }
+    }
+
+    /** Panel de un diálogo con la acción que lo cierra. */
     public record Dialog(VBox panel, Runnable dismiss) {}
 
     /** Detalle que abre una píldora clicable: icono, título, subtítulo, cuerpo y tamaño del diálogo. */
     public record Detail(String glyph, String title, String subtitle, Region body, double width, double height) {}
 
+    /** Tabla con su desplazamiento y el contenedor de filas. */
     public record Table(ScrollPane node, VBox rows) {
         /** Permite desplazar las filas en vertical dentro de una altura fija. */
         public Table vertical(double height) {
@@ -860,7 +1012,7 @@ public final class Components {
         }
     }
 
-    // TONOS DE TEXTO E ICONOS: CADA UNO ES UNA CLASE CSS QUE LEE SU TOKEN -nx-*, NUNCA UN COLOR EN LINEA
+    /** Tonos de texto e iconos, cada uno una clase CSS que lee su token y nunca un color en línea. */
     public enum Tone {
         TEXT("nx-tone-text"), SOFT("nx-tone-soft"), MUTED("nx-neutral"), SUBTLE("nx-tone-subtle"),
         ACCENT("nx-tone-accent"), INFO("nx-tone-info"), GOOD("nx-good"), WARN("nx-warn"), BAD("nx-bad");
@@ -871,16 +1023,19 @@ public final class Components {
             this.style = style;
         }
 
+        /** Devuelve el tono que corresponde al estado. */
         public static Tone of(State state) {
             return switch (state) {
                 case GOOD -> GOOD;
                 case AMBER -> WARN;
                 case BAD -> BAD;
                 case NEUTRAL -> MUTED;
+                case DISABLED -> SUBTLE;
             };
         }
     }
 
+    /** Variantes de color de una insignia. */
     public enum BadgeVariant {
         AMBER("nx-badge-amber"),
         GREEN("nx-badge-green"),
@@ -894,16 +1049,17 @@ public final class Components {
         }
     }
 
-    // COLUMNA DE TABLA: TÍTULO, ANCHO BASE, ALINEACIÓN Y REPARTO DEL ESPACIO SOBRANTE.
+    /** Columna de tabla con título, ancho base, alineación y reparto del espacio sobrante. */
     public record TableColumnSpec(String title, double width, Pos align, boolean grow) {}
 
-    // COMBINA GLIFO, COLOR Y DESCRIPCIÓN PARA NO COMUNICAR EL ESTADO SOLO CON COLOR.
+    /** Combina glifo, color y descripción para no comunicar el estado solo con color. */
     public static final class StatePill {
         public final Region node;
         private final Label glyph;
         private final Label[] tinted;
         private State state;
 
+        /** Crea una píldora de estado sobre el nodo, con su glifo y las etiquetas que se tiñen. */
         public StatePill(Region node, Label glyph, Label... tinted) {
             this.node = node;
             this.glyph = glyph;
@@ -911,21 +1067,28 @@ public final class Components {
             glyph.getStyleClass().add("nx-status-glyph");
         }
 
+        /** Fija el estado de la píldora con el glifo del estado y el tooltip. */
         public void set(State st, String tipText) {
-            // EL COLOR SOLO INVALIDA CSS CUANDO CAMBIA EL ESTADO; EL DETALLE SIGUE ACTUALIZÁNDOSE.
+            set(st, stateGlyph(st), tipText);
+        }
+
+        /** Fija el estado con un glifo propio, por ejemplo el de un resultado informativo ya medido. */
+        public void set(final State st, final String mark, final String tipText) {
+            // EL COLOR SOLO INVALIDA CSS CUANDO CAMBIA EL ESTADO Y EL GLIFO IGUAL NO DISPARA NADA
             if (state != st) {
                 state = st;
-                glyph.setText(stateGlyph(st));
                 surface(node, st);
                 for (Label label: tinted) tint(label, st);
             }
+            glyph.setText(mark);
             tip(node, tipText);
         }
     }
 
+    /** Fila de veredicto con su píldora de estado y su valor. */
     public record VerdictRow(StatePill pill, Label value) {}
 
-    /** Selector segmentado: un botón por opción y siempre uno activo; solo la selección del usuario avisa. */
+    /** Selector segmentado: un botón por opción y siempre uno activo. Solo la selección del usuario avisa. */
     public static final class Segmented<T> {
         private final HBox node = new HBox();
         private final ToggleGroup group = new ToggleGroup();
@@ -994,20 +1157,23 @@ public final class Components {
             });
         }
 
+        /** Devuelve el nodo del selector. */
         public HBox node() {
             return node;
         }
 
+        /** Devuelve la opción seleccionada. */
         public T value() {
             return value;
         }
 
-        /** Marca la opción sin avisar; el llamador ya conoce el cambio. */
+        /** Marca la opción sin avisar. El llamador ya conoce el cambio. */
         public void select(T option) {
             value = option;
             button(option).setSelected(true);
         }
 
+        /** Devuelve el botón de la opción. */
         public ToggleButton button(T option) {
             for (Toggle toggle: group.getToggles()) if (toggle.getUserData() == option) return (ToggleButton) toggle;
             throw new IllegalArgumentException("Missing option: " + option);
@@ -1021,6 +1187,7 @@ public final class Components {
         private final List<Layout> layouts = new ArrayList<>();
         private Layout shown;
 
+        /** Crea una rejilla responsiva sobre las celdas dadas. */
         public ResponsiveGrid(GridPane grid, Node... cells) {
             this.grid = grid;
             this.cells = cells;
@@ -1034,16 +1201,18 @@ public final class Components {
             return new ResponsiveGrid(grid, cells);
         }
 
-        /** Disposición desde minWidth; spans lleva columna, fila, ancho y alto por celda, o nada para llenar por filas. */
+        /** Disposición desde minWidth. Spans lleva columna, fila, ancho y alto por celda, o nada para llenar por filas. */
         public ResponsiveGrid layout(double minWidth, int columns, int... spans) {
             layouts.add(new Layout(minWidth, columns, spans));
             return this;
         }
 
+        /** Devuelve la rejilla. */
         public GridPane node() {
             return grid;
         }
 
+        /** Reacomoda las celdas según el ancho disponible. */
         public void reflow(double width) {
             Layout next = layouts.getLast();
             for (Layout layout: layouts) if (width >= layout.minWidth()) {
@@ -1065,7 +1234,14 @@ public final class Components {
     }
 
     @FunctionalInterface
+    /** Destino de los avisos de estado de las píldoras. */
     public interface NoticeSink {
+        /** Actualiza el aviso con el id dado, y measured indica si ya hay medición. */
         void update(String id, String title, State state, boolean measured, Node target);
+
+        /** Publica el aviso con un resumen corto para el árbol de pruebas. Por defecto lo descarta. */
+        default void update(String id, String title, State state, boolean measured, Node target, String summary) {
+            update(id, title, state, measured, target);
+        }
     }
 }

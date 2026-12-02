@@ -28,27 +28,28 @@ import javafx.scene.Node;
 
 import static mx.nexus.diagnosis.ui.components.Components.*;
 
-// EDITOR COMPARTIDO DE DNS: CONSERVA PRIORIDAD POR FAMILIA Y MIDE ICMP SOLO COMO REFERENCIA.
+/** Editor compartido de DNS que conserva la prioridad por familia y mide ICMP solo como referencia. */
 public final class DnsEditor implements AutoCloseable {
     private final FxmlView view = new FxmlView("/ui/components/dns-editor.fxml");
     private final VBox node = view.root();
     private final GridPane presets = view.node("presets");
     private final VBox rows = view.node("rows");
     private final Node rowHeader = view.node("rowHeader");
-    private final CheckBox automatic = view.node("automatic");
-    private final Button add = iconButton(I_ADD, "Añadir una fila de DNS IPv4 e IPv6", () -> {});
+    private final ToggleSwitch automatic = view.node("automatic");
+    private final Button add = iconButton(I_ADD, "Añadir fila", () -> {});
     private final List<DnsRow> fields = new ArrayList<>();
     private final List<Label> latencies = new ArrayList<>();
     private final List<Future<?>> measurements = new ArrayList<>();
-    // CUPO DE TRES ECOS SOBRE EL ABANICO COMPARTIDO; CERRAR EL EDITOR CANCELA LOS PENDIENTES
+    // CUPO DE TRES ECOS SOBRE EL ABANICO COMPARTIDO. CERRAR EL EDITOR CANCELA LOS PENDIENTES
     private final ExecutorService probes = Threads.fanout(3);
     private volatile boolean closed;
     private volatile long measurementGeneration;
     private ProbeSource measuredSource;
     private Runnable onChange = () -> {};
 
+    /** Crea el editor con los servidores IPv4 e IPv6 iniciales. */
     public DnsEditor(List<Ip> ipv4, List<Ip> ipv6) {
-        // CUERPO: UN BORRADOR POR FAMILIA; LOS PRESETS NUNCA APLICAN LA CONFIGURACIÓN.
+        // CUERPO: UN BORRADOR POR FAMILIA. LOS PRESETS NUNCA APLICAN LA CONFIGURACIÓN.
         rows.disableProperty().bind(automatic.selectedProperty());
         add.setId("ip-config-dns-add");
         view.<HBox>node("actions").getChildren().add(add);
@@ -61,7 +62,7 @@ public final class DnsEditor implements AutoCloseable {
             add.setDisable(after || fields.size() >= NetConfig.MAX_DNS);
             onChange.run();
         });
-        // CABECERA: LOS SEIS PROVEEDORES COMPARTEN DISEÑO Y MEDICIÓN; CADA BOTÓN NECESITA UNOS 208 px
+        // CABECERA: LOS SEIS PROVEEDORES COMPARTEN DISEÑO Y MEDICIÓN. CADA BOTÓN NECESITA UNOS 208 px
         for (Dns preset: Dns.PRESETS) addPreset(preset);
         ResponsiveGrid grid = new ResponsiveGrid(presets, presets.getChildren().toArray(Node[]::new))
                 .layout(616, 3).layout(408, 2).layout(0, 1);
@@ -70,17 +71,23 @@ public final class DnsEditor implements AutoCloseable {
         values(ipv4, ipv6);
     }
 
+    /** Devuelve el nodo raíz del editor. */
     public VBox node() { return node; }
+    /** Devuelve la rejilla de presets. */
     public GridPane presets() { return presets; }
+    /** Devuelve el contenedor de filas de servidores. */
     public VBox rows() { return rows; }
-    public CheckBox automatic() { return automatic; }
+    /** Devuelve el interruptor de modo automático. */
+    public ToggleSwitch automatic() { return automatic; }
+    /** Devuelve el botón de agregar servidor. */
     public Button addButton() { return add; }
 
+    /** Registra la acción que se ejecuta al cambiar el contenido. */
     public void onChange(Runnable action) {
         onChange = Objects.requireNonNull(action);
     }
 
-    // SERVIDORES ESCRITOS, IPV4 ANTES QUE IPV6; UN TEXTO QUE NO ES IP LO REPORTA problem() Y AQUI SE OMITE
+    /** Devuelve los servidores escritos con IPv4 antes que IPv6 y omite el texto que no es IP, que reporta problem(). */
     public List<Ip> servers() {
         List<Ip> values = new ArrayList<>();
         for (DnsRow row: fields) if (Ip.parse(row.ipv4().getText()) instanceof Ip ip) values.add(ip);
@@ -88,6 +95,7 @@ public final class DnsEditor implements AutoCloseable {
         return List.copyOf(values);
     }
 
+    /** Reemplaza los servidores por los valores indicados. */
     public void values(List<Ip> ipv4, List<Ip> ipv6) {
         fields.clear();
         int count = Math.max(1, Math.max(ipv4 == null ? 0 : ipv4.size(), ipv6 == null ? 0 : ipv6.size()));
@@ -96,6 +104,7 @@ public final class DnsEditor implements AutoCloseable {
         renderRows();
     }
 
+    /** Devuelve el problema de validación actual o null si no hay. */
     public String problem() {
         if (automatic.isSelected()) return "";
         int written = 0;
@@ -118,7 +127,7 @@ public final class DnsEditor implements AutoCloseable {
         return "";
     }
 
-    // MIDE CONTRA EL PRIMER SERVIDOR DE CADA FAMILIA SEGÚN LA FUENTE SELECCIONADA POR EL LLAMADOR.
+    /** Mide contra el primer servidor de cada familia según la fuente seleccionada por el llamador. */
     public void measure(Adapter nic, int timeout) {
         if (nic == null) {
             stopMeasurement();
@@ -133,6 +142,7 @@ public final class DnsEditor implements AutoCloseable {
         measuredSource = source;
     }
 
+    /** Mide cada servidor con la sonda dada. */
     public synchronized void measure(Function<Dns, PingProbe.Result> probe) {
         if (closed) return;
         stopMeasurement();
@@ -157,15 +167,17 @@ public final class DnsEditor implements AutoCloseable {
                 latency.setText(!available ? "No disponible" : millis < 0 ? "Sin respuesta" : Math.round(millis) + " ms");
                 badgeState(latency, state);
                 latency.getTooltip().setText((available ? "Ping ICMP a " + result.address() : "Ping ICMP no disponible en este adaptador")
-                        + ". No mide la resolución DNS; algunos servidores no responden al eco.");
+                        + ". Solo es una referencia, algunos servidores no responden al eco.");
             });
         }));
     }
 
+    /** Selecciona el preset indicado. */
     public void select(Dns preset) {
         values(preset.v4(), preset.v6());
     }
 
+    /** Detiene la medición en curso. */
     public synchronized void stopMeasurement() {
         measuredSource = null;
         measurementGeneration++;
@@ -174,7 +186,7 @@ public final class DnsEditor implements AutoCloseable {
         for (Label latency: latencies) {
             latency.setText("Sin medir");
             badgeState(latency, State.NEUTRAL);
-            latency.getTooltip().setText("Ping ICMP sin medir; no mide la resolución DNS.");
+            latency.getTooltip().setText("Ping ICMP sin medir");
         }
     }
 
@@ -192,7 +204,7 @@ public final class DnsEditor implements AutoCloseable {
         String id = "ip-config-dns-" + preset.name().toLowerCase(Locale.ROOT);
         Label latency = styled("Sin medir", "nx-state-badge");
         latency.setId(id + "-ping");
-        latency.setTooltip(tooltip("Ping ICMP sin medir; no mide la resolución DNS."));
+        latency.setTooltip(tooltip("Ping ICMP sin medir"));
         badgeState(latency, State.NEUTRAL);
         latencies.add(latency);
         Button choice = button(preset.name(), null, latency, false);
@@ -213,7 +225,7 @@ public final class DnsEditor implements AutoCloseable {
                 choice.getWidth() - choice.getInsets().getLeft() - choice.getInsets().getRight()),
                 choice.widthProperty(), choice.insetsProperty()));
         choice.setTooltip(Components.tooltip(preset.description() + "\nIPv4: " + String.join(", ", preset.v4().stream().map(Ip::text).toList())
-                + "\nIPv6: " + String.join(", ", preset.v6().stream().map(Ip::text).toList()) + "\nUsa este preajuste para rellenar las filas DNS."));
+                + "\nIPv6: " + String.join(", ", preset.v6().stream().map(Ip::text).toList())));
         choice.setOnAction(event -> select(preset));
         presets.getChildren().add(choice);
     }
@@ -225,7 +237,7 @@ public final class DnsEditor implements AutoCloseable {
         v6.setText(ipv6);
         v4.textProperty().addListener((observable, before, after) -> onChange.run());
         v6.textProperty().addListener((observable, before, after) -> onChange.run());
-        Button remove = iconButton(I_DELETE, "Eliminar esta fila DNS", () -> {});
+        Button remove = iconButton(I_DELETE, "Quitar fila", () -> {});
         remove.setMinSize(32, 32);
         remove.setPrefSize(32, 32);
         remove.setMaxSize(32, 32);
@@ -263,7 +275,7 @@ public final class DnsEditor implements AutoCloseable {
 
     private static PingProbe.Result measurePreset(Dns preset, Adapter nic, int timeout) {
         if (!nic.up() || !IcmpEcho.available()) return new PingProbe.Result(null, -1, false, false);
-        // IPV4 PRIMERO; SIN ELLA SOLO SIRVE UNA IPV6 GLOBAL, PORQUE EL DNS PUBLICO NO ES ALCANZABLE DESDE UNA DE ENLACE
+        // IPV4 PRIMERO. SIN ELLA SOLO SIRVE UNA IPV6 GLOBAL, PORQUE EL DNS PUBLICO NO ES ALCANZABLE DESDE UNA DE ENLACE
         AssignedIp source = nic.source(preset.primary(false));
         if (source == null) source = nic.source(preset.primary(true));
         if (source != null && source.ip().v6() && !source.ip().global()) source = null;

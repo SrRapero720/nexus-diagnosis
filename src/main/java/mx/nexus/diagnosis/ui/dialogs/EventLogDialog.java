@@ -19,7 +19,7 @@ import javafx.scene.layout.*;
 
 import static mx.nexus.diagnosis.ui.components.Components.*;
 
-// PANEL DE HISTORIAL SUPERPUESTO DENTRO DE LA ESCENA PRINCIPAL, CON FILAS VIRTUALIZADAS.
+/** Panel de historial superpuesto en la escena principal, con filas virtualizadas. */
 public final class EventLogDialog {
     private static final DateTimeFormatter DATE = DateTimeFormatter.ofPattern("dd/MM/yyyy · HH:mm:ss")
             .withZone(ZoneId.systemDefault());
@@ -34,6 +34,7 @@ public final class EventLogDialog {
     private long revision = -1;
     private boolean showing = true;
 
+    /** Crea el panel sobre la raíz con la acción de exportar. */
     public EventLogDialog(StackPane root, Consumer<Button> export) {
         // CABECERA Y ACCIONES DEL DIÁLOGO
         Button save = iconButton(I_SAVE, "Guardar reporte en PDF", () -> {});
@@ -55,22 +56,23 @@ public final class EventLogDialog {
         badgeState(errors, State.BAD);
         badgeState(warnings, State.AMBER);
         badgeState(resolved, State.GOOD);
-        Dialog dialog = dialog(root, I_STREAM, "Registro de eventos",
-                "Cambios de conexión, incidencias y recuperaciones. Los síntomas relacionados se reúnen en un solo evento.",
-                view.root(), 900, 660, () -> showing = false, save, close);
+        Dialog dialog = dialog(root, I_STREAM, "Registro de eventos", null, view.root(), 900, 660, () -> showing = false, save, close);
+        info(dialog.panel(), "Cambios de conexión e incidencias de esta sesión, hasta " + EventLog.LIMIT
+                + ". Los síntomas relacionados se agrupan y un evento se resuelve cuando las sondas lo confirman.");
         dialog.panel().setId("event-log-dialog");
         dialog.panel().getParent().setId("event-log-overlay");
         dismiss = dialog.dismiss();
         close.requestFocus();
     }
 
+    /** Indica si el panel está visible. */
     public boolean showing() {
         return showing;
     }
 
+    /** Actualiza el panel con el historial y si está en pausa. */
     public void refresh(EventLog log, boolean paused) {
-        status.setText(paused ? "Diagnóstico en pausa. Se conserva el historial; no se asumen recuperaciones."
-                : "En vivo · Los eventos se marcan como resueltos tras confirmarlos con las sondas afectadas.");
+        status.setText(paused ? "En pausa · el historial se conserva" : "En vivo");
         if (revision == log.revision()) return;
         revision = log.revision();
         List<Entry> updated = log.entries();
@@ -91,7 +93,7 @@ public final class EventLogDialog {
         errors.setText(bad + (bad == 1 ? " error" : " errores"));
         warnings.setText(warn + (warn == 1 ? " aviso" : " avisos"));
         resolved.setText(good + (good == 1 ? " resuelto" : " resueltos"));
-        count.setText(updated.size() + " eventos · Más recientes primero · Últimos " + EventLog.LIMIT + " de esta sesión");
+        count.setText(updated.size() + (updated.size() == 1 ? " evento" : " eventos") + " · recientes primero");
     }
 
     // CELDAS REUTILIZABLES: ACTUALIZAR UN EVENTO NO RECONSTRUYE SU ÁRBOL DE NODOS.
@@ -102,7 +104,7 @@ public final class EventLogDialog {
         private final Label title;
         private final Label detail;
         private final Label state;
-        private final Label stateIcon = glyph(stateGlyph(State.NEUTRAL), 18);
+        private final Label stateIcon = glyph(stateGlyph(State.NEUTRAL), 12);
 
         EventCell() {
             FxmlView view = new FxmlView("/ui/components/event-row.fxml");
@@ -137,9 +139,9 @@ public final class EventLogDialog {
             date.setText("#" + entry.id() + " · " + DATE.format(Instant.ofEpochMilli(entry.at())));
             title.setText(entry.title());
             detail.setText(entry.detail());
-            String grouped = entry.symptoms() > 1 ? entry.symptoms() + " señales agrupadas · " : "";
-            state.setText(grouped + (entry.active() ? "En seguimiento · Última evidencia " + DATE.format(Instant.ofEpochMilli(entry.updatedAt()))
-                    : entry.state() == State.GOOD ? "Recuperación confirmada" : "Observación finalizada"));
+            String grouped = entry.symptoms() > 1 ? entry.symptoms() + " señales · " : "";
+            state.setText(grouped + (entry.active() ? "Activo · última evidencia " + DATE.format(Instant.ofEpochMilli(entry.updatedAt()))
+                    : entry.state() == State.GOOD ? "Recuperado" : "Finalizado"));
             surface(row, entry.state());
             setGraphic(row);
         }

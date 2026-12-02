@@ -8,6 +8,7 @@ import mx.nexus.diagnosis.data.Ip;
 import mx.nexus.diagnosis.data.Prefix;
 import mx.nexus.diagnosis.ui.components.DnsEditor;
 import mx.nexus.diagnosis.ui.components.FxmlView;
+import mx.nexus.diagnosis.ui.components.ToggleSwitch;
 import mx.nexus.diagnosis.data.Adapter;
 import java.util.ArrayList;
 import java.util.HexFormat;
@@ -21,15 +22,17 @@ import javafx.scene.layout.*;
 import static mx.nexus.diagnosis.config.NexusConfig.PING;
 import static mx.nexus.diagnosis.ui.components.Components.*;
 
-// POPUP WINUI QUE REÚNE UNA TRANSACCIÓN DE RED SIN EJECUTAR COMANDOS NI SOLICITAR ELEVACIÓN POR SÍ MISMO.
+/** Popup WinUI que reúne una transacción de red sin ejecutar comandos ni solicitar elevación por sí mismo. */
 public final class IpConfigDialog {
     private IpConfigDialog() {}
 
+    /** Muestra el diálogo de configuración IP del adaptador. */
     public static void show(StackPane owner, Adapter nic, NetConfig.TemporaryAddressState privacy,
                      Consumer<Request> onApply, Runnable onClose) {
         show(owner, nic, privacy, onApply, onClose, null);
     }
 
+    /** Muestra el diálogo de configuración IP del adaptador con una acción de aplicar. */
     public static void show(StackPane owner, Adapter nic, NetConfig.TemporaryAddressState privacy,
                      Consumer<Request> onApply, Runnable onClose, Function<Dns, PingProbe.Result> probe) {
         // LA ASIGNACION ORIGINAL SE GUARDA SIN DAD NI ORIGEN PARA COMPARARLA CON LA QUE EL USUARIO ESCRIBA
@@ -41,9 +44,9 @@ public final class IpConfigDialog {
         List<Ip> originalDns = new ArrayList<>(nic.dnsV4());
         originalDns.addAll(nic.dnsV6());
 
-        // CUERPO: EL LAYOUT DECLARA LOS CONTROLES; EL BORRADOR CONSERVA LOS DATOS DEL ADAPTADOR.
+        // CUERPO: EL LAYOUT DECLARA LOS CONTROLES Y EL BORRADOR CONSERVA LOS DATOS DEL ADAPTADOR.
         FxmlView view = new FxmlView("/ui/dialogs/ip-config.fxml");
-        CheckBox dhcp = view.node("dhcp");
+        ToggleSwitch dhcp = view.node("dhcp");
         dhcp.setSelected(nic.dhcpV4Enabled());
         TextField ipv4 = view.node("ipv4");
         ipv4.setText(originalV4 == null ? "" : originalV4.ip().text());
@@ -61,21 +64,21 @@ public final class IpConfigDialog {
         dhcp.selectedProperty().addListener((o, before, after) -> ipv4Mode.run());
         ipv4Mode.run();
         // CABECERAS: ICONOS Y TÍTULOS COMPARTEN LA BASE VISUAL.
-        card(view.node("ipv4Card"), I_NETWORK, "IPv4 y puerta de enlace", view.node("ipv4Help"), null);
+        info(card(view.node("ipv4Card"), I_NETWORK, "IPv4", null, null),
+                "La máscara define la red local y la puerta de enlace debe estar dentro de esa misma red.");
 
         DnsEditor dns = new DnsEditor(nic.dnsV4(), nic.dnsV6());
-        Label dnsHelp = view.node("dnsHelp");
-        dnsHelp.setText("Hasta " + NetConfig.MAX_DNS + " servidores por prioridad. Una familia vacía usa DNS automático.");
         view.<VBox>node("dnsCard").getChildren().add(dns.node());
-        card(view.node("dnsCard"), I_GLOBE, "DNS", dnsHelp, null);
+        info(card(view.node("dnsCard"), I_GLOBE, "DNS", null, null),
+                "Hasta " + NetConfig.MAX_DNS + " servidores por prioridad. Una familia vacía usa DNS automático. El ping de cada preajuste es solo una referencia.");
 
         // BLOQUE IPv6: VISTA PREVIA Y VALIDACIÓN DEL SUFIJO SOBRE EL PREFIJO REAL.
-        CheckBox stable = view.node("stable");
+        ToggleSwitch stable = view.node("stable");
         TextField gateway6 = view.node("gatewayV6");
         gateway6.setText(Objects.toString(nic.gatewayV6(), ""));
         Label fixedPrefix = view.node("fixedPrefix");
         TextField suffix = view.node("suffix");
-        tip(suffix, "Usa :: para completar con ceros los grupos del sufijo; el prefijo se conserva.");
+        tip(suffix, "Usa :: para completar con ceros los grupos del sufijo. El prefijo se conserva.");
         Label preview = view.node("preview");
         if (currentV6 != null) {
             int prefix6 = currentV6.prefixLength();
@@ -91,7 +94,7 @@ public final class IpConfigDialog {
             suffix.setDisable(!enabled);
             Ip full = enabled ? NetConfig.combineIpv6Suffix(currentV6, suffix.getText()) : null;
             // LA VISTA PREVIA MUESTRA LOS 32 DIGITOS SIN COMPRIMIR PARA QUE SE VEA DONDE CAE CADA BIT DEL SUFIJO
-            preview.setText(full == null ? "—" : NetConfig.colonizeIpv6Hex(HexFormat.of().formatHex(full.bytes())) + '/' + currentV6.prefixLength());
+            preview.setText(full == null ? "-" : NetConfig.colonizeIpv6Hex(HexFormat.of().formatHex(full.bytes())) + '/' + currentV6.prefixLength());
             preview.getStyleClass().removeAll("nx-tone-accent", "nx-bad");
             preview.getStyleClass().add(full == null && enabled ? "nx-bad" : "nx-tone-accent");
         };
@@ -99,21 +102,23 @@ public final class IpConfigDialog {
         suffix.textProperty().addListener((o, before, after) -> previewV6.run());
         previewV6.run();
 
-        CheckBox temporary = view.node("temporary");
+        ToggleSwitch temporary = view.node("temporary");
         boolean privacyKnown = privacy != null && privacy.activeKnown() && privacy.persistentKnown();
         temporary.setSelected(privacyKnown && privacy.activeEnabled());
         if (!privacyKnown) {
             temporary.setDisable(true);
-            tip(temporary, "Windows no permitió leer el estado; no se cambia para conservar la reversión");
+            tip(temporary, "Windows no permitió leer el estado. Se conserva para poder revertir.");
         } else if (privacy.activeEnabled() != privacy.persistentEnabled()) {
-            tip(temporary, "El estado activo y el persistente difieren; aplicar los sincronizará");
+            tip(temporary, "El estado activo y el persistente difieren. Aplicar los sincroniza.");
         }
-        card(view.node("ipv6Card"), I_GLOBE, "IPv6 estable y privacidad", view.node("ipv6Help"), null);
+        info(card(view.node("ipv6Card"), I_GLOBE, "IPv6", null, null),
+                "La IPv6 estable conserva el prefijo de red. En el sufijo, :: completa con ceros los grupos omitidos.");
 
-        // ACCIONES: SÓLO LA CONFIRMACIÓN ENTREGA UNA TRANSACCIÓN VALIDADA AL CONTROLADOR.
+        // ACCIONES: SOLO LA CONFIRMACIÓN ENTREGA UNA TRANSACCIÓN VALIDADA AL CONTROLADOR.
         Label error = collapseEmpty(view.node("error"));
+        error.setGraphic(glyph(I_X_C, 14));
         Button apply = view.node("apply"), cancel = view.node("cancel");
-        var dialog = dialog(owner, I_EDIT, "Editar IP y resolución", nic.friendly(), view.root(), 740, 780, () -> {
+        var dialog = dialog(owner, I_EDIT, "Editar IP y DNS", nic.friendly(), view.root(), 740, 780, () -> {
             dns.close();
             onClose.run();
         }, cancel, apply);
@@ -138,9 +143,9 @@ public final class IpConfigDialog {
 
     // LOS VALORES YA VALIDADOS SE COMPARAN TIPADOS: "2001:DB8::0001" NO ES UN CAMBIO RESPECTO A "2001:db8::1"
     private static Request request(Adapter nic, AssignedIp currentV6,
-                                   NetConfig.TemporaryAddressState privacy, CheckBox dhcp, TextField ipv4,
+                                   NetConfig.TemporaryAddressState privacy, ToggleSwitch dhcp, TextField ipv4,
                                    TextField prefix4, TextField gateway, TextField gateway6, DnsEditor dns,
-                                   CheckBox stable, TextField suffix, CheckBox temporary, AssignedIp originalV4,
+                                   ToggleSwitch stable, TextField suffix, ToggleSwitch temporary, AssignedIp originalV4,
                                    List<Ip> originalDns) {
         Ip typed = Ip.parse(ipv4.getText()), router = Ip.parse(gateway.getText()), router6 = Ip.parse(gateway6.getText());
         AssignedIp address = dhcp.isSelected() || typed == null ? null : AssignedIp.of(typed, ipv4Prefix(prefix4.getText()));
@@ -158,9 +163,9 @@ public final class IpConfigDialog {
                 suffix.getText().trim(), privacyChanged, temporary.isSelected());
     }
 
-    private static String validate(Adapter nic, AssignedIp currentV6, CheckBox dhcp,
+    private static String validate(Adapter nic, AssignedIp currentV6, ToggleSwitch dhcp,
                                    TextField ipv4, TextField prefix4, TextField gateway, TextField gateway6,
-                                   DnsEditor dns, CheckBox stable, TextField suffix) {
+                                   DnsEditor dns, ToggleSwitch stable, TextField suffix) {
         if (!dhcp.isSelected()) {
             int prefix = ipv4Prefix(prefix4.getText());
             Ip address = Ip.parse(ipv4.getText().trim()), router = Ip.parse(gateway.getText().trim());
@@ -175,7 +180,7 @@ public final class IpConfigDialog {
         if (!gateway6.getText().isBlank() && (router6 == null || !router6.v6()))
             return "La puerta de enlace IPv6 no es válida.";
         if (gateway6.getText().isBlank() && nic.gatewayV6() != null)
-            return "La puerta de enlace IPv6 no puede quedar vacía; ingresa la nueva dirección.";
+            return "La puerta de enlace IPv6 no puede quedar vacía. Ingresa la nueva dirección.";
         String dnsProblem = dns.problem();
         if (!dnsProblem.isBlank()) return dnsProblem;
         if (stable.isSelected()) {
@@ -184,12 +189,12 @@ public final class IpConfigDialog {
             if (full == null) return "El sufijo no es válido para los " + (128 - currentV6.prefixLength())
                     + " bits de host. Usa :: para completar con ceros.";
             if (currentV6.ip().same(full))
-                return "El sufijo genera la dirección actual; ingresa uno distinto para añadir una dirección estable.";
+                return "El sufijo genera la dirección actual. Ingresa uno distinto para añadir una dirección estable.";
         }
         return "";
     }
 
-    // ACEPTA UN PREFIJO CIDR (24) O UNA MASCARA CONTIGUA (255.255.255.0); -1 SI NO ES NINGUNO
+    /** Devuelve el prefijo de un texto CIDR (24) o de una máscara contigua (255.255.255.0), o -1 si no es ninguno. */
     public static int ipv4Prefix(String text) {
         String value = text == null ? "" : text.trim();
         if (value.matches("\\d{1,2}")) return Integer.parseInt(value);
@@ -197,6 +202,7 @@ public final class IpConfigDialog {
         return mask == null || mask.v6() ? -1 : Prefix.length(mask);
     }
 
+    /** Devuelve el sufijo IPv6 en hex ajustado al prefijo. */
     public static String formatSuffix(String hex, int prefix) {
         if (hex == null || hex.isBlank()) return "";
         if ((prefix & 3) != 0) return NetConfig.colonizeIpv6Hex(hex);
@@ -214,17 +220,18 @@ public final class IpConfigDialog {
         return out.toString();
     }
 
-    // TRANSACCIÓN PROPUESTA; EL CONTROLADOR ES EL ÚNICO QUE LA APLICA. ipv4 ES null CON DHCP Y observedV6 ES LA GUA
-    // CUYO PREFIJO CONSERVA LA IPV6 ESTABLE (SUFIJO EN HEX, VER NetConfig.combineIpv6Suffix)
+    /** Transacción propuesta que solo aplica el controlador, con ipv4 nulo si es DHCP y observedV6 como la IPv6 observada cuyo prefijo conserva la estable. */
     public record Request(boolean ipv4Changed, boolean dhcpV4, AssignedIp ipv4, Ip gatewayV4,
                           boolean dnsChanged, boolean dnsAutomatic, List<Ip> dns,
                           boolean gatewayV6Changed, Ip gatewayV6, int gatewayV6Metric,
                           boolean addStableV6, AssignedIp observedV6, String ipv6Suffix,
                           boolean privacyChanged, boolean temporaryAddresses) {
+        /** Valida la solicitud. */
         public Request {
             dns = dns == null ? List.of() : List.copyOf(dns);
         }
 
+        /** Devuelve el plan de cambios a aplicar sobre el destino. */
         public List<NetConfig.Apply> plan(Adapter.Target target) {
             List<NetConfig.Apply> plan = new ArrayList<>();
             if (ipv4Changed) plan.add(dhcpV4 ? NetConfig.dhcpIpv4(target) : NetConfig.staticIpv4(target, ipv4, gatewayV4));

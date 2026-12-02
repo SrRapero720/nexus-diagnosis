@@ -18,27 +18,27 @@
         <HBox spacing="18" alignment="CENTER">
             <HBox fx:id="downloadStat" spacing="4" alignment="CENTER_LEFT">
                 <Label text="Descarga" styleClass="nx-sub" />
-                <Label fx:id="download" text="—" styleClass="nx-bold-value" />
+                <Label fx:id="download" text="-" styleClass="nx-bold-value" />
             </HBox>
             <HBox fx:id="uploadStat" spacing="4" alignment="CENTER_LEFT">
                 <Label text="Subida" styleClass="nx-sub" />
-                <Label fx:id="upload" text="—" styleClass="nx-bold-value" />
+                <Label fx:id="upload" text="-" styleClass="nx-bold-value" />
             </HBox>
             <HBox spacing="4" alignment="CENTER_LEFT">
                 <Label text="Jitter" styleClass="nx-sub" />
-                <Label fx:id="jitter" text="—" styleClass="nx-bold-value" />
+                <Label fx:id="jitter" text="-" styleClass="nx-bold-value" />
             </HBox>
         </HBox>
         <HBox spacing="18" alignment="CENTER">
             <HBox spacing="4" alignment="CENTER_LEFT">
                 <Label text="Reposo" styleClass="nx-sub" />
-                <Label fx:id="baseline" text="—" styleClass="nx-bold-value" />
+                <Label fx:id="baseline" text="-" styleClass="nx-bold-value" />
             </HBox>
             <HBox spacing="4" alignment="CENTER_LEFT">
                 <Label text="p95" styleClass="nx-sub" />
-                <Label fx:id="p95" text="—" styleClass="nx-bold-value" />
+                <Label fx:id="p95" text="-" styleClass="nx-bold-value" />
             </HBox>
-            <Label fx:id="grade" text="—" styleClass="nx-bold-value" />
+            <Label fx:id="grade" text="-" styleClass="nx-bold-value" />
         </HBox>
     </VBox>
 </VBox>

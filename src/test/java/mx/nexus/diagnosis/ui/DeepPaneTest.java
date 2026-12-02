@@ -40,7 +40,7 @@ class DeepPaneTest {
     private static final List<String> IDS = List.of("deep-engine", "deep-bridge", "deep-filters", "deep-etw-sample", "deep-etw-events",
             "deep-services", "deep-roots");
     private static final List<String> FRESH = List.of("Motor WFP: Sin ejecutar", "Puente / reenvío: Sin verificar", "Filtros WFP: Sin datos",
-            "Muestra ETW: Sin datos", "Eventos ETW: Sin datos", "Servicios de red: —", "Almacén de raíces: Sin auditoría");
+            "Muestra ETW: Sin datos", "Eventos ETW: Sin datos", "Servicios de red: -", "Almacén de raíces: Sin auditoría");
 
     @BeforeAll
     static void startFx() {
@@ -90,7 +90,7 @@ class DeepPaneTest {
             Detail detail = open(fixture, "deep-bridge");
             assertEquals("Puente / reenvío", detail.title());
             assertEquals(I_UNLOCK, detail.glyph());
-            assertEquals("Resultado de la sonda con permisos de administrador", detail.subtitle());
+            assertNull(detail.subtitle());
             assertEquals(620, detail.width());
             assertEquals(480, detail.height());
             assertTrue(VpnUiTest.texts(detail.body()).containsAll(List.of("Evidencia", "Ethernet=Ethernet [if=7]",
@@ -135,7 +135,7 @@ class DeepPaneTest {
             Detail first = open(fixture, "deep-services");
             assertEquals("Servicios de red", first.title());
             assertEquals(I_HEART, first.glyph());
-            assertEquals("Estado de los servicios de red de Windows", first.subtitle());
+            assertNull(first.subtitle());
             assertEquals(620, first.width());
             assertEquals(520, first.height());
             assertTrue(VpnUiTest.texts(first.body()).containsAll(List.of("BFE", "Motor de filtrado de base · Detenido · Automático")));
@@ -176,7 +176,7 @@ class DeepPaneTest {
             Detail detail = open(fixture, "deep-roots");
             assertEquals("Almacén de raíces", detail.title());
             assertEquals(I_CERT, detail.glyph());
-            assertEquals("Auditoría ROOT de LocalMachine y CurrentUser", detail.subtitle());
+            assertNull(detail.subtitle());
             assertEquals(760, detail.width());
             assertEquals(650, detail.height());
             List<String> labels = VpnUiTest.texts(detail.body());
@@ -217,7 +217,7 @@ class DeepPaneTest {
             fixture.pane().updateDeep(bridgeRisk());
             fixture.pane().updateInterference(new Interference(null, suspicious(), null, services(1), null), false);
             fixture.pane().updateInterference(new Interference(null, null, null, List.of(), null), false);
-            assertEquals("Servicios de red: —", text(fixture, "deep-services"));
+            assertEquals("Servicios de red: -", text(fixture, "deep-services"));
             assertEquals("Almacén de raíces: Sin auditoría", text(fixture, "deep-roots"));
             for (String id: List.of("services", "roots")) {
                 assertEquals(State.NEUTRAL, fixture.notices().get(id).state());
@@ -268,9 +268,9 @@ class DeepPaneTest {
                     "3050 ms", "Búferes", "6 escritos de 8", "Eventos perdidos", "2", "Perdidos en tiempo real", "1")));
             List<String> eventLabels = VpnUiTest.texts(open(fixture, "deep-etw-events").body());
             assertTrue(eventLabels.containsAll(List.of("Consumidor", "Iniciado", "Eventos vistos", "90", "Mapeo", "Sí", "Histograma", "ID 42", "12")));
-            assertTrue(eventLabels.stream().anyMatch(value -> value.contains("10 retransmisiones") && value.contains("desde 40")
-                    && value.contains("5 RST entrantes") && value.contains("desde 20") && value.contains("10 RST salientes")
-                    && value.contains("2 fallos de conexión") && value.contains("desde 8")));
+            assertTrue(eventLabels.stream().anyMatch(value -> value.contains("retransmisiones 10 (precaución) y 40 (alerta)")
+                    && value.contains("RST entrantes 5 y 20") && value.contains("RST salientes 10")
+                    && value.contains("fallos de conexión 2 y 8")));
             return null;
         });
     }

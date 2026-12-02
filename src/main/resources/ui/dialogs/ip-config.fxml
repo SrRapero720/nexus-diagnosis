@@ -2,11 +2,9 @@
 <?import javafx.geometry.Insets?>
 <?import javafx.scene.control.*?>
 <?import javafx.scene.layout.*?>
+<?import mx.nexus.diagnosis.ui.components.ToggleSwitch?>
 <VBox xmlns:fx="http://javafx.com/fxml/1" spacing="10" minWidth="0" minHeight="0">
     <fx:define>
-        <Label fx:id="ipv4Help" text="La máscara define la red local; la puerta de enlace debe pertenecer a esa misma red." styleClass="nx-sub" wrapText="true" minHeight="-Infinity" />
-        <Label fx:id="dnsHelp" styleClass="nx-sub" wrapText="true" minHeight="-Infinity" />
-        <Label fx:id="ipv6Help" text="Conserva el prefijo de red. En el sufijo, :: completa con ceros los grupos omitidos." styleClass="nx-sub" wrapText="true" minHeight="-Infinity" />
         <Button fx:id="apply" id="ip-config-apply" text="Aplicar con protección" styleClass="nx-btn,nx-btn-accent" />
         <Button fx:id="cancel" id="ip-config-cancel" text="Cancelar" styleClass="nx-btn" />
     </fx:define>
@@ -17,41 +15,38 @@
                 <Insets right="6" />
             </padding>
             <!-- BLOQUE IPv4 Y PUERTA DE ENLACE. -->
-            <VBox fx:id="ipv4Card" spacing="14" minWidth="0" styleClass="nx-card">
-                <CheckBox fx:id="dhcp" id="ip-config-dhcp" text="IPv4 automática (DHCP)" />
+            <VBox fx:id="ipv4Card" spacing="12" minWidth="0" styleClass="nx-card">
+                <ToggleSwitch fx:id="dhcp" id="ip-config-dhcp" text="IPv4 automática (DHCP)" />
                 <GridPane hgap="10" vgap="8">
-                    <Label text="Dirección IP" styleClass="nx-sub" minWidth="-Infinity" />
+                    <Label text="Dirección IP" styleClass="nx-field-label" minWidth="-Infinity" GridPane.valignment="CENTER" />
                     <HBox spacing="8" alignment="CENTER_LEFT" minWidth="0" GridPane.columnIndex="1" GridPane.hgrow="ALWAYS">
                         <TextField fx:id="ipv4" id="ip-config-ipv4" promptText="192.168.1.20" minWidth="0" maxWidth="Infinity" HBox.hgrow="ALWAYS" />
                         <Label text="/" styleClass="nx-sub" />
                         <TextField fx:id="mask" id="ip-config-mask" promptText="255.255.255.0 o 24" prefWidth="158" maxWidth="158" minWidth="0" accessibleText="Máscara de subred o prefijo CIDR" />
                     </HBox>
-                    <Label text="Puerta de enlace" styleClass="nx-sub" minWidth="-Infinity" GridPane.rowIndex="1" />
+                    <Label text="Puerta de enlace" styleClass="nx-field-label" minWidth="-Infinity" GridPane.rowIndex="1" />
                     <TextField fx:id="gateway" id="ip-config-gateway-v4" promptText="192.168.1.1" minWidth="0" maxWidth="Infinity" GridPane.rowIndex="1" GridPane.columnIndex="1" GridPane.hgrow="ALWAYS" />
                 </GridPane>
             </VBox>
             <!-- BLOQUE DNS: EL EDITOR COMPARTIDO OCUPA EL CONTENIDO. -->
-            <VBox fx:id="dnsCard" spacing="14" minWidth="0" styleClass="nx-card" />
+            <VBox fx:id="dnsCard" spacing="12" minWidth="0" styleClass="nx-card" />
             <!-- BLOQUE IPv6 ESTABLE Y PRIVACIDAD GLOBAL. -->
-            <VBox fx:id="ipv6Card" spacing="14" minWidth="0" styleClass="nx-card">
-                <HBox spacing="10" alignment="CENTER_LEFT">
-                    <Label text="Puerta de enlace IPv6" styleClass="nx-sub" />
-                    <TextField fx:id="gatewayV6" id="ip-config-gateway-v6" promptText="fe80::1" minWidth="0" maxWidth="Infinity" HBox.hgrow="ALWAYS" />
-                </HBox>
-                <CheckBox fx:id="stable" id="ip-config-ipv6-stable" text="Añadir dirección IPv6 estable persistente" />
-                <Label fx:id="fixedPrefix" text="Sin prefijo GUA asignado" wrapText="true" minHeight="-Infinity"  styleClass="nx-text-tag,nx-neutral" />
-                <HBox spacing="10" alignment="CENTER_LEFT">
-                    <Label text="Sufijo / IID" styleClass="nx-sub" />
-                    <TextField fx:id="suffix" id="ip-config-ipv6-suffix" promptText="::ffff" minWidth="0" maxWidth="Infinity" HBox.hgrow="ALWAYS" />
-                </HBox>
-                <HBox spacing="10" alignment="CENTER_LEFT">
-                    <Label text="Vista previa" styleClass="nx-sub" />
-                    <Label fx:id="preview" id="ip-config-ipv6-preview" text="—" wrapText="true" minWidth="0" HBox.hgrow="ALWAYS"  styleClass="nx-text-tag,nx-tone-accent" />
-                </HBox>
-                <CheckBox fx:id="temporary" text="Usar direcciones temporales (privacidad IPv6)" />
-                <Label text="Opción global de Windows; afecta todas las interfaces" wrapText="true"  styleClass="nx-text-tag,nx-warn" />
+            <VBox fx:id="ipv6Card" spacing="12" minWidth="0" styleClass="nx-card">
+                <GridPane hgap="10" vgap="8">
+                    <Label text="Puerta de enlace" styleClass="nx-field-label" minWidth="-Infinity" />
+                    <TextField fx:id="gatewayV6" id="ip-config-gateway-v6" promptText="fe80::1" minWidth="0" maxWidth="Infinity" GridPane.columnIndex="1" GridPane.hgrow="ALWAYS" />
+                </GridPane>
+                <ToggleSwitch fx:id="stable" id="ip-config-ipv6-stable" text="Añadir IPv6 estable" />
+                <Label fx:id="fixedPrefix" text="Sin prefijo GUA asignado" wrapText="true" minHeight="-Infinity" styleClass="nx-text-tag,nx-neutral" />
+                <GridPane hgap="10" vgap="8">
+                    <Label text="Sufijo / IID" styleClass="nx-field-label" minWidth="-Infinity" />
+                    <TextField fx:id="suffix" id="ip-config-ipv6-suffix" promptText="::ffff" minWidth="0" maxWidth="Infinity" GridPane.columnIndex="1" GridPane.hgrow="ALWAYS" />
+                    <Label text="Vista previa" styleClass="nx-field-label" minWidth="-Infinity" GridPane.rowIndex="1" />
+                    <Label fx:id="preview" id="ip-config-ipv6-preview" text="-" wrapText="true" minWidth="0" GridPane.rowIndex="1" GridPane.columnIndex="1" GridPane.hgrow="ALWAYS" styleClass="nx-text-tag,nx-mono,nx-tone-accent" />
+                </GridPane>
+                <ToggleSwitch fx:id="temporary" text="Direcciones temporales (global en Windows)" wrapText="true" />
             </VBox>
         </VBox>
     </ScrollPane>
-    <Label fx:id="error" id="ip-config-error" wrapText="true" minHeight="-Infinity"  styleClass="nx-text-tag,nx-bad" />
+    <Label fx:id="error" id="ip-config-error" wrapText="true" minHeight="-Infinity" maxWidth="Infinity" styleClass="nx-info-box,nx-state-bad" />
 </VBox>

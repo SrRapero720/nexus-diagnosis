@@ -432,11 +432,11 @@ class NetworkPathPaneTest {
                     "Rutas por defecto", "No existe ruta por defecto IPv4", "Local", "No existe una dirección IPv4 asignada",
                     "DNS", "Sin servidores DNS IPv4").entrySet()) {
                 Label dash = value(root, missing.getKey());
-                assertEquals("—", dash.getText(), missing.getKey());
+                assertEquals("-", dash.getText(), missing.getKey());
                 assertEquals(missing.getValue(), dash.getTooltip().getText(), missing.getKey());
             }
-            assertEquals("—", value(root, "Unicast / No unicast").getText());
-            assertTrue(labels(root).containsAll(List.of("DHCP: —", "Conflictos IP / DAD / ARP: —", "VPN / Proxy: No")), labels(root).toString());
+            assertEquals("-", value(root, "Unicast / No unicast").getText());
+            assertTrue(labels(root).containsAll(List.of("DHCP: -", "Conflictos IP / DAD / ARP: -", "VPN / Proxy: No")), labels(root).toString());
             Button visibility = (Button) root.lookup("#adapter-visibility");
             visibility.fire();
             assertSame(selector, root.lookup("#adapter-selector"));
@@ -481,8 +481,8 @@ class NetworkPathPaneTest {
             assertEquals(pill, signals.getChildren().getLast(), "Happy Eyeballs closes the IPv6 group");
             assertFalse(root.lookupAll(".nx-key").stream().map(Label.class::cast)
                     .anyMatch(label -> "Happy Eyeballs".equals(label.getText())), "the key row is gone");
-            assertTrue(root.lookupAll(".nx-sub").stream().map(Label.class::cast)
-                    .anyMatch(label -> "Salud de la IPv6".equals(label.getText())));
+            assertTrue(root.lookupAll(".nx-card-info").stream().map(Label.class::cast)
+                    .anyMatch(label -> label.getText().startsWith("Salud de la IPv6")), "the IPv6 summary lives in the info box");
             assertEquals("Happy Eyeballs: Sin medir", pill.getAccessibleText());
 
             view.updateDualStack(new DualStack.Assessment(DualStack.Verdict.DUAL_OK, true, true, true, true, Eyeballs.Verdict.V6_SLOW),
@@ -637,7 +637,7 @@ class NetworkPathPaneTest {
                         assertTrue(field.getTooltip().getText().contains("asociada solo por interfaz/familia"));
                     }
                 }
-                // EL ISP MUESTRA SOLO EL NOMBRE; EL ASN QUEDA EN EL TOOLTIP
+                // EL ISP MUESTRA SOLO EL NOMBRE. EL ASN QUEDA EN EL TOOLTIP
                 List<String> providerNames = panels.stream().flatMap(panel -> panel.lookupAll(".nx-provider-row").stream())
                         .map(line -> ((Label) ((HBox) line).getChildren().getLast()).getText()).toList();
                 assertTrue(providerNames.containsAll(List.of("Provider A", "Provider B", "Provider C", "Provider D", "ISP no identificado")),
@@ -680,7 +680,7 @@ class NetworkPathPaneTest {
                 }
                 view.updateLan(new LanAnomalies(3, List.of(), new LanAnomalies.DhcpScan(3, true, "Acceso denegado", false, List.of()),
                         List.of(), LanAnomalies.Level.GOOD, "", List.of()));
-                assertDhcpInAdapter(root, "DHCP: —");
+                assertDhcpInAdapter(root, "DHCP: -");
             }
             return null;
         });
@@ -719,6 +719,8 @@ class NetworkPathPaneTest {
                 scroll.getStyleClass().add("nx-edge-scroll");
                 StackPane root = new StackPane(scroll);
                 Scene scene = ThemeTest.scene(root, width, 860);
+                // LA TIRA DE ESTADO TOMA SU ANCHO MEDIDO COMO LONGITUD DE AJUSTE EN EL SIGUIENTE PULSO
+                root.layout();
                 assertEquals(1, root.lookupAll(".nx-provider-row").size());
                 Label providerLabel = (Label) ((HBox) root.lookup(".nx-provider-row")).getChildren().getLast();
                 assertEquals("Shared ISP", providerLabel.getText());
@@ -743,7 +745,7 @@ class NetworkPathPaneTest {
                     assertEquals(adapterBounds.getMinX(), ipBounds.getMinX(), 1);
                     assertEquals(adapterBounds.getMaxX(), ipBounds.getMaxX(), 1);
                 }
-                // LA LINEA DEL TITULO SOLO LLEVA EL TITULO Y LAS ACCIONES; LA TIRA DE ESTADO ENVUELVE AL PIE
+                // LA LINEA DEL TITULO SOLO LLEVA EL TITULO Y LAS ACCIONES. LA TIRA DE ESTADO ENVUELVE AL PIE
                 // DE LA DIVISION Y NINGUNA PILDORA PIERDE SU TEXTO
                 HBox actions = (HBox) root.lookup("#adapter-driver-settings").getParent();
                 HBox heading = (HBox) actions.getParent();
@@ -803,7 +805,7 @@ class NetworkPathPaneTest {
 
     private static void assertAddressPmtu(GridPane panel, String selector, int mtu) {
         List<String> values = panel.lookupAll(selector).stream().map(HBox.class::cast)
-                .map(line -> ((Label) line.getChildren().getFirst()).getText()).filter(value -> !"—".equals(value)).toList();
+                .map(line -> ((Label) line.getChildren().getFirst()).getText()).filter(value -> !"-".equals(value)).toList();
         assertFalse(values.isEmpty(), selector);
         for (String value: values) assertTrue(value.endsWith(" / PMTU " + mtu), value);
     }
@@ -850,7 +852,7 @@ class NetworkPathPaneTest {
             Label errors = (Label) ((HBox) value(root, "Errores").getParent()).getChildren().getFirst();
             assertTrue(errors.getStyleClass().contains("nx-status-glyph-sm"));
 
-            // UNA CLAVE NUEVA RECREA EL SELECTOR Y LA SELECCION SIGUE A SU CLAVE; SI DESAPARECE VUELVE A LA PRIMERA
+            // UNA CLAVE NUEVA RECREA EL SELECTOR Y LA SELECCION SIGUE A SU CLAVE. SI DESAPARECE VUELVE A LA PRIMERA
             view.updateRoutes(new Adapter.Snapshot(List.of(first, second, third), first, List.of()), List.of(), List.of(), 3);
             assertNotSame(selector, root.lookup("#adapter-selector"));
             assertEquals(List.of("NIC 7", "NIC 8", "NIC 9"), options(root).stream().map(ToggleButton::getText).toList());
@@ -961,7 +963,7 @@ class NetworkPathPaneTest {
                 .map(Label.class::cast).findFirst().orElseThrow();
     }
 
-    // RECORRE EL SELECTOR Y DEVUELVE EL PANEL DE CADA ADAPTADOR; SOLO UNO ESTA EN LA ESCENA A LA VEZ
+    // RECORRE EL SELECTOR Y DEVUELVE EL PANEL DE CADA ADAPTADOR. SOLO UNO ESTA EN LA ESCENA A LA VEZ
     private static List<GridPane> panels(Node root) {
         List<GridPane> panels = new ArrayList<>();
         for (ToggleButton option: options(root)) {

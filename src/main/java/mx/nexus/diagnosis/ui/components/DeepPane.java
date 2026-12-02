@@ -25,10 +25,10 @@ import javafx.scene.layout.VBox;
 
 import static mx.nexus.diagnosis.ui.components.Components.*;
 
-// DIAGNÓSTICO PROFUNDO: CONSERVA LAS PÍLDORAS ENTRE MUESTRAS Y ARMA SUS DETALLES CON LA ÚLTIMA EVIDENCIA.
+/** Panel de diagnóstico profundo que conserva las píldoras entre muestras y arma sus detalles con la última evidencia. */
 public final class DeepPane {
-    private static final String SUBTITLE = "Puente de red, firewall WFP, tráfico TCP (ETW), servicios de red y certificados raíz de este equipo";
-    private static final String PROBE_SUBTITLE = "Resultado de la sonda con permisos de administrador";
+    private static final String SUMMARY = "Puente de red, firewall WFP, tráfico TCP (ETW), servicios de red y certificados raíz de este equipo. "
+            + "La sonda necesita permisos de administrador.";
     private final NoticeSink notices;
     private final VBox node;
     private final Label progress;
@@ -42,43 +42,48 @@ public final class DeepPane {
     private State engineState = State.NEUTRAL, bridgeState = State.NEUTRAL, filtersState = State.NEUTRAL;
     private State sampleState = State.NEUTRAL, eventsState = State.NEUTRAL, rootsState = State.NEUTRAL, serviceState = State.NEUTRAL;
 
+    /** Crea el panel y reporta avisos al destino indicado. */
     public DeepPane(NoticeSink notices) {
         this.notices = notices;
         FxmlView view = new FxmlView("/ui/screens/dashboard-deep.fxml");
         progress = collapseEmpty(view.node("progress"));
         view.<FlowPane>node("probe").getChildren().addAll(
                 clickable(engineRow.pill().node, "deep-engine", () -> detailAction.accept(
-                        new Detail(I_UNLOCK, "Motor WFP", PROBE_SUBTITLE, engineDetail(), 620, 480))),
+                        new Detail(I_UNLOCK, "Motor WFP", null, engineDetail(), 620, 480))),
                 clickable(bridgeRow.pill().node, "deep-bridge", () -> detailAction.accept(
-                        new Detail(I_UNLOCK, "Puente / reenvío", PROBE_SUBTITLE, bridgeDetail(), 620, 480))),
+                        new Detail(I_UNLOCK, "Puente / reenvío", null, bridgeDetail(), 620, 480))),
                 clickable(filtersRow.pill().node, "deep-filters", () -> detailAction.accept(
-                        new Detail(I_UNLOCK, "Filtros WFP", PROBE_SUBTITLE, filtersDetail(), 620, 480))),
+                        new Detail(I_UNLOCK, "Filtros WFP", null, filtersDetail(), 620, 480))),
                 clickable(sampleRow.pill().node, "deep-etw-sample", () -> detailAction.accept(
-                        new Detail(I_UNLOCK, "Muestra ETW", PROBE_SUBTITLE, sampleDetail(), 620, 480))),
+                        new Detail(I_UNLOCK, "Muestra ETW", null, sampleDetail(), 620, 480))),
                 clickable(eventsRow.pill().node, "deep-etw-events", () -> detailAction.accept(
-                        new Detail(I_UNLOCK, "Eventos ETW", PROBE_SUBTITLE, eventsDetail(), 620, 480))));
+                        new Detail(I_UNLOCK, "Eventos ETW", null, eventsDetail(), 620, 480))));
         view.<FlowPane>node("system").getChildren().addAll(
                 clickable(servicesRow.pill().node, "deep-services", () -> detailAction.accept(new Detail(I_HEART,
-                        "Servicios de red", "Estado de los servicios de red de Windows", servicesDetail(), 620, 520))),
+                        "Servicios de red", null, servicesDetail(), 620, 520))),
                 clickable(rootsRow.pill().node, "deep-roots", () -> detailAction.accept(new Detail(I_CERT,
-                        "Almacén de raíces", "Auditoría ROOT de LocalMachine y CurrentUser", rootsDetail(), 760, 650))));
-        node = card(view.root(), I_UNLOCK, "Diagnóstico profundo", styled(SUBTITLE, "nx-sub"), null);
+                        "Almacén de raíces", null, rootsDetail(), 760, 650))));
+        node = info(card(view.root(), I_UNLOCK, "Diagnóstico profundo", null, null), SUMMARY);
         updateDeep(null);
         updateSystem();
     }
 
+    /** Devuelve el nodo raíz del panel. */
     public VBox node() {
         return node;
     }
 
+    /** Devuelve la etiqueta de progreso. */
     public Label progress() {
         return progress;
     }
 
+    /** Registra la acción que recibe el detalle que abre cada píldora. */
     public void detailAction(Consumer<Detail> action) {
         detailAction = action == null ? detail -> {} : action;
     }
 
+    /** Actualiza el panel con el resultado del diagnóstico profundo. */
     public void updateDeep(DeepDiagnosis.DeepResult result) {
         this.result = result;
         engineState = InterferenceVerdict.deepState(result);
@@ -121,6 +126,7 @@ public final class DeepPane {
                 result != null, node());
     }
 
+    /** Actualiza el panel con la interferencia medida y la presencia de Wi-Fi. */
     public void updateInterference(Interference it, boolean wifiPresent) {
         if (it == null) return;
         roots = it.roots();
@@ -138,7 +144,7 @@ public final class DeepPane {
                 + " · sospechosas=" + roots.suspicious().size() + " · usuario=" + roots.userInstalled().size() + " · caducadas=" + roots.expired();
         updateVerdict(rootsRow, rootsState, "Almacén de raíces: " + root, InterferenceVerdict.rootsText(roots) + counts + DETAIL_HINT);
         serviceState = InterferenceVerdict.serviceOverallState(services, wifiPresent);
-        String healthy = services.isEmpty() ? "—" : services.size() - NetServices.stoppedButShouldRun(services, wifiPresent).size()
+        String healthy = services.isEmpty() ? "-" : services.size() - NetServices.stoppedButShouldRun(services, wifiPresent).size()
                 + "/" + services.size();
         updateVerdict(servicesRow, serviceState, "Servicios de red: " + healthy,
                 InterferenceVerdict.serviceOverallText(services, wifiPresent) + DETAIL_HINT);
@@ -160,8 +166,7 @@ public final class DeepPane {
                     detailRow("Motor WFP", result.wfpEngineOpened() ? "Abierto" : "No abierto", false),
                     detailRow("Código Win32", Integer.toString(result.wfpCode()), false)));
         }
-        body.add(detailText("La sonda con permisos de administrador abre el motor de Windows Filtering Platform para leer los filtros ALE "
-                + "e iniciar la muestra ETW. Sin permisos de administrador, solo informa del intento."));
+        body.add(detailText("Abre el motor WFP para leer los filtros ALE e iniciar la muestra ETW. Sin permisos solo registra el intento."));
         return detailBody(body);
     }
 
@@ -229,9 +234,8 @@ public final class DeepPane {
                 detailRow("Fallos de conexión", Long.toString(events.connFail()), false),
                 styled("Histograma", "nx-table-head")));
         for (Etw.IdCount count: events.histogram()) body.add(detailRow("ID " + count.id(), Long.toString(count.count()), false));
-        body.add(detailText("En una ventana de unos 3 segundos: precaución desde 10 retransmisiones y alerta desde 40; "
-                + "precaución desde 5 RST entrantes y alerta desde 20; precaución desde 10 RST salientes; "
-                + "precaución desde 2 fallos de conexión y alerta desde 8."));
+        body.add(detailText("Umbrales en unos 3 s: retransmisiones 10 (precaución) y 40 (alerta), RST entrantes 5 y 20, "
+                + "RST salientes 10, fallos de conexión 2 y 8."));
         return detailBody(body);
     }
 
@@ -242,7 +246,7 @@ public final class DeepPane {
             if ("BFE".equals(service.name()) != bfe) continue;
             String description = service.display() + " · " + service.stateText() + " · " + service.startTypeText();
             String warning = "la plataforma de filtrado WFP está caída: la red se rompe de formas confusas";
-            String tip = description + (bfe && service.stopped() ? " — " + warning : "");
+            String tip = description + (bfe && service.stopped() ? " · " + warning : "");
             Label name = colored(service.name(), SCALE_LABEL, Tone.TEXT);
             name.getStyleClass().add("nx-bold");
             name.setMinWidth(Region.USE_PREF_SIZE);
@@ -253,7 +257,7 @@ public final class DeepPane {
             body.add(row);
             if (bfe && service.stopped()) body.add(detailText(warning));
             if (!wifiPresent && "WlanSvc".equals(service.name()) && service.stopped())
-                body.add(detailText("WlanSvc está detenido, pero no se detectó Wi-Fi; no cuenta como falla en el resumen de servicios."));
+                body.add(detailText("WlanSvc está detenido sin Wi-Fi presente y no cuenta como falla."));
         }
         return detailBody(body);
     }
@@ -263,9 +267,9 @@ public final class DeepPane {
         List<Node> body = new ArrayList<>(List.of(styled("Conteos", "nx-table-head"),
                 detailRow("LocalMachine", Integer.toString(roots.lmTotal()), false),
                 detailRow("CurrentUser", Integer.toString(roots.cuTotal()), false),
-                detailRow("Heredadas", roots.outsideBaseline().size() + " · fuera de la referencia cacerts del JDK; raíces heredadas de Windows", false),
+                detailRow("Heredadas", roots.outsideBaseline().size() + " · fuera de cacerts del JDK", false),
                 detailRow("Caducadas", Integer.toString(roots.expired()), false),
-                detailRow("Instaladas por el usuario", roots.userInstalled().size() + " · raíces exclusivas de CurrentUser", false),
+                detailRow("Instaladas por el usuario", roots.userInstalled().size() + " · solo en CurrentUser", false),
                 detailRow("Sospechosas", Integer.toString(roots.suspicious().size()), false)));
         DateTimeFormatter date = DateTimeFormatter.ofPattern("dd/MM/yyyy").withZone(ZoneId.systemDefault());
         for (boolean user: new boolean[]{true, false}) {
@@ -277,7 +281,7 @@ public final class DeepPane {
                 title.setWrapText(true);
                 title.setMinHeight(Region.USE_PREF_SIZE);
                 VBox details = card(8, title, styled("ROOT · " + certificate.store(), "nx-sub"),
-                        styled("Validez: " + date.format(certificate.notBefore()) + " — " + date.format(certificate.notAfter())
+                        styled("Validez: " + date.format(certificate.notBefore()) + " a " + date.format(certificate.notAfter())
                                 + (certificate.expired() ? " · Caducado" : ""), "nx-sub"));
                 String[][] fields = {{"Sujeto", certificate.subject()}, {"Emisor", certificate.issuer()},
                         {"Huella SHA-1", certificate.thumbprint()}, {"Clave pública SHA-256 (SPKI)", certificate.spki()}};

@@ -11,6 +11,8 @@ import mx.nexus.diagnosis.component.Pmtu;
 import mx.nexus.diagnosis.component.ProxyConfig;
 import mx.nexus.diagnosis.component.SystemInfo;
 import mx.nexus.diagnosis.data.Asn;
+import mx.nexus.diagnosis.data.Check;
+import mx.nexus.diagnosis.data.CheckStatus;
 import mx.nexus.diagnosis.data.Computer;
 import mx.nexus.diagnosis.data.AssignedIp;
 import mx.nexus.diagnosis.data.CachedMtu;
@@ -43,8 +45,7 @@ import javafx.scene.Node;
 
 import static mx.nexus.diagnosis.ui.components.Components.*;
 
-// VISTA DE RUTA Y ENLACE: DOBLE PILA, ADAPTADORES, RUTAS, MTU, WI-FI Y ANOMALÍAS LAN.
-// CONSTRUYE EL ÁRBOL UNA VEZ Y EXPONE NODOS MUTABLES QUE EL CONTROLADOR ACTUALIZA EN VIVO.
+/** Vista de ruta y enlace con doble pila, adaptadores, rutas, MTU, Wi-Fi y anomalías LAN, cuyos nodos mutables actualiza el controlador en vivo. */
 public final class NetworkPathPane {
 
     // TABLA DE CONEXION POR FAMILIA DE HAPPY EYEBALLS: UN ANCLA POR FILA CON SUS PIERNAS v4/v6
@@ -121,9 +122,10 @@ public final class NetworkPathPane {
     private Consumer<Detail> detailAction = detail -> {};
     private State lanAccessState = State.NEUTRAL, lanGatewayState = State.NEUTRAL,
             lanDhcpState = State.NEUTRAL, lanTrafficState = State.NEUTRAL;
-    private String lanDhcpText = "DHCP: —", lanDhcpTip = "Auditoría DHCP sin medir";
+    private String lanDhcpText = "DHCP: -", lanDhcpTip = "Auditoría DHCP sin medir";
     private State pmtuState = State.NEUTRAL, routesState = State.NEUTRAL, nicState = State.NEUTRAL;
 
+    /** Crea el panel y reporta avisos al destino indicado. */
     public NetworkPathPane(NoticeSink notices) {
         this.notices = notices;
         cardDual = dualCard();
@@ -131,27 +133,33 @@ public final class NetworkPathPane {
         cardWifi = wifiCard();
     }
 
+    /** Devuelve el nodo de adaptadores. */
     public Node adaptersNode() {
         return cardAdapters;
     }
 
+    /** Devuelve el nodo de doble pila. */
     public Node dualNode() {
         return cardDual;
     }
 
+    /** Devuelve el nodo de Wi-Fi. */
     public Node wifiNode() {
         return cardWifi;
     }
 
+    /** Registra la acción de editar la IP de un adaptador. */
     public void ipEditAction(Consumer<Adapter> action) {
         ipEditAction = action == null ? nic -> {} : action;
     }
 
+    /** Registra las acciones de ajustes y de informe de un adaptador. */
     public void adapterActions(Consumer<Adapter> settings, Consumer<Adapter> report) {
         adapterSettingsAction = settings == null ? nic -> {} : settings;
         adapterReportAction = report == null ? nic -> {} : report;
     }
 
+    /** Registra la acción de elegir el adaptador de pruebas. */
     public void testAdapterAction(Consumer<Adapter> action) {
         testAdapterAction = action == null ? nic -> {} : action;
     }
@@ -161,7 +169,7 @@ public final class NetworkPathPane {
         detailAction = action == null ? detail -> {} : action;
     }
 
-    // LA SELECCION ES GLOBAL; LOS PANELES CONSERVAN SUS NODOS AL ACTUALIZAR EL ESTADO DEL LATCH.
+    /** Marca el adaptador de pruebas, una selección global que conserva los nodos de los paneles. */
     public void updateTestAdapter(String guid) {
         String nextGuid = guid == null ? "" : guid;
         boolean changed = !testAdapterGuid.equals(nextGuid);
@@ -179,7 +187,7 @@ public final class NetworkPathPane {
         if (changed) rebuildAdapterTable();
     }
 
-    // LAS DIVISIONES DEL PANEL VISIBLE REFLUYEN EN 2 O 1 COLUMNAS SOLO AL CRUZAR EL UMBRAL
+    /** Reacomoda las divisiones del panel visible en 2 o 1 columnas solo al cruzar el umbral. */
     public void reflow(double width) {
         int nextAdapterCols = width >= 620 ? 2 : 1;
         if (adapterCols == nextAdapterCols) return;
@@ -213,9 +221,10 @@ public final class NetworkPathPane {
         updateVerdict(eyeV, State.NEUTRAL, "Happy Eyeballs", "Happy Eyeballs: Sin medir");
         Table eyeballs = table(EYE_COLS);
         eyeTable = eyeballs.rows();
-        eyeTable.getChildren().add(hint("Sin datos de Happy Eyeballs"));
+        eyeTable.getChildren().add(hint("Sin datos"));
         view.<VBox>node("body").getChildren().add(eyeballs.node());
-        return card(view.root(), I_GLOBE, "Doble pila / IPv6", styled("Salud de la IPv6", "nx-sub"), null);
+        return info(card(view.root(), I_GLOBE, "Doble pila / IPv6", null, null),
+                "Salud de la IPv6: conexiones TCP y TLS por IPv4 e IPv6 (Happy Eyeballs), puerta de enlace, DNS y salida pública.");
     }
 
     // UN SOLO BLOQUE: CABECERA CON EL CONTEO DE CONECTADOS, SELECTOR DE DISPOSITIVO Y EL PANEL DEL ELEGIDO
@@ -245,6 +254,8 @@ public final class NetworkPathPane {
         wifiV = verdictRow();
         wifiV.value().setWrapText(true);
         wifiV.pill().node.setMaxWidth(Double.MAX_VALUE);
+        // A TODO EL ANCHO Y CON TEXTO QUE SE PARTE, UNA CAPSULA SE DEFORMA: ESTE VEREDICTO USA ESQUINAS DE CAJA
+        wifiV.pill().node.getStyleClass().add("nx-wide");
         HBox.setHgrow(wifiV.value(), Priority.ALWAYS);
         // SOPORTE DE CAPTURA VISUAL: PERMITE ABRIR UNA PESTANA SIN AUTOMATIZAR LA VENTANA JAVAFX
         String requestedTab = Installation.env("NEXUS_WIFI_TAB");
@@ -270,12 +281,12 @@ public final class NetworkPathPane {
         wifiPage = view.node("page");
         view.<VBox>node("body").getChildren().addAll(0, List.of(wifiV.pill().node, wifiTabs.node()));
         renderWifiPage();
-        return card(view.root(), I_WIFI, "Wi-Fi", styled("Radio, enlace, espectro y señal", "nx-sub"), null);
+        return info(card(view.root(), I_WIFI, "Wi-Fi", null, null), "Radio, enlace, espectro y señal leídos de la caché WLAN de Windows.");
     }
 
     // ---- ACTUALIZACIONES ----
 
-    // FUSIONA LAS SEÑALES DE CONEXION EN EL BLOQUE DEL ADAPTADOR CORRESPONDIENTE
+    /** Fusiona las señales de conexión de la LAN en el bloque del adaptador correspondiente. */
     public void updateLan(LanAnomalies lan) {
         if (lan != null && lastLan != null && lan.at() < lastLan.at()) return;
         if (sameLanDisplay(lastLan, lan)) {
@@ -288,7 +299,7 @@ public final class NetworkPathPane {
             lanGatewayState = State.NEUTRAL;
             lanDhcpState = State.NEUTRAL;
             lanTrafficState = State.NEUTRAL;
-            lanDhcpText = "DHCP: —";
+            lanDhcpText = "DHCP: -";
             lanDhcpTip = "Auditoría DHCP sin medir";
             notices.update("connection-ipv4", "Asignación IPv4", State.NEUTRAL, false, cardAdapters);
             notices.update("connection-gateway", "Puerta de enlace", State.NEUTRAL, false, cardAdapters);
@@ -317,7 +328,7 @@ public final class NetworkPathPane {
         LanAnomalies.DhcpScan dhcp = lan.dhcp();
         int responders = dhcp == null ? 0 : dhcp.servers().size();
         boolean configurationsDiffer = DhcpProbe.divergent(dhcp);
-        lanDhcpText = dhcp != null && dhcp.attempted() && dhcp.error().isBlank() ? "DHCP: " + responders : "DHCP: —";
+        lanDhcpText = dhcp != null && dhcp.attempted() && dhcp.error().isBlank() ? "DHCP: " + responders : "DHCP: -";
         if (dhcp == null || !dhcp.attempted()) {
             lanDhcpState = State.NEUTRAL;
             lanDhcpTip = "La auditoría DHCP necesita el diagnóstico profundo automático y permisos de administrador";
@@ -385,7 +396,7 @@ public final class NetworkPathPane {
         return true;
     }
 
-    // DOBLE PILA (VEREDICTO GRUESO) + Eyeballs (VEREDICTO FINO ACCIONABLE) + TABLA POR ANCLA
+    /** Actualiza la doble pila con su veredicto grueso, el fino de Happy Eyeballs y la tabla por ancla. */
     public void updateDualStack(DualStack.Assessment ds, Eyeballs.Report eye, long stamp) {
         if (ds == null) {
             updateVerdict(dualV, State.NEUTRAL, "Sin medir", "Doble pila sin medir");
@@ -394,66 +405,97 @@ public final class NetworkPathPane {
             signal(dualDnsV, "DNS", null);
             signal(dualEgressV, "Egreso", null);
             updateVerdict(eyeV, State.NEUTRAL, "Happy Eyeballs", "Happy Eyeballs: Sin medir");
-            eyeTable.getChildren().setAll(hint("Sin datos de Happy Eyeballs"));
+            eyeTable.getChildren().setAll(hint("Sin datos"));
             boxState(cardDual, State.NEUTRAL);
-            notices.update("dual-stack", "Doble pila", State.NEUTRAL, false, cardDual);
+            notices.update("internet", "Internet", State.NEUTRAL, false, cardDual, "Sin medir");
+            notices.update("ipv6", "IPv6", State.NEUTRAL, false, cardDual, "Sin medir");
+            notices.update("dual-stack", "Doble pila", State.NEUTRAL, false, cardDual, "Sin medir");
+            notices.update("eyeballs", "Happy Eyeballs", State.NEUTRAL, false, eyeV.pill().node, "Sin medir");
             return;
         }
-        State dualState = PathVerdict.dualStackState(ds.verdict());
-        updateVerdict(dualV, dualState, dualText(ds.verdict()),
-                "IPv6 global: " + yesNo(ds.hasGlobalV6()) + " · puerta de enlace IPv6: " + yesNo(ds.hasV6Gateway())
-                        + " · DNS IPv6: " + yesNo(ds.hasV6Dns()) + " · egreso IPv6: " + yesNo(ds.v6Egress()));
-        signal(dualGlobalV, "Global", ds.hasGlobalV6());
-        signal(dualGatewayV, "Puerta de enlace", ds.hasV6Gateway());
-        signal(dualDnsV, "DNS", ds.hasV6Dns());
-        signal(dualEgressV, "Egreso", ds.v6Egress());
-        Eyeballs.Verdict ev = ds.eye();
-        State eyeState = PathVerdict.eyeState(ev);
-        updateVerdict(eyeV, eyeState, "Happy Eyeballs", "Happy Eyeballs: " + eyeText(ev) + "\n"
-                + (eye != null ? "IPv4 " + Text.msOrDash(eye.v4AvgMs()) + " · IPv6 " + Text.msOrDash(eye.v6AvgMs())
-                        + " (IPv4 correctas: " + eye.v4Ok() + " · IPv6 correctas: " + eye.v6Ok() + "/" + eye.v6Resolved() + ")"
-                        : "Sin reporte de Happy Eyeballs"));
+        // INTERNET POR IPv4: BASTA UN CONNECT TCP:443. SIN NINGUNA PIERNA IPv4 RESUELTA FALLA EL DNS, NO LA SALIDA
+        final boolean v4Resolved = eye != null && eye.races().stream().anyMatch(race -> race.v4() != null && race.v4().resolved());
+        final boolean internetMeasured = eye != null && (eye.v4Ok() > 0 || v4Resolved);
+        final State internet = !internetMeasured ? State.NEUTRAL : eye.v4Ok() > 0 ? State.GOOD : State.BAD;
+        // IPv6: SIN DIRECCION GLOBAL LA RED NO LA OFRECE (NO APLICA, NUNCA ES ERROR). CON DIRECCION PERO SIN RUTA ESTA ROTA
+        final boolean offered = ds.hasGlobalV6();
+        final State ipv6 = !offered ? State.DISABLED : ds.hasV6Gateway() ? State.GOOD : State.BAD;
+        final String ipv6Text = !offered ? "La red no ofrece IPv6" : ds.hasV6Gateway() ? "IPv6 global con ruta" : "IPv6 sin ruta por defecto";
+        final State dualState = PathVerdict.dualStackState(ds.verdict());
+        final Eyeballs.Verdict ev = ds.eye();
+        final State eyeState = PathVerdict.eyeState(ev);
+        final String eyeSummary = ev == null ? "Sin medir" : eyeText(ev);
+        // EL MISMO ARBOL DE PRUEBAS DECIDE QUE PILDORAS QUEDAN EN GRIS: DOBLE PILA DEPENDE DE LA IPv6 Y HAPPY EYEBALLS ADEMAS
+        // DE INTERNET POR IPv4
+        final Map<Check, CheckStatus> local = Check.resolve(Map.of(
+                Check.INTERNET, CheckStatus.of(Check.INTERNET, internet, internetMeasured, "Sin salida IPv4"),
+                Check.IPV6, CheckStatus.of(Check.IPV6, ipv6, true, ipv6Text),
+                Check.DUAL_STACK, CheckStatus.of(Check.DUAL_STACK, dualState, true, dualText(ds.verdict())),
+                Check.EYEBALLS, CheckStatus.of(Check.EYEBALLS, eyeState, ev != null, eyeSummary)));
+        final CheckStatus dualStatus = local.get(Check.DUAL_STACK), eyeStatus = local.get(Check.EYEBALLS);
+        final String dualTip = "IPv6 global: " + yesNo(ds.hasGlobalV6()) + " · puerta de enlace IPv6: " + yesNo(ds.hasV6Gateway())
+                + " · DNS IPv6: " + yesNo(ds.hasV6Dns()) + " · egreso IPv6: " + yesNo(ds.v6Egress());
+        updateVerdict(dualV, dualStatus.blocked() ? State.DISABLED : dualState, dualText(ds.verdict()),
+                dualStatus.blocked() ? dualStatus.summary() + " · " + dualTip : dualTip);
+        if (offered) {
+            signal(dualGlobalV, "Global", true);
+            signal(dualGatewayV, "Puerta de enlace", ds.hasV6Gateway());
+            signal(dualDnsV, "DNS", ds.hasV6Dns());
+            signal(dualEgressV, "Egreso", ds.v6Egress());
+        } else for (final VerdictRow line: List.of(dualGlobalV, dualGatewayV, dualDnsV, dualEgressV))
+            updateVerdict(line, State.DISABLED, line.value().getText(), line.value().getText() + ": " + ipv6Text);
+        updateVerdict(eyeV, eyeStatus.blocked() ? State.DISABLED : eyeState, "Happy Eyeballs", eyeStatus.blocked()
+                ? "Happy Eyeballs: " + eyeStatus.summary()
+                : "Happy Eyeballs: " + eyeSummary + "\n" + (eye != null ? "IPv4 " + Text.msOrDash(eye.v4AvgMs()) + " · IPv6 "
+                        + Text.msOrDash(eye.v6AvgMs()) + " (IPv4 correctas: " + eye.v4Ok() + " · IPv6 correctas: " + eye.v6Ok()
+                        + "/" + eye.v6Resolved() + ")" : "Sin reporte de Happy Eyeballs"));
         List<Node> rows = new ArrayList<>();
         if (eye != null) for (Eyeballs.Race race: eye.races())
             rows.add(columnRow(true, EYE_COLS, tip(colored(race.host(), SCALE_LABEL, Tone.TEXT), race.host()),
                     legCell(race.v4()), legCell(race.v6())));
         if (rows.isEmpty()) rows.add(hint("Sin carreras registradas"));
         eyeTable.getChildren().setAll(rows);
-        State overall = State.worst(true, dualState, eyeState);
-        boxState(cardDual, overall);
-        notices.update("dual-stack", "Doble pila", overall, true, cardDual);
+        // SIN IPv6 LA TARJETA QUEDA GRIS SALVO QUE LA SALIDA IPv4 FALLE. CON IPv6 PINTA EL PEOR DE SUS PRUEBAS
+        boxState(cardDual, !offered ? (internet == State.BAD ? State.BAD : State.DISABLED) : internetMeasured
+                ? State.worst(true, internet, ipv6, dualState, eyeState) : State.worst(true, ipv6, dualState, eyeState));
+        notices.update("internet", "Internet", internet, internetMeasured, cardDual,
+                !internetMeasured ? "Sin medir" : internet == State.GOOD ? "Salida IPv4 correcta" : "Sin salida IPv4");
+        notices.update("ipv6", "IPv6", ipv6, true, cardDual, ipv6Text);
+        notices.update("dual-stack", "Doble pila", dualState, true, cardDual, dualText(ds.verdict()));
+        notices.update("eyeballs", "Happy Eyeballs", eyeState, ev != null, eyeV.pill().node, eyeSummary);
     }
 
     // CELDA DE PIERNA (RECONSTRUIDA, NO CONMUTADA): GLIFO DE FORMA + TEXTO, AMBOS CON COLOR DE ESTADO
     private static HBox legCell(Eyeballs.Leg l) {
         State st = PathVerdict.legState(l);
-        Label t = styled(l == null || !l.resolved() ? "—" : l.connected() ? l.connectMs() + " ms" : "Sin conexión", "nx-cell");
+        Label t = styled(l == null || !l.resolved() ? "-" : l.connected() ? l.connectMs() + " ms" : "Sin conexión", "nx-cell");
         tint(t, st);
         HBox h = new HBox(5, icon(stateGlyph(st), 18, Tone.of(st)), t);
         h.setAlignment(Pos.CENTER_LEFT);
         return tip(h, PathVerdict.legText(l));
     }
 
-    // PMTU: null = SIN MEDIR; UNKNOWN = NO DISPONIBLE (OFFLINE/SIN ICMP); RESTO = MEDIDO. SOLO ALIMENTA EL ESTADO Y SU AVISO
+    /** Actualiza la MTU de ruta, donde null es sin medir y UNKNOWN es no disponible. */
     public void updatePmtu(Pmtu.PathMtu pm, int mtuV4) {
         pmtuState = pm == null ? State.NEUTRAL : PathVerdict.pmtuState(pm, mtuV4);
         updateAdaptersState();
         notices.update("pmtu", "MTU de ruta", pmtuState, pm != null && !Pmtu.UNKNOWN.equals(pm.verdict()), cardAdapters);
     }
 
-    // CACHE PMTU DEL KERNEL: ACTUALIZA LAS IP SIN CONFUNDIRLA CON NlMtu DEL ADAPTADOR.
+    /** Actualiza la caché PMTU del kernel por IP, distinta de la MTU del adaptador. */
     public void updatePathMtus(Iphlp.PathSnapshot snapshot) {
         pathMtus = snapshot == null ? new Iphlp.PathSnapshot(false, List.of()) : snapshot;
         rebuildAdapterTable();
     }
 
-    // ALMACENA LOS DRIVERS, LA SALUD DEL NIC PRIMARIO (TASAS DE ERROR) Y EL AÑO, Y RECONSTRUYE LA TABLA
+    /** Actualiza el NIC primario con sus tasas de error, los dispositivos y el año del driver, y reconstruye la tabla. */
     public void updateNic(SystemInfo.NicHealth primary, List<NicHardware.NicDevice> devices, int year, long stamp) {
         lastHealth = primary;
         lastDevices = devices;
         rebuildAdapterTable();
     }
 
+    /** Actualiza la identidad pública asociada al adaptador. */
     public void updateIdentity(PublicIdentity identity, String guid, String v6Guid) {
         String nextGuid = guid == null ? "" : guid;
         if (!identityGuid.isBlank() && !identityGuid.equalsIgnoreCase(nextGuid)) cgnatReasons.clear();
@@ -463,16 +505,19 @@ public final class NetworkPathPane {
         rebuildAdapterTable();
     }
 
+    /** Agrega un criterio CGNAT cumplido. */
     public void cgnat(TopologyUpstream.CgnatCriterion reason) {
         if (reason != null) cgnatReasons.add(reason);
         rebuildAdapterTable();
     }
 
+    /** Actualiza la etiqueta del ASN de salida. */
     public void updateEgressAsn(String label) {
         egressAsn = label == null ? "" : label;
         rebuildAdapterTable();
     }
 
+    /** Actualiza los proveedores públicos por IP. */
     public void updatePublicProviders(Map<Ip, Asn> providers) {
         Map<Ip, Asn> normalized = new LinkedHashMap<>(providers == null ? Map.of() : publicProviders);
         if (providers != null) providers.forEach((ip, provider) -> {
@@ -482,14 +527,14 @@ public final class NetworkPathPane {
         rebuildAdapterTable();
     }
 
-    // EL PROXY DEL SISTEMA ES GLOBAL: ACTIVA LA PILDORA VPN / PROXY DE TODOS LOS ADAPTADORES
+    /** Actualiza el proxy del sistema, que es global y activa la píldora VPN y proxy de todos los adaptadores. */
     public void updateProxy(ProxyConfig.ProxyState state) {
         if (Objects.equals(proxy, state)) return;
         proxy = state;
         rebuildAdapterTable();
     }
 
-    // WIFI: RESUMEN EN VIVO Y TRES VISTAS QUE CONSERVAN TAB Y BSSID SELECCIONADO ENTRE REFRESCOS
+    /** Actualiza el Wi-Fi con su resumen en vivo y tres vistas que conservan la pestaña y el BSSID seleccionados. */
     public void updateWifi(WifiState w, long stamp) {
         if (stamp < lastWifiAt) return;
         lastWifiAt = stamp;
@@ -497,10 +542,12 @@ public final class NetworkPathPane {
         wifiPoints = w == null || !w.present() ? List.of() : w.accessPoints();
         refreshWifiChoices(w);
         if (w == null || !w.present()) {
-            updateVerdict(wifiV, State.NEUTRAL, w == null ? "Sin datos" : "No disponible", "No hay interfaz WLAN presente");
+            // UN EQUIPO SOLO CABLEADO NO TIENE WI-FI QUE PROBAR: LA TARJETA QUEDA GRIS, NUNCA COMO ERROR
+            final State absent = w == null ? State.NEUTRAL : State.DISABLED;
+            updateVerdict(wifiV, absent, w == null ? "Sin datos" : "No disponible", "No hay interfaz WLAN presente");
             renderWifiPage();
-            boxState(cardWifi, State.NEUTRAL);
-            notices.update("wifi", "Wi-Fi", State.NEUTRAL, w != null, cardWifi);
+            boxState(cardWifi, absent);
+            notices.update("wifi", "Wi-Fi", absent, w != null, cardWifi, w == null ? "Sin medir" : "Sin adaptador Wi-Fi");
             return;
         }
         State congestion = State.NEUTRAL;
@@ -517,7 +564,8 @@ public final class NetworkPathPane {
         }
         renderWifiPage();
         boxState(cardWifi, congestion);
-        notices.update("wifi", "Congestión Wi-Fi", congestion, true, cardWifi);
+        notices.update("wifi", "Congestión Wi-Fi", congestion, true, cardWifi, !w.connected() || w.link() == null ? "Sin asociar"
+                : congestion == State.GOOD ? "Canal sin congestión" : "Canal congestionado");
     }
 
     private void renderWifiPage() {
@@ -534,7 +582,7 @@ public final class NetworkPathPane {
     }
 
     private Node wifiApsPage() {
-        if (lastWifi == null || !lastWifi.present()) return hint("Sin datos del radio Wi-Fi");
+        if (lastWifi == null || !lastWifi.present()) return hint("Sin datos");
         if (wifiPoints.isEmpty()) return hint("Sin puntos de acceso en la caché de Windows");
         if (wifiApTable == null) wifiApTable = table(WIFI_AP_COLS).vertical(218);
         List<Node> rows = new ArrayList<>();
@@ -567,7 +615,7 @@ public final class NetworkPathPane {
     }
 
     private Node wifiChannelsPage() {
-        if (lastWifi == null || !lastWifi.present()) return hint("Sin datos del radio Wi-Fi");
+        if (lastWifi == null || !lastWifi.present()) return hint("Sin datos");
         if (wifiChannelsRoot == null) {
             FxmlView view = new FxmlView("/ui/components/wifi-channels.fxml");
             wifiChannelsRoot = view.root();
@@ -674,7 +722,7 @@ public final class NetworkPathPane {
         wifiPercent.setText(percent + "%");
         wifiDbm.setText(ap.rssiDbm() + " dBm");
         wifiChannels.setText(String.join(" · ", ap.bands().stream().map(band -> shortBand(band.band()) + ": " + (band.channels().isEmpty()
-                ? "—" : String.join("/", band.channels().stream().map(String::valueOf).toList()))).toList()));
+                ? "-" : String.join("/", band.channels().stream().map(String::valueOf).toList()))).toList()));
         tip(wifiChannels, "Canales por banda: " + wifiChannels.getText());
         wifiMeter.setProgress(percent / 100.0);
         tint(wifiQuality, state);
@@ -791,7 +839,7 @@ public final class NetworkPathPane {
         return Math.round(kbps / 1_000.0) + " Mbps";
     }
 
-    // ADAPTADORES + TUNELES RAS + RUTAS POR DEFECTO Y AVISO DE CONFLICTO MULTI-GATEWAY
+    /** Actualiza los adaptadores, los túneles RAS, las rutas por defecto y el aviso de conflicto multi-gateway. */
     public void updateRoutes(Adapter.Snapshot snap, List<Iphlp.IfStats> ifStats, List<Ras.Connection> tunnels, long stamp) {
         if (stamp < lastHeaderAt) return;
         lastHeaderAt = stamp;
@@ -809,7 +857,7 @@ public final class NetworkPathPane {
             return;
         }
         boolean conflict = snap.defaultRouteConflictV4();
-        routeConflict.setText(conflict ? "Conflicto: varias puertas de enlace IPv4 con la misma métrica; Windows no puede elegir una" : "");
+        routeConflict.setText(conflict ? "Conflicto: varias puertas de enlace IPv4 con la misma métrica. Windows no puede elegir una" : "");
         show(routeConflict, conflict);
         boolean hasDefault = AdapterFacts.owner(snap, ifStats, false) != null || AdapterFacts.owner(snap, ifStats, true) != null;
         routesState = conflict || !hasDefault ? State.BAD : State.GOOD;
@@ -818,7 +866,7 @@ public final class NetworkPathPane {
         rebuildAdapterTable();
     }
 
-    // FUSIONA LA ULTIMA FOTO DE RED CON HARDWARE, TUNELES Y ANOMALIAS; LA CLAVE guid|ifIndex IDENTIFICA LA FILA ENTRE REFRESCOS
+    // FUSIONA LA ULTIMA FOTO DE RED CON HARDWARE, TUNELES Y ANOMALIAS. LA CLAVE guid|ifIndex IDENTIFICA LA FILA ENTRE REFRESCOS
     private void rebuildAdapterTable() {
         if (lastSnap == null) return;
         egressV4 = AdapterFacts.effective(lastSnap, lastIfStats, false);
@@ -864,7 +912,7 @@ public final class NetworkPathPane {
             adaptersTable.getChildren().setAll(hint("Sin adaptadores"));
             return;
         }
-        // EL SELECTOR SOLO SE RECREA SI CAMBIAN LAS CLAVES; LA SELECCION SIGUE A SU CLAVE O VUELVE A LA PRIMERA (SALIDA IPv4)
+        // EL SELECTOR SOLO SE RECREA SI CAMBIAN LAS CLAVES. LA SELECCION SIGUE A SU CLAVE O VUELVE A LA PRIMERA (SALIDA IPv4)
         List<String> keys = rows.keySet().stream().filter(key -> showDisconnected || online.isEmpty()
                 || online.contains(key) || rows.get(key).owns(testAdapterGuid)).toList();
         boolean marked = showDisconnected || keys.stream().anyMatch(key -> !online.contains(key));
@@ -876,7 +924,7 @@ public final class NetworkPathPane {
             adapterSelector.node().setId("adapter-selector");
         }
         show(adapterSelector.node(), selectorKeys.size() > 1);
-        // LOS MARCADORES SOLO APARECEN AL MOSTRAR DESCONECTADOS; SE REFRESCAN AUN SI LAS CLAVES NO CAMBIAN
+        // LOS MARCADORES SOLO APARECEN AL MOSTRAR DESCONECTADOS. SE REFRESCAN AUN SI LAS CLAVES NO CAMBIAN
         for (String key: selectorKeys) {
             ToggleButton option = adapterSelector.button(key);
             String name = Text.dash(rows.get(key).health().nic().friendly());
@@ -900,7 +948,7 @@ public final class NetworkPathPane {
         showAdapter();
     }
 
-    // MUESTRA SOLO EL PANEL ELEGIDO; LO RECREA SI CAMBIO LO QUE MUESTRA Y REFRESCA EN SITIO LOS PAQUETES ACUMULADOS
+    // MUESTRA SOLO EL PANEL ELEGIDO. LO RECREA SI CAMBIO LO QUE MUESTRA Y REFRESCA EN SITIO LOS PAQUETES ACUMULADOS
     private void showAdapter() {
         String key = adapterSelector.value();
         AdapterHeaderModel.Row row = rowsByKey.get(key);
@@ -940,7 +988,7 @@ public final class NetworkPathPane {
     }
 
     // UN PANEL POR ADAPTADOR CON DOS DIVISIONES (ADAPTADOR E IP). LOS TUNELES EMBEBIDOS SUMAN SUS IP, DEGRADAN LA MTU
-    // Y, SI LLEVAN LA SALIDA, SOBRESCRIBEN PUERTAS DE ENLACE Y RUTAS; MEDIO, BUS, ENLACE Y CONTADORES SON DEL PORTADOR
+    // Y, SI LLEVAN LA SALIDA, SOBRESCRIBEN PUERTAS DE ENLACE Y RUTAS. MEDIO, BUS, ENLACE Y CONTADORES SON DEL PORTADOR
     private AdapterRowView adapterRow(AdapterHeaderModel.Row row, String key) {
         FxmlView view = new FxmlView("/ui/components/adapter-panel.fxml");
         Adapter n = row.health().nic();
@@ -950,7 +998,7 @@ public final class NetworkPathPane {
         int media = st != null ? st.mediaConnectState() : -1;
         State mediaState = st == null ? n.up() ? State.GOOD : State.NEUTRAL : PathVerdict.mediaState(media);
         String mediaText = media == 1 ? "Conectado" : n.up() ? "Activo" : "Desconectado";
-        String bus = dev != null && !dev.busType().isBlank() ? dev.busType() : "—";
+        String bus = dev != null && !dev.busType().isBlank() ? dev.busType() : "-";
         Adapter tunnelV4 = egressTunnel(row, false), tunnelV6 = egressTunnel(row, true);
         Adapter ownerV4 = tunnelV4 == null ? n : tunnelV4, ownerV6 = tunnelV6 == null ? n : tunnelV6;
         boolean identityOwner = row.effectiveV4() && row.owns(identityGuid);
@@ -1000,7 +1048,7 @@ public final class NetworkPathPane {
                     + Text.dash(tunnel.friendly()) + ": " + n.mtuV6() + " → " + tunnel.mtuV6() + " (IPv6)");
         }
         String mtuText = "IPv4 " + mtu(mtuV4) + " / IPv6 " + mtu(mtuV6);
-        Node[] values = {n.mac() == null ? valueLine("—", null, "Sin MAC de 48 bits", Tone.SUBTLE, null)
+        Node[] values = {n.mac() == null ? valueLine("-", null, "Sin MAC de 48 bits", Tone.SUBTLE, null)
                 : valueLine(n.mac().text(), n.mac().text(), null, Tone.SOFT, null), providers,
                 valueLine(mtuText, null, degraded.isEmpty() ? mtuText : mtuText + "\n" + String.join("\n", degraded), Tone.SOFT, null),
                 counterCell(row.health(), true), counterCell(row.health(), false), unicastCell(row),
@@ -1031,10 +1079,15 @@ public final class NetworkPathPane {
         String role = routed ? "Windows prefiere este adaptador para al menos una familia"
                 : n.up() ? "Otro adaptador ya cumple el rol de ruta predeterminada" : "El adaptador no está operativo";
         FlowPane status = view.node("status");
+        // LA REJILLA MIDE LA DIVISION CON prefHeight(-1): SIN ESTO LA TIRA ESTIMA SUS FILAS A 400 px Y NO A SU ANCHO REAL
+        status.widthProperty().addListener((observable, before, width) -> {
+            if (width.doubleValue() > 0 && Math.abs(status.getPrefWrapLength() - width.doubleValue()) > 0.5)
+                status.setPrefWrapLength(width.doubleValue());
+        });
         status.getChildren().add(detailPill("adapter-link", routed ? mediaState : State.NEUTRAL,
                 routed ? mediaText : mediaText + " · secundario", role
-                        + "\nEste estado describe la ruta automática de Windows; el botón de pruebas selecciona su interfaz de salida.",
-                () -> detailAction.accept(new Detail(I_NETWORK, "Conexión · " + name, "Detalle del sondeo y la conexión",
+                        + "\nEste estado describe la ruta automática de Windows. El botón de pruebas selecciona su interfaz de salida.",
+                () -> detailAction.accept(new Detail(I_NETWORK, "Conexión · " + name, null,
                         linkDetail(rowsByKey.getOrDefault(key, row)), 620, 480))));
         boolean ownTunnel = row.category() == Adapter.Category.TUNNEL && (n.up() || routed);
         List<String> vpnTip = new ArrayList<>();
@@ -1044,12 +1097,12 @@ public final class NetworkPathPane {
         if (proxy != null) for (ProxyConfig.Proxy config: proxy.configs())
             if (config.enabled()) vpnTip.add("Proxy del sistema " + config.source() + " → " + Text.dash(config.server()));
         boolean vpn = !vpnTip.isEmpty();
-        if (!vpn) vpnTip.add(proxy == null ? "Sin túneles; el proxy del sistema aún no se mide"
+        if (!vpn) vpnTip.add(proxy == null ? "Sin túneles. El proxy del sistema aún no se mide"
                 : routed ? "La salida a Internet no usa túneles ni proxy del sistema" : "Sin túneles ni proxy del sistema");
         boolean dhcpMeasurable = lanApplicable(row) && row.effectiveV4();
-        // CONFLICTOS: SIN MEDIR O FUERA DE ETHERNET/WI-FI QUEDA NEUTRAL; MEDIDO VALE EL PEOR NIVEL O VERDE SIN EVIDENCIA
+        // CONFLICTOS: SIN MEDIR O FUERA DE ETHERNET/WI-FI QUEDA NEUTRAL. MEDIDO VALE EL PEOR NIVEL O VERDE SIN EVIDENCIA
         State conflictState = State.NEUTRAL;
-        String conflictCount = "—", conflictTip;
+        String conflictCount = "-", conflictTip;
         if (!lanApplicable(row)) conflictTip = "El monitoreo LAN no se ejecuta sobre este tipo de interfaz";
         else if (row.conflicts().isEmpty() && (lastLan == null || lastLan.conflictLevel() == LanAnomalies.Level.UNKNOWN))
             conflictTip = lastLan == null ? "Conflictos IP sin medir" : Text.dash(lastLan.conflictReason());
@@ -1067,14 +1120,14 @@ public final class NetworkPathPane {
         status.getChildren().addAll(
                 detailPill("adapter-vpn", vpn ? State.AMBER : routed && proxy != null ? State.GOOD : State.NEUTRAL,
                         "VPN / Proxy: " + (vpn ? "Activo" : "No"), String.join("\n", vpnTip),
-                        () -> detailAction.accept(new Detail(I_NETWORK, "VPN y proxy · " + name, "Detalle del sondeo y la conexión",
+                        () -> detailAction.accept(new Detail(I_NETWORK, "VPN y proxy · " + name, null,
                                 vpnDetail(rowsByKey.getOrDefault(key, row)), 620, 480))),
-                detailPill("adapter-dhcp", dhcpMeasurable ? lanDhcpState : State.NEUTRAL, dhcpMeasurable ? lanDhcpText : "DHCP: —",
+                detailPill("adapter-dhcp", dhcpMeasurable ? lanDhcpState : State.NEUTRAL, dhcpMeasurable ? lanDhcpText : "DHCP: -",
                         dhcpTip(row), () -> detailAction.accept(new Detail(I_NETWORK, "Auditoría DHCP · " + name,
-                                "Detalle del sondeo y la conexión", dhcpDetail(rowsByKey.getOrDefault(key, row)), 620, 480))),
+                                null, dhcpDetail(rowsByKey.getOrDefault(key, row)), 620, 480))),
                 detailPill("adapter-conflicts", conflictState, "Conflictos IP / DAD / ARP: " + conflictCount, conflictTip,
                         () -> detailAction.accept(new Detail(I_NETWORK, "Conflictos IP / DAD / ARP · " + name,
-                                "Detalle del sondeo y la conexión", conflictDetail(rowsByKey.getOrDefault(key, row)), 620, 480))));
+                                null, conflictDetail(rowsByKey.getOrDefault(key, row)), 620, 480))));
 
         Button edit = iconButton(I_EDIT, "Editar IP, puerta de enlace, DNS y opciones IPv6 de " + name, () -> ipEditAction.accept(n));
         edit.setId("adapter-edit-ip");
@@ -1111,7 +1164,7 @@ public final class NetworkPathPane {
                 detailRow("Nombre", n.friendly(), false),
                 detailRow("Descripción", n.description(), false),
                 detailRow("GUID", n.guid(), true),
-                detailRow("Índice", "IPv4 " + n.ifIndex() + " · IPv6 " + (n.ipv6IfIndex() > 0 ? n.ipv6IfIndex() : "—"), false),
+                detailRow("Índice", "IPv4 " + n.ifIndex() + " · IPv6 " + (n.ipv6IfIndex() > 0 ? n.ipv6IfIndex() : "-"), false),
                 detailRow("MAC", n.mac() == null ? "Sin MAC de 48 bits" : n.mac().text(), n.mac() != null),
                 detailRow("Bus", dev == null ? "" : dev.busType(), false),
                 detailRow("Velocidad", linkSpeed(row), false),
@@ -1128,7 +1181,7 @@ public final class NetworkPathPane {
                 styled("Rol en Windows", "nx-table-head"),
                 detailText((routed ? "Windows prefiere este adaptador para al menos una familia"
                         : n.up() ? "Otro adaptador ya cumple el rol de ruta predeterminada" : "El adaptador no está operativo")
-                        + ". Este estado describe la ruta automática de Windows; el botón de pruebas selecciona su interfaz de salida.")));
+                        + ". El botón de pruebas elige aparte la interfaz de salida.")));
         for (Adapter tunnel: row.tunnels()) body.addAll(tunnelRows(tunnel));
 
         body.add(styled("Puertas de enlace y rutas", "nx-table-head"));
@@ -1155,7 +1208,7 @@ public final class NetworkPathPane {
                 && (!wanOwner.defaultV4Disabled() || halves) && row.routes().stream().anyMatch(route -> !route.v6());
         String summary;
         if (wanOwner.defaultV4Disabled() && !halves) summary = "Salida restringida: Windows deshabilitó las rutas IPv4 "
-                + "predeterminadas de esta interfaz; no es posible validar una salida directa mientras siga esa restricción";
+                + "predeterminadas de esta interfaz. No es posible validar una salida directa mientras siga esa restricción";
         else if (!eligible) summary = "No aplica: requiere una conexión activa con dirección y ruta IPv4 a Internet";
         else if (path == null) summary = "Comprobando: el validador WAN aún no mide esta conexión";
         else {
@@ -1176,10 +1229,9 @@ public final class NetworkPathPane {
             if (path.wans().isEmpty()) body.add(detailText("Sin IP públicas validadas"));
             body.add(detailRow("Última ronda", path.answered() + "/" + path.attempted() + " flujos estables · "
                     + path.destinations() + " destinos STUN", false));
-            body.add(detailText("Cada IP pública se valida con el mismo flujo UDP antes y después de trazar su ruta; una ronda parcial no la retira.\n"
-                    + "Varias IP públicas sugieren reparto WAN; un grupo de direcciones NAT/CGNAT también puede producirlas.\n"
-                    + "Una sola IP no descarta otras WAN: la afinidad por cliente o el respaldo inactivo pueden ocultarlas.\n"
-                    + "Las IP públicas no cuentan puertos WAN ni dispositivos; el mapa solo muestra las rutas privadas observadas."));
+            body.add(detailText("Cada IP pública se valida con el mismo flujo UDP antes y después de trazar su ruta.\n"
+                    + "Varias IP públicas sugieren reparto WAN o un grupo NAT/CGNAT.\n"
+                    + "Una sola IP no descarta otras WAN ocultas por afinidad o respaldo inactivo."));
         }
         return detailBody(body);
     }
@@ -1255,7 +1307,7 @@ public final class NetworkPathPane {
                     case GOOD -> "Sin riesgo";
                     case UNKNOWN -> "Sin medir";
                 }, false)));
-        // ACCESO Y TRAFICO: UNA PARTE SIN MEDIR NO DA LA LAN POR BUENA; SIN NINGUNA MEDIDA QUEDA NEUTRAL
+        // ACCESO Y TRAFICO: UNA PARTE SIN MEDIR NO DA LA LAN POR BUENA. SIN NINGUNA MEDIDA QUEDA NEUTRAL
         State lan = State.NEUTRAL;
         boolean measured = false;
         List<Node> reasons = new ArrayList<>();
@@ -1285,6 +1337,7 @@ public final class NetworkPathPane {
             case AMBER -> "con observaciones";
             case BAD -> "con problema detectado";
             case NEUTRAL -> "sin medir";
+            case DISABLED -> "no aplica";
         };
         body.add(styled("Acceso y tráfico LAN", "nx-table-head"));
         body.add(pill(lan, "LAN " + lanText, applicable ? "ARP, DAD, asignación IPv4 y presión de tráfico del adaptador"
@@ -1295,7 +1348,7 @@ public final class NetworkPathPane {
         return detailBody(body);
     }
 
-    // TUNEL: NOMBRE, DIRECCIONES Y MTU; LOS EXTREMOS EXTERIORES SOLO CUANDO RAS CONOCE LA CONEXION
+    // TUNEL: NOMBRE, DIRECCIONES Y MTU. LOS EXTREMOS EXTERIORES SOLO CUANDO RAS CONOCE LA CONEXION
     private List<Node> tunnelRows(Adapter tunnel) {
         Ras.Connection ras = lastTunnels.stream().filter(connection -> connection != null && connection.name() != null
                 && connection.name().equalsIgnoreCase(tunnel.friendly())).findFirst().orElse(null);
@@ -1309,7 +1362,7 @@ public final class NetworkPathPane {
         return rows;
     }
 
-    // TUNEL DE LA FILA QUE LLEVA HOY LA SALIDA DE LA FAMILIA; null SI LA LLEVA EL PORTADOR U OTRO ADAPTADOR
+    // TUNEL DE LA FILA QUE LLEVA HOY LA SALIDA DE LA FAMILIA. null SI LA LLEVA EL PORTADOR U OTRO ADAPTADOR
     private Adapter egressTunnel(AdapterHeaderModel.Row row, boolean v6) {
         Adapter egress = v6 ? egressV6 : egressV4;
         return egress != null && row.tunnels().contains(egress) ? egress : null;
@@ -1321,11 +1374,11 @@ public final class NetworkPathPane {
         Adapter n = row.health().nic();
         long tx = st != null && st.txSpeed() > 0 ? st.txSpeed() : n.txSpeed();
         long rx = st != null && st.rxSpeed() > 0 ? st.rxSpeed() : n.rxSpeed();
-        return tx <= 0 && rx <= 0 ? "—" : tx > 0 && rx > 0 && tx != rx
+        return tx <= 0 && rx <= 0 ? "-" : tx > 0 && rx > 0 && tx != rx
                 ? "↓ " + Text.rateLine(rx / 1e6) + " | ↑ " + Text.rateLine(tx / 1e6) : Text.rateLine(Math.max(tx, rx) / 1e6);
     }
 
-    // CADA SALIDA CONSERVA SU NIC O SU TUNEL; LAS GUA ASIGNADAS (DEL PORTADOR Y DE SUS TUNELES) NO IMPLICAN EGRESO VERIFICADO.
+    // CADA SALIDA CONSERVA SU NIC O SU TUNEL. LAS GUA ASIGNADAS (DEL PORTADOR Y DE SUS TUNELES) NO IMPLICAN EGRESO VERIFICADO.
     private Map<Ip, AssignedIp> publicAddresses(AdapterHeaderModel.Row row, boolean identityOwner) {
         Map<Ip, AssignedIp> addresses = new LinkedHashMap<>();
         Ip publicV4 = identity == null ? null : identity.publicV4(), publicV6 = identity == null ? null : identity.publicV6();
@@ -1341,7 +1394,7 @@ public final class NetworkPathPane {
         return addresses;
     }
 
-    // NOMBRE DEL ISP; EL ASN SOLO SE MUESTRA EN LOS TOOLTIPS (asnSuffix)
+    // NOMBRE DEL ISP. EL ASN SOLO SE MUESTRA EN LOS TOOLTIPS (asnSuffix)
     private String providerText(Ip ip) {
         Asn provider = publicProviders.get(ip.identity());
         return provider == null || provider.name() == null || provider.name().isBlank() ? "ISP no identificado" : provider.name();
@@ -1365,7 +1418,7 @@ public final class NetworkPathPane {
                 Ip ip = entry.getKey();
                 if (ip.v6() != v6) continue;
                 AssignedIp assignment = entry.getValue();
-                // UNA GUA DE UN TUNEL LLEVA SU INSIGNIA VPN; UNA IP OBSERVADA SIN ASIGNACION SALE POR EL TUNEL EFECTIVO O EL PORTADOR
+                // UNA GUA DE UN TUNEL LLEVA SU INSIGNIA VPN. UNA IP OBSERVADA SIN ASIGNACION SALE POR EL TUNEL EFECTIVO O EL PORTADOR
                 Adapter tunnel = assignment == null ? null
                         : row.tunnels().stream().filter(candidate -> candidate.unicastV6().contains(assignment)).findFirst().orElse(null);
                 Adapter owner = tunnel != null ? tunnel : assignment == null && egress != null ? egress : nic;
@@ -1379,7 +1432,7 @@ public final class NetworkPathPane {
                 boolean verified = v6 && row.effectiveV6() && row.owns(identityV6Guid) && identity != null && ip.same(identity.publicV6());
                 HBox line = addressLine(ip.text(), pathMtu, true, ip + "\n" + pmtuTip(pathMtu) + "\nISP: " + providerText(ip)
                                 + asnSuffix(ip) + validation
-                                + (v6 ? "\n" + (verified ? "Salida IPv6 observada" : "GUA asignada; egreso individual sin verificar") : ""),
+                                + (v6 ? "\n" + (verified ? "Salida IPv6 observada" : "GUA asignada, egreso individual sin verificar") : ""),
                         tunnel != null ? "VPN" : v6 ? assignmentText(assignment) : cgnat ? "CGNAT" : null,
                         tunnel != null ? BadgeVariant.BLUE : v6 ? assignmentVariant(assignment) : cgnat ? BadgeVariant.AMBER : BadgeVariant.BLUE,
                         tunnel != null ? "Dirección asignada al túnel " + Text.dash(tunnel.friendly()) : v6 ? assignmentTip(assignment) : cgnatTip);
@@ -1390,7 +1443,7 @@ public final class NetworkPathPane {
                 Adapter exit = egress == null ? nic : egress;
                 boolean restricted = v6 ? exit.defaultV6Disabled() : exit.defaultV4Disabled();
                 HBox missing = addressLine("", null, false, null, restricted ? "RESTRINGIDA" : "SIN OBSERVAR", BadgeVariant.BLUE,
-                        restricted ? "Windows deshabilitó las rutas predeterminadas de esta interfaz; una VPN puede restringir la salida directa"
+                        restricted ? "Windows deshabilitó las rutas predeterminadas de esta interfaz. Una VPN puede restringir la salida directa"
                                 : v6 ? "Sin direcciones IPv6 globales asignadas ni salida observada" : "Sin salida pública IPv4 observada en este adaptador");
                 missing.getStyleClass().add(v6 ? "nx-ipv6-public" : "nx-ipv4-public");
                 publicLines.add(missing);
@@ -1435,7 +1488,7 @@ public final class NetworkPathPane {
         return new VBox(0, groups.toArray(Node[]::new));
     }
 
-    // HASTA DOS SERVIDORES VISIBLES; EL TOOLTIP Y LA COPIA LLEVAN LA LISTA COMPLETA
+    // HASTA DOS SERVIDORES VISIBLES. EL TOOLTIP Y LA COPIA LLEVAN LA LISTA COMPLETA
     private static HBox dnsLine(List<String> servers, String missingTip) {
         if (servers.isEmpty()) return missingLine(missingTip);
         HBox line = valueLine(String.join(" / ", servers.subList(0, Math.min(2, servers.size()))), String.join(" / ", servers),
@@ -1446,12 +1499,12 @@ public final class NetworkPathPane {
 
     // VALOR AUSENTE: UN GUION CON SU EXPLICACION EN EL TOOLTIP
     private static HBox missingLine(String tip) {
-        HBox line = valueLine("—", null, tip, Tone.SUBTLE, null);
+        HBox line = valueLine("-", null, tip, Tone.SUBTLE, null);
         line.getStyleClass().add("nx-ip-value-row");
         return line;
     }
 
-    // RUTA POR DEFECTO COMO SIGUIENTE SALTO Y METRICA EFECTIVA (RUTA + INTERFAZ); VACIA SI NO EXISTE
+    // RUTA POR DEFECTO COMO SIGUIENTE SALTO Y METRICA EFECTIVA (RUTA + INTERFAZ). VACIA SI NO EXISTE
     private static String routeText(Route route, int interfaceMetric) {
         if (route == null) return "";
         long routeMetric = Math.max(0, route.metric()), nicMetric = Math.max(0, (long) interfaceMetric);
@@ -1459,12 +1512,12 @@ public final class NetworkPathPane {
         return (route.gateway() == null ? "enlace local" : route.gateway().text()) + " · m" + totalMetric;
     }
 
-    // VALOR POR FAMILIA; carrier (NO NULO CUANDO UN TUNEL SOBRESCRIBE EL VALOR) CONSERVA EL DEL PORTADOR EN EL TOOLTIP
+    // VALOR POR FAMILIA. carrier (NO NULO CUANDO UN TUNEL SOBRESCRIBE EL VALOR) CONSERVA EL DEL PORTADOR EN EL TOOLTIP
     private static HBox pairValue(String family, String raw, String missingTip, String carrier) {
         boolean missing = raw == null || raw.isBlank();
         String detail = carrier == null ? missing ? missingTip : null
                 : (missing ? missingTip : family + " " + raw) + "\nPortador: " + Text.dash(carrier);
-        HBox line = valueLine(missing ? "—" : raw, raw, detail, missing ? Tone.SUBTLE : Tone.SOFT, null);
+        HBox line = valueLine(missing ? "-" : raw, raw, detail, missing ? Tone.SUBTLE : Tone.SOFT, null);
         line.setAccessibleText(family + " " + (missing ? "no hay" : raw));
         return line;
     }
@@ -1483,16 +1536,17 @@ public final class NetworkPathPane {
         return group;
     }
 
+    /** Actualiza la foto de la red del equipo. */
     public void updateNetwork(Computer snapshot) {
         networkSnapshot = snapshot == null ? new Computer(0, 0, List.of()) : snapshot;
         rebuildAdapterTable();
     }
 
-    // LINEA DE UNA IP: SOLO LA DIRECCION SE COPIA AUNQUE SE MUESTRE CON SU PMTU; detail NULO DESCRIBE IP Y PMTU
+    // LINEA DE UNA IP: SOLO LA DIRECCION SE COPIA AUNQUE SE MUESTRE CON SU PMTU. detail NULO DESCRIBE IP Y PMTU
     private static HBox addressLine(String value, CachedMtu pathMtu, boolean showPmtu, String detail, String badgeText,
                                     BadgeVariant variant, String tip) {
         boolean missing = value == null || value.isBlank();
-        String shown = missing ? "—" : showPmtu ? value + " / PMTU " + (pathMtu == null ? "—" : pathMtu.minimum()) : value;
+        String shown = missing ? "-" : showPmtu ? value + " / PMTU " + (pathMtu == null ? "-" : pathMtu.minimum()) : value;
         Label marker = null;
         if (badgeText != null && !badgeText.isBlank()) {
             marker = tip(badge(badgeText, variant), tip == null || tip.isBlank() ? badgeText : tip);
@@ -1504,6 +1558,7 @@ public final class NetworkPathPane {
         return line;
     }
 
+    /** Devuelve el texto del tooltip de la caché PMTU. */
     public static String pmtuTip(CachedMtu pathMtu) {
         if (pathMtu == null) return "PMTU sin observar en la caché de rutas de Windows";
         String range = pathMtu.minimum() == pathMtu.maximum() ? Integer.toString(pathMtu.minimum())
@@ -1515,7 +1570,7 @@ public final class NetworkPathPane {
     }
 
     // LA FILA SOLO CONSUME LAS WAN DE SU CONEXION Y DE SUS TUNELES (POR NIC O POR EL GUID DE LA CONEXION MEDIDA), AUNQUE OTRA
-    // NIC SEA LA PREFERIDA DE WINDOWS; PRIMERO LA DEL TUNEL QUE LLEVA HOY LA SALIDA IPv4
+    // NIC SEA LA PREFERIDA DE WINDOWS. PRIMERO LA DEL TUNEL QUE LLEVA HOY LA SALIDA IPv4
     private WanPath wanPath(AdapterHeaderModel.Row row) {
         List<Adapter> owners = row.adapters();
         Adapter egress = egressTunnel(row, false);
@@ -1544,8 +1599,7 @@ public final class NetworkPathPane {
         return null;
     }
 
-    // IPV6 PUBLICAS (globalOnly) O LOCALES (CUALQUIER OTRA ASIGNABLE: ENLACE, ULA Y RESERVADAS, COMO EN DeviceTable)
-    // SIN REPETIR LA MISMA DIRECCION VISTA CON OTRA ZONA
+    /** Devuelve las IPv6 públicas o locales sin repetir la misma dirección vista con otra zona. */
     public static List<AssignedIp> v6Addresses(List<AssignedIp> addresses, boolean globalOnly) {
         if (addresses == null) return List.of();
         Map<Ip, AssignedIp> found = new LinkedHashMap<>();
@@ -1579,7 +1633,7 @@ public final class NetworkPathPane {
     // CONTADOR POR TIPO E IN/OUT: ROJO CON TASA ACTUAL, AMBAR CON ACUMULADO HISTORICO Y VERDE EN CERO
     private Node counterCell(SystemInfo.NicHealth h, boolean errors) {
         Iphlp.IfStats st = h.stats();
-        if (st == null) return colored("—", SCALE_TAG, Tone.SUBTLE);
+        if (st == null) return colored("-", SCALE_TAG, Tone.SUBTLE);
         long in = errors ? st.inErrors() : st.inDiscards();
         long out = errors ? st.outErrors() : st.outDiscards();
         long inRate = errors ? h.inErrorsPerSec() : h.inDiscardsPerSec();
@@ -1596,13 +1650,13 @@ public final class NetworkPathPane {
         return cell;
     }
 
-    // PAQUETES UNICAST/NO UNICAST ACUMULADOS DEL PORTADOR; EL ICONO ES LA TORMENTA BROADCAST/MULTICAST DE LA VENTANA LAN, QUE SOLO
+    // PAQUETES UNICAST/NO UNICAST ACUMULADOS DEL PORTADOR. EL ICONO ES LA TORMENTA BROADCAST/MULTICAST DE LA VENTANA LAN, QUE SOLO
     // SE MIDE EN ETHERNET Y WI-FI ACTIVOS. SE REEMPLAZA EN SITIO CUANDO SOLO CAMBIAN LOS CONTADORES
     private HBox unicastCell(AdapterHeaderModel.Row row) {
         Iphlp.IfStats st = row.health().stats();
         LanAnomalies.Traffic traffic = row.traffic();
         boolean applicable = lanApplicable(row);
-        String counters = st == null || !applicable ? "—" : "entrada " + st.inUcastPkts() + "/" + st.inNUcastPkts()
+        String counters = st == null || !applicable ? "-" : "entrada " + st.inUcastPkts() + "/" + st.inNUcastPkts()
                 + "  salida " + st.outUcastPkts() + "/" + st.outNUcastPkts();
         State state = applicable && traffic != null ? levelState(traffic.nonUnicastLevel()) : State.NEUTRAL;
         String detail;
@@ -1677,9 +1731,9 @@ public final class NetworkPathPane {
     }
 
     private static String mtu(int v) {
-        return v > 0 ? Integer.toString(v) : "—";
+        return v > 0 ? Integer.toString(v) : "-";
     }
-    // TIPOS: MODELOS DE PRESENTACION QUE CONSERVAN LOS PANELES Y SUS ACCIONES ENTRE MUESTREOS; unicast ES LA FILA QUE SE
+    // TIPOS: MODELOS DE PRESENTACION QUE CONSERVAN LOS PANELES Y SUS ACCIONES ENTRE MUESTREOS. unicast ES LA FILA QUE SE
     // REFRESCA EN SITIO
     private record AdapterRowView(AdapterHeaderModel.Row data, AdapterContext context, GridPane node, HBox unicast) {}
 

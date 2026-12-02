@@ -1,27 +1,28 @@
 <?xml version="1.0" encoding="utf-8"?>
 <?import javafx.scene.control.*?>
 <?import javafx.scene.layout.*?>
+<?import mx.nexus.diagnosis.ui.components.ToggleSwitch?>
 <ScrollPane xmlns:fx="http://javafx.com/fxml/1" id="config-scroll" fitToWidth="true" minWidth="0" minHeight="0" styleClass="nx-edge-scroll">
     <fx:define>
         <HBox fx:id="columns" id="config-columns" spacing="14" minWidth="0">
             <VBox fx:id="leftColumn" id="config-column-left" spacing="14" minWidth="0" HBox.hgrow="ALWAYS" />
             <VBox fx:id="rightColumn" id="config-column-right" spacing="14" minWidth="0" HBox.hgrow="ALWAYS" />
         </HBox>
-        <VBox fx:id="pingCard" spacing="11.2" minWidth="0" styleClass="nx-card">
+        <VBox fx:id="pingCard" spacing="12" minWidth="0" styleClass="nx-card">
             <!-- BLOQUE DE CONTENIDO -->
             <HBox spacing="12" minWidth="0" alignment="BOTTOM_LEFT">
                 <VBox spacing="5" minWidth="0" HBox.hgrow="ALWAYS">
-                    <Label text="Host / IP destino" styleClass="nx-field-label" />
+                    <Label text="Host o IP" styleClass="nx-field-label" />
                     <TextField fx:id="ping_host" id="ping-host" styleClass="nx-input" promptText="" />
                 </VBox>
                 <VBox spacing="5" minWidth="150" maxWidth="150">
-                    <Label text="IP" styleClass="nx-field-label" />
+                    <Label text="Familia" styleClass="nx-field-label" />
                     <StackPane fx:id="pingFamily" />
                 </VBox>
             </HBox>
             <HBox spacing="12">
                 <VBox spacing="5" minWidth="0" HBox.hgrow="ALWAYS">
-                    <Label text="Nº de paquetes" styleClass="nx-field-label" />
+                    <Label text="Paquetes" styleClass="nx-field-label" />
                     <TextField fx:id="ping_count" id="ping-count" styleClass="nx-input" promptText="" />
                 </VBox>
                 <VBox spacing="5" minWidth="0" HBox.hgrow="ALWAYS">
@@ -29,50 +30,51 @@
                     <TextField fx:id="ping_interval" id="ping-interval" styleClass="nx-input" promptText="" />
                 </VBox>
                 <VBox spacing="5" minWidth="0" HBox.hgrow="ALWAYS">
-                    <Label text="Tiempo de espera (ms)" styleClass="nx-field-label" />
+                    <Label text="Espera (ms)" styleClass="nx-field-label" />
                     <TextField fx:id="ping_timeout" id="ping-timeout" styleClass="nx-input" promptText="" />
                 </VBox>
             </HBox>
         </VBox>
-        <VBox fx:id="traceCard" spacing="11.2" minWidth="0" styleClass="nx-card">
+        <VBox fx:id="traceCard" spacing="12" minWidth="0" styleClass="nx-card">
             <!-- BLOQUE DE CONTENIDO -->
             <HBox spacing="12" minWidth="0" alignment="BOTTOM_LEFT">
                 <VBox spacing="5" minWidth="0" HBox.hgrow="ALWAYS">
-                    <Label text="Host / IP destino" styleClass="nx-field-label" />
+                    <Label text="Host o IP" styleClass="nx-field-label" />
                     <TextField fx:id="trace_host" id="trace-host" styleClass="nx-input" promptText="" />
                 </VBox>
                 <VBox spacing="5" minWidth="150" maxWidth="150">
-                    <Label text="IP" styleClass="nx-field-label" />
+                    <Label text="Familia" styleClass="nx-field-label" />
                     <StackPane fx:id="traceFamily" />
                 </VBox>
             </HBox>
-            <VBox spacing="5" minWidth="0" HBox.hgrow="ALWAYS">
-                <Label text="Máx. saltos" styleClass="nx-field-label" />
-                <TextField fx:id="trace_max_hops" id="trace-max-hops" styleClass="nx-input" promptText="" />
-            </VBox>
-            <CheckBox fx:id="trace_resolve" id="trace-resolve" text="Resolver nombres de host (DNS inverso)" wrapText="true" />
+            <HBox spacing="12" minWidth="0" alignment="BOTTOM_LEFT">
+                <VBox spacing="5" minWidth="0" maxWidth="150">
+                    <Label text="Saltos máximos" styleClass="nx-field-label" />
+                    <TextField fx:id="trace_max_hops" id="trace-max-hops" styleClass="nx-input" promptText="" />
+                </VBox>
+                <ToggleSwitch fx:id="trace_resolve" id="trace-resolve" text="Resolver nombres" wrapText="true" minHeight="36" />
+            </HBox>
             <VBox spacing="5">
-                <Label text="Redes y destinos adicionales detrás de la VPN" styleClass="nx-field-label" wrapText="true" />
+                <Label text="Redes detrás de la VPN" styleClass="nx-field-label" wrapText="true" />
                 <TextField fx:id="vpn_networks" id="vpn-networks" styleClass="nx-input" promptText="192.168.0.0/24, fd00::60/128" />
-                <Label text="IPv4: ventanas acotadas. IPv6: destinos conocidos o /128 explícitos; no se enumera un /64." styleClass="nx-sub" wrapText="true" />
             </VBox>
         </VBox>
-        <VBox fx:id="bandwidthCard" spacing="11.2" minWidth="0" styleClass="nx-card">
+        <VBox fx:id="bandwidthCard" spacing="12" minWidth="0" styleClass="nx-card">
             <!-- BLOQUE DE CONTENIDO -->
             <HBox spacing="12" minWidth="0" alignment="BOTTOM_LEFT">
                 <VBox spacing="5" minWidth="0" HBox.hgrow="ALWAYS">
-                    <Label text="Servidor de prueba" styleClass="nx-field-label" />
+                    <Label text="Servidor" styleClass="nx-field-label" />
                     <ComboBox fx:id="bandwidth_server" id="bandwidth-server" maxWidth="Infinity" />
                 </VBox>
                 <VBox spacing="5" minWidth="150" maxWidth="150">
-                    <Label text="IP" styleClass="nx-field-label" />
+                    <Label text="Familia" styleClass="nx-field-label" />
                     <StackPane fx:id="bandwidthFamily" />
                 </VBox>
             </HBox>
             <HBox spacing="12" minWidth="0" alignment="BOTTOM_LEFT">
                 <VBox spacing="5" minWidth="0" HBox.hgrow="ALWAYS">
-                    <Label text="Host (IP, nombre o URL HTTP)" styleClass="nx-field-label" />
-                    <TextField fx:id="bandwidth_host" id="bandwidth-host" styleClass="nx-input" promptText="IP, nombre o URL del servidor" />
+                    <Label text="Host o URL" styleClass="nx-field-label" />
+                    <TextField fx:id="bandwidth_host" id="bandwidth-host" styleClass="nx-input" promptText="IP, nombre o URL HTTP" />
                 </VBox>
                 <VBox spacing="5" minWidth="110" maxWidth="110">
                     <Label text="Puerto iPerf" styleClass="nx-field-label" />
@@ -83,50 +85,51 @@
                 <Label text="Protocolo" styleClass="nx-field-label" />
                 <StackPane fx:id="bandwidthProtocol" />
             </VBox>
-            <VBox spacing="5" minWidth="0" HBox.hgrow="ALWAYS">
-                <Label text="Duración total (s; iPerf usa valores pares)" styleClass="nx-field-label" />
-                <TextField fx:id="bandwidth_duration" id="bandwidth-duration" styleClass="nx-input" promptText="" />
-            </VBox>
-            <VBox spacing="5" minWidth="0" HBox.hgrow="ALWAYS">
-                <Label text="Reintentos máximos por fase" styleClass="nx-field-label" />
-                <TextField fx:id="bandwidth_retries" id="bandwidth-retries" styleClass="nx-input" promptText="" />
-            </VBox>
-            <Label text="0 desactiva; adicionales al intento inicial." styleClass="nx-sub" wrapText="true" />
+            <HBox spacing="12">
+                <VBox spacing="5" minWidth="0" HBox.hgrow="ALWAYS">
+                    <Label text="Duración (s)" styleClass="nx-field-label" />
+                    <TextField fx:id="bandwidth_duration" id="bandwidth-duration" styleClass="nx-input" promptText="" />
+                </VBox>
+                <VBox spacing="5" minWidth="0" HBox.hgrow="ALWAYS">
+                    <Label text="Reintentos por fase" styleClass="nx-field-label" />
+                    <TextField fx:id="bandwidth_retries" id="bandwidth-retries" styleClass="nx-input" promptText="" />
+                </VBox>
+            </HBox>
         </VBox>
-        <VBox fx:id="dnsCard" spacing="11.2" minWidth="0" styleClass="nx-card">
+        <VBox fx:id="dnsCard" spacing="12" minWidth="0" styleClass="nx-card">
             <!-- BLOQUE DE CONTENIDO -->
             <VBox spacing="5" minWidth="0" HBox.hgrow="ALWAYS">
-                <Label text="Nombre de host a comprobar" styleClass="nx-field-label" />
-                <TextField fx:id="dns_hostname" id="dns-hostname" styleClass="nx-input" promptText="dominio a resolver, p. ej. example.com" />
+                <Label text="Host a resolver" styleClass="nx-field-label" />
+                <TextField fx:id="dns_hostname" id="dns-hostname" styleClass="nx-input" promptText="example.com" />
             </VBox>
-            <VBox fx:id="dnsRows" spacing="8" />
+            <VBox spacing="5" minWidth="0">
+                <Label text="Servidores" styleClass="nx-field-label" />
+                <VBox fx:id="dnsRows" spacing="8" />
+            </VBox>
             <HBox fx:id="dnsActions" />
             <VBox spacing="5" minWidth="0" HBox.hgrow="ALWAYS">
-                <Label text="Registros a comprobar" styleClass="nx-field-label" />
+                <Label text="Registros" styleClass="nx-field-label" />
                 <FlowPane fx:id="dnsRecords" hgap="6" vgap="6" />
             </VBox>
         </VBox>
-        <VBox fx:id="ipv6Card" spacing="11.2" minWidth="0" styleClass="nx-card">
+        <VBox fx:id="ipv6Card" spacing="12" minWidth="0" styleClass="nx-card">
             <!-- BLOQUE DE CONTENIDO -->
             <VBox spacing="5" minWidth="0" HBox.hgrow="ALWAYS">
                 <Label text="Destinos predeterminados" styleClass="nx-field-label" />
-                <VBox fx:id="ipv6Defaults" spacing="5" />
+                <FlowPane fx:id="ipv6Defaults" hgap="6" vgap="6" />
             </VBox>
             <VBox fx:id="ipv6Rows" spacing="8" />
             <HBox fx:id="ipv6Actions" />
-            <Label fx:id="ipv6Note" styleClass="nx-sub" wrapText="true" />
         </VBox>
-        <VBox fx:id="wifiCard" spacing="11.2" minWidth="0" styleClass="nx-card">
+        <VBox fx:id="wifiCard" spacing="12" minWidth="0" styleClass="nx-card">
             <!-- BLOQUE DE CONTENIDO -->
             <VBox spacing="5" minWidth="0" HBox.hgrow="ALWAYS">
-                <Label text="Intervalo de actualización" styleClass="nx-field-label" />
+                <Label text="Actualización" styleClass="nx-field-label" />
                 <ComboBox fx:id="wifi_refresh" id="wifi-refresh" maxWidth="Infinity" />
             </VBox>
-            <Label text="Consulta la caché WLAN de Windows; no fuerza un escaneo del espectro." styleClass="nx-sub" wrapText="true" />
         </VBox>
-        <VBox fx:id="networkCard" spacing="11.2" minWidth="0" styleClass="nx-card">
+        <VBox fx:id="networkCard" spacing="12" minWidth="0" styleClass="nx-card">
             <!-- BLOQUE DE CONTENIDO -->
-            <Label text="Los cambios usan UAC, validación DAD y reversión automática si el enlace no reaparece." styleClass="nx-sub" wrapText="true" />
             <HBox fx:id="networkActions" />
         </VBox>
     </fx:define>

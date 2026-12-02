@@ -9,11 +9,12 @@ import javafx.fxml.FXMLLoader;
 import javafx.scene.Node;
 import javafx.scene.Parent;
 
-// CARGA DISEÑO DECLARATIVO SIN REFLEXIÓN SOBRE CONTROLADORES NI CAMPOS DE LA APLICACIÓN.
+/** Carga diseño declarativo sin reflexión sobre controladores ni campos de la aplicación. */
 public final class FxmlView {
     private final Parent root;
     private final Map<String, Object> nodes;
 
+    /** Carga el recurso FXML indicado. */
     public FxmlView(String resource) {
         URL location = Objects.requireNonNull(FxmlView.class.getResource(resource), "Missing FXML resource: " + resource);
         FXMLLoader loader = new FXMLLoader(location);
@@ -29,6 +30,7 @@ public final class FxmlView {
     }
 
     @SuppressWarnings("unchecked")
+    /** Devuelve el nodo con ese id. */
     public <T extends Node> T node(String id) {
         Object value = nodes.get(id);
         if (!(value instanceof Node)) throw new IllegalArgumentException("Missing FXML node: " + id);
@@ -36,6 +38,7 @@ public final class FxmlView {
     }
 
     @SuppressWarnings("unchecked")
+    /** Devuelve la raíz del diseño. */
     public <T extends Parent> T root() {
         return (T) root;
     }

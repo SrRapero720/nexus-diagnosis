@@ -13,6 +13,7 @@ import mx.nexus.diagnosis.data.Endpoint;
 import mx.nexus.diagnosis.data.Ip;
 import mx.nexus.diagnosis.data.State;
 import mx.nexus.diagnosis.ui.components.FxmlView;
+import mx.nexus.diagnosis.ui.components.ToggleSwitch;
 import java.util.*;
 import java.util.function.Consumer;
 import javafx.application.Platform;
@@ -22,6 +23,7 @@ import javafx.scene.layout.*;
 import javafx.scene.Node;
 import javafx.util.StringConverter;
 
+import static mx.nexus.diagnosis.config.NexusConfig.BACKGROUND;
 import static mx.nexus.diagnosis.config.NexusConfig.BANDWIDTH_TIMING;
 import static mx.nexus.diagnosis.config.NexusConfig.DEEP;
 import static mx.nexus.diagnosis.config.NexusConfig.LAN;
@@ -29,16 +31,18 @@ import static mx.nexus.diagnosis.config.NexusConfig.MONITOR;
 import static mx.nexus.diagnosis.config.NexusConfig.TIMEOUTS;
 import static mx.nexus.diagnosis.ui.components.Components.*;
 
-// DIÁLOGO DE CONFIGURACIÓN: EDITA UNA COPIA COMPLETA DE LOS AJUSTES Y SOLO LA ENTREGA SI EL BORRADOR ES VÁLIDO.
-// LOS TIEMPOS SE GENERAN DESDE LOS CAMPOS DECLARADOS EN NexusConfig (ETIQUETA, UNIDAD Y LÍMITES).
+/** Diálogo de configuración que edita una copia completa de los ajustes y solo la entrega si el borrador es válido. */
 public final class SettingsDialog {
     private static final String[] RECORD_TYPES = {"A", "AAAA", "MX", "TXT", "NS"};
     private static final double CONFIG_GAP = 14;
+    private static final double TIMING_FIELD_PX = 76;
     // ENTRADA DEL COMBO CUANDO HOST, PUERTO O PROTOCOLO NO COINCIDEN CON NINGUN SERVIDOR iPerf CONOCIDO
     private static final String CUSTOM_SERVER = "Personalizado";
 
     private final VBox node;
     private final Draft draft;
+    // REVOCA LOS ACCESOS MCP DESDE LA TARJETA DE SEGUNDO PLANO, null SI EL MCP NO ARRANCO
+    private final Runnable onRevoke;
     private final FxmlView view;
     private final VBox leftColumn;
     private final VBox rightColumn;
@@ -51,9 +55,9 @@ public final class SettingsDialog {
     private boolean reflowQueued;
     private boolean reflowing;
 
-    // CONTROLES CUYO VALOR SE RECOGE AL GUARDAR; LOS ENTEROS SE LEEN DE FORMA GENÉRICA DESDE numbers
+    // CONTROLES CUYO VALOR SE RECOGE AL GUARDAR. LOS ENTEROS Y LOS INTERRUPTORES GENERADOS SE LEEN DE FORMA GENÉRICA
     private TextField pingHost, traceHost, vpnNetworks, bandwidthDuration, bandwidthHost;
-    private CheckBox traceResolve;
+    private ToggleSwitch traceResolve;
     private ComboBox<String> bandwidthServer;
     private ComboBox<Integer> wifiRefresh;
     private Segmented<Protocol> bandwidthProtocol;
@@ -63,12 +67,16 @@ public final class SettingsDialog {
     private VBox ipv6RowsBox;
     private final List<Label> recordTags = new ArrayList<>();
     private final List<NumberField> numbers = new ArrayList<>();
+    private final List<SwitchField> switches = new ArrayList<>();
 
     private record NumberField(Entry entry, Holder holder, TextField input) {}
 
-    // EL PANEL SE ABRE CON Components.dialog: CANCELAR NO TIENE ACCION PROPIA Y CIERRA SIN GUARDAR
-    public SettingsDialog(Draft source, Consumer<Draft> onSave, Runnable onNetwork) {
+    private record SwitchField(Entry entry, Holder holder, ToggleSwitch toggle) {}
+
+    /** Crea el diálogo con el borrador y las acciones de guardar, abrir red y revocar, donde onRevoke puede ser null. */
+    public SettingsDialog(Draft source, Consumer<Draft> onSave, Runnable onNetwork, Runnable onRevoke) {
         this.draft = source.copy();
+        this.onRevoke = onRevoke;
         view = new FxmlView("/ui/dialogs/settings.fxml");
         leftColumn = view.node("leftColumn");
         rightColumn = view.node("rightColumn");
@@ -93,56 +101,28 @@ public final class SettingsDialog {
         Button cancel = button("Cancelar", null, false);
         cancel.setId("config-cancel");
 
-        // CUERPO: TARJETAS DECLARATIVAS Y TIEMPOS GENERADOS DESDE LOS GRUPOS DECLARADOS
-        List<VBox> sections = new ArrayList<>(List.of(pingCard(), traceCard(), bandwidthCard(), dnsCard(), ipv6Card(), wifiCard(), networkCard(onNetwork)));
-        for (Holder live: List.of(MONITOR, TIMEOUTS, LAN, BANDWIDTH_TIMING, DEEP)) {
-            Group group = NexusConfig.group(live.getClass());
-            Holder holder = draft.holder(group);
-            VBox fields = new VBox(10);
-            for (Entry entry: group.entries()) {
-                TextField value = input("");
-                value.setId("timing-" + entry.id().replace('.', '-'));
-                value.setPrefWidth(100);
-                value.setMaxWidth(100);
-                value.setMinWidth(85);
-                bind(value, holder, entry.field().getName());
-                Label label = styled(entry.label() + " (" + entry.unit() + ")", "nx-field-label");
-                label.setWrapText(true);
-                label.setMinWidth(0);
-                label.setMaxWidth(Double.MAX_VALUE);
-                HBox.setHgrow(label, Priority.ALWAYS);
-                HBox row = new HBox(12, label, value);
-                row.setAlignment(Pos.CENTER_LEFT);
-                fields.getChildren().add(row);
-            }
-            if (live == MONITOR) {
-                Label note = styled("Los intervalos guardados se aplican de inmediato. Una comprobación en curso termina antes de su siguiente ronda. "
-                        + "Las mediciones de ancho de banda pausan las sondas automáticas de red.", "nx-sub");
-                note.setWrapText(true);
-                sections.addFirst(card(card(11.2, fields, note), I_SETTING, group.label(),
-                        styled("Comprobaciones automáticas de conexión", "nx-sub"), null));
-            } else {
-                show(fields, false);
-                fields.visibleProperty().addListener((observable, oldVisible, visible) -> requestConfigLayout());
-                Button detail = textButton("Editar límites de tiempo", () -> show(fields, !fields.isVisible()));
-                sections.add(card(card(11.2, detail, fields), I_SETTING, group.label(),
-                        styled("Tiempos de espera y ventanas de medición", "nx-sub"), null));
-            }
-        }
+        // CUERPO: SEGUNDO PLANO Y MONITORIZACIÓN ARRIBA, LUEGO LAS PRUEBAS Y AL FINAL LOS LÍMITES DE TIEMPO PLEGADOS
+        List<VBox> sections = new ArrayList<>(List.of(backgroundCard(), monitorCard(), pingCard(), traceCard(), bandwidthCard(),
+                dnsCard(), ipv6Card(), wifiCard(), networkCard(onNetwork)));
+        for (Holder live: List.of(TIMEOUTS, LAN, BANDWIDTH_TIMING, DEEP)) sections.add(limitsCard(live));
         cards = sections.toArray(VBox[]::new);
+        // UNA CAJA INFORMATIVA QUE SE ABRE O CIERRA CAMBIA LA ALTURA DE SU TARJETA Y EL REPARTO DE COLUMNAS
+        for (VBox card: cards) for (Node box: card.lookupAll(".nx-card-info"))
+            box.visibleProperty().addListener((observable, before, shown) -> requestConfigLayout());
         scroll.viewportBoundsProperty().addListener((o, oldBounds, bounds) -> reflowConfig(bounds.getWidth()));
 
-        node = dialogPanel(I_SETTING, "Configuración", "Parámetros de las pruebas y monitorización automática", scroll, cancel, save);
+        node = dialogPanel(I_SETTING, "Configuración", null, scroll, cancel, save);
         node.setId("config-dialog");
         node.getStyleClass().add("nx-config-dialog");
         reflowConfig(1100);
     }
 
+    /** Devuelve el nodo raíz del diálogo. */
     public VBox node() {
         return node;
     }
 
-    // DISTRIBUYE SEGUN LA ALTURA GESTIONADA ACTUAL; SOLO MUTA EL ARBOL SI CAMBIA EL REPARTO. NO USA ResponsiveGrid:
+    // DISTRIBUYE SEGUN LA ALTURA GESTIONADA ACTUAL Y SOLO MUTA EL ARBOL SI CAMBIA EL REPARTO. NO USA ResponsiveGrid:
     // EQUILIBRA DOS COLUMNAS POR ALTURA (MAMPOSTERIA) Y UNA REJILLA ALINEARIA LAS FILAS DE AMBAS
     private void reflowConfig(double width) {
         if (!Double.isFinite(width) || width <= 0 || reflowing) return;
@@ -214,7 +194,87 @@ public final class SettingsDialog {
         });
     }
 
-    // ===================== TARJETAS =====================
+    // TARJETAS
+
+    // SEGUNDO PLANO: LOS INTERVALOS SOLO CUENTAN CON EL ESCANER PERSISTENTE ENCENDIDO
+    private VBox backgroundCard() {
+        Holder holder = draft.holder(NexusConfig.group(BACKGROUND.getClass()));
+        VBox fields = groupFields(holder);
+        ToggleSwitch scanner = switches.stream().filter(field -> field.holder() == holder
+                && field.entry().field().getName().equals("scanner")).findFirst().orElseThrow().toggle();
+        for (NumberField number: numbers) if (number.holder() == holder) number.input().disableProperty().bind(scanner.selectedProperty().not());
+        // LOS AGENTES AUTORIZADOS PIERDEN SU ACCESO AL INSTANTE Y DEBEN PEDIRLO DE NUEVO EN UN DIALOGO DE NEXUS
+        Button revoke = button("Revocar accesos MCP", I_SHIELD, false);
+        revoke.setId("config-mcp-revoke");
+        revoke.getStyleClass().add("nx-btn-sm");
+        revoke.setDisable(this.onRevoke == null);
+        revoke.setOnAction(event -> { if (this.onRevoke != null) this.onRevoke.run(); });
+        tip(revoke, this.onRevoke == null ? "El MCP no está disponible en esta sesión" : "Cada agente tendrá que pedir acceso otra vez");
+        fields.getChildren().add(revoke);
+        return info(card(card(12, fields), I_POWER, "Segundo plano", null, null),
+                "El escáner sigue midiendo ping, traceroute y eventos de red con la ventana cerrada. "
+                        + "El MCP en segundo plano solo atiende a los agentes ya autorizados.");
+    }
+
+    private VBox monitorCard() {
+        Holder holder = draft.holder(NexusConfig.group(MONITOR.getClass()));
+        return info(card(card(12, groupFields(holder)), I_REFRESH, NexusConfig.group(MONITOR.getClass()).label(), null, null),
+                "Los intervalos se aplican al guardar. Una prueba en curso termina su ronda y medir el ancho de banda pausa estas sondas.");
+    }
+
+    // LIMITES DE TIEMPO: PLEGADOS TRAS EL BOTON DE LA CABECERA PORQUE CASI NUNCA SE TOCAN
+    private VBox limitsCard(Holder live) {
+        Group group = NexusConfig.group(live.getClass());
+        VBox fields = groupFields(draft.holder(group));
+        show(fields, false);
+        fields.visibleProperty().addListener((observable, oldVisible, visible) -> requestConfigLayout());
+        Button toggle = button("Editar", null, false);
+        toggle.setId("timing-toggle-" + group.name());
+        toggle.getStyleClass().add("nx-btn-sm");
+        toggle.setOnAction(event -> {
+            show(fields, !fields.isVisible());
+            toggle.setText(fields.isVisible() ? "Ocultar" : "Editar");
+        });
+        return card(card(12, fields), I_SETTING, group.label(), null, toggle);
+    }
+
+    // CAMPOS GENERADOS DE UN GRUPO: LOS BOOLEANOS SON INTERRUPTORES Y LOS ENTEROS CAMPOS COMPACTOS CON SU UNIDAD
+    private VBox groupFields(Holder holder) {
+        Group group = NexusConfig.group(holder.getClass());
+        VBox fields = new VBox(10);
+        GridPane grid = new GridPane();
+        grid.setHgap(10);
+        grid.setVgap(6);
+        ColumnConstraints name = new ColumnConstraints();
+        name.setHgrow(Priority.ALWAYS);
+        name.setMinWidth(0);
+        ColumnConstraints value = new ColumnConstraints(TIMING_FIELD_PX, TIMING_FIELD_PX, TIMING_FIELD_PX);
+        ColumnConstraints unit = new ColumnConstraints(24);
+        grid.getColumnConstraints().setAll(name, value, unit);
+        int row = 0;
+        for (Entry entry: group.entries()) {
+            String id = entry.id().replace('.', '-');
+            if (entry.field().getType() == boolean.class) {
+                ToggleSwitch toggle = new ToggleSwitch(entry.label());
+                toggle.setId("setting-" + id);
+                toggle.setSelected((Boolean) entry.value(holder));
+                toggle.setWrapText(true);
+                switches.add(new SwitchField(entry, holder, toggle));
+                fields.getChildren().add(toggle);
+                continue;
+            }
+            TextField input = input("");
+            input.setId("timing-" + id);
+            input.getStyleClass().add("nx-compact");
+            bind(input, holder, entry.field().getName());
+            Label label = styled(entry.label(), "nx-field-label");
+            label.setWrapText(true);
+            label.setMinWidth(0);
+            grid.addRow(row++, label, input, styled(entry.unit(), "nx-micro"));
+        }
+        if (row > 0) fields.getChildren().add(grid);
+        return fields;
+    }
 
     private VBox pingCard() {
         pingHost = view.node("ping_host");
@@ -224,7 +284,7 @@ public final class SettingsDialog {
         bind(view.node("ping_timeout"), draft.ping(), "timeoutMs");
         pingFamily = familySelector("ping", pingHost, draft.ping().family);
         view.<StackPane>node("pingFamily").getChildren().setAll(pingFamily.node());
-        return card(view.node("pingCard"), I_HEART, "Ping", styled("Latencia y pérdida hacia un destino", "nx-sub"), null);
+        return card(view.node("pingCard"), I_HEART, "Ping", null, null);
     }
 
     private VBox traceCard() {
@@ -233,15 +293,17 @@ public final class SettingsDialog {
         bind(view.node("trace_max_hops"), draft.trace(), "maxHops");
         traceResolve = view.node("trace_resolve");
         traceResolve.setSelected(draft.trace().resolve);
+        tip(traceResolve, "Nombre de cada salto por DNS inverso");
         vpnNetworks = view.node("vpn_networks");
         vpnNetworks.setText(draft.vpn().networks);
         traceFamily = familySelector("trace", traceHost, draft.trace().family);
         view.<StackPane>node("traceFamily").getChildren().setAll(traceFamily.node());
-        return card(view.node("traceCard"), I_ROUTE, "Traceroute", styled("Ruta y saltos hasta el destino", "nx-sub"), null);
+        return info(card(view.node("traceCard"), I_ROUTE, "Traceroute", null, null),
+                "Las redes de la VPN se exploran por ventanas acotadas en IPv4. En IPv6 solo se usan destinos conocidos o /128, nunca un /64 completo.");
     }
 
     private VBox bandwidthCard() {
-        // EL COMBO SOLO RELLENA HOST, PUERTO Y PROTOCOLO CON UN SERVIDOR iPerf CONOCIDO; SE GUARDAN ESOS TRES CAMPOS
+        // EL COMBO SOLO RELLENA HOST, PUERTO Y PROTOCOLO CON UN SERVIDOR iPerf CONOCIDO Y SE GUARDAN ESOS TRES CAMPOS
         bandwidthServer = view.node("bandwidth_server");
         for (Endpoint preset: Endpoint.IPERF) bandwidthServer.getItems().add(preset.name());
         bandwidthServer.getItems().add(CUSTOM_SERVER);
@@ -278,8 +340,9 @@ public final class SettingsDialog {
         bind(view.node("bandwidth_retries"), draft.bandwidth(), "retries");
         bandwidthFamily = familySelector("bandwidth", null, draft.bandwidth().family);
         view.<StackPane>node("bandwidthFamily").getChildren().setAll(bandwidthFamily.node());
-        return card(view.node("bandwidthCard"), I_SPEED, "Prueba de ancho de banda",
-                styled("Capacidad bajo carga · solo se mide al pulsar ↻", "nx-sub"), null);
+        return info(card(view.node("bandwidthCard"), I_SPEED, "Ancho de banda", null, null),
+                "Solo se mide al pulsar Reanalizar. iPerf reparte la duración entre descarga y subida, por eso la redondea a segundos pares. "
+                        + "Los reintentos se suman al primer intento y 0 los desactiva.");
     }
 
     // SELECTOR IPv4/IPv6: UN LITERAL IPv6 EN EL HOST FUERZA IPv6 Y DESHABILITA IPv4
@@ -308,8 +371,9 @@ public final class SettingsDialog {
         for (Dns r: draft.dns().resolvers)
             dnsRowsBox.getChildren().add(dnsRow(r.name(), String.join(", ", r.servers().stream().map(Ip::text).toList())));
 
-        Button add = button("Añadir servidor DNS", I_ADD, false);
+        Button add = button("Añadir servidor", I_ADD, false);
         add.setId("dns-add");
+        add.getStyleClass().add("nx-btn-sm");
         add.setOnAction(e -> {
             dnsRowsBox.getChildren().add(dnsRow("", ""));
             requestConfigLayout();
@@ -319,40 +383,41 @@ public final class SettingsDialog {
         for (String type: RECORD_TYPES) records.getChildren().add(recordTag(type, draft.dns().records.contains(type)));
 
         view.<HBox>node("dnsActions").getChildren().add(add);
-        return card(view.node("dnsCard"), I_GLOBE, "Comprobación DNS", styled("Resolución, cifrado y DNSSEC", "nx-sub"), null);
+        return card(view.node("dnsCard"), I_GLOBE, "Comprobación DNS", null, null);
     }
 
     private VBox ipv6Card() {
-        VBox defaults = view.node("ipv6Defaults");
+        Pane defaults = view.node("ipv6Defaults");
         for (String host: Ipv6.ANCHORS) {
-            Label name = styled(host, "nx-mono");
+            Label name = tag(host, "nx-tag-neutral");
             name.setId("ipv6-default-host");
             defaults.getChildren().add(name);
         }
         ipv6RowsBox = view.node("ipv6Rows");
         for (String host: draft.ipv6().hosts) ipv6RowsBox.getChildren().add(ipv6Row(host));
-        Button add = button("Añadir destino de doble pila", I_ADD, false);
+        Button add = button("Añadir destino", I_ADD, false);
         add.setId("ipv6-add");
+        add.getStyleClass().add("nx-btn-sm");
         add.setOnAction(event -> {
             ipv6RowsBox.getChildren().add(ipv6Row(""));
             requestConfigLayout();
         });
-        int total = NexusConfig.entry("ipv6.hosts").max() + Ipv6.ANCHORS.size();
-        view.<Label>node("ipv6Note").setText("Se conservan los tres destinos predeterminados. Añade nombres con IPv4 e IPv6 y HTTPS en el puerto 443. Máximo "
-                + total + " destinos en total.");
         view.<HBox>node("ipv6Actions").getChildren().add(add);
-        return card(view.node("ipv6Card"), I_GLOBE, "Doble pila / IPv6", styled("Conexiones TCP y TLS por IPv4 e IPv6", "nx-sub"), null);
+        int total = NexusConfig.entry("ipv6.hosts").max() + Ipv6.ANCHORS.size();
+        return info(card(view.node("ipv6Card"), I_GLOBE, "Doble pila / IPv6", null, null),
+                "Mide TCP y TLS por IPv4 e IPv6 hacia cada destino. Los adicionales necesitan IPv4, IPv6 y HTTPS en el puerto 443, hasta "
+                        + total + " destinos en total.");
     }
 
     private HBox ipv6Row(String host) {
         TextField field = input(host);
         field.setId("ipv6-host");
-        field.setPromptText("dominio, p. ej. example.com");
+        field.setPromptText("example.com");
         HBox.setHgrow(field, Priority.ALWAYS);
         HBox row = new HBox(8, field);
         row.setAlignment(Pos.CENTER_LEFT);
         row.setMinWidth(0);
-        row.getChildren().add(iconButton(I_DELETE, "Eliminar destino adicional", () -> {
+        row.getChildren().add(iconButton(I_DELETE, "Quitar destino", () -> {
             ipv6RowsBox.getChildren().remove(row);
             requestConfigLayout();
         }));
@@ -375,21 +440,23 @@ public final class SettingsDialog {
                 return draft.wifi().refreshSec;
             }
         });
-        return card(view.node("wifiCard"), I_WIFI, "Wi-Fi", styled("Radio, puntos de acceso y señal en vivo", "nx-sub"), null);
+        return info(card(view.node("wifiCard"), I_WIFI, "Wi-Fi", null, null), "Lee la caché WLAN de Windows sin forzar un escaneo del espectro.");
     }
 
     private HBox dnsRow(String name, String ip) {
         TextField n = input(name);
         TextField i = input(ip);
         n.setId("dns-resolver-name");
+        n.setPromptText("Nombre");
         i.setId("dns-resolver-ip");
+        i.setPromptText("IP, separadas por coma");
         i.getStyleClass().add("nx-mono");
         HBox.setHgrow(n, Priority.ALWAYS);
         HBox.setHgrow(i, Priority.ALWAYS);
         HBox row = new HBox(8, n, i);
         row.setMinWidth(0);
         row.setAlignment(Pos.CENTER_LEFT);
-        Button delete = iconButton(I_DELETE, "Eliminar servidor DNS", () -> {
+        Button delete = iconButton(I_DELETE, "Quitar servidor", () -> {
             dnsRowsBox.getChildren().remove(row);
             requestConfigLayout();
         });
@@ -399,11 +466,11 @@ public final class SettingsDialog {
     }
 
     private VBox networkCard(Runnable onNetwork) {
-        Button edit = button("Editar direccionamiento", I_EDIT, false);
+        Button edit = button("Editar IP y DNS", I_EDIT, false);
         edit.setOnAction(event -> onNetwork.run());
         view.<HBox>node("networkActions").getChildren().add(edit);
-        return card(view.node("networkCard"), I_NETWORK, "Red local",
-                styled("IPv4, IPv6 estable, puerta de enlace, DNS y privacidad", "nx-sub"), null);
+        return info(card(view.node("networkCard"), I_NETWORK, "Direccionamiento", null, null),
+                "Los cambios piden UAC, comprueban DAD y se revierten solos si el enlace no vuelve.");
     }
 
     private Label recordTag(String name, boolean selected) {
@@ -420,9 +487,9 @@ public final class SettingsDialog {
         return t;
     }
 
-    // ===================== RECOGIDA DE VALORES =====================
+    // RECOGIDA DE VALORES
 
-    // VUELCA LOS CONTROLES AL BORRADOR; UN ENTERO ILEGIBLE ABRE EL AVISO Y DETIENE EL GUARDADO
+    // VUELCA LOS CONTROLES AL BORRADOR. UN ENTERO ILEGIBLE ABRE EL AVISO Y DETIENE EL GUARDADO
     private boolean collect() {
         for (NumberField number: numbers) {
             Entry entry = number.entry();
@@ -435,6 +502,7 @@ public final class SettingsDialog {
                 return false;
             }
         }
+        for (SwitchField field: switches) field.entry().value(field.holder(), field.toggle().isSelected());
         draft.ping().host = pingHost.getText().trim();
         draft.ping().family = pingFamily.value();
 
@@ -484,7 +552,7 @@ public final class SettingsDialog {
         return true;
     }
 
-    // ===================== HELPERS =====================
+    // UTILITY
 
     // ENLAZA UN CAMPO DE TEXTO AL ENTERO DECLARADO: VALOR, RANGO COMO PISTA Y RECOGIDA GENERICA
     private void bind(TextField input, Holder holder, String name) {
@@ -497,7 +565,7 @@ public final class SettingsDialog {
 
     private static void warn(Node source, String text) {
         if (source.getScene() != null && source.getScene().getRoot() instanceof StackPane owner)
-            message(owner, I_WARN, State.AMBER, "Parámetro de análisis no válido", text);
+            message(owner, I_WARN, State.AMBER, "Ajuste no válido", text);
     }
 
     private TextField input(String value) {

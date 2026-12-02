@@ -128,7 +128,7 @@ class DiagnosticComponentsTest {
     void tooltipsStayWhileThePointerRestsOnTheNode() throws Exception {
         runFx(() -> {
             Tooltip tooltip = Components.tooltip("Latencia medida");
-            assertEquals(Duration.seconds(1), tooltip.getShowDelay());
+            assertEquals(Duration.millis(500), tooltip.getShowDelay());
             assertEquals(Duration.INDEFINITE, tooltip.getShowDuration(), "JavaFX would hide it after five seconds");
             // tip REUTILIZA LA INSTANCIA: EL CAMBIO DE TEXTO NO CREA UN TOOLTIP CON OTRA DURACION
             Label label = Components.tip(new Label("12 ms"), "primero");

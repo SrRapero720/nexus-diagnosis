@@ -3,9 +3,12 @@
 <?import javafx.scene.layout.HBox?>
 <?import javafx.scene.layout.StackPane?>
 <?import javafx.scene.layout.VBox?>
-<HBox xmlns:fx="http://javafx.com/fxml/1" spacing="10" styleClass="nx-card-header">
+<!-- CABECERA: CHIP DE ICONO, TITULO CON SU BOTON DE INFORMACION OPCIONAL Y UNA LINEA DE DATOS EN VIVO. -->
+<HBox xmlns:fx="http://javafx.com/fxml/1" spacing="12" styleClass="nx-card-header">
     <StackPane fx:id="icon" styleClass="nx-icon-chip" />
-    <VBox fx:id="text" minWidth="0" HBox.hgrow="ALWAYS">
-        <Label fx:id="title" styleClass="nx-card-title" />
+    <VBox fx:id="text" spacing="1" minWidth="0" alignment="CENTER_LEFT" HBox.hgrow="ALWAYS">
+        <HBox fx:id="heading" spacing="6" alignment="CENTER_LEFT" minWidth="0" styleClass="nx-title-row">
+            <Label fx:id="title" styleClass="nx-card-title" minWidth="0" />
+        </HBox>
     </VBox>
 </HBox>

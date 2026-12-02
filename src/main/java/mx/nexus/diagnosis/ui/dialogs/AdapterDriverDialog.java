@@ -1,6 +1,8 @@
 package mx.nexus.diagnosis.ui.dialogs;
 
 import mx.nexus.diagnosis.ui.components.FxmlView;
+import mx.nexus.diagnosis.ui.components.ToggleSwitch;
+import mx.nexus.diagnosis.data.State;
 import mx.nexus.diagnosis.nativebridge.AdapterDriver;
 import java.time.format.DateTimeFormatter;
 import java.time.Instant;
@@ -16,7 +18,6 @@ import javafx.collections.FXCollections;
 import javafx.collections.transformation.FilteredList;
 import javafx.collections.transformation.SortedList;
 import javafx.scene.control.Button;
-import javafx.scene.control.CheckBox;
 import javafx.scene.control.ComboBox;
 import javafx.scene.control.Label;
 import javafx.scene.control.TableCell;
@@ -36,13 +37,14 @@ import javafx.util.StringConverter;
 
 import static mx.nexus.diagnosis.ui.components.Components.*;
 
-// LOS CONTROLES NACEN DE LOS METADATOS DEL DRIVER; LA CAPTURA Y APLICACIÓN OCURREN FUERA DEL HILO DE UI.
+/** Diálogo de driver del adaptador cuyos controles nacen de los metadatos del driver, con captura y aplicación fuera del hilo de UI. */
 public final class AdapterDriverDialog {
     private static final DateTimeFormatter CAPTURE_TIME = DateTimeFormatter.ofPattern("dd/MM/yyyy HH:mm:ss")
             .withZone(ZoneId.systemDefault());
 
     private AdapterDriverDialog() {}
 
+    /** Muestra el diálogo de ajustes del driver. */
     public static void settings(StackPane owner, AdapterDriver.Snapshot snapshot, Consumer<AdapterDriver.Edit> onApply,
                                 Runnable onClose) {
         // CUERPO: FILTRO, OPCIONES DEL CONTROLADOR Y REINICIO
@@ -55,8 +57,8 @@ public final class AdapterDriverDialog {
             fields.add(field);
             rows.getChildren().add(field.row);
         }
-        Label empty = styled(fields.isEmpty() ? "El controlador no publica ajustes disponibles."
-                : "No hay ajustes que coincidan con la búsqueda.", "nx-sub");
+        Label empty = styled(fields.isEmpty() ? "El controlador no publica ajustes."
+                : "Sin coincidencias.", "nx-sub");
         empty.setWrapText(true);
         show(empty, fields.isEmpty());
         rows.getChildren().add(empty);
@@ -71,8 +73,10 @@ public final class AdapterDriverDialog {
             }
             show(empty, !visible);
         });
-        CheckBox restart = view.node("restart");
+        ToggleSwitch restart = view.node("restart");
+        tip(restart, "Reiniciar interrumpe la conexión unos segundos");
         Label error = collapseEmpty(view.node("error"));
+        error.setGraphic(glyph(I_X_C, 14));
         Button apply = button("Aplicar ajustes", null, true);
         apply.setId("adapter-driver-settings-apply");
         apply.setDisable(true);
@@ -81,15 +85,9 @@ public final class AdapterDriverDialog {
         Button cancel = button("Cancelar", null, false);
         cancel.setId("adapter-driver-settings-cancel");
         // CABECERA Y ACCIONES DEL DIÁLOGO
-        if (!snapshot.notes().isEmpty()) {
-            Label notes = styled(String.join("\n", snapshot.notes()), "nx-sub");
-            notes.setWrapText(true);
-            notes.setMinHeight(Region.USE_PREF_SIZE);
-            rows.getChildren().add(notes);
-        }
-        Dialog dialog = dialog(owner, I_SETTING, "Ajustes del adaptador", snapshot.name()
-                + " · Opciones publicadas por el controlador; sólo se aplican los valores modificados.",
-                view.root(), 820, 760, onClose, cancel, apply);
+        if (!snapshot.notes().isEmpty()) rows.getChildren().add(infoBox(State.AMBER, String.join("\n", snapshot.notes())));
+        Dialog dialog = dialog(owner, I_SETTING, "Ajustes del adaptador", snapshot.name(), view.root(), 820, 760, onClose, cancel, apply);
+        info(dialog.panel(), "Opciones que publica el controlador. Solo se aplican los valores que cambies.");
         dialog.panel().setId("adapter-driver-settings-popup");
         Runnable dismiss = dialog.dismiss();
         apply.setOnAction(event -> {
@@ -109,6 +107,7 @@ public final class AdapterDriverDialog {
         filter.requestFocus();
     }
 
+    /** Muestra el informe del driver. */
     public static void report(StackPane owner, AdapterDriver.Snapshot snapshot, Runnable onClose) {
         // CUERPO: CAPTURA FILTRABLE CON FILAS VIRTUALIZADAS
         FxmlView view = new FxmlView("/ui/dialogs/adapter-report.fxml");
@@ -200,7 +199,7 @@ public final class AdapterDriverDialog {
                     ? "Hasta " + setting.maxLength() + " caracteres" : "";
             if (setting.kind() == AdapterDriver.Kind.TEXT) {
                 if (!setting.optional()) limits += (limits.isEmpty() ? "" : " · ") + "No puede quedar vacío";
-                if (setting.uppercase()) limits += (limits.isEmpty() ? "" : " · ") + "Sólo mayúsculas";
+                if (setting.uppercase()) limits += (limits.isEmpty() ? "" : " · ") + "Solo mayúsculas";
             }
             String note = (setting.note() == null ? "" : setting.note())
                     + (limits.isEmpty() ? "" : (setting.note() == null || setting.note().isBlank() ? "" : "\n") + limits);
@@ -248,8 +247,8 @@ public final class AdapterDriverDialog {
                         : String.join(" · ", setting.values()));
                 current.setEditable(false);
                 current.setMinWidth(0);
-                tip(current, "Sólo lectura\n" + current.getText());
-                Label readOnly = badge("Sólo lectura", BadgeVariant.AMBER);
+                tip(current, "Solo lectura\n" + current.getText());
+                Label readOnly = badge("Solo lectura", BadgeVariant.AMBER);
                 readOnly.setId("adapter-driver-readonly");
                 readOnly.setMinSize(Region.USE_PREF_SIZE, Region.USE_PREF_SIZE);
                 heading.getChildren().add(readOnly);

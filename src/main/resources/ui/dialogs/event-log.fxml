@@ -2,23 +2,22 @@
 <?import javafx.scene.control.Label?>
 <?import javafx.scene.control.ListView?>
 <?import javafx.scene.layout.HBox?>
+<?import javafx.scene.layout.Region?>
 <?import javafx.scene.layout.VBox?>
-<VBox xmlns:fx="http://javafx.com/fxml/1" spacing="14" minWidth="0" minHeight="0">
-    <!-- RESUMEN DE ESTADOS -->
+<VBox xmlns:fx="http://javafx.com/fxml/1" spacing="12" minWidth="0" minHeight="0">
+    <!-- RESUMEN DE ESTADOS Y RECUENTO DE LA SESION -->
     <HBox spacing="8" alignment="CENTER_LEFT">
         <Label fx:id="errors" text="0 errores" styleClass="nx-state-badge" />
         <Label fx:id="warnings" text="0 avisos" styleClass="nx-state-badge" />
         <Label fx:id="resolved" text="0 resueltos" styleClass="nx-state-badge" />
+        <Region HBox.hgrow="ALWAYS" />
+        <Label fx:id="count" styleClass="nx-sub" minWidth="-Infinity" />
     </HBox>
     <!-- CUERPO: HISTORIAL VIRTUALIZADO -->
     <ListView fx:id="list" id="event-log-list" styleClass="nx-event-list" minHeight="90" VBox.vgrow="ALWAYS">
         <placeholder>
-            <VBox spacing="12" alignment="CENTER">
-                <Label text="Todavía no hay eventos" styleClass="nx-card-title" />
-                <Label text="Los cambios aparecerán aquí durante el diagnóstico." styleClass="nx-sub" />
-            </VBox>
+            <Label text="Sin eventos todavía" styleClass="nx-sub" />
         </placeholder>
     </ListView>
-    <Label fx:id="count" styleClass="nx-sub" wrapText="true" minHeight="-Infinity" />
     <Label fx:id="status" styleClass="nx-sub" wrapText="true" minHeight="-Infinity" />
 </VBox>

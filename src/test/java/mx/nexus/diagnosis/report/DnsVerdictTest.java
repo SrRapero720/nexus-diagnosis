@@ -22,12 +22,13 @@ class DnsVerdictTest {
                 validates, enforces, probed, dot, doh, hosts, 0L);
     }
 
+    // DoH O DoT QUE EL SERVIDOR NO OFRECE ES INFORMATIVO: NUNCA AMBAR NI AVISO
     @Test
     void probeMapsEveryState() {
         assertEquals(State.GOOD, DnsVerdict.fromProbe(DnsHealth.Probe.SUPPORTED));
-        assertEquals(State.AMBER, DnsVerdict.fromProbe(DnsHealth.Probe.REFUSED));
-        assertEquals(State.AMBER, DnsVerdict.fromProbe(DnsHealth.Probe.UNSUPPORTED));
-        assertEquals(State.AMBER, DnsVerdict.fromProbe(DnsHealth.Probe.TIMEOUT));
+        assertEquals(State.NEUTRAL, DnsVerdict.fromProbe(DnsHealth.Probe.REFUSED));
+        assertEquals(State.NEUTRAL, DnsVerdict.fromProbe(DnsHealth.Probe.UNSUPPORTED));
+        assertEquals(State.NEUTRAL, DnsVerdict.fromProbe(DnsHealth.Probe.TIMEOUT));
         assertEquals(State.NEUTRAL, DnsVerdict.fromProbe(DnsHealth.Probe.UNKNOWN));
     }
 
@@ -37,11 +38,10 @@ class DnsVerdictTest {
         assertEquals(State.NEUTRAL, DnsVerdict.dnssec(h(DnsHealth.Probe.UNKNOWN, DnsHealth.Probe.UNKNOWN, false, false, false, false, false, false)));
         // SONDEADO (DoT CONOCIDO): VALIDA + EXIGE => VERDE
         assertEquals(State.GOOD, DnsVerdict.dnssec(h(DnsHealth.Probe.SUPPORTED, DnsHealth.Probe.UNKNOWN, true, true, true, false, false, false)));
-        // SOLO UNA => AMBAR
-        assertEquals(State.AMBER, DnsVerdict.dnssec(h(DnsHealth.Probe.SUPPORTED, DnsHealth.Probe.SUPPORTED, true, false, true, false, false, false)));
-        assertEquals(State.AMBER, DnsVerdict.dnssec(h(DnsHealth.Probe.REFUSED, DnsHealth.Probe.REFUSED, false, true, true, false, false, false)));
-        // NINGUNA PERO SONDEADO => AMBAR (EL RESOLVER FUNCIONA, SIN PROTECCION DNSSEC)
-        assertEquals(State.AMBER, DnsVerdict.dnssec(h(DnsHealth.Probe.SUPPORTED, DnsHealth.Probe.SUPPORTED, false, false, true, false, false, false)));
+        // SOLO UNA O NINGUNA => INFORMATIVO, EL RESOLVER FUNCIONA SIN PROTECCION DNSSEC COMPLETA
+        assertEquals(State.NEUTRAL, DnsVerdict.dnssec(h(DnsHealth.Probe.SUPPORTED, DnsHealth.Probe.SUPPORTED, true, false, true, false, false, false)));
+        assertEquals(State.NEUTRAL, DnsVerdict.dnssec(h(DnsHealth.Probe.REFUSED, DnsHealth.Probe.REFUSED, false, true, true, false, false, false)));
+        assertEquals(State.NEUTRAL, DnsVerdict.dnssec(h(DnsHealth.Probe.SUPPORTED, DnsHealth.Probe.SUPPORTED, false, false, true, false, false, false)));
     }
 
     @Test
@@ -73,7 +73,8 @@ class DnsVerdictTest {
         DnsHealth unknown = h(DnsHealth.Probe.UNKNOWN, DnsHealth.Probe.UNKNOWN, false, false, false, false, false, false);
         assertEquals(State.NEUTRAL, DnsVerdict.aggregate(List.of(), DnsVerdict::doh));
         assertEquals(State.GOOD, DnsVerdict.aggregate(List.of(good, good), DnsVerdict::doh));
-        assertEquals(State.AMBER, DnsVerdict.aggregate(List.of(good, refused), DnsVerdict::doh));
+        // UN SERVIDOR SIN DoH DEJA EL AGREGADO INFORMATIVO, NUNCA EN AVISO
+        assertEquals(State.NEUTRAL, DnsVerdict.aggregate(List.of(good, refused), DnsVerdict::doh));
         // CONFIRMADO BUENO + DESCONOCIDO => NEUTRAL (DESCONOCIDO ES MAS DEBIL QUE CONFIRMADO)
         assertEquals(State.NEUTRAL, DnsVerdict.aggregate(List.of(good, unknown), DnsVerdict::doh));
     }

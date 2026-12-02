@@ -1333,6 +1333,11 @@
     "allPublicConstructors": true
   },
   {
+    "name": "mx.nexus.diagnosis.ui.components.ToggleSwitch",
+    "allPublicMethods": true,
+    "allPublicConstructors": true
+  },
+  {
     "name": "com.sun.scenario.effect.impl.prism.ps.PPSBlend_ADDPeer",
     "allDeclaredConstructors": true
   },

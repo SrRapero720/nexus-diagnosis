@@ -4,13 +4,13 @@ import mx.nexus.diagnosis.NexusDiagnosis;
 import mx.nexus.diagnosis.boot.Installation;
 import mx.nexus.diagnosis.support.Threads;
 import mx.nexus.diagnosis.ui.components.Components;
+import mx.nexus.diagnosis.ui.components.ToggleSwitch;
 import javafx.application.Platform;
 import javafx.geometry.Insets;
 import javafx.geometry.Pos;
 import javafx.geometry.Rectangle2D;
 import javafx.scene.Scene;
 import javafx.scene.control.Button;
-import javafx.scene.control.CheckBox;
 import javafx.scene.control.Label;
 import javafx.scene.control.ProgressBar;
 import javafx.scene.image.Image;
@@ -42,12 +42,12 @@ public final class SetupScreen {
     private final ProgressBar progress = new ProgressBar(0);
     private final Button cancel = Components.button("Cancelar", null, false);
     private final Button primary = Components.button("", null, true);
-    private final CheckBox desktop = new CheckBox("Crear acceso directo en el escritorio");
-    private final CheckBox open = new CheckBox("Abrir NeXus Diagnosis al terminar");
+    private final ToggleSwitch desktop = new ToggleSwitch("Acceso directo en el escritorio");
+    private final ToggleSwitch open = new ToggleSwitch("Abrir al terminar");
     private volatile boolean working;
     private int steps;
 
-    /** Prepara la ventana; {@code uninstaller} es el desinstalador a conservar, o null para desinstalar. */
+    /** Prepara la ventana. {@code uninstaller} es el desinstalador a conservar, o null para desinstalar. */
     public SetupScreen(Stage stage, Path uninstaller) {
         this.stage = stage;
         this.uninstaller = uninstaller;
@@ -58,6 +58,7 @@ public final class SetupScreen {
         return exit;
     }
 
+    /** Muestra la pantalla de preparación. */
     public void show() {
         boolean install = uninstaller != null;
         String installed = Installation.installedVersion();
@@ -77,8 +78,7 @@ public final class SetupScreen {
             title.setText(installed == null ? "Instalar NeXus Diagnosis " + VERSION
                     : installed.equals(VERSION) ? "Reinstalar NeXus Diagnosis " + VERSION
                     : "Actualizar NeXus Diagnosis " + installed + " → " + VERSION);
-            Label where = Components.styled("Se instalará en " + Installation.directory()
-                    + " y abrirá con privilegios de administrador sin pedir UAC.", "nx-sub");
+            Label where = Components.styled("Carpeta: " + Installation.directory(), "nx-sub");
             where.setWrapText(true);
             desktop.setSelected(true);
             open.setSelected(true);
@@ -90,8 +90,7 @@ public final class SetupScreen {
             ImageView logo = image("/ui/logo.png");
             logo.setFitWidth(96);
             title.setText("Desinstalar NeXus Diagnosis" + (installed == null ? "" : " " + installed));
-            Label what = Components.styled("Se quitarán la aplicación, su inicio sin UAC y sus accesos directos. La configuración "
-                    + "de %APPDATA%\\nexus-diagnosis y los registros se conservan.", "nx-sub");
+            Label what = Components.styled("Se quitan la aplicación, su inicio y sus accesos directos. La configuración y los registros se conservan.", "nx-sub");
             what.setWrapText(true);
             VBox text = new VBox(8, title, what);
             HBox.setHgrow(text, Priority.ALWAYS);

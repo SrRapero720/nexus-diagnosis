@@ -21,11 +21,11 @@ import javafx.scene.paint.Color;
 
 import static mx.nexus.diagnosis.ui.components.Components.*;
 
-/** Barras de latencia añadida por salto; actualiza solo los nodos cuyo valor cambió entre rondas. */
+/** Barras de latencia añadida por salto. Actualiza solo los nodos cuyo valor cambió entre rondas. */
 public final class HotVisorPane extends VBox {
     private static final PseudoClass PEAK = PseudoClass.getPseudoClass("peak");
     private static final String RESTRICTED_TIP = "Este salto no responde a ping directo: restringe o limita el ICMP dirigido a él. "
-            + "Su latencia se mide con sondas TTL, como en la traza; no es prueba de una falla.";
+            + "Su latencia se mide con sondas TTL, como en la traza. No es prueba de una falla.";
     private static final String CHANGED_TIP = "La sonda TTL de este salto respondió desde otra dirección: balanceo por sonda "
             + "o cambio de ruta. Si persiste, vuelve a analizar para medir el trayecto actual.";
 
@@ -40,11 +40,12 @@ public final class HotVisorPane extends VBox {
         return C_ACCENT.interpolate(C_RED, Math.max(0, Math.min(1, ratio)));
     }
 
+    /** Crea el panel. */
     public HotVisorPane() {
         setMinWidth(0);
     }
 
-    /** Sustituye las filas por un mensaje; no hace nada si ya se muestra. */
+    /** Sustituye las filas por un mensaje. No hace nada si ya se muestra. */
     public void hint(String text) {
         if (text.equals(hint)) return;
         hint = text;
@@ -53,7 +54,7 @@ public final class HotVisorPane extends VBox {
         getChildren().setAll(Components.hint(text));
     }
 
-    /** Actualiza las filas; solo reconstruye cuando cambian los saltos medidos. */
+    /** Actualiza las filas. Solo reconstruye cuando cambian los saltos medidos. */
     public void update(List<HotVisor.Row> rows) {
         List<Key> next = new ArrayList<>(rows.size());
         for (HotVisor.Row row: rows) {
@@ -133,7 +134,7 @@ public final class HotVisorPane extends VBox {
                 changed = data.changed();
                 tip(mean, changed ? CHANGED_TIP : "Media de las sondas TTL que respondieron desde este salto en la ronda");
             }
-            String addedNow = quiet ? "—" : "+" + Text.ms(data.added());
+            String addedNow = quiet ? "-" : "+" + Text.ms(data.added());
             String meanNow = quiet ? changed ? "otra IP" : "sin eco" : Text.ms(data.mean());
             Color heat = heat(data.ratio());
             String colorNow = String.format("#%02X%02X%02X", Math.round(heat.getRed() * 255), Math.round(heat.getGreen() * 255),

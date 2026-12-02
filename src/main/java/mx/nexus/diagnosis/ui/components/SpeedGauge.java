@@ -12,8 +12,7 @@ import javafx.scene.shape.StrokeLineCap;
 import javafx.scene.text.Font;
 import javafx.scene.text.TextAlignment;
 
-// VELOCÍMETRO DE 245°: ESCALA 0–1 GIGABITS/S EN PASOS DE 100 MEGABITS/S Y 1–10 EN PASOS DE 1 GIGABIT/S.
-// DESCARGA MORADA Y SUBIDA AZUL; ESCALA UNIFORMEMENTE EL LIENZO LÓGICO 380×300 PARA CONSERVAR EL CÍRCULO.
+/** Velocímetro de 245° con escala de 0 a 1 gigabit/s en pasos de 100 megabits/s y de 1 a 10 en pasos de 1 gigabit/s. */
 public final class SpeedGauge extends Pane {
     private static final double CX = 190, CY = 190, R = 150, START = -212.5, SWEEP = 245;
     // DEGRADADOS CONSTANTES DEL ARCO (DESCARGA MORADA, SUBIDA AZUL): SE CONSTRUYEN UNA VEZ, NO POR FOTOGRAMA
@@ -35,7 +34,7 @@ public final class SpeedGauge extends Pane {
     private boolean upload;
     private DoubleConsumer onValue;
     private Runnable onSettled;
-    // CUERPO: EL FONDO NO CAMBIA CON LA AGUJA; CADA LIENZO CONSERVA SU PROPIO CONTENIDO.
+    /** Crea el velocímetro con el fondo fijo y un lienzo propio por aguja. */
     public SpeedGauge() {
         getChildren().addAll(background, canvas);
         setMouseTransparent(true);
@@ -47,6 +46,7 @@ public final class SpeedGauge extends Pane {
         });
     }
 
+    /** Mueve la aguja al valor en Mbps de la fase de descarga o de subida. */
     public void value(double mbps, boolean upload) {
         if (closed) return;
         target = Double.isFinite(mbps) ? Math.max(0, mbps) : 0;
@@ -55,6 +55,7 @@ public final class SpeedGauge extends Pane {
         animate();
     }
 
+    /** Anima la aguja hasta cero y avisa al terminar. */
     public void transitionToZero(boolean upload, Runnable onComplete) {
         if (closed) return;
         target = 0;
@@ -63,16 +64,19 @@ public final class SpeedGauge extends Pane {
         animate();
     }
 
+    /** Cambia la fase activa a descarga o subida. */
     public void phase(boolean upload) {
         if (this.upload == upload) return;
         this.upload = upload;
         redraw();
     }
 
+    /** Registra el consumidor que recibe cada valor mostrado. */
     public void onValue(DoubleConsumer consumer) {
         onValue = consumer;
     }
 
+    /** Detiene las animaciones del velocímetro. */
     public void close() {
         closed = true;
         animation.stop();

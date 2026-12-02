@@ -8,6 +8,8 @@ import javafx.application.Platform;
 import javafx.collections.ListChangeListener;
 import javafx.scene.control.Button;
 import javafx.scene.control.Label;
+import javafx.scene.control.ToggleButton;
+import javafx.scene.Node;
 import javafx.scene.layout.StackPane;
 import javafx.scene.layout.HBox;
 import javafx.scene.layout.Region;
@@ -88,13 +90,13 @@ class FxmlViewTest {
     @Test
     void tooltipDelayAndStateUpdatesPreserveAccessibilityWithoutCssChurn() throws Exception {
         FutureTask<Void> task = new FutureTask<>(() -> {
-            assertEquals(Duration.seconds(1), Components.tooltip().getShowDelay());
+            assertEquals(Duration.millis(500), Components.tooltip().getShowDelay());
             assertTrue(Components.tooltip().isWrapText());
             assertEquals(0, Components.tooltip().getMinWidth());
-            assertEquals(520, Components.tooltip().getMaxWidth());
+            assertEquals(360, Components.tooltip().getMaxWidth());
             assertEquals(Region.USE_COMPUTED_SIZE, Components.tooltip("Breve").getPrefWidth());
             Button action = Components.iconButton(Components.I_SETTING, "Ajustes", () -> {});
-            assertEquals(Duration.seconds(1), action.getTooltip().getShowDelay());
+            assertEquals(Duration.millis(500), action.getTooltip().getShowDelay());
             assertEquals("Ajustes", action.getAccessibleText());
             Button counted = Components.button("", null, Components.badge("6"), false);
             Label caption = (Label) ((HBox) counted.getGraphic()).getChildren().getFirst();
@@ -110,6 +112,32 @@ class FxmlViewTest {
             pill.set(State.GOOD, "Evidencia actualizada");
             assertEquals(0, changes[0]);
             assertEquals("Evidencia actualizada", glyph.getAccessibleText());
+            return null;
+        });
+        Platform.runLater(task);
+        task.get(10, TimeUnit.SECONDS);
+    }
+
+    // EL BOTON DE INFORMACION VA JUNTO AL TITULO Y SU CAJA, OCULTA AL INICIO, QUEDA ENTRE LA CABECERA Y EL CUERPO
+    @Test
+    void infoChipTogglesItsBoxBetweenHeaderAndBody() throws Exception {
+        FutureTask<Void> task = new FutureTask<>(() -> {
+            Label body = new Label("Cuerpo");
+            VBox card = Components.info(Components.card(Components.card(12, body), Components.I_HEART, "Ping", null, null),
+                    "Explicación breve");
+            Label box = (Label) card.lookup(".nx-card-info");
+            assertSame(box, card.getChildren().get(1));
+            assertSame(body, card.getChildren().get(2));
+            assertEquals("Explicación breve", box.getText());
+            assertFalse(box.isVisible() || box.isManaged());
+            Node title = card.lookup(".nx-card-title");
+            ToggleButton chip = (ToggleButton) card.lookup(".nx-info-chip");
+            assertSame(title.getParent(), chip.getParent(), "the chip sits right after the title");
+            assertEquals("Más información", chip.getAccessibleText());
+            chip.fire();
+            assertTrue(box.isVisible() && box.isManaged());
+            chip.fire();
+            assertFalse(box.isVisible());
             return null;
         });
         Platform.runLater(task);

@@ -7,5 +7,5 @@
 <VBox xmlns:fx="http://javafx.com/fxml/1" spacing="10" minWidth="0" minHeight="0">
     <Label fx:id="progressText" text="Iniciando…" styleClass="nx-sub" />
     <ProgressBar fx:id="progress" progress="0" maxWidth="Infinity" />
-    <TextArea fx:id="openPorts" id="port-scan-results" editable="false" wrapText="true" promptText="Los puertos abiertos aparecerán aquí" prefRowCount="10" VBox.vgrow="ALWAYS" />
+    <TextArea fx:id="openPorts" id="port-scan-results" editable="false" wrapText="true" promptText="Puertos abiertos" prefRowCount="10" VBox.vgrow="ALWAYS" />
 </VBox>

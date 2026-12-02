@@ -12,7 +12,7 @@ import mx.nexus.diagnosis.nativebridge.Ras;
 import java.util.*;
 import java.util.stream.Stream;
 
-// MAPEA UNA FOTO COHERENTE DE CADA ADAPTADOR PARA LA CABECERA DEL DASHBOARD; LOS TUNELES DE SALIDA VAN DENTRO DE SU PORTADOR.
+/** Mapea una foto coherente de cada adaptador para la cabecera del dashboard. */
 public final class AdapterHeaderModel {
     private AdapterHeaderModel() {}
 
@@ -20,12 +20,12 @@ public final class AdapterHeaderModel {
      * Fila de la cabecera: la salud del adaptador portador, sus túneles de salida a Internet y su estado LAN, de rutas
      * y de rol en la salida a Internet.
      *
-     * @param health adaptador portador, contadores y controlador; sus tasas son -1 salvo en el adaptador muestreado
-     * @param access asignación IPv4 y alcance de la puerta de enlace; null si no se midió
-     * @param traffic presión de tráfico L2; null si no se midió
+     * @param health adaptador portador, contadores y controlador, sus tasas son -1 salvo en el adaptador muestreado
+     * @param access asignación IPv4 y alcance de la puerta de enlace, null si no se midió
+     * @param traffic presión de tráfico L2, null si no se midió
      * @param conflicts conflictos de direcciones de la interfaz
      * @param routes rutas a Internet del portador y de sus túneles
-     * @param category medio mostrado; Bluetooth se reconoce por el medio físico de sus contadores
+     * @param category medio mostrado, Bluetooth se reconoce por el medio físico de sus contadores
      * @param effectiveV4 verdadero si Windows sale a Internet en IPv4 por esta interfaz o por uno de sus túneles
      * @param effectiveV6 verdadero si Windows sale a Internet en IPv6 por esta interfaz o por uno de sus túneles
      * @param tunnels túneles VPN o proxy con salida a Internet que viajan sobre este adaptador, en el orden de la foto
@@ -33,6 +33,7 @@ public final class AdapterHeaderModel {
     public record Row(SystemInfo.NicHealth health, LanAnomalies.Access access, LanAnomalies.Traffic traffic,
                       List<LanAnomalies.IpConflict> conflicts, List<Route> routes, Adapter.Category category,
                       boolean effectiveV4, boolean effectiveV6, List<Adapter> tunnels) {
+        /** Valida y vuelve inmutables las listas de la fila. */
         public Row {
             conflicts = conflicts == null ? List.of() : List.copyOf(conflicts);
             routes = routes == null ? List.of() : List.copyOf(routes);
@@ -48,7 +49,7 @@ public final class AdapterHeaderModel {
             return all;
         }
 
-        /** Verdadero si el GUID nombra al portador o a uno de sus túneles; un GUID vacío no nombra a nadie. */
+        /** Verdadero si el GUID nombra al portador o a uno de sus túneles. Un GUID vacío no nombra a nadie. */
         public boolean owns(String guid) {
             if (guid == null || guid.isBlank()) return false;
             for (Adapter adapter: adapters()) if (guid.equalsIgnoreCase(adapter.guid())) return true;
@@ -56,8 +57,7 @@ public final class AdapterHeaderModel {
         }
     }
 
-    // measured APORTA LAS TASAS DE ERROR DEL ADAPTADOR QUE SE MUESTREO DOS VECES; EL RESTO NO TIENE TASAS.
-    // tunnels SON LAS CONEXIONES RAS ACTIVAS: SU EXTREMO EXTERIOR DECIDE SOBRE QUE ADAPTADOR VIAJA CADA TUNEL
+    /** Devuelve las filas de la cabecera, con los túneles de salida dentro de su portador y las tasas de error solo del adaptador medido. */
     public static List<Row> map(Adapter.Snapshot source, List<Iphlp.IfStats> stats, List<NicHardware.NicDevice> hardware,
                                 LanAnomalies anomalies, SystemInfo.NicHealth measured, List<Ras.Connection> tunnels) {
         if (source == null) return List.of();
@@ -82,11 +82,11 @@ public final class AdapterHeaderModel {
         for (Adapter nic: source.nics()) {
             if (nic == null || nic.category() == Adapter.Category.LOOPBACK) continue;
             Iphlp.IfStats stat = statsByIndex.get(nic.ifIndex());
-            // EL CONTROLADOR BLUETOOTH PAN SE ANUNCIA COMO ETHERNET; SOLO SU MEDIO FISICO (10) LO DELATA
+            // EL CONTROLADOR BLUETOOTH PAN SE ANUNCIA COMO ETHERNET. SOLO SU MEDIO FISICO (10) LO DELATA
             categories.put(nic, stat != null && stat.physicalMediumType() == 10 ? Adapter.Category.BLUETOOTH : nic.category());
         }
 
-        // UN TUNEL VIRTUAL CON SALIDA A INTERNET VIAJA DENTRO DE SU PORTADOR; SIN ELLA (PUENTE A UNA RED PRIVADA) ES FILA PROPIA.
+        // UN TUNEL VIRTUAL CON SALIDA A INTERNET VIAJA DENTRO DE SU PORTADOR. SIN ELLA (PUENTE A UNA RED PRIVADA) ES FILA PROPIA.
         // LA BANDA ANCHA MOVIL (ifType 243/244) TAMBIEN ES OTHER, PERO ES UN ENLACE PROPIO Y NUNCA VIAJA SOBRE OTRO
         List<Adapter> riding = new ArrayList<>();
         categories.forEach((nic, category) -> {

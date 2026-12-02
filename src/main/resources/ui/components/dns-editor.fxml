@@ -1,11 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
-<?import javafx.scene.control.CheckBox?>
 <?import javafx.scene.control.Label?>
 <?import javafx.scene.layout.*?>
-<VBox xmlns:fx="http://javafx.com/fxml/1" spacing="14" minWidth="0">
+<?import mx.nexus.diagnosis.ui.components.ToggleSwitch?>
+<VBox xmlns:fx="http://javafx.com/fxml/1" spacing="12" minWidth="0">
     <!-- CABECERA: PROVEEDORES CON MEDICIÓN ICMP. -->
     <GridPane fx:id="presets" hgap="8" vgap="8" minWidth="0" />
-    <CheckBox fx:id="automatic" id="ip-config-dns-auto" text="DNS automático (IPv4 e IPv6)" />
+    <ToggleSwitch fx:id="automatic" id="ip-config-dns-auto" text="DNS automático" />
     <!-- CUERPO: PRIORIDAD INDEPENDIENTE PARA CADA FAMILIA. -->
     <VBox fx:id="rows" spacing="8" minWidth="0">
         <HBox fx:id="rowHeader" spacing="8">

@@ -105,7 +105,7 @@ class VpnUiTest {
             try {
                 ThemeTest.scene(new StackPane(dashboard.node()), 1300, 900);
                 dashboard.bandwidthRunning(true);
-                dashboard.bandwidthResults("900 Mbps", "—", "—");
+                dashboard.bandwidthResults("900 Mbps", "-", "-");
                 dashboard.updateBandwidth(0, true, "REINTENTO", "", "Subida · reintento 1/2");
                 var card = DashboardScreen.class.getDeclaredField("cardBw");
                 card.setAccessible(true);
