@@ -69,6 +69,8 @@ test {
     jvmArgs "--enable-native-access=$native_access"
     // LOS LOGS DE LAS PRUEBAS NUNCA VAN A LA CARPETA REAL DE LA APLICACION EN %LOCALAPPDATA%
     systemProperty 'nexus.logdir', layout.buildDirectory.dir('test-logs').get().asFile.absolutePath
+    // LAS CAPTURAS DE PRUEBA USAN EL MISMO SUAVIZADO EN GRIS QUE NexusBootstrap FIJA EN PRODUCCION
+    systemProperty 'prism.lcdtext', 'false'
 }
 
 application {
@@ -291,7 +293,7 @@ tasks.named('nativeCompile') {
     doFirst { task ->
         // native-image SE TOMA DEL GraalVM DE GRAALVM_HOME; SIN EL, LA BUILD NATIVA FALLA DE INMEDIATO
         if (!graalvmHome.isPresent()) {
-            throw new GradleException('GRAALVM_HOME is not set. Install Oracle GraalVM for JDK 25 and point GRAALVM_HOME at it — nativeCompile cannot run without it')
+            throw new GradleException('GRAALVM_HOME is not set. Install Oracle GraalVM for JDK 25 and point GRAALVM_HOME at it, nativeCompile cannot run without it')
         }
         task.logger.lifecycle("native-image will be taken from GRAALVM_HOME=${graalvmHome.get()}")
     }
@@ -415,8 +417,11 @@ tasks.register('javadocsCheck') {
                     if ((isType || isMethod || isCtor || isField) && javadoc && visibility != 'public') candidates << "$where: Javadoc on a $visibility $what"
                     if ((isType || isMethod || isCtor) && !javadoc && visibility == 'public' && stack.every { it.exported } && !overrides)
                         candidates << "$where: public $what without Javadoc"
-                    if (isType) stack << [name: typeMatch.group(2), kind: typeMatch.group(1), depth: depth + 1,
-                            exported: visibility == 'public', pending: code.count('{') - code.count('}') <= 0]
+                    // UN TIPO QUE ABRE Y CIERRA EN LA MISMA LINEA ("record X() {}") NO TIENE CUERPO PENDIENTE
+                    def opened = code.contains('{')
+                    if (isType && !(opened && code.count('{') == code.count('}')))
+                        stack << [name: typeMatch.group(2), kind: typeMatch.group(1), depth: depth + 1,
+                                exported: visibility == 'public', pending: !opened]
                 }
                 javadoc = false
                 overrides = false
