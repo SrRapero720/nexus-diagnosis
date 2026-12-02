@@ -42,19 +42,19 @@ class DashboardTopologyTest {
                     String host = ip.equals("192.168.1.20") ? "Known laptop" : "";
                     var row = new Device("", Ip.parse(ip), Mac.parse("02:11:22:33:44:55"), false, null, null, List.of(),
                             host.isEmpty() ? ip : host, null, host, "", HostEvidence.NONE, Device.Presence.OBSERVED, 0, 0);
-                    view.subnets(List.of(subnet("lan", "", "192.168.1.0/24", "Router",
+                    view.devices().subnets(List.of(subnet("lan", "", "192.168.1.0/24", "Router",
                             Segment.Kind.PRIMARY_DHCP, Segment.Layout.CHAIN, 0, List.of(row))));
                 }
                 var root = new StackPane(view.node());
                 ThemeTest.scene(root, 1300, 900);
-                view.selectSubnet("lan");
-                assertEquals(1, view.deviceRows.getChildren().size());
-                assertFalse(hasLabel(view.deviceRows, "Known laptop"));
-                assertTrue(hasLabel(view.deviceRows, "192.168.1.40"));
-                assertFalse(hasLabel(view.deviceRows, "192.168.1.20"));
-                view.subnets(List.of(subnet("lan", "", "192.168.1.0/24", "Router",
+                view.devices().select("lan");
+                assertEquals(1, view.devices().rows().getChildren().size());
+                assertFalse(hasLabel(view.devices().rows(), "Known laptop"));
+                assertTrue(hasLabel(view.devices().rows(), "192.168.1.40"));
+                assertFalse(hasLabel(view.devices().rows(), "192.168.1.20"));
+                view.devices().subnets(List.of(subnet("lan", "", "192.168.1.0/24", "Router",
                         Segment.Kind.PRIMARY_DHCP, Segment.Layout.CHAIN, 0, List.of())));
-                assertTrue(view.deviceRows.getChildren().isEmpty());
+                assertTrue(view.devices().rows().getChildren().isEmpty());
             } finally { view.close(); }
             return null;
         });
@@ -73,36 +73,36 @@ class DashboardTopologyTest {
         runFx(() -> {
             DashboardScreen view = new DashboardScreen();
             try {
-                view.subnets(List.of(subnet(ROUTER, "", "192.168.0.0/24", "Router", Segment.Kind.PRIMARY_DHCP, Segment.Layout.CHAIN, 0, List.of()),
+                view.devices().subnets(List.of(subnet(ROUTER, "", "192.168.0.0/24", "Router", Segment.Kind.PRIMARY_DHCP, Segment.Layout.CHAIN, 0, List.of()),
                         subnet("wan-a", ROUTER, "192.168.0.0/24", "WAN0", Segment.Kind.WAN, Segment.Layout.BRANCH, 1, List.of(device("Alpha", "192.168.0.10"))),
                         subnet("wan-b", ROUTER, "192.168.0.0/24", "WAN1", Segment.Kind.WAN, Segment.Layout.BRANCH, 2, List.of(device("Bravo", "192.168.0.10")))));
                 StackPane root = new StackPane(view.node());
                 ThemeTest.scene(root, 1300, 900);
-                view.selectSubnet("wan-b");
-                Node savedRow = view.deviceRows.getChildren().getFirst();
+                view.devices().select("wan-b");
+                Node savedRow = view.devices().rows().getChildren().getFirst();
                 Node savedTab = tab(root, "wan-b");
-                assertTrue(hasLabel(view.deviceRows, "Bravo"));
-                view.selectSubnet("wan-a");
-                assertTrue(hasLabel(view.deviceRows, "Alpha"));
-                view.selectSubnet("wan-b");
-                assertSame(savedRow, view.deviceRows.getChildren().getFirst());
+                assertTrue(hasLabel(view.devices().rows(), "Bravo"));
+                view.devices().select("wan-a");
+                assertTrue(hasLabel(view.devices().rows(), "Alpha"));
+                view.devices().select("wan-b");
+                assertSame(savedRow, view.devices().rows().getChildren().getFirst());
 
-                view.subnets(List.of(subnet(ROUTER, "", "192.168.0.0/24", "Router", Segment.Kind.PRIMARY_DHCP, Segment.Layout.CHAIN, 0, List.of()),
+                view.devices().subnets(List.of(subnet(ROUTER, "", "192.168.0.0/24", "Router", Segment.Kind.PRIMARY_DHCP, Segment.Layout.CHAIN, 0, List.of()),
                         subnet("wan-a", ROUTER, "192.168.0.0/24", "WAN0", Segment.Kind.WAN, Segment.Layout.BRANCH, 8, List.of(device("Alpha", "192.168.0.10"))),
                         subnet("wan-b", ROUTER, "192.168.0.0/24", "WAN1", Segment.Kind.WAN, Segment.Layout.BRANCH, 2, List.of(device("Bravo", "192.168.0.10")))));
-                assertEquals("wan-b", view.selectedSubnetId());
+                assertEquals("wan-b", view.devices().selected());
                 assertSame(savedTab, tab(root, "wan-b"));
-                view.subnets(List.of(subnet(ROUTER, "", "192.168.0.0/24", "Router", Segment.Kind.PRIMARY_DHCP, Segment.Layout.CHAIN, 0, List.of()),
+                view.devices().subnets(List.of(subnet(ROUTER, "", "192.168.0.0/24", "Router", Segment.Kind.PRIMARY_DHCP, Segment.Layout.CHAIN, 0, List.of()),
                         subnet("wan-a", ROUTER, "192.168.0.0/24", "WAN0", Segment.Kind.WAN, Segment.Layout.BRANCH, 8, List.of(device("Alpha resolved", "192.168.0.10"))),
                         subnet("wan-b", ROUTER, "192.168.0.0/24", "WAN1", Segment.Kind.WAN, Segment.Layout.BRANCH, 2, List.of(device("Bravo", "192.168.0.10")))));
-                assertTrue(hasLabel(view.deviceRows, "Bravo"));
-                view.selectSubnet("wan-a");
-                assertTrue(hasLabel(view.deviceRows, "Alpha resolved"));
+                assertTrue(hasLabel(view.devices().rows(), "Bravo"));
+                view.devices().select("wan-a");
+                assertTrue(hasLabel(view.devices().rows(), "Alpha resolved"));
 
-                view.selectSubnet("wan-b");
-                view.subnets(List.of(subnet(ROUTER, "", "192.168.0.0/24", "Router", Segment.Kind.PRIMARY_DHCP, Segment.Layout.CHAIN, 0, List.of()),
+                view.devices().select("wan-b");
+                view.devices().subnets(List.of(subnet(ROUTER, "", "192.168.0.0/24", "Router", Segment.Kind.PRIMARY_DHCP, Segment.Layout.CHAIN, 0, List.of()),
                         subnet("wan-a", ROUTER, "192.168.0.0/24", "WAN0", Segment.Kind.WAN, Segment.Layout.BRANCH, 8, List.of(device("Alpha resolved", "192.168.0.10")))));
-                assertEquals(ROUTER, view.selectedSubnetId());
+                assertEquals(ROUTER, view.devices().selected());
                 assertTrue(root.lookupAll("#topology-node").stream().noneMatch(node -> "wan-b".equals(node.getUserData())));
                 assertNotNull(tab(root, "wan-a"));
             } finally {
@@ -118,12 +118,12 @@ class DashboardTopologyTest {
             for (int width: new int[]{1300, 560}) {
                 DashboardScreen view = new DashboardScreen();
                 try {
-                    view.subnets(List.of(subnet(ROUTER, "", "192.168.1.0/24", "Router", Segment.Kind.PRIMARY_DHCP, Segment.Layout.CHAIN, 0, List.of()),
+                    view.devices().subnets(List.of(subnet(ROUTER, "", "192.168.1.0/24", "Router", Segment.Kind.PRIMARY_DHCP, Segment.Layout.CHAIN, 0, List.of()),
                             subnet(SHARED, ROUTER, "192.168.5.0/24", "Router 2", Segment.Kind.UPSTREAM_ROUTER, Segment.Layout.CHAIN, 1, List.of()),
                             subnet("wan-a", SHARED, "192.168.2.0/24", "WAN0", Segment.Kind.WAN, Segment.Layout.BRANCH, 2, List.of(device("Alpha", "192.168.2.10"))),
                             subnet("wan-b", SHARED, "192.168.3.0/24", "WAN1", Segment.Kind.WAN, Segment.Layout.BRANCH, 3, List.of(device("Bravo", "192.168.3.10"))),
                             subnet("wan-c", SHARED, "192.168.4.0/24", "WAN2", Segment.Kind.WAN, Segment.Layout.BRANCH, 4, List.of(device("Charlie", "192.168.4.10")))));
-                    view.selectSubnet("wan-b");
+                    view.devices().select("wan-b");
                     StackPane original = new StackPane(view.node());
                     ThemeTest.scene(original, width, 900);
                     VBox card = original.lookupAll(".nx-card").stream().filter(node -> node.lookup("#topology") != null)
@@ -150,7 +150,7 @@ class DashboardTopologyTest {
                             > second.localToScene(second.getBoundsInLocal()).getMinY());
                     ThemeTest.snapshot(scene, "wan-routes-" + width);
 
-                    view.subnets(List.of(subnet(ROUTER, "", "192.168.1.0/24", "Router", Segment.Kind.PRIMARY_DHCP, Segment.Layout.CHAIN, 0, List.of()),
+                    view.devices().subnets(List.of(subnet(ROUTER, "", "192.168.1.0/24", "Router", Segment.Kind.PRIMARY_DHCP, Segment.Layout.CHAIN, 0, List.of()),
                             subnet(SHARED, ROUTER, "192.168.5.0/24", "ONT", Segment.Kind.ONT, Segment.Layout.CHAIN, 1, List.of())));
                     root.applyCss();
                     root.layout();
@@ -161,7 +161,7 @@ class DashboardTopologyTest {
                     // UNA ESCENA NUEVA DA UNA CAPTURA INDEPENDIENTE DEL ARBOL ANTERIOR SIN ESPERAR PULSOS EN EL HILO FX.
                     DashboardScreen single = new DashboardScreen();
                     try {
-                        single.subnets(List.of(subnet(ROUTER, "", "192.168.1.0/24", "Router", Segment.Kind.PRIMARY_DHCP, Segment.Layout.CHAIN, 0, List.of()),
+                        single.devices().subnets(List.of(subnet(ROUTER, "", "192.168.1.0/24", "Router", Segment.Kind.PRIMARY_DHCP, Segment.Layout.CHAIN, 0, List.of()),
                                 subnet(SHARED, ROUTER, "192.168.5.0/24", "ONT", Segment.Kind.ONT, Segment.Layout.CHAIN, 1, List.of())));
                         StackPane source = new StackPane(single.node());
                         ThemeTest.scene(source, width, 900);
@@ -189,11 +189,11 @@ class DashboardTopologyTest {
         runFx(() -> {
             DashboardScreen view = new DashboardScreen();
             try {
-                view.subnets(List.of(subnet(ROUTER, "", "192.168.1.0/24", "Router", Segment.Kind.PRIMARY_DHCP, Segment.Layout.CHAIN, 0, List.of()),
+                view.devices().subnets(List.of(subnet(ROUTER, "", "192.168.1.0/24", "Router", Segment.Kind.PRIMARY_DHCP, Segment.Layout.CHAIN, 0, List.of()),
                         subnet("wan-a", ROUTER, "192.168.2.0/24", "WAN0", Segment.Kind.WAN, Segment.Layout.BRANCH, 1, List.of())));
                 StackPane root = new StackPane(view.node());
                 ThemeTest.scene(root, 1300, 900);
-                view.selectSubnet("wan-a");
+                view.devices().select("wan-a");
                 root.applyCss();
                 assertEquals(Color.web(Components.TEXT), title(tab(root, "wan-a"), "WAN0").getTextFill());
                 assertEquals(Color.web(Components.TEXT), title(tab(root, ROUTER), "Router").getTextFill());
@@ -220,7 +220,7 @@ class DashboardTopologyTest {
                 assertEquals(1, routes(root).getChildren().size());
                 assertTrue(x(tab(root, "Buscando…")) > x(origin), "the placeholder hangs from this PC");
 
-                view.subnets(List.of(subnet(ROUTER, "", "192.168.1.0/24", "Router", Segment.Kind.PRIMARY_DHCP, Segment.Layout.CHAIN, 0, List.of()),
+                view.devices().subnets(List.of(subnet(ROUTER, "", "192.168.1.0/24", "Router", Segment.Kind.PRIMARY_DHCP, Segment.Layout.CHAIN, 0, List.of()),
                         subnet("wifi", "", "10.0.0.0/24", "Wi-Fi", Segment.Kind.SECONDARY_ROUTER, Segment.Layout.BRANCH, 1, List.of()),
                         subnet("wan-a", ROUTER, "192.168.2.0/24", "WAN0", Segment.Kind.WAN, Segment.Layout.CHAIN, 2, List.of())));
                 root.applyCss();
@@ -232,8 +232,8 @@ class DashboardTopologyTest {
                 assertTrue(y(tab(root, "wifi")) > y(tab(root, ROUTER)));
                 assertTrue(x(tab(root, ROUTER)) > x(origin));
                 assertEquals(y(origin), y(tab(root, ROUTER)), .1);
-                view.selectSubnet("pc");
-                assertEquals(ROUTER, view.selectedSubnetId(), "this PC is never a selectable network");
+                view.devices().select("pc");
+                assertEquals(ROUTER, view.devices().selected(), "this PC is never a selectable network");
             } finally {
                 view.close();
             }

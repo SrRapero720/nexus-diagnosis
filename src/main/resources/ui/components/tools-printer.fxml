@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<?import javafx.scene.control.ComboBox?>
+<?import javafx.scene.control.Label?>
+<?import javafx.scene.control.ProgressBar?>
+<?import javafx.scene.layout.HBox?>
+<?import javafx.scene.layout.VBox?>
+<!-- CUERPO: IP A DIAGNOSTICAR, PROGRESO E INFORME DE LA IMPRESORA. -->
+<VBox xmlns:fx="http://javafx.com/fxml/1" spacing="12" minWidth="0">
+    <HBox fx:id="picker" spacing="8" alignment="CENTER_LEFT" minWidth="0">
+        <ComboBox fx:id="target" id="printer-target" maxWidth="Infinity" minWidth="0" HBox.hgrow="ALWAYS" />
+    </HBox>
+    <VBox fx:id="progress" spacing="6" visible="false" managed="false">
+        <Label fx:id="progressText" styleClass="nx-sub" wrapText="true" />
+        <ProgressBar fx:id="progressBar" progress="-1" maxWidth="Infinity" />
+    </VBox>
+    <VBox fx:id="report" id="printer-report" spacing="14" minWidth="0" />
+</VBox>

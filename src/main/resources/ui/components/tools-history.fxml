@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<?import javafx.scene.control.Label?>
+<?import javafx.scene.control.ScrollPane?>
+<?import javafx.scene.layout.FlowPane?>
+<?import javafx.scene.layout.HBox?>
+<?import javafx.scene.layout.Region?>
+<?import javafx.scene.layout.StackPane?>
+<?import javafx.scene.layout.VBox?>
+<!-- CUERPO: NAVEGACION POR VENTANAS DE 12 HORAS, GRAFICA DE LATENCIA Y EVENTOS DE LA VENTANA. -->
+<VBox xmlns:fx="http://javafx.com/fxml/1" spacing="12" minWidth="0">
+    <HBox fx:id="navigation" spacing="8" alignment="CENTER_LEFT" minWidth="0">
+        <Label fx:id="range" id="history-range" styleClass="nx-history-range" minWidth="0" />
+        <Region HBox.hgrow="ALWAYS" />
+        <Label fx:id="summary" styleClass="nx-sub" minWidth="0" />
+    </HBox>
+    <StackPane fx:id="chart" minHeight="200" prefHeight="220" minWidth="0" />
+    <FlowPane fx:id="legend" hgap="14" vgap="4" />
+    <VBox fx:id="empty" visible="false" managed="false" />
+    <ScrollPane fx:id="eventsScroll" fitToWidth="true" hbarPolicy="NEVER" vbarPolicy="AS_NEEDED" maxHeight="300" minHeight="0" styleClass="nx-inline-scroll">
+        <content><VBox fx:id="events" id="history-events" spacing="4" minWidth="0" /></content>
+    </ScrollPane>
+</VBox>

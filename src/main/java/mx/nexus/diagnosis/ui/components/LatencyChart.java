@@ -10,8 +10,7 @@ import javafx.scene.paint.Stop;
 import javafx.scene.shape.StrokeLineCap;
 import javafx.scene.shape.StrokeLineJoin;
 
-// GRAFICA DE LINEA DEL HISTORIAL DE LATENCIA: RELLENO DEGRADADO, GUIAS DE MIN/MAX Y TRAZO DEL ACENTO. REDIBUJA AL
-// CAMBIAR DE TAMANO O DE MUESTRAS; EL EJE VERTICAL SE AUTO-ESCALA AL RANGO OBSERVADO.
+/** Gráfica de línea del historial de latencia con relleno degradado, guías de mínimo y máximo y trazo del acento, con eje vertical autoescalado. */
 public final class LatencyChart extends Pane {
     private final Canvas canvas = new Canvas();
     private double[] samples = new double[0], xs = new double[0], ys = new double[0];
@@ -24,12 +23,13 @@ public final class LatencyChart extends Pane {
     private static final LinearGradient FILL = new LinearGradient(0, 0, 0, 1, true, CycleMethod.NO_CYCLE,
             new Stop(0, Color.web(Components.ACCENT, 0.32)), new Stop(1, Color.web(Components.ACCENT, 0)));
 
+    /** Crea la gráfica vacía. */
     public LatencyChart() {
         getStyleClass().add("nx-latency-chart");
         getChildren().add(canvas);
     }
 
-    // DESCARTA MUESTRAS AUSENTES: NO FABRICA UNA LATENCIA PERFECTA PARA VALORES INVALIDOS.
+    /** Actualiza las muestras y descarta las ausentes para no inventar una latencia perfecta. */
     public void samples(double[] values) {
         int length = values == null ? 0 : values.length;
         boolean changed = false;

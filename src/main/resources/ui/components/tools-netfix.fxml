@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<?import javafx.scene.layout.HBox?>
+<?import javafx.scene.layout.VBox?>
+<?import mx.nexus.diagnosis.ui.components.ToggleSwitch?>
+<!-- CUERPO: REPARACIONES ELEGIBLES, RESULTADO DE CADA PASO Y ACCION. -->
+<VBox xmlns:fx="http://javafx.com/fxml/1" spacing="12" minWidth="0">
+    <VBox spacing="4">
+        <ToggleSwitch fx:id="dns" id="netfix-dns" text="Vaciar caché DNS" selected="true" />
+        <ToggleSwitch fx:id="neighbors" id="netfix-neighbors" text="Vaciar caché ARP/vecinos" />
+        <ToggleSwitch fx:id="winsock" id="netfix-winsock" text="Restablecer Winsock" selected="true" />
+    </VBox>
+    <VBox fx:id="steps" spacing="8" minWidth="0" />
+    <HBox fx:id="actions" spacing="8" alignment="CENTER_RIGHT" />
+</VBox>

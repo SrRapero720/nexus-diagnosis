@@ -61,7 +61,7 @@ class DashboardNetworkSnapshotTest {
                 screen.applyNetwork(new Computer(1, 1, List.of(adapter)));
                 var root = new StackPane(screen.node());
                 ThemeTest.scene(root, 1320, 860);
-                assertTrue(screen.deviceRows.getChildren().isEmpty());
+                assertTrue(screen.devices().rows().getChildren().isEmpty());
                 assertTrue(root.lookupAll("#device-wan-exit").isEmpty());
                 var devices = IntStream.rangeClosed(1, 5).mapToObj(number -> new Device("device-" + number,
                         Ip.parse("192.168.1." + number), null, number == 1, null, null, List.of(), "Device " + number,
@@ -73,7 +73,7 @@ class DashboardNetworkSnapshotTest {
                 screen.applyNetwork(new Computer(2, 2, List.of(adapter)));
                 root.applyCss(); root.layout();
                 capture(root, "wan-unresolved");
-                assertEquals(5, screen.deviceRows.getChildren().size());
+                assertEquals(5, screen.devices().rows().getChildren().size());
                 assertTrue(root.lookupAll("#device-wan-exit").isEmpty());
                 assertFalse(root.lookupAll(".label").stream().filter(Label.class::isInstance).map(Label.class::cast)
                         .anyMatch(label -> label.getText().equals("Salida WAN") || label.getText().contains("Local no observable")));
@@ -81,12 +81,12 @@ class DashboardNetworkSnapshotTest {
                         .anyMatch(label -> label.getText().equals("5 conectados")));
                 assertEquals(3, adapter.wanPaths().getFirst().publics().size());
                 assertTrue(adapter.wanPaths().getFirst().multipleEgress());
-                assertFalse(screen.deviceRows.lookupAll(".label").stream().filter(Label.class::isInstance).map(Label.class::cast)
+                assertFalse(screen.devices().rows().lookupAll(".label").stream().filter(Label.class::isInstance).map(Label.class::cast)
                         .anyMatch(label -> label.getText().contains("8.8.8.8")), "branchless public IPs stay out of the device rows");
                 assertTrue(root.lookupAll("#topology-node").stream().noneMatch(node -> String.valueOf(node.getAccessibleText()).contains("8.8.8.8")),
                         "branchless public IPs stay out of the map");
                 screen.applyNetwork(new Computer(3, 3, List.of()));
-                assertTrue(screen.deviceRows.getChildren().isEmpty());
+                assertTrue(screen.devices().rows().getChildren().isEmpty());
             } finally { screen.close(); }
             return null;
         });
@@ -109,12 +109,12 @@ class DashboardNetworkSnapshotTest {
                 var wan = new Segment(branch, rootId, Ip.parse(local), "WAN0", Segment.Kind.WAN, Segment.Layout.CHAIN, 1, List.of(router), wans, "", local);
                 var adapter = new Computer.Link(NIC, List.of(lan, wan), List.of(new WanPath(connection, wans, 24, 24, 3)));
                 screen.applyNetwork(new Computer(1, 2, List.of(adapter)));
-                screen.selectSubnet(branch);
+                screen.devices().select(branch);
                 var root = new StackPane(screen.node());
                 ThemeTest.scene(root, 1320, 860);
                 capture(root, "wan-correlated");
-                assertEquals(1, screen.deviceRows.getChildren().size());
-                var row = screen.deviceRows.getChildren().getFirst();
+                assertEquals(1, screen.devices().rows().getChildren().size());
+                var row = screen.devices().rows().getChildren().getFirst();
                 for (String ip: List.of(local, "8.8.8.8", "9.9.9.9"))
                     assertTrue(row.lookupAll(".label").stream().map(Label.class::cast).anyMatch(label -> label.getText().contains(ip)));
                 assertTrue(root.lookupAll("#topology-node").stream().filter(node -> branch.equals(node.getUserData()))
@@ -151,7 +151,7 @@ class DashboardNetworkSnapshotTest {
                 var root = new StackPane(screen.node());
                 ThemeTest.scene(root, 1320, 860);
                 capture(root, "wan-plain");
-                List<String> row = texts(screen.deviceRows.getChildren().getFirst());
+                List<String> row = texts(screen.devices().rows().getChildren().getFirst());
                 assertTrue(row.contains("8.8.8.8"), row.toString());
                 assertTrue(row.stream().noneMatch(text -> text.contains("pública")), row.toString());
                 Node node = root.lookupAll("#topology-node").stream().filter(item -> lan.id().equals(item.getUserData())).findFirst().orElseThrow();
@@ -190,12 +190,12 @@ class DashboardNetworkSnapshotTest {
                 screen.applyNetwork(snapshot);
                 var root = new StackPane(screen.node());
                 ThemeTest.scene(root, 1320, 860);
-                screen.selectSubnet(vpn);
-                List<String> rows = texts(screen.deviceRows);
+                screen.devices().select(vpn);
+                List<String> rows = texts(screen.devices().rows());
                 for (String ip: List.of("192.168.0.1", "192.168.0.3", "192.168.0.4", "192.168.0.90")) assertTrue(rows.contains(ip), rows.toString());
                 assertFalse(rows.contains("192.168.0.115"));
-                screen.selectSubnet(lan);
-                rows = texts(screen.deviceRows);
+                screen.devices().select(lan);
+                rows = texts(screen.devices().rows());
                 assertTrue(rows.contains("192.168.0.115") && rows.contains("192.168.0.72") && !rows.contains("192.168.0.3"), rows.toString());
                 assertTrue(texts(root.lookup("#topology-origin")).containsAll(List.of("Esta PC", "WORKSTATION")));
             } finally {
