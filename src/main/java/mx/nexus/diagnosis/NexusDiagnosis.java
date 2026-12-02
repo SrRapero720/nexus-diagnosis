@@ -1,8 +1,10 @@
 package mx.nexus.diagnosis;
 
+import mx.nexus.diagnosis.component.DeviceOverrides;
 import mx.nexus.diagnosis.component.NetConfig;
 import mx.nexus.diagnosis.helper.Helper;
 import mx.nexus.diagnosis.boot.CrashReporter;
+import mx.nexus.diagnosis.boot.CrashReporter.Folder;
 import mx.nexus.diagnosis.boot.Installation;
 import mx.nexus.diagnosis.config.NexusConfig;
 import mx.nexus.diagnosis.mcp.McpServer;
@@ -15,11 +17,13 @@ import mx.nexus.diagnosis.nativebridge.DhcpRaw;
 import mx.nexus.diagnosis.nativebridge.WindowChrome;
 import mx.nexus.diagnosis.boot.InstanceGuard;
 import mx.nexus.diagnosis.nativebridge.Privilege;
+import mx.nexus.diagnosis.nativebridge.Tray;
 import mx.nexus.diagnosis.support.Threads;
 import java.io.IOException;
 import java.io.InputStream;
 import java.lang.foreign.*;
 import java.lang.invoke.MethodHandle;
+import java.net.BindException;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
@@ -33,6 +37,7 @@ import javafx.application.Platform;
 import javafx.geometry.Rectangle2D;
 import javafx.scene.image.Image;
 import javafx.scene.image.ImageView;
+import javafx.scene.image.PixelFormat;
 import javafx.scene.image.WritableImage;
 import javafx.scene.layout.StackPane;
 import javafx.scene.paint.Color;
@@ -45,8 +50,12 @@ import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Marker;
 import org.apache.logging.log4j.MarkerManager;
 
-// APLICACIÓN Y ARRANQUE DE NEXUS; EL LANZADOR PREPARA LOS INFORMES ANTES DE CARGAR JAVAFX.
-// EL MISMO BINARIO PUEDE EJECUTAR EL HELPER ELEVADO EN LUGAR DE LA INTERFAZ.
+import static mx.nexus.diagnosis.config.NexusConfig.BACKGROUND;
+
+/**
+ * Aplicación y arranque de Nexus, el lanzador prepara los informes antes de cargar JavaFX.
+ * El mismo binario puede ejecutar el helper elevado en lugar de la interfaz.
+ */
 @SuppressWarnings("restricted")
 public final class NexusDiagnosis extends Application {
     static {
@@ -68,11 +77,20 @@ public final class NexusDiagnosis extends Application {
     private static final String THEME = "/ui/nexus.css";
     private static final String ICON = "/ui/icon.png";
     private static final String INTRO = "/ui/banner-diagnosis.png";
+    // CARACTERES PROHIBIDOS EN WINDOWS: LOG4J NO PUEDE CREAR ESTA CARPETA Y SOLO ESCRIBE EN CONSOLA
+    private static final String LOGS_UNAVAILABLE = "<protected log folder unavailable>";
+    private static final String TRAY_TIP = "NeXus Diagnosis";
     private DiagnosisController controller;
     private McpServer mcp;
+    private Stage stage;
+    // ICONO DE LA BANDEJA: EXISTE MIENTRAS ALGUNA OPCION DE SEGUNDO PLANO ESTE ACTIVA (SOLO HILO FX). SU TEXTO AVISA SI EL MCP FALLO
+    private Tray tray;
+    private String mcpTip = TRAY_TIP;
 
+    /** Crea la aplicación JavaFX. */
     public NexusDiagnosis() {}
 
+    /** Arranca el proceso como interfaz o como helper elevado según los argumentos. */
     public static void main(String[] args) {
         CrashReporter.install();
         // FRONTERA DE ENTRADA DE UN PROCESO A PUNTO DE TENER DERECHOS DE ADMIN: SWITCH PRESENTE PERO INVALIDO -> RECHAZO Y SALIDA
@@ -86,7 +104,9 @@ public final class NexusDiagnosis extends Application {
             System.exit(Helper.run(sw));
             return;
         }
-        LOGGER.info(IT, "{} starting - {} {} on {}", NAME, System.getProperty("os.name"), System.getProperty("os.arch"), Runtime.version());
+        LOGGER.info(IT, "{} starting - {} {} on {}, elevated={} ({})", NAME, System.getProperty("os.name"), System.getProperty("os.arch"),
+                Runtime.version(), Privilege.elevated(), Privilege.type());
+        if (!Privilege.available()) LOGGER.warn(IT, "token privilege bindings are unavailable");
         // AUTOEXTRAE LAS DLL EMBEBIDAS Y FIJA java.library.path ANTES DE QUE JAVAFX CARGUE PRISM/GLASS
         NativeLibs.prepare();
         if (!NetConfig.available()) LOGGER.warn(IT, "privileged network configuration bindings are unavailable");
@@ -143,12 +163,6 @@ public final class NexusDiagnosis extends Application {
         }
     }
 
-    // CARPETA POR USUARIO DEL HELPER ELEVADO, CUYO DIRECTORIO DE TRABAJO PROVIENE DE RUNAS.
-    // SE RESUELVE ANTES DE INICIAR LOG4J, SIN EMITIR MENSAJES DE LOG.
-    public static Path dataDir() {
-        return CrashReporter.dataDir();
-    }
-
     // DETECTA EL MODO HELPER POR LA LINEA DE COMANDOS (NO POR args, AUN NO DISPONIBLES) Y FIJA nexus.logdir/nexus.logfile.
     // UN nexus.logdir YA DEFINIDO (PRUEBAS) SE RESPETA.
     private static void configureLogs() {
@@ -164,8 +178,10 @@ public final class NexusDiagnosis extends Application {
             String level = Installation.env("NEXUS_LOG_LEVEL");
             if (level != null) System.setProperty("nexus.loglevel", level);
             if (System.getProperty("nexus.logdir") != null) return;
-            // SI NO SE PUEDE CREAR, SE FIJA LA PROPIEDAD IGUAL Y LOG4J DEGRADA A CONSOLA SIN TOCAR EL CWD
-            System.setProperty("nexus.logdir", CrashReporter.own(dataDir(), helper ? "helper" : "logs").toString());
+            // SIN CARPETA SEGURA LA RUTA ES INVALIDA A PROPOSITO: LOG4J DEGRADA A CONSOLA Y NUNCA ESCRIBE EN EL CWD
+            String folder = LOGS_UNAVAILABLE;
+            try { folder = CrashReporter.folder(helper ? Folder.HELPER : Folder.LOGS).toString(); } catch (IllegalStateException unavailable) { /* QUEDA EN NOTES */ }
+            System.setProperty("nexus.logdir", folder);
         } catch (Throwable ignored) {
             // NUNCA IMPEDIR EL ARRANQUE POR LA CONFIGURACION DEL LOG
         }
@@ -195,6 +211,7 @@ public final class NexusDiagnosis extends Application {
     // VENTANA Y CICLO DE VIDA DE LA INTERFAZ
     @Override
     public void start(Stage stage) {
+        this.stage = stage;
         String[] raw = getParameters().getRaw().toArray(String[]::new);
         if (!SMOKE && (!InstanceGuard.allowLaunch(raw) || !Privilege.elevated())) {
             Platform.exit();
@@ -207,8 +224,25 @@ public final class NexusDiagnosis extends Application {
             return;
         }
 
-        // SOLO LA INTERFAZ CARGA Y GUARDA settings.toml; LA CAPTURA DE VERIFICACION USA LOS VALORES DE CODIGO
-        if (!SMOKE) NexusConfig.register(CrashReporter.configDir());
+        // SOLO LA INTERFAZ CARGA Y GUARDA settings.toml. LA CAPTURA DE VERIFICACION USA LOS VALORES DE CODIGO. SIN CARPETA
+        // SEGURA LOS AJUSTES Y LOS TIPOS DE DISPOSITIVO QUEDAN EN MEMORIA
+        if (!SMOKE) {
+            try {
+                Path config = CrashReporter.folder(Folder.CONFIG);
+                NexusConfig.register(config);
+                // TIPOS ELEGIDOS Y ORDEN MANUAL DE LOS DISPOSITIVOS EN devices.json, JUNTO A settings.toml
+                DeviceOverrides.register(config);
+            } catch (IllegalStateException unavailable) {
+                LOGGER.error(IT, "Settings stay in memory for this session: {}", unavailable.getMessage());
+            }
+        }
+        // EL INICIO DE SESION ARRANCA OCULTO EN EL MODO DE SEGUNDO PLANO. SIN NINGUNA OPCION ACTIVA NO HAY NADA QUE HACER
+        boolean background = !SMOKE && List.of(raw).contains(InstanceGuard.BACKGROUND_ARG);
+        if (background && !BACKGROUND.enabled()) {
+            LOGGER.info(IT, "Background launch ignored: the persistent scanner and the background MCP are disabled");
+            Platform.exit();
+            return;
+        }
         controller = new DiagnosisController();
         StackPane root = controller.node();
         // 16:9 SOBRE EL AREA UTIL DEL MONITOR PRINCIPAL: EN RESOLUCIONES BAJAS NUNCA EXCEDE LA PANTALLA.
@@ -223,45 +257,116 @@ public final class NexusDiagnosis extends Application {
         // MINIMOS BAJOS: LA UI ES RESPONSIVE Y SE REACOMODA AL ENCOGERLA
         stage.setMinWidth(Math.min(560, screen.getWidth()));
         stage.setMinHeight(Math.min(520, screen.getHeight()));
+        if (!SMOKE) {
+            // CON SEGUNDO PLANO, CERRAR SOLO OCULTA. SALIR DE VERDAD ES "Salir" EN LA BANDEJA (O EL INSTALADOR)
+            stage.setOnCloseRequest(event -> {
+                if (!BACKGROUND.enabled()) return;
+                event.consume();
+                stage.hide();
+            });
+            // CUALQUIER CAMINO QUE MUESTRE U OCULTE LA VENTANA (BANDEJA, OTRA INSTANCIA, MCP) CAMBIA EL MODO DEL DIAGNOSTICO
+            stage.showingProperty().addListener((observable, was, showing) -> {
+                if (showing) {
+                    controller.foreground();
+                    applyDarkChrome(0);
+                } else controller.background();
+            });
+        }
         if (SMOKE) Platform.setImplicitExit(false);
-        else {
+        else if (background) {
+            // SIN VENTANA VISIBLE DESDE EL INICIO: JAVAFX NO DEBE CERRARSE POR NO TENER NINGUNA
+            Platform.setImplicitExit(false);
+            controller.background();
+        } else {
             intro(root);
             stage.show();
         }
         controller.start();
-        if (!SMOKE) InstanceGuard.listen(() -> Platform.runLater(() -> {
-            stage.setIconified(false);
-            stage.show();
-            stage.toFront();
-            stage.requestFocus();
-        }), () -> Platform.runLater(() -> {
+        if (!SMOKE) InstanceGuard.listen(() -> Platform.runLater(this::reveal), () -> Platform.runLater(() -> {
             LOGGER.info(IT, "Closing on request of the installer");
             Platform.exit();
         }));
         if (!SMOKE) controller.startDeepDiagnosis();
-        LOGGER.info(IT, "UI ready");
+        LOGGER.info(IT, background ? "UI ready in the background" : "UI ready");
 
         if (!SMOKE) {
+            String failure = null;
             try {
                 mcp = McpServer.open(controller);
                 LOGGER.info(IT, "MCP ready at {}; every agent needs the user's approval", mcp.url());
-            } catch (Exception failure) {
-                LOGGER.error(IT, "MCP could not start on port 1032", failure);
+            } catch (Exception unavailable) {
+                LOGGER.error(IT, "MCP could not start on port {}", McpServer.PORT, unavailable);
+                // OTRO PROGRAMA EN EL PUERTO PODRIA HACERSE PASAR POR NEXUS ANTE LOS AGENTES: EL AVISO LO DICE SIN RODEOS
+                failure = unavailable instanceof BindException ? "Otro programa ocupa el puerto " + McpServer.PORT + ": los agentes de IA "
+                        + "no hablan con NeXus. No les des datos ni permisos y reinicia NeXus cuando se libere."
+                        : "No se pudo abrir el MCP: " + unavailable.getMessage();
             }
+            McpServer server = mcp;
+            controller.mcp(server == null ? null : server::revokeAll, failure);
+            mcpTip = failure == null ? TRAY_TIP : TRAY_TIP + " · MCP no disponible";
+            controller.backgroundAction(this::backgroundChanged);
+            // AL ARRANCAR LA TAREA DE INICIO DE SESION SOLO PUEDE BORRARSE: CREARLA EXIGE UN CAMBIO DEL USUARIO EN LA VENTANA
+            backgroundChanged(false);
         }
-
-        if (!SMOKE) applyDarkChrome(0);
         maybeSnapshot(scene);
     }
 
-    // CIERRE DETERMINISTA EN UN SOLO CAMINO: ESCUCHA DE INSTANCIA, MCP, DIAGNOSTICO Y AL FINAL LOS HILOS COMPARTIDOS,
-    // CADA UNO CON SU ESPERA ACOTADA
+    // CIERRE DETERMINISTA EN UN SOLO CAMINO: ESCUCHA DE INSTANCIA, BANDEJA, MCP, DIAGNOSTICO Y AL FINAL LOS HILOS
+    // COMPARTIDOS, CADA UNO CON SU ESPERA ACOTADA
     @Override
     public void stop() {
         InstanceGuard.close();
+        if (tray != null) tray.close();
+        tray = null;
         if (mcp != null) mcp.close();
         if (controller != null) controller.close();
         Threads.close(1_000);
+    }
+
+    // MUESTRA LA VENTANA (BANDEJA U OTRA INSTANCIA) Y EL OYENTE DE showing RESTAURA EL DIAGNOSTICO COMPLETO
+    private void reveal() {
+        stage.setIconified(false);
+        stage.show();
+        stage.toFront();
+        stage.requestFocus();
+    }
+
+    // HILO FX: LA BANDEJA Y EL CIERRE IMPLICITO SIGUEN A LAS OPCIONES DE SEGUNDO PLANO. LA TAREA DE INICIO SOLO SE CREA SI user
+    // (EL USUARIO LAS CAMBIO EN LA VENTANA DURANTE ESTA SESION) Y SE BORRA SIEMPRE QUE ESTEN APAGADAS
+    private void backgroundChanged(boolean user) {
+        boolean enabled = BACKGROUND.enabled();
+        // OCULTA, LA VENTANA SIGUE EL MODO NUEVO. SIN OPCIONES DE SEGUNDO PLANO YA NO HABRIA COMO VOLVER A ELLA, ASI QUE SE
+        // MUESTRA ANTES DE REACTIVAR EL CIERRE IMPLICITO (SIN NINGUNA VENTANA VISIBLE JAVAFX TERMINARIA AL INSTANTE)
+        if (!stage.isShowing()) {
+            if (enabled) controller.background();
+            else reveal();
+        }
+        Platform.setImplicitExit(!enabled);
+        if (enabled && tray == null) {
+            tray = Tray.open(mcpTip, NexusDiagnosis::trayPixels, () -> Platform.runLater(this::reveal),
+                    mcp == null ? null : () -> Platform.runLater(controller::revokeMcp), () -> Platform.runLater(() -> {
+                        LOGGER.info(IT, "Closing from the notification area");
+                        Platform.exit();
+                    }));
+            if (tray == null) LOGGER.warn(IT, "Notification area icon unavailable, reopen NeXus by running it again");
+        } else if (!enabled && tray != null) {
+            tray.close();
+            tray = null;
+        }
+        controller.autostart(user);
+    }
+
+    // PIXELES ARGB DEL ICONO EMPAQUETADO AL LADO QUE PIDE WINDOWS, CENTRADOS SI LA IMAGEN NO ES CUADRADA
+    private static int[] trayPixels(int side) {
+        URL icon = NexusDiagnosis.class.getResource(ICON);
+        if (icon == null) throw new IllegalStateException("Missing bundled application icon: " + ICON);
+        Image image = new Image(icon.toExternalForm(), side, side, true, true);
+        if (image.isError()) throw new IllegalStateException("Cannot load bundled application icon", image.getException());
+        int width = Math.min(side, (int) image.getWidth()), height = Math.min(side, (int) image.getHeight());
+        int[] pixels = new int[side * side];
+        image.getPixelReader().getPixels(0, 0, width, height, PixelFormat.getIntArgbInstance(), pixels,
+                (side - height) / 2 * side + (side - width) / 2, side);
+        return pixels;
     }
 
     // INTRO: EL BANNER CUBRE LA VENTANA MIENTRAS ARRANCA EL DIAGNOSTICO Y SE DESVANECE HACIA LA INTERFAZ
@@ -323,7 +428,7 @@ public final class NexusDiagnosis extends Application {
     }
 
     // TIPOS AUXILIARES
-    // DESCRIPTOR FFM PURO — SEPARADO PARA QUE ForeignFeature LO LEA SIN DISPARAR CARGA DE DLL
+    /** Descriptores FFM puros, separados para que ForeignFeature los lea sin disparar la carga de la DLL. */
     public static final class Desc {
         public static final FunctionDescriptor GET_CMDLINE = FunctionDescriptor.of(ValueLayout.ADDRESS);
 

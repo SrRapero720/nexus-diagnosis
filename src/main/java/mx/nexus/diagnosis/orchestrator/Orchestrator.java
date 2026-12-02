@@ -43,6 +43,7 @@ public final class Orchestrator implements AutoCloseable {
     /** Cuerpo de una ronda; recibe el contexto que decide si sus resultados siguen vigentes. */
     @FunctionalInterface
     public interface Action {
+        /** Ejecuta la ronda con el contexto dado. */
         void measure(Run run) throws Exception;
     }
 
@@ -130,7 +131,9 @@ public final class Orchestrator implements AutoCloseable {
         }
     }
 
+    /** Indica si hay algún modo exclusivo activo. */
     public boolean exclusive() { return exclusive != 0; }
+    /** Indica si el modo exclusivo dado está activo. */
     public boolean exclusive(Exclusive reason) { return (exclusive & 1 << reason.ordinal()) != 0; }
 
     // CIERRE DETERMINISTA: CANCELA TEMPORIZADORES Y RONDAS, INTERRUMPE LOS TRABAJOS Y ESPERA ACOTADO A AMBOS POOLS
@@ -195,6 +198,11 @@ public final class Orchestrator implements AutoCloseable {
 
         /** Rearma la tarea con otra acción y su periodo vigente. */
         public synchronized void restart(Action next) {
+            restart(next, 0);
+        }
+
+        /** Rearma la tarea con otra acción y su primer turno no antes de su retardo ni de {@code firstMs}: conserva la fase. */
+        public synchronized void restart(Action next, long firstMs) {
             if (closed || Orchestrator.this.closed) return;
             long period = periodMs.getAsLong();
             if (period < 1) throw new IllegalArgumentException("invalid task period");
@@ -202,7 +210,7 @@ public final class Orchestrator implements AutoCloseable {
             generation++;
             pending = running;
             action = next;
-            timer = light.scheduleWithFixedDelay(this::tick, delayMs, period, TimeUnit.MILLISECONDS);
+            timer = light.scheduleWithFixedDelay(this::tick, Math.max(delayMs, firstMs), period, TimeUnit.MILLISECONDS);
         }
 
         /** Detiene las rondas sin cerrar la tarea e interrumpe la que está en vuelo; restart la vuelve a armar. */
@@ -371,6 +379,7 @@ public final class Orchestrator implements AutoCloseable {
             this.version = version;
         }
 
+        /** Indica si la ronda sigue vigente. */
         public boolean current() {
             return task.valid(version) && selection == Diagnostics.selectionEpoch();
         }

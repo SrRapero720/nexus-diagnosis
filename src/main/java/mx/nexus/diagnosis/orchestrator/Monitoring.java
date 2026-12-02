@@ -1,6 +1,7 @@
 package mx.nexus.diagnosis.orchestrator;
 
 import mx.nexus.diagnosis.component.AdapterFacts;
+import mx.nexus.diagnosis.component.BackgroundHistory;
 import mx.nexus.diagnosis.component.ConnectionEvents;
 import mx.nexus.diagnosis.component.DeepDiagnosis;
 import mx.nexus.diagnosis.component.Diagnostics;
@@ -12,15 +13,23 @@ import mx.nexus.diagnosis.component.HotVisor;
 import mx.nexus.diagnosis.component.IdentityProbe;
 import mx.nexus.diagnosis.component.Interference;
 import mx.nexus.diagnosis.component.LanMonitor;
+import mx.nexus.diagnosis.component.LinkLayer;
+import mx.nexus.diagnosis.component.NatBehavior;
 import mx.nexus.diagnosis.component.NetworkMap;
 import mx.nexus.diagnosis.component.PingProbe;
 import mx.nexus.diagnosis.component.Pmtu;
 import mx.nexus.diagnosis.component.PortScanner;
 import mx.nexus.diagnosis.component.ProxyConfig;
+import mx.nexus.diagnosis.component.RouterFingerprint;
+import mx.nexus.diagnosis.component.SipAlg;
 import mx.nexus.diagnosis.component.SystemInfo;
+import mx.nexus.diagnosis.component.TcpHealth;
 import mx.nexus.diagnosis.component.TlsInspect;
 import mx.nexus.diagnosis.component.Topology;
+import mx.nexus.diagnosis.component.Tr064;
 import mx.nexus.diagnosis.component.Traceroute;
+import mx.nexus.diagnosis.component.Upnp;
+import mx.nexus.diagnosis.component.WindowsEvents;
 import mx.nexus.diagnosis.config.NexusConfig;
 import mx.nexus.diagnosis.config.NexusConfig.Draft;
 import mx.nexus.diagnosis.config.NexusConfig.Family;
@@ -34,23 +43,34 @@ import mx.nexus.diagnosis.data.Computer;
 import mx.nexus.diagnosis.data.Dns;
 import mx.nexus.diagnosis.data.DnsAggregate;
 import mx.nexus.diagnosis.data.DnsHealth;
+import mx.nexus.diagnosis.data.EventReport;
+import mx.nexus.diagnosis.data.FingerprintResult;
 import mx.nexus.diagnosis.data.Hop;
 import mx.nexus.diagnosis.data.Ip;
 import mx.nexus.diagnosis.data.LanAnomalies;
+import mx.nexus.diagnosis.data.LinkReport;
+import mx.nexus.diagnosis.data.Mac;
+import mx.nexus.diagnosis.data.NatResult;
 import mx.nexus.diagnosis.data.PingStats;
 import mx.nexus.diagnosis.data.PublicIdentity;
 import mx.nexus.diagnosis.data.Segment;
+import mx.nexus.diagnosis.data.SipAlgResult;
+import mx.nexus.diagnosis.data.TcpReport;
 import mx.nexus.diagnosis.data.TopologyUpstream;
+import mx.nexus.diagnosis.data.Tr064Result;
+import mx.nexus.diagnosis.data.UpnpResult;
 import mx.nexus.diagnosis.data.WanPath;
 import mx.nexus.diagnosis.data.WifiLink;
 import mx.nexus.diagnosis.data.WifiState;
 import mx.nexus.diagnosis.nativebridge.Iphlp;
+import mx.nexus.diagnosis.nativebridge.LinkNegotiation;
 import mx.nexus.diagnosis.nativebridge.NetServices;
 import mx.nexus.diagnosis.nativebridge.NicHardware;
 import mx.nexus.diagnosis.nativebridge.Ras;
 import mx.nexus.diagnosis.nativebridge.RootStore;
 import mx.nexus.diagnosis.nativebridge.Tcpip4199;
 import mx.nexus.diagnosis.nativebridge.Wifi;
+import mx.nexus.diagnosis.orchestrator.Orchestrator.Action;
 import mx.nexus.diagnosis.orchestrator.Orchestrator.Exclusive;
 import mx.nexus.diagnosis.orchestrator.Orchestrator.Impact;
 import mx.nexus.diagnosis.orchestrator.Orchestrator.Run;
@@ -80,6 +100,7 @@ import java.util.stream.Collectors;
 
 import static mx.nexus.diagnosis.NexusDiagnosis.LOGGER;
 import static mx.nexus.diagnosis.NexusDiagnosis.SMOKE;
+import static mx.nexus.diagnosis.config.NexusConfig.BACKGROUND;
 import static mx.nexus.diagnosis.config.NexusConfig.DEEP;
 import static mx.nexus.diagnosis.config.NexusConfig.DNS;
 import static mx.nexus.diagnosis.config.NexusConfig.LAN;
@@ -103,6 +124,17 @@ public final class Monitoring implements AutoCloseable {
     private static final int HOP_PERMITS = 12;
     // EL REGISTRO DE EVENTOS SOLO AÑADE CONFLICTOS 4199: NO NECESITA EL SEGUNDO A SEGUNDO DEL MONITOR DE LA LAN
     private static final long SYSTEM_EVENTS_MS = 5_000;
+    // AL PASAR AL ESCANER LA PRIMERA TRAZA PERIODICA ESPERA MEDIO MINUTO: LA ULTIMA DEL MODO COMPLETO SIGUE FRESCA
+    private static final long SCAN_DELAY_MS = 30_000;
+    // INCIDENTES NUEVOS DEL REGISTRO DE WINDOWS QUE UN SONDEO ANOTA COMO MAXIMO: UNA RAFAGA NO INUNDA EL HISTORIAL
+    private static final int FRESH_NOTES = 20;
+    // VELOCIDAD Y DUPLEX DE WMI: SE RELEEN AL CAMBIAR LOS ENLACES Y, AUN SIN CAMBIOS, CADA 10 MINUTOS
+    private static final long LINK_REFRESH_MS = 600_000;
+
+    /** Perfil de tareas: diagnóstico completo, escáner mínimo en segundo plano o inactivo (solo MCP). */
+    public enum Mode {
+        FULL, SCANNER, IDLE
+    }
 
     /** Destino de los resultados; cada método corre en el hilo de la vista y solo con resultados vigentes. */
     public interface View {
@@ -112,38 +144,68 @@ public final class Monitoring implements AutoCloseable {
         /** Indica si el llamador ya está en el hilo de la vista. */
         boolean onViewThread();
 
+        /** Muestra la instantánea de la red local. */
         void network(Computer snapshot);
+        /** Muestra las estadísticas de ping. */
         void ping(PingStats stats);
         /** Destino visible del ping; {@code override} indica una IP temporal de dispositivo en lugar de la configurada. */
         void pingTarget(String text, boolean override);
+        /** Indica si el ping está en pausa. */
         void pingPaused(boolean paused);
+        /** Muestra la evaluación de doble pila y los resultados de Happy Eyeballs. */
         void dualStack(DualStack.Assessment assessment, Eyeballs.Report eyeballs, long at);
+        /** Muestra las anomalías de la LAN. */
         void lan(LanAnomalies lan);
+        /** Muestra las rutas de MTU de trayecto y la medición. */
         void pathMtu(Iphlp.PathSnapshot paths, Pmtu.PathMtu measured, int mtuV4);
+        /** Muestra el estado Wi-Fi. */
         void wifi(WifiState wifi, long at);
+        /** Muestra los adaptadores, sus estadísticas y los túneles. */
         void routes(Adapter.Snapshot adapters, List<Iphlp.IfStats> stats, List<Ras.Connection> tunnels, long at);
+        /** Muestra la identidad pública y los GUID de la conexión. */
         void identity(PublicIdentity identity, String guid, String guidV6);
+        /** Muestra los proveedores por IP. */
         void providers(Map<Ip, Asn> providers);
+        /** Muestra la salud de la tarjeta de red principal y los dispositivos de red. */
         void nic(SystemInfo.NicHealth primary, List<NicHardware.NicDevice> devices, int year, long at);
+        /** Muestra el resultado de interferencia, indicando si el enlace es Wi-Fi. */
         void interference(Interference result, boolean wifi);
+        /** Muestra el resultado del diagnóstico profundo. */
         void deep(DeepDiagnosis.DeepResult result);
+        /** Muestra el avance del diagnóstico profundo. */
         void deepProgress(String text);
+        /** Muestra el criterio de CGNAT detectado. */
         void cgnat(TopologyUpstream.CgnatCriterion criterion);
+        /** Muestra la etiqueta del ASN de salida. */
         void egressAsn(String label);
         /** Latencia de un resolver; {@code measured} nulo indica que no hay tipos de registro que consultar. */
         void resolver(Ip ip, DnsAggregate measured);
+        /** Muestra la salud DNS de los resolvers. */
         void dnsHealth(List<DnsHealth> health);
+        /** Muestra las filas del Hot Visor. */
         void hotVisor(List<HotVisor.Row> rows);
         /** Hot Visor seleccionado pero en espera: de una traza completa o del fin del ancho de banda. */
         void hotVisorPaused(boolean bandwidth);
         /** Traza en curso o terminada ({@code complete}); los tramos llegan crudos y la vista los une en un trayecto. */
         void trace(List<Traceroute.Leg> legs, boolean v4Mapped, String status, boolean complete);
+        /** Marca si hay una traza en curso. */
         void traceBusy(boolean busy);
+        /** Salud TCP de las conexiones activas. Un null borra el resultado anterior. */
+        void tcp(TcpReport report);
+        /** Eventos de red del registro de Windows. Un null borra el resultado anterior. */
+        void windowsEvents(EventReport report);
+        /** Velocidad, dúplex y errores de los puertos físicos. Un null borra el resultado anterior. */
+        void link(LinkReport report);
+        /** Comportamiento NAT y SIP ALG de la interfaz de pruebas. Un null borra el resultado anterior. */
+        void nat(NatResult nat, SipAlgResult sipAlg);
+        /** UPnP IGD, TR-064 y huella del router de la interfaz de pruebas. Un null borra el resultado anterior. */
+        void router(UpnpResult upnp, Tr064Result tr064, FingerprintResult router);
     }
 
     /** Medición de la traza; las pruebas la sustituyen por un transporte determinista. */
     @FunctionalInterface
     public interface Trace {
+        /** Mide la traza hacia el destino configurado y reporta los tramos parciales por {@code progress}. */
         List<Traceroute.Leg> measure(NexusConfig.Trace config, boolean ipv6, Consumer<List<Traceroute.Leg>> progress)
                 throws IOException, InterruptedException;
     }
@@ -154,6 +216,9 @@ public final class Monitoring implements AutoCloseable {
             return key.equals(source) ? this : new TopologySource(source, generation + 1);
         }
     }
+
+    // ULTIMA LECTURA WMI DE LOS ENLACES CON LA FIRMA DE LOS CONTADORES QUE LA PRODUJO
+    private record LinkCache(String key, long at, List<LinkNegotiation.Link> links) {}
 
     private final Orchestrator orchestrator = new Orchestrator();
     private final NetworkDiagnosis diagnosis = new NetworkDiagnosis();
@@ -168,11 +233,17 @@ public final class Monitoring implements AutoCloseable {
     // LIGERAS: LECTURAS NATIVAS DE POCOS MS SOBRE LA FOTO COMPARTIDA DE ADAPTADORES Y CONTADORES DE 250 ms. PESADAS: ESPERAN
     // RED O TIMEOUT (ECO, DNS, TLS, BARRIDOS, ETW) O INVENTARIOS LENTOS (SETUPAPI, EVENTOS), CON UNA SOLA RONDA EN VUELO
     private final Task adapters, lan, systemEvents, wifi, hardware, ping, hot, gateway, eye, identity, wan, discovery, pmtu,
-            interference, upstream, dnsGuard, deep;
+            interference, upstream, dnsGuard, deep, scan, windowsLog, tcp, nat, router;
     private final Map<Ip, Task> resolvers = new ConcurrentHashMap<>();
     private final Object topologyLock = new Object();
     private final Tcpip4199 tcpip4199 = new Tcpip4199();
+    // UN SOLO LECTOR DEL REGISTRO DE WINDOWS: SU PRIMER SONDEO LEE 24 h Y LOS SIGUIENTES SOLO LO NUEVO DESDE SU MARCA
+    private final WindowsEvents windowsReader = new WindowsEvents();
+    private final BackgroundHistory history;
 
+    private volatile Mode mode = Mode.FULL;
+    // DESDE CUANDO LA VISTA NO RECIBE RESULTADOS (FUERA DEL MODO COMPLETO), 0 EN EL MODO COMPLETO
+    private volatile long frozenAt;
     private volatile Ping pingConfig = PING.copy();
     private String pingOverride;
     private int pingInterface = -1;
@@ -218,43 +289,66 @@ public final class Monitoring implements AutoCloseable {
     private volatile List<Traceroute.Leg> lastTraceLegs = List.of();
     private volatile long lastPingAt, lastTraceAt, lastIdentityAt, lastDeepDiagnosisAt, lastEyeAt, lastPmtuAt,
             lastHardwareAt, lastAdaptersAt, lastInterferenceAt;
+    // EQUIPO Y ENLACE (TODO EL SISTEMA, SOBREVIVEN A LA SELECCION) Y ROUTER Y NAT (DE LA INTERFAZ DE PRUEBAS)
+    private volatile TcpReport lastTcp;
+    private volatile EventReport lastEvents;
+    private volatile LinkReport lastLink;
+    private volatile NatResult lastNat;
+    private volatile SipAlgResult lastSipAlg;
+    private volatile UpnpResult lastUpnp;
+    private volatile Tr064Result lastTr064;
+    private volatile FingerprintResult lastRouter;
+    private volatile long lastNatAt, lastRouterAt;
+    private volatile LinkCache linkCache;
 
-    public Monitoring(View view, Trace trace) {
+    /** Crea el monitoreo con la vista, la traza y el historial dados y registra sus tareas. */
+    public Monitoring(View view, Trace trace, BackgroundHistory history) {
         this.view = view;
         this.trace = trace;
+        this.history = history;
         events.configure(false);
         Orchestrator.select("");
+        // LAS TAREAS SE REGISTRAN SIN ACCION: restartProbes LAS ARMA SEGUN EL MODO Y UNA DETENIDA IGNORA LAS PETICIONES.
         // EL ESCALON ESPACIA EL PRIMER TURNO DE CADA TAREA PESADA PARA QUE EL ARRANQUE NO DISPARE TODAS LAS SONDAS A LA VEZ
-        adapters = orchestrator.task("adapters", Impact.LIGHT, 0, () -> MONITOR.adaptersSec * 1000L, this::adapterTick, PAUSED);
+        adapters = orchestrator.task("adapters", Impact.LIGHT, 0, () -> MONITOR.adaptersSec * 1000L, null, PAUSED);
         lan = orchestrator.task("LAN", Impact.LIGHT, 100, () -> MONITOR.lanMs, null, PAUSED);
         // EL REGISTRO DE EVENTOS SE LEE DEL MAS NUEVO HACIA ATRAS HASTA LA LECTURA ANTERIOR; AUN ASI ES E/S DEL SISTEMA
-        systemEvents = orchestrator.task("system events", Impact.HEAVY, 200, () -> SYSTEM_EVENTS_MS, this::systemEventsTick, PAUSED);
+        systemEvents = orchestrator.task("system events", Impact.HEAVY, 200, () -> SYSTEM_EVENTS_MS, null, PAUSED);
         // EL WI-FI SOLO LEE LA LISTA QUE YA TIENE EL SERVICIO WLAN (NO ESCANEA) Y SIGUE VIVO DURANTE EL ANCHO DE BANDA. ES
         // PESADA: ~1 ms EN REGIMEN, PERO ABRIR EL SERVICIO TARDA ~0.8 s Y UNA CONSULTA PUEDE ESPERAR A UN ESCANEO EN CURSO
-        wifi = orchestrator.task("Wi-Fi", Impact.HEAVY, 150, () -> WIFI.refreshSec * 1000L, this::wifiTick);
+        wifi = orchestrator.task("Wi-Fi", Impact.HEAVY, 150, () -> WIFI.refreshSec * 1000L, null);
         // EL INVENTARIO SETUPAPI TARDA DECENAS DE ms: VA AL POOL PESADO; LA SEGUNDA LECTURA DE CONTADORES (3 ms) LA
         // PROGRAMA UN TEMPORIZADOR LIGERO, ASI NINGUN HILO DUERME ENTRE AMBAS
-        hardware = orchestrator.task("NIC hardware", Impact.HEAVY, 4000, () -> MONITOR.nicSec * 1000L, this::hardwareTick, PAUSED);
+        hardware = orchestrator.task("NIC hardware", Impact.HEAVY, 4000, () -> MONITOR.nicSec * 1000L, null, PAUSED);
         ping = orchestrator.task("ping", Impact.HEAVY, 0, () -> pingConfig.intervalMs, null, PAUSED);
         hot = orchestrator.task("hot visor", Impact.HEAVY, 0, () -> HotVisor.INTERVAL_MS, null, PAUSED);
         // ResolveIpNetEntry2 ESPERA HASTA ~3 s A UNA PUERTA DE ENLACE QUE NO RESPONDE
-        gateway = orchestrator.task("gateway", Impact.HEAVY, 400, () -> MONITOR.gatewaySec * 1000L, this::refreshGatewayChecks, PAUSED);
-        eye = orchestrator.task("IPv4/IPv6", Impact.HEAVY, 1000, () -> MONITOR.dualStackSec * 1000L, this::eyeballsTick, PAUSED);
-        identity = orchestrator.task("public identity", Impact.HEAVY, 1250, () -> MONITOR.identitySec * 1000L, this::identityTick, PAUSED);
-        wan = orchestrator.task("WAN validator", Impact.HEAVY, 1500, () -> MONITOR.wanSec * 1000L, this::wanTick, PAUSED);
-        discovery = orchestrator.task("local inventory", Impact.HEAVY, 1750, () -> MONITOR.devicesSec * 1000L, run -> discoverTick(run, true), PAUSED);
-        pmtu = orchestrator.task("path MTU", Impact.HEAVY, 2000, () -> MONITOR.pmtuSec * 1000L, this::pmtuTick, PAUSED);
-        interference = orchestrator.task("interference", Impact.HEAVY, 2500, () -> MONITOR.interferenceSec * 1000L, this::interferenceTick, PAUSED);
-        upstream = orchestrator.task("upstream topology", Impact.HEAVY, 3000, () -> MONITOR.upstreamSec * 1000L, run -> discoverTick(run, false), PAUSED);
+        gateway = orchestrator.task("gateway", Impact.HEAVY, 400, () -> MONITOR.gatewaySec * 1000L, null, PAUSED);
+        eye = orchestrator.task("IPv4/IPv6", Impact.HEAVY, 1000, () -> MONITOR.dualStackSec * 1000L, null, PAUSED);
+        identity = orchestrator.task("public identity", Impact.HEAVY, 1250, () -> MONITOR.identitySec * 1000L, null, PAUSED);
+        wan = orchestrator.task("WAN validator", Impact.HEAVY, 1500, () -> MONITOR.wanSec * 1000L, null, PAUSED);
+        discovery = orchestrator.task("local inventory", Impact.HEAVY, 1750, () -> MONITOR.devicesSec * 1000L, null, PAUSED);
+        pmtu = orchestrator.task("path MTU", Impact.HEAVY, 2000, () -> MONITOR.pmtuSec * 1000L, null, PAUSED);
+        interference = orchestrator.task("interference", Impact.HEAVY, 2500, () -> MONITOR.interferenceSec * 1000L, null, PAUSED);
+        upstream = orchestrator.task("upstream topology", Impact.HEAVY, 3000, () -> MONITOR.upstreamSec * 1000L, null, PAUSED);
         dnsGuard = orchestrator.task("DNS security", Impact.HEAVY, 3500, () -> MONITOR.dnsSecuritySec * 1000L, null, PAUSED);
         // WFP, SESIONES ETW, DHCP CRUDO Y AUDITORIA DE PUENTE: UNA RONDA PERIODICA, NUNCA UN HILO QUE DUERME ENTRE RONDAS.
         // ARRANCA DESPUES DEL ESCALON DE LAS SONDAS PARA NO COINCIDIR CON EL PRIMER INVENTARIO
-        deep = orchestrator.task("deep diagnosis", Impact.HEAVY, 4500, () -> DEEP.intervalSec * 1000L, this::deepTick, PAUSED);
-        // LA FOTO SE PINTA SOLO SI LA INTERFAZ DE PRUEBAS NO CAMBIO DESDE QUE SE COMPUSO
+        deep = orchestrator.task("deep diagnosis", Impact.HEAVY, 4500, () -> DEEP.intervalSec * 1000L, null, PAUSED);
+        // ESCANER: SOLO PIDE LA TRAZA AL HILO DE LA VISTA Y EL TRAZADOR DE UN HILO LA MIDE COMO CUALQUIER OTRA
+        scan = orchestrator.task("background trace", Impact.LIGHT, SCAN_DELAY_MS, () -> BACKGROUND.traceMin * 60_000L, null, PAUSED);
+        // REGISTRO DE WINDOWS (SIN TRAFICO), ROUTER Y NAT (SSDP, SOAP, STUN Y SIP) Y SALUD TCP (BLOQUEA SU VENTANA ESTATS):
+        // DESPUES DEL ESCALON DE ARRANQUE PARA NO COMPETIR CON EL PRIMER INVENTARIO NI CON LA VALIDACION WAN
+        windowsLog = orchestrator.task("Windows events", Impact.HEAVY, 5000, () -> MONITOR.eventsSec * 1000L, null, PAUSED);
+        router = orchestrator.task("router", Impact.HEAVY, 5500, () -> MONITOR.routerSec * 1000L, null, PAUSED);
+        nat = orchestrator.task("NAT", Impact.HEAVY, 6000, () -> MONITOR.natSec * 1000L, null, PAUSED);
+        tcp = orchestrator.task("TCP health", Impact.HEAVY, 6500, () -> MONITOR.tcpSec * 1000L, null, PAUSED);
+        history.recording(BACKGROUND.scanner, System.currentTimeMillis());
+        // LA FOTO SE PINTA SOLO SI LA INTERFAZ DE PRUEBAS NO CAMBIO DESDE QUE SE COMPUSO. OCULTA, LA VISTA NO SE TOCA
         diagnosis.listen(snapshot -> {
             long epoch = Diagnostics.selectionEpoch();
             view.post(() -> Orchestrator.publish(epoch, () -> {
-                if (closed || snapshot.revision() <= renderedRevision) return;
+                if (closed || mode != Mode.FULL || snapshot.revision() <= renderedRevision) return;
                 renderedRevision = snapshot.revision();
                 view.network(snapshot);
                 Set<String> scopes = snapshot.adapters().stream().flatMap(adapter -> adapter.networks().stream())
@@ -267,12 +361,38 @@ public final class Monitoring implements AutoCloseable {
         });
     }
 
+    /** Devuelve el orquestador de tareas. */
     public Orchestrator orchestrator() { return orchestrator; }
+    /** Devuelve el diagnóstico de red. */
     public NetworkDiagnosis diagnosis() { return diagnosis; }
+    /** Devuelve el registro de eventos de conexión. */
     public ConnectionEvents events() { return events; }
+    /** Devuelve la puerta de enlace IPv4 conocida. */
     public Ip gatewayV4() { return factsGatewayV4; }
+    /** Devuelve el historial del escáner persistente. */
+    public BackgroundHistory history() { return history; }
+    /** Devuelve el perfil de tareas vigente. */
+    public Mode mode() { return mode; }
+    /** Devuelve desde cuándo (epoch ms) la vista y su árbol de pruebas no reciben resultados por estar fuera del modo completo, o 0. */
+    public long frozenAt() { return frozenAt; }
+    /** Devuelve la última salud TCP medida o null. */
+    public TcpReport lastTcp() { return lastTcp; }
+    /** Devuelve los últimos eventos de red del registro de Windows o null. */
+    public EventReport lastEvents() { return lastEvents; }
+    /** Devuelve la última revisión de enlace físico o null. */
+    public LinkReport lastLink() { return lastLink; }
+    /** Devuelve el último comportamiento NAT medido o null. */
+    public NatResult lastNat() { return lastNat; }
+    /** Devuelve la última prueba de SIP ALG o null. */
+    public SipAlgResult lastSipAlg() { return lastSipAlg; }
+    /** Devuelve el último estado UPnP IGD del router o null. */
+    public UpnpResult lastUpnp() { return lastUpnp; }
+    /** Devuelve la última prueba TR-064 del router o null. */
+    public Tr064Result lastTr064() { return lastTr064; }
+    /** Devuelve la última huella del router o null. */
+    public FingerprintResult lastRouter() { return lastRouter; }
 
-    /** Primer arranque del diagnóstico continuo: arma las tareas escalonadas y lanza la traza inicial. */
+    /** Primer arranque del diagnóstico continuo: arma las tareas escalonadas del modo vigente y lanza la traza inicial. */
     public void start() {
         if (closed || started) return;
         started = true;
@@ -280,12 +400,37 @@ public final class Monitoring implements AutoCloseable {
         runTrace();
     }
 
-    /** Arranca el diagnóstico profundo; corre en el proceso, que siempre está elevado. */
+    /** Arranca el diagnóstico profundo en el proceso, que siempre está elevado, y solo en el modo completo. */
     public void startDeep() {
         if (SMOKE || closed || deepStarted) return;
         deepStarted = true;
+        if (mode != Mode.FULL) return;
         view.deepProgress("Ejecutando…");
-        deep.restart();
+        deep.restart(this::deepTick);
+    }
+
+    /**
+     * Cambia el perfil de tareas en el hilo de la vista. Reinicia las rondas con generación nueva, así lo medido para el
+     * modo anterior ya no publica, interrumpe la traza en curso y al volver al modo completo traza de nuevo.
+     */
+    public synchronized void mode(Mode next) {
+        if (closed || mode == next) return;
+        Mode previous = mode;
+        mode = next;
+        if (next == Mode.FULL) frozenAt = 0;
+        else if (previous == Mode.FULL) frozenAt = System.currentTimeMillis();
+        LOGGER.info(IT, "Monitoring mode {} -> {}", previous, next);
+        if (!started) return;
+        invalidateTrace();
+        restartProbes();
+        if (deepStarted) {
+            if (next == Mode.FULL) {
+                view.deepProgress("Ejecutando…");
+                deep.restart(this::deepTick);
+            } else deep.stop();
+        }
+        syncHotVisor();
+        if (next == Mode.FULL) runTrace();
     }
 
     /**
@@ -315,12 +460,15 @@ public final class Monitoring implements AutoCloseable {
         lastPmtu = null;
         lastPmtuLogKey = "";
         view.pathMtu(null, null, 0);
+        clearGatewayTests();
         // UN RESOLVER BORRADO DEBE DESAPARECER TAMBIEN DEL MODELO: SI NO, SEGUIA SALIENDO EN EL REPORTE PARA SIEMPRE
         Set<Ip> live = new HashSet<>();
         for (Dns resolver: DNS.resolvers) live.addAll(resolver.servers());
         health.keySet().retainAll(live);
+        // EL ESCANER GRABA MIENTRAS SU AJUSTE ESTE ACTIVO Y SUS PERIODOS LOS RELEE restartProbes
+        history.recording(BACKGROUND.scanner, System.currentTimeMillis());
         if (started) restartProbes();
-        if (deepChanged && deepStarted) deep.restart();
+        if (deepChanged && deepStarted && mode == Mode.FULL) deep.restart(this::deepTick);
         runTrace();
     }
 
@@ -338,10 +486,11 @@ public final class Monitoring implements AutoCloseable {
         lastPmtu = null;
         lastDeepDiagnosis = null;
         lastDeepDiagnosisAt = 0;
+        clearGatewayTests();
         lanMonitor = new LanMonitor();
         // ANTES DEL ARRANQUE SOLO SE INVALIDA: start ARMA LAS SONDAS Y LA TRAZA CON LA SELECCION YA FIJADA
         if (started) restartProbes();
-        if (deepStarted) deep.restart();
+        if (deepStarted && mode == Mode.FULL) deep.restart(this::deepTick);
         runTrace();
     }
 
@@ -401,44 +550,78 @@ public final class Monitoring implements AutoCloseable {
 
     // ===================== TAREAS =====================
 
+    // ARMA LAS TAREAS DEL MODO VIGENTE Y DETIENE EL RESTO. COMPLETO: TODO. ESCANER: PING, ADAPTADORES, PUERTA DE ENLACE,
+    // EVENTOS DEL SISTEMA Y TRAZA PERIODICA. INACTIVO: NADA, SOLO RESPONDE EL MCP
     private synchronized void restartProbes() {
         if (closed) return;
+        Mode current = mode;
+        boolean full = current == Mode.FULL, scanner = current == Mode.SCANNER;
         LanMonitor currentLan = lanMonitor;
-        LOGGER.info(IT, "Monitoring configured: ping={} {} every={}ms timeout={}ms; gateway={}s; LAN={}ms; Internet={}s",
-                PING.family, PING.host, PING.intervalMs, PING.timeoutMs, MONITOR.gatewaySec, MONITOR.lanMs, MONITOR.dualStackSec);
+        LOGGER.info(IT, "Monitoring configured ({}): ping={} {} every={}ms timeout={}ms, gateway={}s, LAN={}ms, Internet={}s", current,
+                PING.family, PING.host, scanner ? BACKGROUND.pingSec * 1000 : PING.intervalMs, PING.timeoutMs, MONITOR.gatewaySec,
+                MONITOR.lanMs, MONITOR.dualStackSec);
         restartPing();
         restartDns();
-        adapters.restart();
-        lan.restart(run -> lanTick(run, currentLan));
-        systemEvents.restart();
-        wifi.restart();
-        hardware.restart();
-        gateway.restart();
-        eye.restart();
-        identity.restart();
-        wan.restart();
-        discovery.restart();
-        pmtu.restart();
-        interference.restart();
-        upstream.restart();
+        arm(adapters, full || scanner, this::adapterTick);
+        arm(lan, full, run -> lanTick(run, currentLan));
+        arm(systemEvents, full || scanner, this::systemEventsTick);
+        arm(wifi, full, this::wifiTick);
+        arm(hardware, full, this::hardwareTick);
+        arm(gateway, full || scanner, this::refreshGatewayChecks);
+        arm(eye, full, this::eyeballsTick);
+        arm(identity, full, this::identityTick);
+        arm(wan, full, this::wanTick);
+        arm(discovery, full, run -> discoverTick(run, true));
+        arm(pmtu, full, this::pmtuTick);
+        arm(interference, full, this::interferenceTick);
+        arm(upstream, full, run -> discoverTick(run, false));
+        arm(scan, scanner, run -> view.post(() -> { if (run.current() && mode == Mode.SCANNER) runTrace(); }));
+        // EL REGISTRO DE WINDOWS NO GENERA TRAFICO Y SUS INCIDENTES ALIMENTAN EL HISTORIAL: TAMBIEN CORRE CON EL ESCANER. LAS
+        // PRUEBAS LARGAS CONSERVAN SU FASE: SOLO UN RESULTADO INVALIDADO (SELECCION, AJUSTES O RUTA) PIDE UNA RONDA PRONTO
+        EventReport eventsAt = lastEvents;
+        TcpReport tcpAt = lastTcp;
+        arm(windowsLog, full || scanner, this::windowsEventsTick, eventsAt == null ? 0 : eventsAt.at(), MONITOR.eventsSec);
+        arm(router, full, this::routerTick, lastRouterAt, MONITOR.routerSec);
+        arm(nat, full, this::natTick, lastNatAt, MONITOR.natSec);
+        arm(tcp, full, this::tcpTick, tcpAt == null ? 0 : tcpAt.at(), MONITOR.tcpSec);
     }
 
-    // (RE)ARRANCA EL MUESTREO PERIODICO CON EL INTERVALO ACTUAL Y LA VENTANA LIMPIA
+    // REARMA LA TAREA CON SU ACCION O LA DETIENE: DETENIDA, SUS PETICIONES SUELTAS NO CORREN
+    private static void arm(Task task, boolean on, Action action) {
+        if (on) task.restart(action);
+        else task.stop();
+    }
+
+    // REARMA SIN ADELANTAR UN RESULTADO VIGENTE: EL PRIMER TURNO LLEGA CUANDO ESE RESULTADO CUMPLE SU PERIODO
+    private static void arm(Task task, boolean on, Action action, long measuredAt, int periodSec) {
+        if (!on) {
+            task.stop();
+            return;
+        }
+        long age = measuredAt <= 0 ? Long.MAX_VALUE : System.currentTimeMillis() - measuredAt;
+        task.restart(action, age >= periodSec * 1000L ? 0 : periodSec * 1000L - age);
+    }
+
+    // (RE)ARRANCA EL MUESTREO PERIODICO CON EL INTERVALO ACTUAL Y LA VENTANA LIMPIA. EL ESCANER SIEMPRE MIDE EL DESTINO
+    // CONFIGURADO A SU PROPIO INTERVALO Y EL MODO INACTIVO NO MIDE
     private void restartPing() {
+        Mode current = mode;
         Ping selected = PING.copy();
-        String override = pingOverride;
+        String override = current == Mode.FULL ? pingOverride : null;
         if (override != null) {
             selected.host = override;
             Ip literal = Ip.parse(override);
             selected.family = literal != null && literal.v6() ? Family.IPv6 : Family.IPv4;
         }
+        if (current == Mode.SCANNER) selected.intervalMs = BACKGROUND.pingSec * 1000;
         Deque<Double> samples = new ArrayDeque<>();
         // LA GENERACION Y EL ESTADO SE REEMPLAZAN JUNTOS: NINGUN ECO ANTERIOR PUEDE REPUBLICARSE.
         synchronized (ping) {
             int index = override == null ? -1 : pingInterface;
             String guid = pingGuid;
             pingConfig = selected;
-            ping.restart(run -> samplePing(run, selected, samples, index, guid));
+            if (current == Mode.IDLE) ping.stop();
+            else ping.restart(run -> samplePing(run, selected, samples, index, guid, override == null));
             lastPing = null;
             lastPingAt = 0;
             events.resetPing(System.currentTimeMillis());
@@ -447,7 +630,7 @@ public final class Monitoring implements AutoCloseable {
         }
     }
 
-    private void samplePing(Run run, Ping config, Deque<Double> samples, int interfaceIndex, String guid) {
+    private void samplePing(Run run, Ping config, Deque<Double> samples, int interfaceIndex, String guid, boolean configured) {
         long eventEpoch = events.epoch();
         boolean available = interfaceIndex <= 0 || AdapterFacts.capture().nics().stream()
                 .anyMatch(nic -> nic.ifIndex() == interfaceIndex && nic.guid().equalsIgnoreCase(guid) && nic.up());
@@ -487,11 +670,13 @@ public final class Monitoring implements AutoCloseable {
             lastPing = stats;
             lastPingAt = at;
             events.ping(eventEpoch, config.host, result, config.timeoutMs, at);
+            // EL HISTORIAL SOLO SIGUE AL DESTINO CONFIGURADO, NUNCA AL PING TEMPORAL DE UN DISPOSITIVO
+            if (configured) history.ping(config.host, result, at);
             ui(run, ui -> ui.ping(stats));
         });
     }
 
-    // REPROGRAMA DNS E INVALIDA LOS RESULTADOS DE LA CONFIGURACION ANTERIOR.
+    // REPROGRAMA DNS E INVALIDA LOS RESULTADOS DE LA CONFIGURACION ANTERIOR. FUERA DEL MODO COMPLETO NO SE CONSULTA
     private void restartDns() {
         resolvers.values().forEach(Task::close);
         resolvers.clear();
@@ -499,6 +684,10 @@ public final class Monitoring implements AutoCloseable {
         synchronized (lastDnsAggregates) {
             lastDnsAggregates.clear();
             lastDnsAt.clear();
+        }
+        if (mode != Mode.FULL) {
+            dnsGuard.stop();
+            return;
         }
         List<String> types = DNS.records;
         List<Dns> list = DNS.resolvers;
@@ -610,8 +799,118 @@ public final class Monitoring implements AutoCloseable {
         List<Tcpip4199.Observation> conflicts = Tcpip4199.relevant(poll.events(), snapshot);
         if (conflicts.isEmpty()) return;
         // EL REGISTRO YA AVANZO SU MARCA: EL CONFLICTO VA AL MONITOR VIGENTE AUNQUE ESTA RONDA HAYA QUEDADO OBSOLETA
-        lanMonitor.system4199(snapshot, conflicts, System.currentTimeMillis());
+        long now = System.currentTimeMillis();
+        lanMonitor.system4199(snapshot, conflicts, now);
+        for (Tcpip4199.Observation conflict: conflicts)
+            history.windows("Windows detectó un conflicto de IP: " + conflict.ip().text() + " en " + conflict.adapter()
+                    + (conflict.foreignMac() == null ? "" : " con el equipo " + conflict.foreignMac().text()), now);
         lan.request();
+    }
+
+    // REGISTRO DE WINDOWS: EL SONDEO AVANZA SU MARCA AL LEER, ASI QUE LOS INCIDENTES NUEVOS SE ANOTAN AUNQUE LA RONDA YA NO
+    // SEA VIGENTE. LOS CONFLICTOS TCPIP 4199 LOS ANOTA LA TAREA DE EVENTOS DEL SISTEMA CON SU ADAPTADOR Y SU MAC
+    private void windowsEventsTick(Run run) {
+        WindowsEvents.Update update = windowsReader.poll();
+        int noted = 0;
+        for (EventReport.Event event: update.fresh()) {
+            boolean conflict = event.category() == EventReport.Category.IP_CONFLICT
+                    && !(event.id() == 4199 && "Tcpip".equalsIgnoreCase(event.provider()));
+            if (!event.incident() && !conflict) continue;
+            if (noted++ == FRESH_NOTES) break;
+            String origin = event.provider() + " " + event.id();
+            events.log().note("Windows: " + event.explanation(), origin + (event.message().isBlank() ? "" : " · " + event.message()),
+                    event.at());
+            history.windows(event.explanation() + " (" + origin + ")", event.at());
+        }
+        EventReport report = update.report();
+        if (!update.fresh().isEmpty())
+            LOGGER.info(IT, "Windows events: {} new, {} incidents noted, verdict {} ({})", update.fresh().size(), noted,
+                    report.state(), report.verdict());
+        run.publish(() -> {
+            lastEvents = report;
+            ui(run, ui -> ui.windowsEvents(report));
+        });
+    }
+
+    // ROUTER: UPnP Y TR-064 PRIMERO Y LA HUELLA DESPUES CON AMBOS. ORIGEN, PUERTA DE ENLACE Y MAC SALEN DE LA INTERFAZ DE
+    // PRUEBAS Y UNA RUTA QUE CAMBIO DURANTE LA MEDICION DESCARTA LA RONDA
+    private void routerTick(Run run) {
+        Adapter.Snapshot snapshot = AdapterFacts.capture();
+        String path = pathKey(snapshot, AdapterFacts.stats());
+        Adapter nic;
+        try {
+            nic = Diagnostics.selected(snapshot);
+        } catch (IllegalArgumentException missing) {
+            nic = null;
+        }
+        Ip gatewayIp = nic == null ? null : nic.gatewayV4();
+        Ip source = gatewayIp == null ? null : nic.localV4(gatewayIp);
+        int ifIndex = nic == null ? -1 : nic.ifIndex();
+        Mac mac = null;
+        for (LanMonitor.GatewayCheck check: lastGatewayChecks)
+            if (check.ifIndex() == ifIndex && check.gateway().same(gatewayIp) && check.resolution() != null) mac = check.resolution().mac();
+        UpnpResult upnp = Upnp.inspect(source, gatewayIp, LAN.upnpMs);
+        if (!run.current()) return;
+        Tr064Result tr064 = Tr064.inspect(source, gatewayIp, LAN.upnpMs);
+        if (!run.current()) return;
+        FingerprintResult fingerprint = RouterFingerprint.inspect(source, ifIndex, gatewayIp, mac, upnp, tr064, LAN.routerHttpMs);
+        if (!run.current() || !path.equals(pathKey(AdapterFacts.capture(), AdapterFacts.stats()))) return;
+        long at = System.currentTimeMillis();
+        LOGGER.info(IT, "Router {} {} ({} %): {} | UPnP present={} wan={} doubleNat={} mappings={} | TR-064 present={} {}",
+                fingerprint.vendor(), fingerprint.model(), fingerprint.confidence(), fingerprint.state(), upnp.present(),
+                upnp.externalIp(), upnp.doubleNat(), upnp.mappings().size(), tr064.present(), tr064.state());
+        run.publish(() -> {
+            lastUpnp = upnp;
+            lastTr064 = tr064;
+            lastRouter = fingerprint;
+            lastRouterAt = at;
+            ui(run, ui -> ui.router(upnp, tr064, fingerprint));
+        });
+    }
+
+    // NAT Y SIP ALG MIDEN DESDE LA INTERFAZ DE PRUEBAS. AMBOS QUIEREN LA SALIDA EN CALMA: VAN UNO DETRAS DEL OTRO
+    private void natTick(Run run) {
+        String path = pathKey(AdapterFacts.capture(), AdapterFacts.stats());
+        NatResult behavior = NatBehavior.measure(TIMEOUTS.natMs);
+        if (!run.current()) return;
+        SipAlgResult sip = SipAlg.measure(TIMEOUTS.sipMs);
+        if (!run.current() || !path.equals(pathKey(AdapterFacts.capture(), AdapterFacts.stats()))) return;
+        long at = System.currentTimeMillis();
+        LOGGER.info(IT, "NAT {} ({}): mapping={} filtering={} hairpin={} cgnat={} | SIP ALG {}", behavior.gaming(), behavior.classic(),
+                behavior.mapping(), behavior.filtering(), behavior.hairpin(), behavior.cgnat(), sip.verdict());
+        run.publish(() -> {
+            lastNat = behavior;
+            lastSipAlg = sip;
+            lastNatAt = at;
+            ui(run, ui -> ui.nat(behavior, sip));
+        });
+    }
+
+    // ESTATS BLOQUEA ESTE HILO PESADO DURANTE SU VENTANA Y UNA RONDA INTERRUMPIDA POR EL ANCHO DE BANDA NO PUBLICA
+    private void tcpTick(Run run) {
+        TcpReport report = TcpHealth.sample(TcpHealth.DEFAULT_WINDOW_MS, TcpHealth.DEFAULT_FLOWS);
+        if (report.outcome() == TcpReport.Outcome.CANCELLED || !run.current()) return;
+        LOGGER.info(IT, "TCP health {}: retrans={} rtt={} ms flows={} | {}", report.outcome(), report.retransRatio(),
+                report.smoothedRttMs(), report.sampled(), report.verdict());
+        run.publish(() -> {
+            lastTcp = report;
+            ui(run, ui -> ui.tcp(report));
+        });
+    }
+
+    // ROUTER Y NAT DESCRIBEN LA INTERFAZ DE PRUEBAS Y SU PUERTA DE ENLACE: OTRA SELECCION, CONFIGURACION O RUTA LOS INVALIDA
+    private void clearGatewayTests() {
+        lastNat = null;
+        lastSipAlg = null;
+        lastUpnp = null;
+        lastTr064 = null;
+        lastRouter = null;
+        lastNatAt = lastRouterAt = 0;
+        view.post(() -> {
+            if (closed || mode != Mode.FULL) return;
+            view.nat(null, null);
+            view.router(null, null, null);
+        });
     }
 
     private void pmtuTick(Run run) {
@@ -679,6 +978,7 @@ public final class Monitoring implements AutoCloseable {
         run.publish(() -> {
             lastGatewayChecks = List.copyOf(checks);
             events.gateways(eventEpoch, checks);
+            history.gateways(checks);
             if (checks.stream().anyMatch(check -> check.resolution() != null && check.resolution().checked()
                     && check.resolution().mac() == null)) lan.request();
         });
@@ -722,13 +1022,17 @@ public final class Monitoring implements AutoCloseable {
             lastAdapters = snapshot;
             lastAdaptersAt = at;
             events.network(snapshot, stats, at);
+            history.network(snapshot, stats, at);
             if (!path.equals(observedPath)) {
+                // LA PRIMERA RUTA OBSERVADA NO ES UN CAMBIO: ROUTER Y NAT CONSERVAN SU TURNO ESCALONADO DE ARRANQUE
+                boolean moved = !observedPath.isEmpty();
                 observedPath = path;
                 lastGatewayChecks = List.of();
                 lastPmtu = null;
                 lastPmtuLogKey = "";
                 lastIdentity = null;
                 lastUpstream = null;
+                clearGatewayTests();
                 ui(run, ui -> {
                     ui.pathMtu(null, null, 0);
                     ui.identity(null, "", "");
@@ -739,6 +1043,11 @@ public final class Monitoring implements AutoCloseable {
                 wan.request();
                 eye.request();
                 gateway.request();
+                // UNA RONDA EN VUELO DESCARTA SU RESULTADO DE LA RUTA ANTERIOR: LA NUEVA VA DETRAS DE ELLA, NO SE PIERDE
+                if (moved) {
+                    router.requestAfterCurrent();
+                    nat.requestAfterCurrent();
+                }
             }
             ui(run, ui -> ui.routes(snapshot, stats, tunnels, at));
             publishTopologyRound(List.of(), snapshot, tunnels, host, run::current);
@@ -814,27 +1123,43 @@ public final class Monitoring implements AutoCloseable {
     }
 
     // EL INVENTARIO Y LA PRIMERA LECTURA CORREN EN LA RONDA PESADA; LA SEGUNDA LECTURA LA HACE UN TEMPORIZADOR LIGERO
+    // LA MISMA MUESTRA EVALUA EL ENLACE FISICO DE CADA PUERTO: VELOCIDAD Y DUPLEX DE WMI (LECTURA PESADA) Y LOS DELTAS DE ERRORES
     private void hardwareTick(Run run) {
-        Adapter primary = AdapterFacts.capture().primary();
+        Adapter.Snapshot snapshot = AdapterFacts.capture();
+        Adapter primary = snapshot.primary();
         List<NicHardware.NicDevice> devices = NicHardware.devices();
         WifiState known = lastWifi;
         WifiState radio = known == null ? Wifi.capture() : known;
         List<Iphlp.IfStats> before = Iphlp.ifStats();
         long sampled = System.nanoTime();
+        // WMI SOLO SE RELEE SI CAMBIO EL CONJUNTO DE ENLACES (INTERFAZ, ESTADO DEL MEDIO Y VELOCIDAD) O CADA 10 MINUTOS
+        StringBuilder key = new StringBuilder();
+        for (Iphlp.IfStats stats: before) key.append(stats.ifIndex()).append(':').append(stats.mediaConnectState()).append(':')
+                .append(stats.txSpeed()).append(';');
+        LinkCache cache = linkCache;
+        long now = System.currentTimeMillis();
+        if (cache == null || !cache.key().contentEquals(key) || now - cache.at() >= LINK_REFRESH_MS)
+            linkCache = cache = new LinkCache(key.toString(), now, LinkNegotiation.read());
+        List<LinkNegotiation.Link> negotiated = cache.links();
         orchestrator.after(LAN.nicSampleMs, () -> {
             if (!run.current()) return;
             List<Iphlp.IfStats> after = Iphlp.ifStats();
-            SystemInfo.NicHealth health = SystemInfo.health(primary, devices, before, after,
-                    (System.nanoTime() - sampled) / 1_000_000L);
+            long elapsed = (System.nanoTime() - sampled) / 1_000_000L;
+            SystemInfo.NicHealth health = SystemInfo.health(primary, devices, before, after, elapsed);
             SystemInfo.Hardware sample = new SystemInfo.Hardware(health, radio);
             int year = Year.now().getValue();
             long at = System.currentTimeMillis();
+            LinkReport link = LinkLayer.assess(at, snapshot.nics(), negotiated, devices, before, after, elapsed, radio);
             logHardware(sample);
             run.publish(() -> {
                 SystemInfo.Hardware previous = lastHardware;
                 lastHardware = new SystemInfo.Hardware(health, previous == null ? sample.wifi() : previous.wifi());
                 lastHardwareAt = at;
-                ui(run, ui -> ui.nic(health, devices, year, at));
+                lastLink = link;
+                ui(run, ui -> {
+                    ui.nic(health, devices, year, at);
+                    ui.link(link);
+                });
             });
         });
     }
@@ -987,17 +1312,20 @@ public final class Monitoring implements AutoCloseable {
      */
     public void runTrace() {
         if (closed) return;
-        if (!started || tracing || orchestrator.exclusive()) {
+        if (!started || tracing || orchestrator.exclusive() || mode == Mode.IDLE) {
             tracePending = true;
             return;
         }
         NexusConfig.Trace config = TRACE.copy();
+        // EN SEGUNDO PLANO NADIE LEE LOS NOMBRES: SIN DNS INVERSO LA TRAZA PERIODICA GENERA MENOS TRAFICO
+        boolean full = mode == Mode.FULL;
+        if (!full) config.resolve = false;
         long generation = ++traceGeneration;
         tracePending = false;
         tracing = true;
         clearTrace();
         String host = config.host;
-        view.trace(List.of(), false, "→ " + host + " · analizando…", false);
+        if (full) view.trace(List.of(), false, "→ " + host + " · analizando…", false);
         boolean ipv6 = config.family == Family.IPv6;
         Ip literal = Ip.parse(host);
         boolean traceV4Mapped = ipv6 && literal != null && !literal.v6();
@@ -1022,7 +1350,7 @@ public final class Monitoring implements AutoCloseable {
                         lastTraceLegs = snapshot;
                         lastTrace = traced;
                         lastTraceAt = System.currentTimeMillis();
-                        view.trace(snapshot, traceV4Mapped, "→ " + host + " · "
+                        if (mode == Mode.FULL) view.trace(snapshot, traceV4Mapped, "→ " + host + " · "
                                 + snapshot.stream().mapToInt(leg -> (int) leg.hops().stream().filter(Hop::complete).count()).sum() + " saltos", false);
                     });
                 });
@@ -1033,20 +1361,22 @@ public final class Monitoring implements AutoCloseable {
                     if (changed) {
                         tracePending = true;
                         clearTrace();
-                        view.trace(List.of(), false, "→ " + host + " · la conexión cambió; reintentando…", false);
+                        if (mode == Mode.FULL)
+                            view.trace(List.of(), false, "→ " + host + " · la conexión cambió, reintentando…", false);
                     } else {
                         lastTraceLegs = List.copyOf(completed);
                         lastTrace = completed.isEmpty() ? List.of() : List.copyOf(completed.getLast().hops());
                         lastTraceAt = System.currentTimeMillis();
                         hotLegs = lastTraceLegs;
                         syncHotVisor();
-                        view.trace(completed, traceV4Mapped, "→ " + host + " · "
+                        history.trace(host, lastTrace, lastTraceAt);
+                        if (mode == Mode.FULL) view.trace(completed, traceV4Mapped, "→ " + host + " · "
                                 + (completed.stream().allMatch(leg -> leg.hops().isEmpty()) ? "sin respuesta" : "traza completada"), true);
                     }
                 });
-                // EL INVENTARIO INICIAL NO INVALIDA UNA MEDICIÓN DE LA MISMA RED.
+                // EL INVENTARIO INICIAL NO INVALIDA UNA MEDICIÓN DE LA MISMA RED. EN SEGUNDO PLANO LA TOPOLOGIA NO SE ALIMENTA
                 TopologySource traceEpoch = topologySource;
-                if (!changed && generation == traceGeneration && traceEpoch.key().equals(context))
+                if (mode == Mode.FULL && !changed && generation == traceGeneration && traceEpoch.key().equals(context))
                     feedTopology(completed.isEmpty() ? List.of() : completed.getLast().hops().stream()
                             .filter(Hop::ok).map(Hop::ip).toList(), config, generation, traceSource, traceEpoch);
             } catch (IOException | RuntimeException | LinkageError e) {
@@ -1054,7 +1384,7 @@ public final class Monitoring implements AutoCloseable {
                 view.post(() -> {
                     if (!closed && generation == traceGeneration) {
                         clearTrace();
-                        view.trace(List.of(), false, "→ " + host + " · error: " + Text.dash(e.getMessage()), false);
+                        if (mode == Mode.FULL) view.trace(List.of(), false, "→ " + host + " · error: " + Text.dash(e.getMessage()), false);
                     }
                 });
             } catch (InterruptedException e) {
@@ -1062,7 +1392,7 @@ public final class Monitoring implements AutoCloseable {
                 view.post(() -> {
                     if (!closed && generation == traceGeneration) {
                         clearTrace();
-                        view.trace(List.of(), false, "→ " + host + " · interrumpida", false);
+                        if (mode == Mode.FULL) view.trace(List.of(), false, "→ " + host + " · interrumpida", false);
                     }
                 });
             } finally {
@@ -1149,7 +1479,7 @@ public final class Monitoring implements AutoCloseable {
             return;
         }
         List<HotVisor.Target> targets = hotLegs.isEmpty() ? List.of() : HotVisor.targets(hotLegs);
-        boolean want = hotMode && !closed && !orchestrator.exclusive() && !targets.isEmpty();
+        boolean want = hotMode && !closed && mode == Mode.FULL && !orchestrator.exclusive() && !targets.isEmpty();
         if (want && hotServed != hotLegs) {
             hotServed = hotLegs;
             // LA CADENCIA DE UN SEGUNDO NO ADMITE LA ESPERA LARGA DE LA TRAZA: EL VISOR USA SU PROPIO TOPE POR SONDA
@@ -1194,13 +1524,16 @@ public final class Monitoring implements AutoCloseable {
                 lastPmtu, lastPmtuAt, bloat, bloatAt, lastEyeballs, lastDualStack, lastEyeAt, pingStats,
                 pingAt, lastTrace, lastTraceLegs, lastTraceAt, bandwidth, bandwidthAt, lastHardware, lastHardwareAt,
                 lastLan, dnsAggregates, dnsAt, List.copyOf(health.values()), lastInterference, lastInterferenceAt,
-                lastDeepDiagnosis, lastDeepDiagnosisAt, portScan, openPorts, portScanAt,
+                lastDeepDiagnosis, lastDeepDiagnosisAt, lastLink, lastTcp, lastEvents, lastNat, lastSipAlg, lastNatAt,
+                lastUpnp, lastTr064, lastRouter, lastRouterAt, portScan, openPorts, portScanAt,
                 events.log().entries(), diagnosis.snapshot(), settings);
     }
 
-    // LA VISTA SOLO RECIBE RESULTADOS DE UNA RONDA AUN VIGENTE CUANDO SU HILO LOS EJECUTA
+    // LA VISTA SOLO RECIBE RESULTADOS DE UNA RONDA AUN VIGENTE CUANDO SU HILO LOS EJECUTA. CON LA VENTANA OCULTA (FUERA DEL
+    // MODO COMPLETO) EL MODELO SE CONSERVA Y LOS NODOS NO SE TOCAN
     private void ui(Run run, Consumer<View> update) {
-        view.post(() -> run.publish(() -> { if (!closed) update.accept(view); }));
+        if (mode != Mode.FULL) return;
+        view.post(() -> run.publish(() -> { if (!closed && mode == Mode.FULL) update.accept(view); }));
     }
 
     // CIERRE DETERMINISTA: PRIMERO SUELTA LOS SOCKETS DEL VALIDADOR Y LOS LOTES, DESPUES ESPERA ACOTADO A LOS HILOS PESADOS
@@ -1215,5 +1548,6 @@ public final class Monitoring implements AutoCloseable {
         enrichment.shutdownNow();
         hops.shutdownNow();
         orchestrator.close();
+        history.close();
     }
 }

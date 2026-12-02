@@ -27,6 +27,7 @@ import static java.nio.file.StandardCopyOption.ATOMIC_MOVE;
 import static java.nio.file.StandardCopyOption.REPLACE_EXISTING;
 import static mx.nexus.diagnosis.NexusDiagnosis.LOGGER;
 import static mx.nexus.diagnosis.NexusDiagnosis.VERSION;
+import static mx.nexus.diagnosis.config.NexusConfig.BACKGROUND;
 import static mx.nexus.diagnosis.nativebridge.Registry.HKLM;
 
 /**
@@ -37,8 +38,9 @@ public final class Installation {
     private static final Marker IT = MarkerManager.getMarker(Installation.class.getSimpleName());
     public static final String NAME = "NeXus Diagnosis";
     private static final String EXE = "NexusDiagnosis.exe", LINK = NAME + ".lnk";
-    // LA TAREA VIVE EN \NeXus\NeXus Diagnosis; EL ACCESO DEL MENU INICIO NO CAMBIA DE NOMBRE (computer-use LO BUSCA)
-    private static final String TASK_FOLDER = "NeXus", TASK_NAME = NAME;
+    // LA TAREA VIVE EN \NeXus\NeXus Diagnosis Y EL ACCESO DEL MENU INICIO NO CAMBIA DE NOMBRE (computer-use LO BUSCA).
+    // LA SEGUNDA TAREA ABRE NEXUS OCULTO AL INICIAR SESION MIENTRAS ALGUNA OPCION DE SEGUNDO PLANO ESTE ACTIVA
+    private static final String TASK_FOLDER = "NeXus", TASK_NAME = NAME, LOGON_TASK = NAME + " (inicio)";
     private static final String UNINSTALL_KEY = "SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\NeXusDiagnosis";
     private static final String CLSID_SCHEDULER = "0f87369f-a4e5-4cfc-bd3e-73e6154572dd", IID_SERVICE = "2faba4c7-4da9-4013-9697-20cc3fd40f85";
     private static final String CLSID_LINK = "00021401-0000-0000-c000-000000000046", IID_LINK = "000214f9-0000-0000-c000-000000000046",
@@ -47,6 +49,7 @@ public final class Installation {
     private static final int TASK_CREATE_OR_UPDATE = 6, TASK_LOGON_INTERACTIVE_TOKEN = 3, TASK_ENUM_HIDDEN = 1, NOT_FOUND = 0x80070002;
     private static final long SETUP_MS = 60_000, LAUNCH_MS = 15_000;
     private static volatile Boolean current;
+    private static boolean autostartWarned;
 
     private Installation() {}
 
@@ -141,7 +144,7 @@ public final class Installation {
         if (menu == null || desktop && desk == null) throw new IOException("Windows no resolvió las carpetas de los accesos directos.");
         boolean deskSafe = desk != null && !redirected(desk.toPath());
         if (desk != null && !deskSafe) LOGGER.warn(IT, "Desktop folder {} resolves elsewhere; its shortcut is left untouched", desk);
-        String xml = task(user, exe, directory);
+        String xml = task(user, exe, directory, false), logon = task(user, exe, directory, true);
         Com.run(SETUP_MS, scope -> {
             MemorySegment service = service(scope);
             MemorySegment folder = folder(scope, service);
@@ -150,11 +153,25 @@ public final class Installation {
             // EL USUARIO Y EL MODO DE INICIO VIAJAN EN EL XML (SID + InteractiveToken); LOS VARIANT VACIOS NO LOS SUSTITUYEN
             scope.object(folder, 16, Com.Desc.REGISTER_TASK, "ITaskFolder.RegisterTask", scope.bstr(TASK_NAME), scope.bstr(xml),
                     TASK_CREATE_OR_UPDATE, scope.variant(), scope.variant(), TASK_LOGON_INTERACTIVE_TOKEN, scope.variant());
+            // EL INSTALADOR NO CARGA LOS AJUSTES DEL USUARIO: LA TAREA DE INICIO DE SESION SOLO SE REFRESCA SI YA EXISTIA
+            MemorySegment existing = scope.arena().allocate(ADDRESS);
+            if (Com.call(folder, 13, Com.Desc.PTR_PTR, scope.bstr(LOGON_TASK), existing) >= 0) {
+                scope.track(existing.get(ADDRESS, 0));
+                scope.object(folder, 16, Com.Desc.REGISTER_TASK, "ITaskFolder.RegisterTask", scope.bstr(LOGON_TASK), scope.bstr(logon),
+                        TASK_CREATE_OR_UPDATE, scope.variant(), scope.variant(), TASK_LOGON_INTERACTIVE_TOKEN, scope.variant());
+            }
             link(scope, menu.toPath().resolve(LINK), exe, directory);
             if (desktop && deskSafe) link(scope, desk.toPath().resolve(LINK), exe, directory);
             return null;
         });
         if (!desktop && deskSafe) Files.deleteIfExists(desk.toPath().resolve(LINK));
+        // LA CARPETA PROTEGIDA DEL USUARIO QUE INSTALA (ProgramData\NeXus Diagnosis\<SID>) QUEDA LISTA ANTES DEL PRIMER ARRANQUE.
+        // SIN ELLA LA APLICACION FUNCIONA PERO NO GUARDA AJUSTES, HISTORIAL NI LOGS
+        try {
+            LOGGER.info(IT, "Protected data folder ready at {}", CrashReporter.folder(CrashReporter.Folder.CONFIG));
+        } catch (IllegalStateException unavailable) {
+            LOGGER.warn(IT, "Protected data folder not prepared: {}", unavailable.getMessage());
+        }
         // LA CLAVE SE BORRA Y SE RECREA: NINGUN VALOR DE UNA VERSION ANTERIOR SOBREVIVE A LA ACTUALIZACION
         Registry.delete(HKLM, UNINSTALL_KEY);
         Registry.put(HKLM, UNINSTALL_KEY, "DisplayName", NAME);
@@ -182,6 +199,7 @@ public final class Installation {
                 MemorySegment folder = folder(scope, service);
                 if (folder == null) return null;
                 Com.call(folder, 15, Com.Desc.PTR_INT, scope.bstr(TASK_NAME), 0);
+                Com.call(folder, 15, Com.Desc.PTR_INT, scope.bstr(LOGON_TASK), 0);
                 MemorySegment tasks = scope.object(folder, 14, Com.Desc.INT_PTR, "ITaskFolder.GetTasks", TASK_ENUM_HIDDEN);
                 if (scope.number(tasks, 7, "IRegisteredTaskCollection.Count") == 0)
                     Com.check(Com.call(scope.object(service, 7, Com.Desc.PTR_PTR, "ITaskService.GetFolder", scope.bstr("\\")),
@@ -246,16 +264,69 @@ public final class Installation {
         return directory;
     }
 
-    // HighestAvailable ABRE LA APP ELEVADA SIN UAC; PRIORIDAD NORMAL Y SIN EL LIMITE DE 72 h DE WINDOWS.
-    static String task(String user, Path exe, Path directory) {
+    /**
+     * Borra la tarea que abre NeXus oculto al iniciar sesión cuando las opciones de segundo plano están apagadas y solo la
+     * crea con {@code create}, que fija un cambio del usuario en la ventana durante esta sesión: ningún archivo de ajustes
+     * basta para registrar un arranque elevado. Solo la copia instalada la administra. Corre COM: nunca desde el hilo FX.
+     */
+    public static synchronized void autostart(boolean create) {
+        boolean wanted = BACKGROUND.enabled();
+        // AL ARRANCAR (SIN create) UNA TAREA QUE YA EXISTE SE CONSERVA Y UNA QUE FALTA NO SE CREA
+        if (wanted && !create) return;
+        if (!installed(WinTools.moduleFileName())) {
+            if (!autostartWarned) {
+                autostartWarned = true;
+                LOGGER.info(IT, "Logon autostart is managed only by the installed copy, skipped");
+            }
+            return;
+        }
+        try {
+            String user = Privilege.user();
+            if (wanted && user == null) throw new IOException("Windows no identificó al usuario actual.");
+            Path directory = directory();
+            boolean changed = Com.run(SETUP_MS, scope -> {
+                MemorySegment service = service(scope);
+                MemorySegment folder = folder(scope, service);
+                if (folder == null && !wanted) return false;
+                if (folder == null) folder = scope.object(scope.object(service, 7, Com.Desc.PTR_PTR, "ITaskService.GetFolder", scope.bstr("\\")),
+                        11, Com.Desc.CREATE_FOLDER, "ITaskFolder.CreateFolder", scope.bstr(TASK_FOLDER), scope.variant());
+                if (wanted) {
+                    scope.object(folder, 16, Com.Desc.REGISTER_TASK, "ITaskFolder.RegisterTask", scope.bstr(LOGON_TASK),
+                            scope.bstr(task(user, directory.resolve(EXE), directory, true)), TASK_CREATE_OR_UPDATE, scope.variant(),
+                            scope.variant(), TASK_LOGON_INTERACTIVE_TOKEN, scope.variant());
+                    return true;
+                }
+                int hr = Com.call(folder, 15, Com.Desc.PTR_INT, scope.bstr(LOGON_TASK), 0);
+                if (hr == NOT_FOUND) return false;
+                Com.check(hr, "ITaskFolder.DeleteTask");
+                return true;
+            });
+            if (changed) LOGGER.info(IT, "Logon autostart task \\{}\\{} {}", TASK_FOLDER, LOGON_TASK, wanted ? "registered" : "removed");
+        } catch (IOException | RuntimeException failure) {
+            LOGGER.warn(IT, "Logon autostart task could not be {}: {}", wanted ? "registered" : "removed", failure.getMessage());
+        }
+    }
+
+    // HighestAvailable ABRE LA APP ELEVADA SIN UAC, CON PRIORIDAD NORMAL Y SIN EL LIMITE DE 72 h DE WINDOWS. LA VARIANTE DE
+    // INICIO DE SESION SOLO AÑADE EL DISPARADOR DEL USUARIO (CON UNA PAUSA PARA EL ESCRITORIO) Y ARRANCA OCULTA
+    static String task(String user, Path exe, Path directory, boolean logon) {
+        String triggers = !logon ? "" : """
+                  <Triggers>
+                    <LogonTrigger>
+                      <Enabled>true</Enabled>
+                      <UserId>%s</UserId>
+                      <Delay>PT15S</Delay>
+                    </LogonTrigger>
+                  </Triggers>
+                """.formatted(escape(user));
         return """
                 <?xml version="1.0" encoding="UTF-16"?>
                 <Task version="1.4" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
                   <RegistrationInfo>
                     <Author>ReplicatedStudios</Author>
-                    <Description>Abre NeXus Diagnosis con privilegios de administrador sin solicitar UAC.</Description>
+                    <Description>%s</Description>
                   </RegistrationInfo>
-                  <Principals>
+                %s  <Principals>
                     <Principal id="Author">
                       <UserId>%s</UserId>
                       <LogonType>InteractiveToken</LogonType>
@@ -283,12 +354,14 @@ public final class Installation {
                   <Actions Context="Author">
                     <Exec>
                       <Command>"%s"</Command>
-                      <Arguments>--elevated-start</Arguments>
+                      <Arguments>%s</Arguments>
                       <WorkingDirectory>%s</WorkingDirectory>
                     </Exec>
                   </Actions>
                 </Task>
-                """.formatted(escape(user), escape(exe.toString()), escape(directory.toString()));
+                """.formatted(logon ? "Inicia NeXus Diagnosis en segundo plano al iniciar sesión."
+                        : "Abre NeXus Diagnosis con privilegios de administrador sin solicitar UAC.", triggers, escape(user),
+                escape(exe.toString()), logon ? InstanceGuard.BACKGROUND_ARG : "--elevated-start", escape(directory.toString()));
     }
 
     // LOS CINCO CARACTERES RESERVADOS DE XML SE ESCAPAN EN EL SID Y EN LAS RUTAS DE LA TAREA

@@ -1,5 +1,6 @@
 package mx.nexus.diagnosis.boot;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -31,6 +32,8 @@ class InstanceGuardTest {
         try (NativeObjects objects = new NativeObjects()) {
             try {
                 assertTrue(InstanceGuard.registerGui());
+                // SOLO LA GUI ELEVADA PUEDE FIJAR EL DUEÑO DE SU MARCADOR
+                assertEquals(Privilege.elevated(), InstanceGuard.trusted(ProcessHandle.current().pid()));
                 Process child = new ProcessBuilder(Path.of(System.getProperty("java.home"), "bin", "java.exe").toString(),
                         "--enable-native-access=ALL-UNNAMED", "-cp", System.getProperty("java.class.path"),
                         InstanceGuardTest.class.getName()).directory(folder.toFile()).inheritIO().start();
@@ -59,6 +62,23 @@ class InstanceGuardTest {
                 long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
                 while (InstanceGuard.running() && System.nanoTime() < deadline) Thread.sleep(50);
             }
+        }
+    }
+
+    @Test
+    @DisplayName("Solo el proceso con el marcador de Administradores recibe el primer plano")
+    void foregroundOnlyGoesToTheVerifiedGui() throws Throwable {
+        try (NativeObjects objects = new NativeObjects()) {
+            long self = ProcessHandle.current().pid();
+            assertFalse(InstanceGuard.trusted(self), "a window owner without its marker is not NeXus");
+            assertFalse(InstanceGuard.trusted(0));
+            // UN IMPOSTOR SIN ELEVAR CREA EL MARCADOR CON SU PROPIO DUEÑO: SE RECHAZA. ELEVADO, EL DUEÑO POR DEFECTO ES BA
+            MemorySegment marker = (MemorySegment) objects.createEvent.invokeExact(MemorySegment.NULL,
+                    objects.wide(InstanceGuard.GUI_MARKER + self), 0, 0x00120002);
+            assertNotEquals(0, marker.address());
+            try {
+                assertEquals(Privilege.elevated(), InstanceGuard.trusted(self));
+            } finally { objects.close.invoke(marker); }
         }
     }
 

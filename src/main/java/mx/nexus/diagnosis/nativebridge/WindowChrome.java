@@ -8,12 +8,11 @@ import java.lang.invoke.MethodHandle;
 
 import static mx.nexus.diagnosis.NexusDiagnosis.LOGGER;
 
-// LOCALIZA LA VENTANA POR TÍTULO Y APLICA LA BARRA OSCURA MEDIANTE DWM Y FFM.
-// SI FALLA, CONSERVA LA DECORACIÓN PREDETERMINADA SIN INTERRUMPIR LA INTERFAZ.
+/** Localiza la ventana por título y aplica la barra oscura con DWM y FFM, conservando la decoración predeterminada si falla. */
 public final class WindowChrome {
     private static final Marker IT = MarkerManager.getMarker(WindowChrome.class.getSimpleName());
 
-    // DESCRIPTORES FFM PUROS — SEPARADOS PARA QUE ForeignFeature LOS LEA SIN DISPARAR CARGA DE DLL
+    /** Descriptores FFM puros que ForeignFeature lee sin cargar la DLL. */
     public static final class Desc {
         public static final FunctionDescriptor FIND_WINDOW =
                 FunctionDescriptor.of(ValueLayout.ADDRESS, ValueLayout.ADDRESS, ValueLayout.ADDRESS);
@@ -43,6 +42,7 @@ public final class WindowChrome {
         }
     }
 
+    /** Aplica la barra de título oscura a la ventana con ese título, devuelve false si no se pudo. */
     public static boolean applyDark(String title) {
         if (FIND_WINDOW == null || DWM_SET == null) return false;
         try (Arena arena = Arena.ofConfined()) {
