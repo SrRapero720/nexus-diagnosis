@@ -12,7 +12,6 @@ import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
-import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
@@ -68,54 +67,26 @@ class Tcpip4199Test {
     }
 
     @Test
-    void watermarkNeverImportsHistoryAndOnlyAdvancesWithNewEvents() {
-        Tcpip4199.Event historical = new Tcpip4199.Event(40, 500, Ip.parse("192.168.1.4"), Mac.parse("66:77:88:99:AA:BB"));
-        Tcpip4199.Watermark first = Tcpip4199.advance(false, 0, 1_000, List.of(entry(historical)));
-        assertEquals(40, first.recordId());
-        assertTrue(first.events().isEmpty());
-
-        Tcpip4199.Event duringStartup = new Tcpip4199.Event(41, 1_001, Ip.parse("192.168.1.4"), Mac.parse("66:77:88:99:AA:BB"));
-        Tcpip4199.Event latestStartup = new Tcpip4199.Event(43, 1_002, Ip.parse("192.168.1.4"), Mac.parse("66:77:88:99:AA:CC"));
-        Tcpip4199.Watermark freshFirst = Tcpip4199.advance(false, 0, 1_000, List.of(entry(latestStartup),
-                new Tcpip4199.Entry(42, 1_001, null), entry(duringStartup), entry(historical)));
-        assertEquals(43, freshFirst.recordId());
-        assertEquals(List.of(duringStartup, latestStartup), freshFirst.events());
-
-        // OTRO EVENTO DEL CANAL MAS NUEVO QUE EL ULTIMO 4199 TAMBIEN MUEVE LA MARCA: LA SIGUIENTE LECTURA PARA AHI
-        Tcpip4199.Watermark quiet = Tcpip4199.advance(true, 43, 1_000, List.of(new Tcpip4199.Entry(50, 1_050, null),
-                entry(latestStartup)));
-        assertEquals(50, quiet.recordId());
-        assertTrue(quiet.events().isEmpty());
-
-        Tcpip4199.Event newer = new Tcpip4199.Event(51, 1_100, Ip.parse("192.168.1.4"), Mac.parse("66:77:88:99:AA:BB"));
-        Tcpip4199.Watermark next = Tcpip4199.advance(true, quiet.recordId(), 1_000, List.of(entry(newer),
-                new Tcpip4199.Entry(50, 1_050, null)));
-        assertEquals(51, next.recordId());
-        assertEquals(List.of(newer), next.events());
-        assertEquals(51, Tcpip4199.advance(true, 51, 1_000, List.of()).recordId(), "an empty read keeps the watermark");
-
-        Tcpip4199.Event afterClear = new Tcpip4199.Event(2, 1_200, Ip.parse("192.168.1.4"), Mac.parse("66:77:88:99:AA:BB"));
-        Tcpip4199.Watermark reset = Tcpip4199.advance(true, next.recordId(), 1_000, List.of(entry(afterClear)));
-        assertEquals(2, reset.recordId());
-        assertEquals(List.of(afterClear), reset.events());
+    void onlyTcpipConflictHeadersAreConflicts() {
+        // LA CABECERA TIPADA DECIDE SIN RENDERIZAR XML: PROVEEDOR CLASICO Tcpip E ID 4199, SIN DISTINGUIR MAYUSCULAS
+        assertTrue(Tcpip4199.conflict(new Wevt.Entry("System", 77, 1, "Tcpip", 4199, 2, null, null)));
+        assertTrue(Tcpip4199.conflict(new Wevt.Entry("System", 78, 1, "TCPIP", 4199, 2, null, null)));
+        assertFalse(Tcpip4199.conflict(new Wevt.Entry("System", 79, 1, "Service Control Manager", 4199, 2, null, null)));
+        assertFalse(Tcpip4199.conflict(new Wevt.Entry("System", 80, 1, "Tcpip", 4227, 3, null, null)));
     }
 
     @Test
-    void onlyTcpipConflictEventsCarryAConflict() {
-        String conflict = """
+    void parsesUnnamedDataWithSingleQuotedAttributes() {
+        Tcpip4199.Event event = Tcpip4199.parse("""
                 <Event><System><Provider Name='Tcpip'/><EventID Qualifiers='16384'>4199</EventID>
                 <EventRecordID>77</EventRecordID><TimeCreated SystemTime='2026-08-25T18:40:12.0000000Z'/></System>
                 <EventData><Data>192.168.1.20</Data><Data>66-77-88-99-aa-bb</Data></EventData></Event>
-                """;
-        Tcpip4199.Entry entry = Tcpip4199.entry(conflict);
-        assertNotNull(entry);
-        assertEquals(77, entry.recordId());
-        assertTrue(entry.atMillis() > 0, "EvtRender writes single-quoted attributes");
-        assertNotNull(entry.conflict());
-        assertEquals(Ip.parse("192.168.1.20"), entry.conflict().ip());
-        Tcpip4199.Entry other = Tcpip4199.entry(conflict.replace("Tcpip", "Service Control Manager"));
-        assertNotNull(other);
-        assertNull(other.conflict(), "an unrelated System event only moves the watermark");
+                """);
+        assertNotNull(event);
+        assertEquals(77, event.recordId());
+        assertTrue(event.atMillis() > 0, "EvtRender writes single-quoted attributes");
+        assertEquals(Ip.parse("192.168.1.20"), event.ip());
+        assertEquals(Mac.parse("66:77:88:99:AA:BB"), event.mac());
     }
 
     @Test
@@ -138,9 +109,5 @@ class Tcpip4199Test {
                 10, 10, true, Ip.parse("192.168.1.1"), "lan", List.of(new AssignedIp(Ip.parse("192.168.1." + ifIndex), 24, 4, 3, 3)),
                 List.of(), List.of(), List.of(), Ip.parse("192.168.1.1"), null, false, false);
         return new Adapter.Snapshot(List.of(nic), nic, List.<Route>of());
-    }
-
-    private static Tcpip4199.Entry entry(Tcpip4199.Event event) {
-        return new Tcpip4199.Entry(event.recordId(), event.atMillis(), event);
     }
 }
