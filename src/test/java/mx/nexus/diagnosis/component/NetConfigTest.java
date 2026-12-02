@@ -612,18 +612,6 @@ class NetConfigTest {
         assertEquals(0x0003L, NetConfig.dnsFlags(true), "v6 usa NAMESERVER|IPV6=0x0003");
     }
 
-    // ===================== GUARDA DE DUEÑO DEL DIRECTORIO DE REVERSION (EoP LOCAL) =====================
-
-    @Test
-    void trustedOwnerSidGatesTheRevertDir() {
-        assertTrue(NetConfig.trustedOwnerSid("S-1-5-18"), "Local System es de confianza");
-        assertTrue(NetConfig.trustedOwnerSid("S-1-5-32-544"), "Builtin Administrators es de confianza");
-        assertFalse(NetConfig.trustedOwnerSid("S-1-5-21-1004336348-1177238915-682003330-1001"), "un usuario local no");
-        assertFalse(NetConfig.trustedOwnerSid("S-1-1-0"), "Everyone no");
-        assertFalse(NetConfig.trustedOwnerSid(null), "sin dueño legible: fail-closed");
-        assertFalse(NetConfig.trustedOwnerSid(""));
-    }
-
     private static final class FakeBackend implements NetConfig.Backend {
         int snapshots, persists, writes, restores, failAt = -1;
         boolean changedOnFailure;

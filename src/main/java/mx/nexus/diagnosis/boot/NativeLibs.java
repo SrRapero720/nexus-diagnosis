@@ -25,8 +25,10 @@ import static mx.nexus.diagnosis.NexusDiagnosis.LOGGER;
 import static java.lang.foreign.ValueLayout.ADDRESS;
 import static java.lang.foreign.ValueLayout.JAVA_INT;
 
-// EXTRAE LAS DLL EMBEBIDAS A runtime\ JUNTO AL EXE Y LIMITA EL CARGADOR DE WINDOWS A EXE, System32 Y runtime.
-// SOLO ACTÚA EN LA IMAGEN NATIVA; EN LA JVM EL COMPLEMENTO DE JAVAFX PROVEE LAS BIBLIOTECAS.
+/**
+ * Extrae las DLL embebidas a runtime\ junto al exe y limita el cargador de Windows a exe, System32 y runtime.
+ * Solo actúa en la imagen nativa, en la JVM el complemento de JavaFX provee las bibliotecas.
+ */
 @SuppressWarnings("restricted")
 public final class NativeLibs {
     private static final Marker IT = MarkerManager.getMarker(NativeLibs.class.getSimpleName());
@@ -34,6 +36,7 @@ public final class NativeLibs {
     private static final String STAMP = "/natives.stamp";
     private static final int LOAD_LIBRARY_SEARCH_DEFAULT_DIRS = 0x1000;
 
+    /** Descriptores FFM puros, separados para que ForeignFeature los lea sin disparar la carga de la DLL. */
     public static final class Desc {
         // SetDefaultDllDirectories(DWORD) -> BOOL, AddDllDirectory(PCWSTR) -> DLL_DIRECTORY_COOKIE
         public static final FunctionDescriptor DEFAULT_DIRS = FunctionDescriptor.of(JAVA_INT, JAVA_INT);
@@ -44,6 +47,7 @@ public final class NativeLibs {
 
     private NativeLibs() {}
 
+    /** Prepara las bibliotecas nativas, no hace nada fuera de la imagen nativa. */
     public static void prepare() {
         // SOLO EN IMAGEN NATIVA: EN LA JVM EL PLUGIN DE JAVAFX YA EXTRAE SUS DLL Y FIJA java.library.path
         if (!"runtime".equals(System.getProperty("org.graalvm.nativeimage.imagecode"))) return;

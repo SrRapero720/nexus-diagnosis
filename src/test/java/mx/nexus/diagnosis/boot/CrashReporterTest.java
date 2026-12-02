@@ -1,60 +1,50 @@
 package mx.nexus.diagnosis.boot;
 
-import mx.nexus.diagnosis.nativebridge.UserFolders;
+import mx.nexus.diagnosis.boot.CrashReporter.Folder;
+import mx.nexus.diagnosis.nativebridge.Privilege;
+import mx.nexus.diagnosis.nativebridge.SecureFolder;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.io.TempDir;
 
-import java.io.File;
-import java.io.IOException;
 import java.nio.file.Files;
-import java.nio.file.LinkOption;
 import java.nio.file.Path;
-import java.nio.file.attribute.BasicFileAttributes;
-import java.util.concurrent.TimeUnit;
 
-import static org.junit.jupiter.api.Assertions.*;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
-// LAS CARPETAS PROPIAS DE LA GUI ELEVADA EXISTEN COMO CARPETAS REALES Y NUNCA SIGUEN UN JUNCTION PLANTADO.
-class CrashReporterTest {
-    @TempDir Path root;
-
+/** Verifica que cada archivo de la aplicación tiene una sola carpeta: el perfil sin elevar y la protegida al elevar. */
+@DisplayName("Carpetas de la aplicación")
+public class CrashReporterTest {
     @Test
-    void ownCreatesEveryMissingFolder() {
-        Path owned = CrashReporter.own(root, "nexus-diagnosis", ".nexus-mcp");
-        assertEquals(root.resolve("nexus-diagnosis").resolve(".nexus-mcp"), owned);
-        assertTrue(real(owned));
-        assertEquals(owned, CrashReporter.own(root, "nexus-diagnosis", ".nexus-mcp"));
-    }
-
-    @Test
-    void ownReplacesAPlantedJunctionWithoutTouchingItsTarget() throws Exception {
-        assumeTrue(System.getProperty("os.name", "").toLowerCase().contains("win"), "Windows junctions required");
-        File system = UserFolders.system();
-        assertNotNull(system);
-        Path target = Files.createDirectory(root.resolve("target")), link = root.resolve("logs");
-        Process mklink = new ProcessBuilder(system.toPath().resolve("cmd.exe").toString(), "/d", "/c", "mklink", "/J",
-                link.toString(), target.toString()).redirectErrorStream(true).start();
-        mklink.getInputStream().readAllBytes();
-        assertTrue(mklink.waitFor(30, TimeUnit.SECONDS));
-        assertEquals(0, mklink.exitValue(), "mklink /J must create the junction");
-        // UN JUNCTION ES DIRECTORIO Y REPARSE POINT A LA VEZ: isOther LO DISTINGUE DE UNA CARPETA REAL
-        assertFalse(real(link), "the junction must read as a reparse point");
-
-        Path owned = CrashReporter.own(root, "logs", "helper");
-        assertTrue(real(link));
-        assertTrue(real(owned));
-        assertFalse(Files.exists(target.resolve("helper")), "the junction target must stay untouched");
-        assertTrue(Files.isDirectory(target), "only the link is removed");
-    }
-
-    // CARPETA REAL: DIRECTORIO SIN REPARSE POINT NI ENLACE SIMBOLICO
-    private static boolean real(Path path) {
-        try {
-            BasicFileAttributes attributes = Files.readAttributes(path, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
-            return attributes.isDirectory() && !attributes.isOther() && !attributes.isSymbolicLink();
-        } catch (IOException absent) {
-            return false;
+    @DisplayName("Cada tipo resuelve una carpeta creada y estable")
+    void foldersExistAndStay() {
+        assumeTrue(System.getProperty("os.name", "").startsWith("Windows"), "Windows known folders required");
+        for (Folder kind: Folder.values()) {
+            Path folder = CrashReporter.folder(kind);
+            assertTrue(Files.isDirectory(folder), kind + " -> " + folder);
+            assertSame(folder, CrashReporter.folder(kind));
         }
+    }
+
+    @Test
+    @DisplayName("Sin elevar conserva las rutas del perfil y elevado todo vive bajo ProgramData\\NeXus Diagnosis\\<SID>")
+    void layoutFollowsElevation() {
+        assumeTrue(System.getProperty("os.name", "").startsWith("Windows"), "Windows known folders required");
+        Path config = CrashReporter.folder(Folder.CONFIG), logs = CrashReporter.folder(Folder.LOGS);
+        if (!Privilege.elevated()) {
+            assertTrue(config.endsWith(Path.of("AppData", "Roaming", "nexus-diagnosis")), config.toString());
+            assertTrue(CrashReporter.folder(Folder.MCP).endsWith(Path.of("nexus-diagnosis", ".nexus-mcp")));
+            assertTrue(CrashReporter.folder(Folder.HISTORY).endsWith(Path.of("AppData", "Local", "NexusDiagnosis", "history")));
+            assertNotEquals(logs, CrashReporter.folder(Folder.HELPER));
+            return;
+        }
+        assertEquals(Privilege.user(), config.getFileName().toString());
+        assertEquals(SecureFolder.ROOT, config.getParent().getFileName().toString());
+        for (Folder kind: Folder.values()) assertTrue(CrashReporter.folder(kind).startsWith(config), kind.toString());
+        assertEquals(config.resolve("mcp"), CrashReporter.folder(Folder.MCP));
+        assertEquals(logs, CrashReporter.folder(Folder.HELPER));
     }
 }
