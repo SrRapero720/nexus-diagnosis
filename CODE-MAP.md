@@ -1348,7 +1348,7 @@ Observaciones y rarezas encontradas al leer el código, una por línea. No son p
 - `SpeedGauge` fija "Segoe UI" 11.5 en Canvas (fuera de la escala entera). `HotVisorPane` pone colores en línea.
 - `I_DEVICES` e `I_NETWORK` comparten código. No hay `State` azul: el azul solo existe en `infoBox` y las insignias.
 - `browse()` (portales y documentación) lanza `explorer.exe` en el hilo que lo llama, que para el portal es FX.
-- `NetworkPathPane.sameAdapterDisplay`/`sameLanDisplay` deben incluir todo campo visible nuevo o no se refresca. La tira de estado del adaptador mide su ancho para el ajuste y el primer pulso tras crearla puede mostrar una fila de píldoras de más.
+- `NetworkPathPane.sameAdapterDisplay`/`sameLanDisplay` deben incluir todo campo visible nuevo o no se refresca. El panel del adaptador se recrea cuando cambia su contexto (caché PMTU y rutas WAN, cada 60 s) y su tira de estado hereda el último ancho medido (`statusWrap`) para que el primer pulso mida igual. Solo el primer panel y un cambio de columnas se ajustan un pulso después.
 - El guion corto sigue como valor vacío en muchos archivos y pruebas. Solo se reescribieron los separadores de prosa con guion largo.
 - Las capturas `-full` de páginas enteras pintan los estados translúcidos sobre blanco (artefacto de `node.snapshot(null, null)`), las de escena son correctas.
 - El `Popup` de `KindPicker` hereda las hojas de estilo de la escena dueña al mostrarse (comportamiento de `PopupWindow`) y el autodesplazo del arrastre solo se probó con eventos sintéticos, no con un puntero real.

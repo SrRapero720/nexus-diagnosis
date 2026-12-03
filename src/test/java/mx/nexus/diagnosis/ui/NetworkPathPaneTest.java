@@ -32,6 +32,7 @@ import mx.nexus.diagnosis.ui.components.Components;
 
 import mx.nexus.diagnosis.nativebridge.Iphlp;
 import mx.nexus.diagnosis.data.Adapter;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import javafx.application.Platform;
 import javafx.animation.PauseTransition;
@@ -787,6 +788,40 @@ class NetworkPathPaneTest {
                 assertTrue(ipv6.getTooltip().getText().contains("Second ISP · AS200"));
                 Label ipv4 = (Label) ((HBox) root.lookup(".nx-ipv4-public")).getChildren().getFirst();
                 assertTrue(ipv4.getTooltip().getText().contains("Shared ISP · AS17072"));
+            }
+            return null;
+        });
+        Platform.runLater(task);
+        task.get(30, TimeUnit.SECONDS);
+    }
+
+    @Test
+    @DisplayName("A rebuilt adapter panel keeps its height on its first layout pass")
+    void rebuiltPanelKeepsItsHeightOnItsFirstLayoutPass() throws Exception {
+        try { Platform.startup(() -> {}); } catch (IllegalStateException ignored) {}
+        FutureTask<Void> task = new FutureTask<>(() -> {
+            final Adapter nic = adapter(7, "192.168.1.20", "192.168.1.1", true).health().nic();
+            for (final int width: new int[]{1900, 1320, 1100, 900, 760, 620, 560, 420}) {
+                final NetworkPathPane view = new NetworkPathPane((id, title, state, measured, target) -> {});
+                view.reflow(width);
+                view.updateRoutes(new Adapter.Snapshot(List.of(nic), nic, List.of()), List.of(), List.of(), 1);
+                view.updateLan(new LanAnomalies(2, List.of(), new LanAnomalies.DhcpScan(2, true, "", false, List.of()),
+                        List.of(), LanAnomalies.Level.GOOD, "", List.of()));
+                final ScrollPane scroll = new ScrollPane(view.adaptersNode());
+                scroll.setFitToWidth(true);
+                final StackPane root = new StackPane(scroll);
+                ThemeTest.scene(root, width, 860);
+                root.layout();
+                final Region card = (Region) view.adaptersNode();
+                final double steady = card.getHeight();
+                final Node panel = root.lookup(".nx-adapter-panel");
+                // UNA CACHE PMTU DE OTRA INTERFAZ RECREA EL PANEL SIN CAMBIAR LO QUE MUESTRA
+                view.updatePathMtus(new Iphlp.PathSnapshot(true, List.of(new Iphlp.IpPath(99, Ip.parse("10.0.0.2"),
+                        Ip.parse("1.1.1.1"), Ip.parse("10.0.0.1"), 1400, true))));
+                assertNotSame(panel, root.lookup(".nx-adapter-panel"), "the PMTU cache rebuilds the panel at " + width);
+                root.applyCss();
+                root.layout();
+                assertEquals(steady, card.getHeight(), 0.5, "the rebuilt panel keeps its height on its first pulse at " + width);
             }
             return null;
         });

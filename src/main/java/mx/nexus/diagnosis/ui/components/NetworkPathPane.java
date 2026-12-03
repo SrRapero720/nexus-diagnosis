@@ -106,6 +106,7 @@ public final class NetworkPathPane {
     private AdapterContext adapterContext;
     private Adapter egressV4, egressV6;
     private final Map<String, AdapterRowView> adapterRows = new HashMap<>();
+    private double statusWrap; // ULTIMO ANCHO MEDIDO DE LA TIRA DE ESTADO, 0 SIN MEDIR
     private long lastHeaderAt;
     private PublicIdentity identity;
     private String egressAsn = "";
@@ -1079,10 +1080,13 @@ public final class NetworkPathPane {
         String role = routed ? "Windows prefiere este adaptador para al menos una familia"
                 : n.up() ? "Otro adaptador ya cumple el rol de ruta predeterminada" : "El adaptador no está operativo";
         FlowPane status = view.node("status");
-        // LA REJILLA MIDE LA DIVISION CON prefHeight(-1): SIN ESTO LA TIRA ESTIMA SUS FILAS A 400 px Y NO A SU ANCHO REAL
+        // LA REJILLA MIDE LA DIVISION CON prefHeight(-1) Y LA TIRA ESTIMARIA SUS FILAS A 400 px. EL PANEL NUEVO HEREDA EL
+        // ANCHO DEL ANTERIOR PARA QUE SU PRIMER PULSO MIDA LO MISMO Y LA TARJETA NO CREZCA Y SE ENCOJA UN FRAME
+        if (this.statusWrap > 0) status.setPrefWrapLength(this.statusWrap);
         status.widthProperty().addListener((observable, before, width) -> {
-            if (width.doubleValue() > 0 && Math.abs(status.getPrefWrapLength() - width.doubleValue()) > 0.5)
-                status.setPrefWrapLength(width.doubleValue());
+            if (width.doubleValue() <= 0) return;
+            this.statusWrap = width.doubleValue();
+            if (Math.abs(status.getPrefWrapLength() - width.doubleValue()) > 0.5) status.setPrefWrapLength(width.doubleValue());
         });
         status.getChildren().add(detailPill("adapter-link", routed ? mediaState : State.NEUTRAL,
                 routed ? mediaText : mediaText + " · secundario", role
