@@ -1378,6 +1378,7 @@ Observaciones y rarezas encontradas al leer el código, una por línea. No son p
 ## Bitácora
 Un hito por commit, del más nuevo al más viejo.
 
+- `8685f20` 2026-12-03: la tarjeta "Conexión y adaptadores" ya no crece y se encoge un frame al recrear su panel (la tira de estado hereda su ancho).
 - `4ca258d` 2026-12-02: Javadocs en español para toda la API pública (`javadocsCheck` en 0), sin guiones largos y con guion simple para valores vacíos.
 - `2295f95` 2026-12-02: CODE-MAP al día, `NOTICE.md` con los servidores STUN RFC 5780 y SIP, `javadocsCheck` con tipos de una línea y pruebas con texto en gris.
 - `f786925` 2026-12-02: MCP rediseñado, 59 herramientas `nexus_*` compactas, confirmación humana para cambios al sistema, alcances lectura y control, caducidad de accesos.
