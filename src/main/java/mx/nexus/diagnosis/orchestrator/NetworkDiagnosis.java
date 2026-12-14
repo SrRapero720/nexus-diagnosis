@@ -8,6 +8,7 @@ import mx.nexus.diagnosis.component.HostIdentity;
 import mx.nexus.diagnosis.component.LanName;
 import mx.nexus.diagnosis.component.NetworkMap;
 import mx.nexus.diagnosis.component.ServiceProbe;
+import mx.nexus.diagnosis.component.SweepSchedule;
 import mx.nexus.diagnosis.component.SystemInfo;
 import mx.nexus.diagnosis.component.Topology;
 import mx.nexus.diagnosis.component.WanValidator;
@@ -54,6 +55,8 @@ public final class NetworkDiagnosis implements AutoCloseable {
     private final DeviceOverrides overrides;
     private final DeviceInventory inventory;
     private final MetadataRetries retries = new MetadataRetries();
+    // RITMO DEL BARRIDO LOCAL: LO COMPARTEN EL MONITOREO Y MCP PARA QUE NINGUNO REPITA LA VENTANA COMPLETA EN CADA RONDA
+    private final SweepSchedule sweeps = new SweepSchedule();
     private final NetworkMap map = new NetworkMap();
     private final WanValidator validator = new WanValidator();
     private final List<Consumer<Computer>> listeners = new CopyOnWriteArrayList<>();
@@ -279,7 +282,7 @@ public final class NetworkDiagnosis implements AutoCloseable {
         TopologyUpstream upstream = null;
         if (local) {
             subnets = new ArrayList<>();
-            Topology.discoverAll(subnets::add, () -> !closed && current.getAsBoolean());
+            Topology.discoverAll(subnets::add, () -> !closed && current.getAsBoolean(), this.sweeps);
         } else {
             subnets = Topology.discoverUpstream(current, retained());
             upstream = validator.upstream(before.primary());

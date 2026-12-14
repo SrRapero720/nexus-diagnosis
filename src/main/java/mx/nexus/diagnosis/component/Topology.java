@@ -52,6 +52,8 @@ public final class Topology {
     private static final Marker IT = MarkerManager.getMarker(Topology.class.getSimpleName());
     private static final int MAX_SWEEP_HOSTS = 254;
     private static final int MAX_UPSTREAM_WINDOWS = 8;
+    // ECO DE SEGUNDA OPORTUNIDAD A UN EQUIPO CONOCIDO: LOS CLIENTES WI-FI EN AHORRO DE ENERGIA MIDIERON 300-1350 MS
+    private static final int KNOWN_ECHO_MS = 1_500;
     private static final int ROUTER_PAGE_CAP = 16 * 1024;
     private static final int[] UPSTREAM_TCP_PORTS = {80, 443, 631, 5357, 5985, 8006, 5001};
     // ESPERA POR SONDA DE LA TRAZA DE TRANSITO VPN: SEIS TTL MUDOS DEBEN CABER EN EL PRESUPUESTO DE LA RONDA
@@ -479,9 +481,14 @@ public final class Topology {
     // RESULTADO PURO DEL FILTRADO DE LA TRAZA: LOS ROUTERS VISIBLES DEL CLIENTE Y LA EVIDENCIA DEL OPERADOR, AUN SIN ASN
     record UpstreamPlan(List<Segment> visible, TopologyUpstream evidence) {}
 
-    /** Barre todas las subredes privadas on-link de NICs físicos, la primaria sigue la ruta por defecto y las demás son ramas. Entre pasos consulta {@code current} para detener una ronda suspendida o con otra interfaz de pruebas. */
-    public static void discoverAll(Consumer<Segment> onSubnet, BooleanSupplier current) {
+    /**
+     * Barre todas las subredes privadas on-link de NICs físicos, la primaria sigue la ruta por defecto y las demás son ramas.
+     * {@code schedule} decide qué direcciones sondea cada ronda. Entre pasos consulta {@code current} para detener una ronda
+     * suspendida o con otra interfaz de pruebas.
+     */
+    public static void discoverAll(Consumer<Segment> onSubnet, BooleanSupplier current, SweepSchedule schedule) {
         Adapter.Snapshot snapshot = AdapterFacts.capture();
+        schedule.context(AdapterFacts.context(snapshot));
         List<LocalNetwork> networks = localNetworks(snapshot);
         List<String> networkIds = networkIds(networks);
         Set<Prefix> emitted = new HashSet<>();
@@ -500,7 +507,7 @@ public final class Topology {
             // CACHE NDP CALIENTE: SOLICITA VECINOS v6 ANTES DEL BARRIDO PARA QUE v6ByMac TENGA DATOS QUE CORRELAR POR MAC
             if (warmed.add(adapter.ifIndex())) warmV6(adapter, LAN.icmpMs);
             requireCurrent(current);
-            List<Device> hosts = applyMobile(sweep(network), mobiles, adapter, Iphlp.neighbors());
+            List<Device> hosts = applyMobile(sweep(network, networkIds.get(i), mobiles, schedule), mobiles, adapter, Iphlp.neighbors());
             requireCurrent(current);
             onSubnet.accept(new Segment(networkIds.get(i), "", window, localLabel(network, hosts),
                     network.primary() ? Kind.PRIMARY_DHCP : Kind.SECONDARY_ROUTER, network.primary() ? Layout.CHAIN : Layout.BRANCH,
@@ -836,13 +843,30 @@ public final class Topology {
                 && firstPublic.number() > 0 && firstPublic.number() == publicIp.number();
     }
 
-    // BARRIDO PING ACOTADO AL SEGMENTO ON-LINK DEL EQUIPO; UNA RED /16 NO DISPARA 65 MIL ECOS
-    private static List<Device> sweep(LocalNetwork network) {
+    // BARRIDO PING ACOTADO AL SEGMENTO ON-LINK DEL EQUIPO (UNA RED /16 NO DISPARA 65 MIL ECOS). CADA ECO A UNA DIRECCION
+    // SIN RESOLVER CUESTA HASTA TRES DIFUSIONES ARP: schedule SOLO DEJA PASAR LO CONOCIDO, LAS PISTAS Y UN CUPO DE MUDAS
+    private static List<Device> sweep(LocalNetwork network, String id, List<MobileDiscovery.Evidence> mobiles, SweepSchedule schedule) {
         int timeoutMs = LAN.icmpMs;
         Adapter adapter = network.adapter();
         Ip local = network.active().ip(), gateway = adapter.gatewayV4();
         Prefix window = network.window();
-        List<Ip> live = pingAll(local, scanIps(window), Diagnostics::echo, SWEEP, timeoutMs);
+        // PISTAS DE PRESENCIA SIN SONDEAR: EL GATEWAY, LOS VECINOS QUE ARP YA RESOLVIO Y LAS IP QUE ANUNCIARON mDNS O SSDP
+        final Set<Ip> hints = new HashSet<>();
+        if (gateway != null) hints.add(gateway);
+        for (final Neighbor neighbor: Iphlp.neighbors())
+            if (neighbor.ifIndex() == adapter.ifIndex()) hints.add(neighbor.ip().identity());
+        for (final MobileDiscovery.Evidence evidence: mobiles)
+            for (final Ip ip: evidence.addresses()) hints.add(ip.identity());
+        final List<Ip> addresses = scanIps(window);
+        final SweepSchedule.Round round = schedule.plan(id, addresses, hints, System.nanoTime() / 1_000_000L);
+        final List<Ip> targets = round.all();
+        final List<Ip> live = new ArrayList<>(pingAll(local, targets, Diagnostics::echo, SWEEP, timeoutMs));
+        // SEGUNDA OPORTUNIDAD PARA LO CONOCIDO QUE CALLO SIN ARP VIGENTE: UN CLIENTE WI-FI EN AHORRO DE ENERGIA TARDA MAS
+        final Set<Ip> resolved = new HashSet<>();
+        for (final Neighbor neighbor: Iphlp.neighbors())
+            if (localScanNeighbor(neighbor, adapter.ifIndex(), window)) resolved.add(neighbor.ip());
+        final List<Ip> late = round.known().stream().filter(ip -> !live.contains(ip) && !resolved.contains(ip)).toList();
+        if (!late.isEmpty()) live.addAll(pingAll(local, late, Diagnostics::echo, SWEEP, Math.max(timeoutMs, KNOWN_ECHO_MS)));
         Map<Ip, Mac> arp = new LinkedHashMap<>();
         List<Neighbor> neighbors = Iphlp.neighbors();
         for (Neighbor neighbor: neighbors)
@@ -856,7 +880,10 @@ public final class Topology {
         List<Device> hosts = new ArrayList<>();
         boolean gatewayLocal = network.active().network().contains(gateway) && gateway.scope() == Ip.Scope.PRIVATE;
         boolean hasGw = false;
-        for (Ip ip: observedIps(live, neighbors, adapter.ifIndex(), window)) {
+        final List<Ip> observed = observedIps(live, neighbors, adapter.ifIndex(), window);
+        schedule.observe(id, targets, observed, System.nanoTime() / 1_000_000L);
+        LOGGER.debug(IT, "Sweep {}: {} of {} addresses probed, {} observed", id, targets.size(), addresses.size(), observed.size());
+        for (Ip ip: observed) {
             boolean isGw = ip.equals(gateway);
             hasGw |= isGw;
             hosts.add(host(ip, arp.get(ip), isGw, v6, v6Evidence));
